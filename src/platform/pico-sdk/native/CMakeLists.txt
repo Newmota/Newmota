@@ -34,8 +34,10 @@ foreach(sdk_log_setting PICO_CYW43_ARCH_DEBUG_ENABLED
 endforeach()
 
 # The SDK default reserves only 2 KiB for the core-0 application stack.
-# Newmota's main() and runtime need an 8 KiB floor. Core 1 is not used, so
-# combine both 4 KiB scratch banks into the core-0 stack region.
+# The application needs a 10 KiB floor, more than the two 4 KiB scratch banks
+# hold, so its stack also takes the top of regular SRAM. Safeboot keeps 8 KiB in
+# the scratch banks.
+set(NEWMOTA_PICO_STACK_IN_SRAM ON)
 if(NEWMOTA_USE_AUDIO_OPUS)
   # The carried fixed-point codec uses VLAs. Reserve Tasmota's capture-stack
   # budget at 48 kHz stereo (30000 + 48000/2*2), rounded to 80 KiB.
@@ -43,8 +45,11 @@ if(NEWMOTA_USE_AUDIO_OPUS)
   set(NEWMOTA_PICO_STACK_SIZE 0x14000)
 elseif(NEWMOTA_USE_WEB_HTTPS)
   set(NEWMOTA_PICO_STACK_SIZE 0x8000)
-else()
+elseif(NEWMOTA_IMAGE_ROLE STREQUAL "safeboot")
   set(NEWMOTA_PICO_STACK_SIZE 0x2000)
+  set(NEWMOTA_PICO_STACK_IN_SRAM OFF)
+else()
+  set(NEWMOTA_PICO_STACK_SIZE 0x2800)
 endif()
 if(NEWMOTA_USE_WEB_HTTPS)
   # TLS callbacks are serviced by the cooperative application loop and need
@@ -85,33 +90,27 @@ add_executable(newmota ${NEWMOTA_SOURCES})
 # diagnostic builds. Normal firmware uses the standard USB connection wait.
 set(pico_stdio_usb_connect_wait_timeout_ms 250)
 
-if(NEWMOTA_USE_WEB_HTTPS OR NEWMOTA_USE_AUDIO_OPUS)
-  # Cooperative TLS and Opus share core 0. The scratch banks cannot hold their
-  # stack; reserve its selected size at the top of regular SRAM instead.
-  if(NEWMOTA_PICO_RP2040)
-    math(EXPR NEWMOTA_PICO_RAM_LENGTH "0x40000 - ${NEWMOTA_PICO_STACK_SIZE}" OUTPUT_FORMAT HEXADECIMAL)
-    math(EXPR NEWMOTA_PICO_STACK_ORIGIN "0x20000000 + ${NEWMOTA_PICO_RAM_LENGTH}" OUTPUT_FORMAT HEXADECIMAL)
-    pico_set_linker_script_var(newmota RAM_LENGTH ${NEWMOTA_PICO_RAM_LENGTH})
-    pico_set_linker_script_var(newmota SCRATCH_X_LENGTH 0)
-    pico_set_linker_script_var(newmota SCRATCH_Y_ORIGIN ${NEWMOTA_PICO_STACK_ORIGIN})
-  else()
-    math(EXPR NEWMOTA_PICO_RAM_LENGTH "0x80000 - ${NEWMOTA_PICO_STACK_SIZE}" OUTPUT_FORMAT HEXADECIMAL)
-    math(EXPR NEWMOTA_PICO_STACK_ORIGIN "0x20000000 + ${NEWMOTA_PICO_RAM_LENGTH}" OUTPUT_FORMAT HEXADECIMAL)
-    pico_set_linker_script_var(newmota RAM_LENGTH ${NEWMOTA_PICO_RAM_LENGTH})
-    pico_set_linker_script_var(newmota SCRATCH_Y_ORIGIN ${NEWMOTA_PICO_STACK_ORIGIN})
-  endif()
-  pico_set_linker_script_var(newmota SCRATCH_Y_LENGTH ${NEWMOTA_PICO_STACK_SIZE})
-elseif(NEWMOTA_PICO_RP2040)
-  # Newmota uses no scratch-memory code and core 1 is unused, so both 4 KiB
-  # scratch banks back the normal 8 KiB core-0 stack. SCRATCH_X stays empty.
-  pico_set_linker_script_var(newmota SCRATCH_X_LENGTH 0)
-  pico_set_linker_script_var(newmota SCRATCH_Y_ORIGIN 0x20040000)
-  pico_set_linker_script_var(newmota SCRATCH_Y_LENGTH 0x2000)
+# Newmota uses no scratch-memory code and core 1 is unused, so the core-0 stack
+# ends at the top of the two 4 KiB scratch banks. They follow regular SRAM
+# directly, so a stack above 8 KiB takes the rest from the top of SRAM.
+if(NEWMOTA_PICO_RP2040)
+  set(NEWMOTA_PICO_SRAM_SIZE 0x40000)
 else()
-  # RP2350's two 4 KiB scratch banks start at 0x20080000.
-  pico_set_linker_script_var(newmota SCRATCH_Y_ORIGIN 0x20080000)
-  pico_set_linker_script_var(newmota SCRATCH_Y_LENGTH 0x2000)
+  set(NEWMOTA_PICO_SRAM_SIZE 0x80000)
 endif()
+math(EXPR NEWMOTA_PICO_STACK_ORIGIN
+  "0x20000000 + ${NEWMOTA_PICO_SRAM_SIZE} + 0x2000 - ${NEWMOTA_PICO_STACK_SIZE}"
+  OUTPUT_FORMAT HEXADECIMAL)
+if(NEWMOTA_PICO_STACK_IN_SRAM)
+  math(EXPR NEWMOTA_PICO_RAM_LENGTH "${NEWMOTA_PICO_SRAM_SIZE} + 0x2000 - ${NEWMOTA_PICO_STACK_SIZE}"
+    OUTPUT_FORMAT HEXADECIMAL)
+  pico_set_linker_script_var(newmota RAM_LENGTH ${NEWMOTA_PICO_RAM_LENGTH})
+endif()
+if(NEWMOTA_PICO_RP2040)
+  pico_set_linker_script_var(newmota SCRATCH_X_LENGTH 0)
+endif()
+pico_set_linker_script_var(newmota SCRATCH_Y_ORIGIN ${NEWMOTA_PICO_STACK_ORIGIN})
+pico_set_linker_script_var(newmota SCRATCH_Y_LENGTH ${NEWMOTA_PICO_STACK_SIZE})
 
 # RP2350 images link at the ROM's XIP runtime base because rom_chain_image()
 # rolls the selected physical partition into that window. RP2040 has no such

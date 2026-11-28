@@ -438,9 +438,11 @@ MATTER_SETTINGS = {
     "CONFIG_LWIP_IPV6_AUTOCONFIG": "y",
 }
 # The application task runs commands, the web server's handoff, Berry and its native
-# callbacks. Each feature that nests Berry deeper adds its reserve to the 8 KiB floor:
+# callbacks. Each feature that nests Berry deeper adds its reserve to the 10 KiB floor:
 # Matter's callbacks keep temporary buffers, and BLE callbacks run Berry inside native code.
-MAIN_TASK_STACK_FLOOR = 8192
+# Safeboot keeps its own 8 KiB floor.
+MAIN_TASK_STACK_FLOOR = 10240
+SAFEBOOT_MAIN_TASK_STACK_FLOOR = 8192
 MAIN_TASK_STACK_RESERVES = {"USE_MATTER": 2048, "USE_BLE": 4096}
 
 
@@ -880,7 +882,10 @@ def native_requirements(
         )
         if environment.idf_version != "6.1":
             sdk_requirements.append("bootloader_support")
-    stack = MAIN_TASK_STACK_FLOOR + sum(
+    floor = (
+        SAFEBOOT_MAIN_TASK_STACK_FLOOR if environment.role == "safeboot" else MAIN_TASK_STACK_FLOOR
+    )
+    stack = floor + sum(
         reserve for name, reserve in MAIN_TASK_STACK_RESERVES.items() if values.get(name, False)
     )
     native_settings: dict[str, str] = {"CONFIG_ESP_MAIN_TASK_STACK_SIZE": str(stack)}

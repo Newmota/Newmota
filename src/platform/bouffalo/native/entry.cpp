@@ -32,8 +32,13 @@ void* __dso_handle = &__dso_handle;
 
 namespace {
 
-// FreeRTOS expresses this depth in 32-bit StackType_t words: 8 KiB total.
+// FreeRTOS expresses this depth in 32-bit StackType_t words: 10 KiB for the application,
+// 8 KiB for Safeboot.
+#if defined(NEWMOTA_IMAGE_SAFEBOOT)
 constexpr std::uint16_t kTaskStackDepth = 2048;
+#else
+constexpr std::uint16_t kTaskStackDepth = 2560;
+#endif
 
 /** @brief Runs Newmota after the Bouffalo FreeRTOS scheduler starts. */
 void NewmotaTask(void*) {
