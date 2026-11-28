@@ -71,7 +71,7 @@ enum class MutationResult : std::uint8_t {
     succeeded,
     unavailable,
     invalid_path,
-    failed,
+    failed, /**< Native or allocation failure; last_error() tells which (LFS_ERR_NOMEM). */
 };
 
 enum class ReadResult : std::uint8_t {
@@ -80,7 +80,7 @@ enum class ReadResult : std::uint8_t {
     invalid_path,
     not_found,
     too_large,
-    failed,
+    failed, /**< Native or allocation failure; last_error() tells which (LFS_ERR_NOMEM). */
 };
 
 /** @brief Opaque state for one sequential filesystem reader. */

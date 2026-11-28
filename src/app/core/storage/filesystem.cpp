@@ -99,6 +99,47 @@ void release_native_file(NativeFile* const native) {
     std::free(native);
 }
 
+/** @brief Working state of one whole-file read or write: LittleFS file, cache and path. */
+struct FileOperationState final {
+    lfs_file_t file{};
+    lfs_file_config config{};
+    alignas(std::uint32_t) std::array<std::byte, kCacheSize> buffer{};
+    std::array<char, kPathCapacity> path{};
+};
+
+/**
+ * @brief Owns FileOperationState for one read_file() or write_file() call.
+ *
+ * The application allocates it per call so the cache stays off the task stack, which
+ * already holds the caller's chain and LittleFS's own frames. Safeboot keeps it local.
+ */
+class FileOperation final {
+  public:
+#if defined(NEWMOTA_IMAGE_SAFEBOOT)
+    FileOperation() : state_(&storage_) {}
+#else
+    FileOperation() : state_(new (std::nothrow) FileOperationState{}) {}
+
+    ~FileOperation() { delete state_; }
+#endif
+    FileOperation(const FileOperation&) = delete;
+    FileOperation& operator=(const FileOperation&) = delete;
+
+    /** @brief The state with its cache bound, or nullptr when it could not be allocated. */
+    [[nodiscard]] FileOperationState* get() {
+        if (state_ != nullptr) {
+            state_->config.buffer = state_->buffer.data();
+        }
+        return state_;
+    }
+
+  private:
+#if defined(NEWMOTA_IMAGE_SAFEBOOT)
+    FileOperationState storage_{};
+#endif
+    FileOperationState* state_;
+};
+
 /**
  * @brief Adapts a LittleFS read request to the platform block device.
  */
@@ -331,18 +372,20 @@ class FilesystemState final {
         if (!mounted_) {
             return ReadResult::unavailable;
         }
-        std::array<char, kPathCapacity> path_buffer{};
-        if (!copy_path(path, path_buffer) || (data == nullptr && capacity != 0)) {
+        FileOperation operation;
+        auto* const state = operation.get();
+        if (state == nullptr) {
+            error_ = LFS_ERR_NOMEM;
+            return ReadResult::failed;
+        }
+        if (!copy_path(path, state->path) || (data == nullptr && capacity != 0)) {
             error_ = LFS_ERR_INVAL;
             return ReadResult::invalid_path;
         }
 
-        alignas(std::uint32_t) std::array<std::byte, kCacheSize> file_buffer{};
-        lfs_file_config file_config{};
-        file_config.buffer = file_buffer.data();
-        lfs_file_t file{};
+        auto& file = state->file;
         error_ =
-            lfs_file_opencfg(&filesystem_, &file, path_buffer.data(), LFS_O_RDONLY, &file_config);
+            lfs_file_opencfg(&filesystem_, &file, state->path.data(), LFS_O_RDONLY, &state->config);
         if (error_ == LFS_ERR_NOENT) {
             return ReadResult::not_found;
         }
@@ -527,19 +570,21 @@ class FilesystemState final {
             return MutationResult::unavailable;
         }
 
-        std::array<char, kPathCapacity> path_buffer{};
-        if (!copy_path(path, path_buffer) || (data == nullptr && size != 0) ||
+        FileOperation operation;
+        auto* const state = operation.get();
+        if (state == nullptr) {
+            error_ = LFS_ERR_NOMEM;
+            return MutationResult::failed;
+        }
+        if (!copy_path(path, state->path) || (data == nullptr && size != 0) ||
             size > static_cast<std::size_t>(LFS_FILE_MAX)) {
             error_ = LFS_ERR_INVAL;
             return MutationResult::invalid_path;
         }
 
-        alignas(std::uint32_t) std::array<std::byte, kCacheSize> file_buffer{};
-        lfs_file_config file_config{};
-        file_config.buffer = file_buffer.data();
-        lfs_file_t file{};
-        error_ = lfs_file_opencfg(&filesystem_, &file, path_buffer.data(),
-            LFS_O_WRONLY | LFS_O_CREAT | LFS_O_TRUNC, &file_config);
+        auto& file = state->file;
+        error_ = lfs_file_opencfg(&filesystem_, &file, state->path.data(),
+            LFS_O_WRONLY | LFS_O_CREAT | LFS_O_TRUNC, &state->config);
         if (error_ != LFS_ERR_OK) {
             return MutationResult::failed;
         }

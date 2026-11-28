@@ -1969,6 +1969,11 @@ void SynchronizeMqttConfiguration() {
             return runtime_owner != nullptr && *runtime_owner != nullptr &&
                    (*runtime_owner)->service.queue_command_result(suffix, payload);
         },
+        [](void* context) {
+            auto* const runtime_owner = static_cast<MqttRuntime**>(context);
+            return runtime_owner != nullptr && *runtime_owner != nullptr &&
+                   (*runtime_owner)->service.enabled();
+        },
         &mqtt_runtime);
 #if USE_DEEPSLEEP
     deep_sleep::bind_publisher(

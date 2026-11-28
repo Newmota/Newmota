@@ -552,23 +552,33 @@ int MdnsCommit(bvm* vm) {
     return length > 0 && static_cast<std::size_t>(length) < sizeof(path);
 }
 
-/** @brief matter.store_load(name) returns bytes, or nil when absent, empty or above the bound. */
+/**
+ * @brief matter.store_load(name) returns bytes, or nil when the record is absent or empty.
+ *
+ * Any other outcome (read failure, a record above the bound, no memory) raises, so a record
+ * that exists is never mistaken for a missing one.
+ */
 int StoreLoad(bvm* vm) {
     char path[64];
     if (!store_path(path, be_tostring(vm, 1)))
-        be_return_nil(vm);
+        be_raise(vm, "value_error", "invalid Matter store name");
     auto* const buffer = static_cast<std::uint8_t*>(std::malloc(kMaxStoredFile));
     if (buffer == nullptr)
-        be_return_nil(vm);
+        be_raise(vm, "memory_error", "Matter store read");
     std::size_t size = 0;
+    const auto result = fs::read_file(path, buffer, kMaxStoredFile, size);
     // A power cut while a record is first created can leave it empty: read that as absent.
-    const bool loaded =
-        fs::read_file(path, buffer, kMaxStoredFile, size) == fs::ReadResult::succeeded && size != 0;
-    if (loaded)
-        be_pushbytes(vm, buffer, size);
-    std::free(buffer);
-    if (!loaded)
+    if (result == fs::ReadResult::not_found || (result == fs::ReadResult::succeeded && size == 0)) {
+        std::free(buffer);
         be_return_nil(vm);
+    }
+    if (result != fs::ReadResult::succeeded) {
+        std::free(buffer);
+        be_raise(vm, "io_error", "Matter store read failed");
+    }
+    // be_pushbytes can raise; the buffer must not outlive that jump.
+    be_pushbytes(vm, buffer, size);
+    std::free(buffer);
     be_return(vm);
 }
 

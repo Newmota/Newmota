@@ -394,7 +394,10 @@ function; `newmota.remove_cmd(name)` removes the exact name. The function answer
 `"Error"`, `"Failed"`), `resp_cmnd_str(text)` (`{"<Name>":"<text>"}`) or `resp_cmnd(json)` (the
 JSON as given); the last call wins. Without one the command answers nothing. A command that
 raises is logged and still answers with what it set before. A response longer than 1024 bytes
-fails the command. `Driver.add_cmd(name, f)` registers `f(self, name, idx, payload,
+fails the command. A command line may start one more line while it runs, such as
+`newmota.cmd()` from `Br` or from such a function; a line started inside that one is refused:
+`newmota.cmd()` raises `runtime_error` "newmota.cmd is nested too deeply", other callers get
+`{"Command":"Nested too deeply"}`. `Driver.add_cmd(name, f)` registers `f(self, name, idx, payload,
 payload_json)` for that driver.
 
 ```berry

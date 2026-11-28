@@ -3210,12 +3210,15 @@ SettingsUpdateResult Settings::persist_power_state(const std::uint32_t current_p
     return SettingsUpdateResult::saved;
 }
 
-/** @brief Strictly validates and persists one complete hardware transaction. */
-SettingsUpdateResult Settings::set_hardware_configuration(
-    const HardwareConfiguration& configuration) {
-    auto& candidate = begin_transaction(data_);
+/** @brief Starts a hardware transaction whose candidate the caller edits in place. */
+HardwareConfiguration& Settings::begin_hardware_configuration() {
+    return begin_transaction(data_).hardware;
+}
+
+/** @brief Strictly validates and persists the hardware transaction opened last. */
+SettingsUpdateResult Settings::commit_hardware_configuration() {
+    auto& candidate = transaction_candidate;
     auto& canonical = candidate.hardware;
-    canonical = configuration;
     if (!valid_hardware_candidate(canonical)) {
         return SettingsUpdateResult::invalid;
     }

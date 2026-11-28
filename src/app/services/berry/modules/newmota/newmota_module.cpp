@@ -572,6 +572,9 @@ int NewmotaCommand(bvm* const vm) {
     if (command_processor == nullptr) {
         be_raise(vm, "runtime_error", "Newmota command processor is unavailable");
     }
+    if (command_processor->nesting_exhausted()) {
+        be_raise(vm, "runtime_error", "newmota.cmd is nested too deeply");
+    }
 
     const int command_length = be_strlen(vm, 1);
     const std::string_view command{be_tostring(vm, 1), static_cast<std::size_t>(command_length)};

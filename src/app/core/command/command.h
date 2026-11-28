@@ -16,6 +16,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#if !defined(NEWMOTA_IMAGE_SAFEBOOT)
+#include <memory>
+#endif
 #include <string_view>
 
 namespace newmota {
@@ -154,7 +157,8 @@ using CommandSegmentVisitor = bool (*)(void*, std::string_view);
  * @brief Visits the raw, bounded command segments in one valid command line.
  *
  * Callers must validate the line first. Segment views remain valid only for
- * the duration of the callback and retain command-line escape bytes.
+ * the duration of the callback and retain command-line escape bytes. A segment is a bounded
+ * view into the line; no trailing zero follows it.
  */
 [[nodiscard]] bool for_each_command_segment(
     std::string_view line, CommandSegmentVisitor visitor, void* context);
@@ -168,6 +172,68 @@ using CommandSegmentVisitor = bool (*)(void*, std::string_view);
 [[nodiscard]] bool decode_command_segment(
     std::string_view segment, char* output, std::size_t capacity, std::size_t& size);
 
+/**
+ * @brief Command lines that may start while another line runs.
+ *
+ * Berry starts one from inside a command: `Br newmota.cmd(...)`, a Berry command that issues
+ * commands, or a Matter command whose Berry handler queries state. Each nested line needs its
+ * own processor frames on the task stack, so one level is allowed and a deeper line is refused
+ * with kCommandNestingResponse.
+ */
+inline constexpr std::uint8_t kMaximumCommandNesting = 1U;
+
+/** @brief Response for a command line refused because too many lines already run. */
+inline constexpr std::string_view kCommandNestingResponse = "{\"Command\":\"Nested too deeply\"}";
+
+/** @brief Response for a command line that could not get its working memory. */
+inline constexpr std::string_view kCommandNoMemoryResponse = "{\"Command\":\"Out of memory\"}";
+
+/**
+ * @brief Storage for the escaped segments of one command line.
+ *
+ * A segment without command-line escapes outside quotes is used in place. prepare() acquires
+ * one buffer for the largest escaped segment before the first segment runs: the application
+ * allocates it for this object's lifetime, Safeboot keeps a fixed buffer.
+ */
+class CommandSegmentDecoder final {
+  public:
+    CommandSegmentDecoder() = default;
+    CommandSegmentDecoder(const CommandSegmentDecoder&) = delete;
+    CommandSegmentDecoder& operator=(const CommandSegmentDecoder&) = delete;
+
+    /**
+     * @brief Acquires decode storage for every escaped segment of a validated @p line.
+     * @return false when that storage cannot be allocated.
+     */
+    [[nodiscard]] bool prepare(std::string_view line);
+
+    /**
+     * @brief Returns @p segment of the prepared line as decode_command_segment() decodes it.
+     *
+     * The text stays valid until the next call or until this object is destroyed. It is a
+     * bounded view, borrowed from @p segment or decoded into this object, and has no trailing
+     * zero.
+     * @return false for malformed text or a segment larger than the prepared storage.
+     */
+    [[nodiscard]] bool text(std::string_view segment, std::string_view& text);
+
+  private:
+#if defined(NEWMOTA_IMAGE_SAFEBOOT)
+    std::array<char, kMaximumCommandSegmentLength> storage_{};
+    static constexpr std::size_t capacity_ = kMaximumCommandSegmentLength;
+#else
+    std::unique_ptr<char[]> storage_;
+    std::size_t capacity_{};
+#endif
+};
+
+/**
+ * @brief Parses and runs command lines.
+ *
+ * It runs only on the application main loop: every transport hands its lines to that loop,
+ * and the processor's state (nesting depth, mirror and decode storage) is not shared with
+ * other tasks.
+ */
 class CommandProcessor final {
   public:
     /**
@@ -233,10 +299,20 @@ class CommandProcessor final {
 
 #if USE_MQTT
     using MqttResultPublisher = bool (*)(void*, std::string_view, std::string_view);
+    /** @brief Reports whether the publisher takes results at all, so idle MQTT costs nothing. */
+    using MqttResultActive = bool (*)(void*);
 
-    /** @brief Mirrors visible JSON results without coupling command handlers to MQTT. */
-    void set_mqtt_result_publisher(MqttResultPublisher publisher, void* context) {
+    /**
+     * @brief Mirrors visible JSON results without coupling command handlers to MQTT.
+     *
+     * While @p active reports true, each command line records its mirror in a payload buffer
+     * allocated for that line (application images); a line that cannot get it is refused with
+     * kCommandNoMemoryResponse before any segment runs.
+     */
+    void set_mqtt_result_publisher(
+        MqttResultPublisher publisher, MqttResultActive active, void* context) {
         mqtt_result_publisher_ = publisher;
+        mqtt_result_active_ = active;
         mqtt_result_context_ = context;
     }
 
@@ -253,6 +329,9 @@ class CommandProcessor final {
      */
     [[nodiscard]] CommandResult execute(std::string_view line, CommandSource source,
         CommandOutput& output, std::uint32_t* web_output_group = nullptr);
+
+    /** @brief Reports whether execute() would refuse a line as nested too deeply. */
+    [[nodiscard]] bool nesting_exhausted() const { return nesting_ > kMaximumCommandNesting; }
 
 #if USE_DEFER
     /**
@@ -280,6 +359,7 @@ class CommandProcessor final {
 
 #if USE_MQTT
     MqttResultPublisher mqtt_result_publisher_{};
+    MqttResultActive mqtt_result_active_{};
     void* mqtt_result_context_{};
     MqttPublisher mqtt_publisher_{};
     void* mqtt_publish_context_{};
@@ -309,6 +389,8 @@ class CommandProcessor final {
 #if USE_DEFER
     bool deferred_{};
 #endif
+    /** @brief Command lines running now, the outermost included. */
+    std::uint8_t nesting_{};
 };
 
 /**

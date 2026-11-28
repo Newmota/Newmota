@@ -557,7 +557,48 @@ bool BerryService::mqtt_publish(const MqttPublishPacket& packet) {
 #endif
 
 #if USE_MATTER
-CommandStatus BerryService::matter_command(const CommandRequest& request, CommandOutput& output) {
+namespace {
+
+/** @brief One Mtr command handed to Berry inside its protected call. */
+struct MatterCommandCall final {
+    const char* name;
+    std::string_view payload;
+    CommandOutput* output;
+    CommandStatus status{CommandStatus::failed};
+};
+
+/**
+ * @brief Calls _matter.command(name, payload) and writes its answer.
+ *
+ * Runs under be_pcall: the strings it allocates may raise, and a raise must not cross the
+ * command processor's frames.
+ */
+int dispatch_matter_command(bvm* const vm) {
+    auto& call = *static_cast<MatterCommandCall*>(be_tocomptr(vm, 1));
+    if (!be_getglobal(vm, "_matter") || be_isnil(vm, -1)) {
+        call.status = call.output->format("{\"%s\":\"Off\"}", call.name) ? CommandStatus::handled
+                                                                         : CommandStatus::failed;
+        be_return_nil(vm);
+    }
+    const int device = be_absindex(vm, -1);
+    be_getmember(vm, device, "command");
+    be_pushvalue(vm, device);
+    be_pushstring(vm, call.name);
+    be_pushnstring(vm, call.payload.data(), call.payload.size());
+    be_call(vm, 3);
+    if (!be_isstring(vm, -4)) {
+        call.status = CommandStatus::invalid;
+        be_return_nil(vm);
+    }
+    call.status =
+        call.output->write(be_tostring(vm, -4)) ? CommandStatus::handled : CommandStatus::failed;
+    be_return_nil(vm);
+}
+
+} // namespace
+
+CommandStatus BerryService::matter_command(
+    const CommandRequest& request, CommandOutput& output, const bool commands_allowed) {
     const char* name = nullptr;
     for (const char* const candidate : {"MtrInfo", "MtrJoin", "MtrReset"}) {
         if (support::ascii_iequals(request.name, candidate))
@@ -565,39 +606,32 @@ CommandStatus BerryService::matter_command(const CommandRequest& request, Comman
     }
     if (name == nullptr)
         return CommandStatus::unknown;
+    // The Matter handler issues commands of its own after it changes state, so it runs only
+    // where such a command is still allowed; otherwise it fails before changing anything.
+    if (!commands_allowed) {
+        (void)output.write(kCommandNestingResponse);
+        return CommandStatus::failed;
+    }
     if (!vm_)
         return CommandStatus::failed;
     const int top = be_top(vm_);
-    const auto restore = [this, top]() { be_pop(vm_, be_top(vm_) - top); };
-    if (!be_getglobal(vm_, "_matter") || be_isnil(vm_, -1)) {
-        restore();
-        return output.format("{\"%s\":\"Off\"}", name) ? CommandStatus::handled
-                                                       : CommandStatus::failed;
-    }
-    const int device = be_absindex(vm_, -1);
-    be_getmember(vm_, device, "command");
-    be_pushvalue(vm_, device);
-    be_pushstring(vm_, name);
-    be_pushnstring(vm_, request.payload.data(), request.payload.size());
+    MatterCommandCall call{name, request.payload, &output};
+    be_pushntvfunction(vm_, dispatch_matter_command);
+    be_pushcomptr(vm_, &call);
     // A command may arrive from a running script, whose deadline then still applies.
     const bool outer_active = execution_active;
     if (!outer_active) {
         execution_deadline = platform::monotonic_milliseconds() + kExecutionTimeoutMilliseconds;
         execution_active = true;
     }
-    const int result = be_pcall(vm_, 3);
+    const int result = be_pcall(vm_, 1);
     execution_active = outer_active;
     if (result != BE_OK) {
         LogScriptError(vm_, "Matter command");
-        restore();
-        return CommandStatus::failed;
+        call.status = CommandStatus::failed;
     }
-    const bool answered = be_isstring(vm_, -4);
-    const bool written = answered && output.write(be_tostring(vm_, -4));
-    restore();
-    if (!answered)
-        return CommandStatus::invalid;
-    return written ? CommandStatus::handled : CommandStatus::failed;
+    be_pop(vm_, be_top(vm_) - top);
+    return call.status;
 }
 #endif
 

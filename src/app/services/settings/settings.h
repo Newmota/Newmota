@@ -591,11 +591,20 @@ class Settings final {
     }
 
     /**
-     * @brief Strictly validates and atomically persists a hardware candidate.
+     * @brief Opens a hardware candidate for in-place edits.
+     *
+     * The candidate is the live configuration copied into the settings transaction storage,
+     * so no second copy is needed. begin and commit_hardware_configuration() must run back to
+     * back: edit the candidate in between, but run no other settings update, because every
+     * update shares that storage.
+     */
+    [[nodiscard]] HardwareConfiguration& begin_hardware_configuration();
+
+    /**
+     * @brief Strictly validates and atomically persists the opened hardware candidate.
      * @return The update outcome without changing live state on failure.
      */
-    [[nodiscard]] SettingsUpdateResult set_hardware_configuration(
-        const HardwareConfiguration& configuration);
+    [[nodiscard]] SettingsUpdateResult commit_hardware_configuration();
 
     /** @brief Returns Tasmota's default standard or daylight transition rule. */
     [[nodiscard]] static constexpr TimeRule default_time_rule(const std::uint8_t index) {

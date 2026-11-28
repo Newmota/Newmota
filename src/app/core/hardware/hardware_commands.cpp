@@ -362,11 +362,11 @@ struct GpioDocument final {
             (number != 0U && find_module(static_cast<std::uint8_t>(number)) == nullptr)) {
             return CommandStatus::invalid;
         }
-        auto candidate = settings.hardware_configuration();
-        if (candidate.module != number) {
+        if (settings.hardware_configuration().module != number) {
+            auto& candidate = settings.begin_hardware_configuration();
             candidate.module = static_cast<std::uint8_t>(number);
             candidate.override_count = 0U;
-            const auto result = settings.set_hardware_configuration(candidate);
+            const auto result = settings.commit_hardware_configuration();
             const auto status = update_status(result);
             if (status != CommandStatus::handled) {
                 return status;
@@ -471,7 +471,7 @@ struct GpioDocument final {
 /** @brief Applies a complete or partial bulk GPIO array in one settings write. */
 [[nodiscard]] CommandStatus apply_gpio_document(
     const GpioDocument& document, Settings& settings, RestartController&, CommandOutput& output) {
-    auto candidate = settings.hardware_configuration();
+    auto& candidate = settings.begin_hardware_configuration();
     std::array<std::uint16_t, kMaximumTemplateSlots> assignments{};
     if (!base_template(candidate, assignments)) {
         return CommandStatus::invalid;
@@ -493,7 +493,7 @@ struct GpioDocument final {
     if (value_index != document.count) {
         return CommandStatus::invalid;
     }
-    const auto result = settings.set_hardware_configuration(candidate);
+    const auto result = settings.commit_hardware_configuration();
     const auto status = update_status(result);
     if (status != CommandStatus::handled) {
         return status;
@@ -514,11 +514,11 @@ struct GpioDocument final {
                     request.payload, std::numeric_limits<std::uint16_t>::max(), function)) {
                 return CommandStatus::invalid;
             }
-            auto candidate = settings.hardware_configuration();
+            auto& candidate = settings.begin_hardware_configuration();
             if (!set_override(candidate, pin, static_cast<std::uint16_t>(function))) {
                 return CommandStatus::invalid;
             }
-            const auto result = settings.set_hardware_configuration(candidate);
+            const auto result = settings.commit_hardware_configuration();
             const auto status = update_status(result);
             if (status != CommandStatus::handled) {
                 return status;
@@ -661,9 +661,9 @@ struct GpioDocument final {
     if (request.has_index) {
         return CommandStatus::invalid;
     }
-    auto candidate = settings.hardware_configuration();
-    bool mutation = false;
     if (!request.is_query()) {
+        auto& candidate = settings.begin_hardware_configuration();
+        bool mutation = false;
         if (!request.payload.empty() && request.payload.front() == '{') {
             if (!parse_template(request.payload, candidate)) {
                 return CommandStatus::invalid;
@@ -691,13 +691,12 @@ struct GpioDocument final {
                 mutation = true;
             }
         }
-    }
-
-    if (mutation) {
-        const auto result = settings.set_hardware_configuration(candidate);
-        const auto status = update_status(result);
-        if (status != CommandStatus::handled) {
-            return status;
+        if (mutation) {
+            const auto result = settings.commit_hardware_configuration();
+            const auto status = update_status(result);
+            if (status != CommandStatus::handled) {
+                return status;
+            }
         }
     }
     return write_template(output, settings.hardware_configuration()) ? CommandStatus::handled

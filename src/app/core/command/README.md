@@ -17,6 +17,13 @@ not contain serial, HTTP, or MQTT code.
   still returns its logical result.
 - Responses are bounded and routed back to the original caller; oversized output reports a
   result instead of being silently truncated.
+- A line's working memory is acquired before its first command runs: the MQTT result mirror
+  while MQTT is enabled, and one buffer for the largest segment with `\;` or `\\` escapes.
+  When it cannot be allocated, the line answers `{"Command":"Out of memory"}` and nothing
+  runs; an MQTT group-topic check that cannot get it answers the same.
+- A line may start one nested line while it runs (Berry `newmota.cmd()` from `Br`, from a
+  Berry command or from a Matter command). A line started inside a nested line is refused with
+  `{"Command":"Nested too deeply"}`; `newmota.cmd()` raises a `runtime_error` instead.
 
 For example:
 

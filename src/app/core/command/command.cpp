@@ -104,11 +104,16 @@
 #include "newmota/platform/platform.h"
 #endif
 
+#include <algorithm>
 #include <array>
 #include <cstdarg>
 #include <cstring>
 #include <cstdio>
 #include <limits>
+#if !defined(NEWMOTA_IMAGE_SAFEBOOT)
+#include <memory>
+#include <new>
+#endif
 #include <string_view>
 
 #if USE_ENERGY
@@ -123,7 +128,7 @@ namespace {
 
 constexpr std::size_t kCommandNameCapacity = 32;
 constexpr std::size_t kFormatCapacity = 160;
-constexpr std::size_t kMaximumCommandNesting = 8;
+constexpr std::size_t kMaximumBracketDepth = 8;
 
 /**
  * @brief Accepts output while intentionally discarding it.
@@ -149,13 +154,51 @@ constexpr std::size_t kMaximumCommandNesting = 8;
     return false;
 }
 
+/** @brief What one position of command-line text holds, under the shared quote rules. */
+enum class LineToken : std::uint8_t {
+    text,        ///< One plain byte, inside or outside quotes.
+    escape,      ///< `\;` or `\\` outside quotes: two bytes that decode to the second.
+    quoted_pair, ///< A backslash and the byte after it inside quotes, both kept.
+    quote,       ///< A quote that opens or closes a quoted string.
+};
+
+/**
+ * @brief Classifies @p text at @p index and tracks the open @p quote.
+ *
+ * The scanner, the decoder and the escape counter share these rules; escape and quoted_pair
+ * span two bytes.
+ */
+[[nodiscard]] LineToken next_line_token(
+    const std::string_view text, const std::size_t index, char& quote) {
+    const char character = text[index];
+    const bool pair = character == '\\' && index + 1U < text.size();
+    if (quote != 0) {
+        if (pair) {
+            return LineToken::quoted_pair;
+        }
+        if (character == quote) {
+            quote = 0;
+            return LineToken::quote;
+        }
+        return LineToken::text;
+    }
+    if (pair && (text[index + 1U] == ';' || text[index + 1U] == '\\')) {
+        return LineToken::escape;
+    }
+    if (character == '\'' || character == '\"') {
+        quote = character;
+        return LineToken::quote;
+    }
+    return LineToken::text;
+}
+
 /** @brief Splits one command line outside quotes and balanced JSON-like values. */
 template <typename Visitor>
 [[nodiscard]] bool scan_command_line(
     const std::string_view line, Visitor&& visitor, std::size_t* const count) {
     std::size_t start = 0;
     std::size_t segments = 0;
-    std::array<char, kMaximumCommandNesting> brackets{};
+    std::array<char, kMaximumBracketDepth> brackets{};
     std::size_t depth = 0;
     char quote = 0;
 
@@ -179,24 +222,15 @@ template <typename Visitor>
     };
 
     for (std::size_t index = 0; index < line.size(); ++index) {
-        const char character = line[index];
-        if (quote != 0) {
-            if (character == '\\' && index + 1U < line.size()) {
-                ++index;
-            } else if (character == quote) {
-                quote = 0;
-            }
-            continue;
-        }
-        if (character == '\\' && index + 1U < line.size() &&
-            (line[index + 1U] == ';' || line[index + 1U] == '\\')) {
+        const auto token = next_line_token(line, index, quote);
+        if (token == LineToken::escape || token == LineToken::quoted_pair) {
             ++index;
             continue;
         }
-        if (character == '\'' || character == '\"') {
-            quote = character;
+        if (token != LineToken::text || quote != 0) {
             continue;
         }
+        const char character = line[index];
         if (character == '{' || character == '[') {
             if (depth == brackets.size()) {
                 return false;
@@ -322,34 +356,101 @@ bool decode_command_segment(const std::string_view segment, char* const output,
     }
     size = 0;
     char quote = 0;
-    for (std::size_t index = 0; index < segment.size(); ++index) {
-        const char character = segment[index];
-        if (quote == 0 && character == '\\' && index + 1U < segment.size() &&
-            (segment[index + 1U] == ';' || segment[index + 1U] == '\\')) {
-            if (size == capacity) {
-                return false;
-            }
-            output[size++] = segment[++index];
-            continue;
-        }
+    const auto put = [&](const char character) {
         if (size == capacity) {
             return false;
         }
         output[size++] = character;
-        if (quote != 0) {
-            if (character == '\\' && index + 1U < segment.size()) {
-                if (size == capacity) {
-                    return false;
-                }
-                output[size++] = segment[++index];
-            } else if (character == quote) {
-                quote = 0;
+        return true;
+    };
+    for (std::size_t index = 0; index < segment.size(); ++index) {
+        const auto token = next_line_token(segment, index, quote);
+        if (token == LineToken::escape) {
+            if (!put(segment[++index])) {
+                return false;
             }
-        } else if (character == '\'' || character == '\"') {
-            quote = character;
+            continue;
+        }
+        if (!put(segment[index])) {
+            return false;
+        }
+        if (token == LineToken::quoted_pair && !put(segment[++index])) {
+            return false;
         }
     }
     return quote == 0;
+}
+
+namespace {
+
+/**
+ * @brief Counts the escapes decode_command_segment() removes, one byte each.
+ * @return false when a quote stays open.
+ */
+[[nodiscard]] bool count_command_escapes(const std::string_view segment, std::size_t& escapes) {
+    escapes = 0;
+    char quote = 0;
+    for (std::size_t index = 0; index < segment.size(); ++index) {
+        const auto token = next_line_token(segment, index, quote);
+        if (token == LineToken::escape || token == LineToken::quoted_pair) {
+            escapes += token == LineToken::escape ? 1U : 0U;
+            ++index;
+        }
+    }
+    return quote == 0;
+}
+
+} // namespace
+
+/** @brief Sizes and acquires one buffer for the largest escaped segment of @p line. */
+bool CommandSegmentDecoder::prepare(const std::string_view line) {
+#if defined(NEWMOTA_IMAGE_SAFEBOOT)
+    (void)line;
+    return true;
+#else
+    std::size_t needed = 0;
+    (void)for_each_command_segment(
+        line,
+        [](void* const context, const std::string_view segment) {
+            std::size_t escapes = 0;
+            if (count_command_escapes(segment, escapes) && escapes != 0U) {
+                auto& largest = *static_cast<std::size_t*>(context);
+                largest = std::max(largest, segment.size() - escapes);
+            }
+            return true;
+        },
+        &needed);
+    if (needed <= capacity_) {
+        return true;
+    }
+    storage_.reset(new (std::nothrow) char[needed]);
+    capacity_ = storage_ ? needed : 0U;
+    return storage_ != nullptr;
+#endif
+}
+
+/** @brief Uses one segment in place when it has no escapes, otherwise decodes it. */
+bool CommandSegmentDecoder::text(const std::string_view segment, std::string_view& text) {
+    text = {};
+    std::size_t escapes = 0;
+    if (!count_command_escapes(segment, escapes)) {
+        return false;
+    }
+    if (escapes == 0U) {
+        text = segment;
+        return true;
+    }
+#if defined(NEWMOTA_IMAGE_SAFEBOOT)
+    char* const output = storage_.data();
+#else
+    char* const output = storage_.get();
+#endif
+    std::size_t size = 0;
+    if (output == nullptr || !decode_command_segment(segment, output, capacity_, size)) {
+        return false;
+    }
+    text = {output, size};
+    return true;
 }
 
 namespace {
@@ -476,8 +577,10 @@ class MqttResultOutput final {
         return true;
     }
 
-    void begin(bool enabled, bool chain) {
-        enabled_ = enabled;
+    /** @brief Starts recording into @p storage of kMaximumCommandResponseLength bytes. */
+    void begin(char* const storage, bool chain) {
+        payload_ = storage;
+        enabled_ = storage != nullptr;
         chain_ = chain;
         if (enabled_ && chain_)
             append("{\"Results\":[");
@@ -500,8 +603,7 @@ class MqttResultOutput final {
             size_ = segment_start_;
             return;
         }
-        const auto value =
-            support::trim_ascii({payload_.data() + value_start_, size_ - value_start_});
+        const auto value = support::trim_ascii({payload_ + value_start_, size_ - value_start_});
         // Filesystem and raw Berry console text are local results, not protocol JSON.
         if (value.empty() || (value.front() != '{' && value.front() != '[')) {
             size_ = segment_start_;
@@ -531,23 +633,23 @@ class MqttResultOutput final {
             append("]}");
         if (overflow_)
             return "{\"Command\":\"Response exceeded MQTT limit\"}";
-        return {payload_.data(), size_};
+        return {payload_, size_};
     }
 
   private:
     void append(std::string_view text) {
         if (overflow_)
             return;
-        if (text.size() > payload_.size() - size_) {
+        if (text.size() > kMaximumCommandResponseLength - size_) {
             overflow_ = true;
             return;
         }
-        std::memcpy(payload_.data() + size_, text.data(), text.size());
+        std::memcpy(payload_ + size_, text.data(), text.size());
         size_ += text.size();
     }
 
     CommandOutput& destination_;
-    std::array<char, kMaximumCommandResponseLength> payload_{};
+    char* payload_{};
     std::size_t size_{}, segment_start_{}, value_start_{}, count_{};
     bool enabled_{}, chain_{}, recording_{}, overflow_{}, segment_overflow_{};
 };
@@ -558,6 +660,7 @@ struct CommandChainContext final {
     CommandProcessor* processor;
     CommandSource source;
     CommandOutput* output;
+    CommandSegmentDecoder* decoder;
 #if USE_MQTT
     MqttResultOutput* mqtt_output;
 #endif
@@ -720,7 +823,7 @@ CommandStatus CommandProcessor::dispatch(const CommandRequest& request, CommandO
         return display_status;
 #endif
 #if USE_MATTER
-    const auto matter_status = berry_.matter_command(request, output);
+    const auto matter_status = berry_.matter_command(request, output, !nesting_exhausted());
     if (matter_status != CommandStatus::unknown)
         return matter_status;
 #endif
@@ -912,9 +1015,8 @@ CommandStatus CommandProcessor::dispatch(const CommandRequest& request, CommandO
  */
 bool CommandProcessor::execute_chain_segment(void* const context, const std::string_view segment) {
     auto& chain = *static_cast<CommandChainContext*>(context);
-    std::array<char, kMaximumCommandSegmentLength> decoded{};
-    std::size_t decoded_size = 0;
-    if (!decode_command_segment(segment, decoded.data(), decoded.size(), decoded_size)) {
+    std::string_view text;
+    if (!chain.decoder->text(segment, text)) {
         chain.result = {CommandStatus::invalid, false, false};
         (void)write_status_error(*chain.output, CommandStatus::invalid);
 #if USE_WEB_CONSOLE
@@ -927,21 +1029,20 @@ bool CommandProcessor::execute_chain_segment(void* const context, const std::str
 
 #if USE_MQTT
     if (chain.mqtt_output != nullptr) {
-        const auto command = support::trim_ascii({decoded.data(), decoded_size});
+        const auto command = support::trim_ascii(text);
         chain.mqtt_output->begin_segment(command.empty() || command.front() != '_');
     }
 #endif
 #if USE_WEB_CONSOLE
     if (chain.web_output != nullptr) {
-        const auto command = support::trim_ascii({decoded.data(), decoded_size});
+        const auto command = support::trim_ascii(text);
         const bool berry_suppressed =
             chain.source == CommandSource::berry && !command.empty() && command.front() == '_';
         chain.web_output->set_recording(!berry_suppressed);
     }
 #endif
     const auto before = chain.output->size();
-    const auto result = chain.processor->execute_impl(
-        {decoded.data(), decoded_size}, chain.source, *chain.output, false);
+    const auto result = chain.processor->execute_impl(text, chain.source, *chain.output, false);
 #if USE_WEB_CONSOLE
     if (chain.web_output != nullptr) {
         chain.web_output->finish_segment();
@@ -1001,15 +1102,61 @@ CommandResult CommandProcessor::execute(std::string_view line, const CommandSour
 #endif
         return {CommandStatus::invalid, false, destination.failed()};
     }
+    if (nesting_exhausted()) {
+        (void)destination.write(kCommandNestingResponse);
+#if USE_WEB_CONSOLE
+        web_output.finish_segment();
+#endif
+        return {CommandStatus::failed, false, destination.failed()};
+    }
 
+    struct NestingScope final {
+        explicit NestingScope(std::uint8_t& nesting) : nesting_(nesting) { ++nesting_; }
+
+        ~NestingScope() { --nesting_; }
+
+        NestingScope(const NestingScope&) = delete;
+        NestingScope& operator=(const NestingScope&) = delete;
+        std::uint8_t& nesting_;
+    } nesting{nesting_};
+
+    // Every working buffer is acquired before the first command runs.
+    CommandSegmentDecoder decoder;
+    if (!decoder.prepare(line)) {
+        (void)destination.write(kCommandNoMemoryResponse);
+#if USE_WEB_CONSOLE
+        web_output.finish_segment();
+#endif
+        return {CommandStatus::failed, false, destination.failed()};
+    }
 #if USE_MQTT
     bool mqtt_enabled = source != CommandSource::mqtt;
 #if USE_DEFER
     mqtt_enabled = mqtt_enabled || deferred_;
 #endif
-    mqtt_output.begin(mqtt_result_publisher_ != nullptr && mqtt_enabled, count > 1U);
+    mqtt_enabled = mqtt_enabled && mqtt_result_publisher_ != nullptr &&
+                   (mqtt_result_active_ == nullptr || mqtt_result_active_(mqtt_result_context_));
+#if defined(NEWMOTA_IMAGE_SAFEBOOT)
+    std::array<char, kMaximumCommandResponseLength> mqtt_payload{};
+    char* const mqtt_storage = mqtt_enabled ? mqtt_payload.data() : nullptr;
+#else
+    // The mirror is a whole MQTT payload; it lives on the heap for this line only.
+    std::unique_ptr<char[]> mqtt_payload;
+    if (mqtt_enabled) {
+        mqtt_payload.reset(new (std::nothrow) char[kMaximumCommandResponseLength]);
+        if (!mqtt_payload) {
+            (void)destination.write(kCommandNoMemoryResponse);
+#if USE_WEB_CONSOLE
+            web_output.finish_segment();
 #endif
-    CommandChainContext context{this, source, &destination,
+            return {CommandStatus::failed, false, destination.failed()};
+        }
+    }
+    char* const mqtt_storage = mqtt_payload.get();
+#endif
+    mqtt_output.begin(mqtt_storage, count > 1U);
+#endif
+    CommandChainContext context{this, source, &destination, &decoder,
 #if USE_MQTT
         &mqtt_output,
 #endif

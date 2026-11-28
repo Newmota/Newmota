@@ -96,10 +96,12 @@ class BerryService final {
 #if USE_MATTER
     /**
      * @brief Handles MtrInfo, MtrJoin and MtrReset through the running Matter stack.
+     * @param commands_allowed Whether the handler may still issue commands; without it the
+     * command is refused before Matter changes any state.
      * @return unknown for another command, otherwise the command status.
      */
     [[nodiscard]] CommandStatus matter_command(
-        const CommandRequest& request, CommandOutput& output);
+        const CommandRequest& request, CommandOutput& output, bool commands_allowed);
 #endif
 
 #if USE_CAMERA

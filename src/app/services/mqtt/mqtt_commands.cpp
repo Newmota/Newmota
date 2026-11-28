@@ -49,14 +49,18 @@ bool group_name_allowed(const std::string_view name) {
            !support::ascii_iequals(name, "buttontopic");
 }
 
+/** @brief Group-topic check of one command line with its decode storage. */
+struct GroupCheck final {
+    CommandSegmentDecoder decoder;
+    bool no_memory{};
+};
+
 /** @brief Returns the command name of one segment after decoding and a leading `_`. */
-template <std::size_t Capacity>
-bool segment_name(const std::string_view segment, std::array<char, Capacity>& decoded,
+bool segment_name(const std::string_view segment, CommandSegmentDecoder& decoder,
     std::string_view& text, std::string_view& name) {
-    std::size_t size = 0U;
-    if (!decode_command_segment(segment, decoded.data(), decoded.size(), size))
+    if (!decoder.text(segment, text))
         return false;
-    text = support::trim_ascii({decoded.data(), size});
+    text = support::trim_ascii(text);
     if (!text.empty() && text.front() == '_')
         text = support::trim_ascii(text.substr(1U));
     name = text.substr(0U, text.find_first_of(" \t"));
@@ -65,20 +69,19 @@ bool segment_name(const std::string_view segment, std::array<char, Capacity>& de
 
 #if USE_DEFER
 /** @brief Checks one segment of a deferred line; a nested Defer is refused on group topics. */
-bool deferred_segment_allowed(void*, const std::string_view segment) {
-    std::array<char, defer::kLineCapacity> decoded{};
+bool deferred_segment_allowed(void* const context, const std::string_view segment) {
     std::string_view text;
     std::string_view name;
-    return segment_name(segment, decoded, text, name) && !support::ascii_iequals(name, "defer") &&
-           group_name_allowed(name);
+    return segment_name(segment, static_cast<GroupCheck*>(context)->decoder, text, name) &&
+           !support::ascii_iequals(name, "defer") && group_name_allowed(name);
 }
 #endif
 
-bool group_segment_allowed(void*, const std::string_view segment) {
-    std::array<char, kMaximumCommandSegmentLength> decoded{};
+bool group_segment_allowed(void* const context, const std::string_view segment) {
+    auto& check = *static_cast<GroupCheck*>(context);
     std::string_view text;
     std::string_view name;
-    if (!segment_name(segment, decoded, text, name))
+    if (!segment_name(segment, check.decoder, text, name))
         return false;
 #if USE_DEFER
     // A deferred line runs later on every device of the group, so it passes the same check.
@@ -87,8 +90,14 @@ bool group_segment_allowed(void*, const std::string_view segment) {
         const auto delay_end = rest.find_first_of(" \t");
         if (delay_end != std::string_view::npos) {
             rest = support::trim_ascii(rest.substr(delay_end + 1U));
-            return rest.size() <= defer::kLineCapacity &&
-                   for_each_command_segment(rest, deferred_segment_allowed, nullptr);
+            if (rest.size() > defer::kLineCapacity)
+                return false;
+            GroupCheck deferred;
+            if (!deferred.decoder.prepare(rest)) {
+                check.no_memory = true;
+                return false;
+            }
+            return for_each_command_segment(rest, deferred_segment_allowed, &deferred);
         }
     }
 #endif
@@ -200,10 +209,18 @@ void MqttCommandService::handle_publish(const MqttPublishPacket& packet) {
         ++stats_.chain_rejected;
         return;
     }
-    if (mqtt_.command_group() && !for_each_command_segment({command_.data(), command_size_},
-                                     group_segment_allowed, nullptr)) {
-        ++stats_.ignored;
-        return;
+    if (mqtt_.command_group()) {
+        const std::string_view line{command_.data(), command_size_};
+        GroupCheck group;
+        const bool prepared = group.decoder.prepare(line);
+        if (!prepared || !for_each_command_segment(line, group_segment_allowed, &group)) {
+            if (!prepared || group.no_memory) {
+                (void)publish_response(kCommandNoMemoryResponse);
+                return;
+            }
+            ++stats_.ignored;
+            return;
+        }
     }
     response_suffix_.fill(0);
     if (command.size() >= response_suffix_.size()) {
