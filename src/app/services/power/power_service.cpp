@@ -255,7 +255,10 @@ PowerChangeResult PowerService::set(
 void PowerService::log_runtime_result(const std::uint8_t instance, const PowerChangeResult result,
     const PowerOperationSource source) const {
     if ((source != PowerOperationSource::button && source != PowerOperationSource::switch_input &&
-            source != PowerOperationSource::timer && source != PowerOperationSource::pulse_timer) ||
+            source != PowerOperationSource::timer && source != PowerOperationSource::pulse_timer &&
+            source != PowerOperationSource::web_gui && source != PowerOperationSource::max_power &&
+            source != PowerOperationSource::max_energy &&
+            source != PowerOperationSource::overtemperature) ||
         (result != PowerChangeResult::changed && result != PowerChangeResult::unchanged)) {
         return;
     }

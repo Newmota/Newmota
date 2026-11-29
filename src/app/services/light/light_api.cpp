@@ -183,6 +183,9 @@ LightApiError light_api_set(LightService& light, const std::uint8_t endpoint,
     if (mutation.set_power) {
         const auto result = light.set(static_cast<std::uint8_t>(endpoint + 1U),
             mutation.power ? PowerAction::on : PowerAction::off, source);
+        // /api/light sends power with every slider move; only a real change is logged.
+        if (result == PowerChangeResult::changed)
+            light.log_power(static_cast<std::uint8_t>(endpoint + 1U), result, source);
         if (result == PowerChangeResult::unavailable)
             return LightApiError::unavailable;
         if (result == PowerChangeResult::failed)
@@ -261,6 +264,8 @@ LightApiError light_api_set(LightService& light, const std::uint8_t endpoint,
             (light.intent().desired_power & endpoint_bit) != 0U) {
             const auto power_result =
                 light.set(static_cast<std::uint8_t>(endpoint + 1U), PowerAction::off, source);
+            if (power_result == PowerChangeResult::changed)
+                light.log_power(static_cast<std::uint8_t>(endpoint + 1U), power_result, source);
             if (power_result == PowerChangeResult::failed)
                 return LightApiError::hardware_failure;
             if (power_result == PowerChangeResult::unavailable)

@@ -94,6 +94,11 @@ class LightService final {
      */
     [[nodiscard]] PowerChangeResult set(std::uint8_t instance, PowerAction action,
         PowerOperationSource source = PowerOperationSource::light);
+    /** @brief Logs a Light power change that did not come through Power, like Power's own.
+     * @param instance One-based Light endpoint.
+     */
+    void log_power(
+        std::uint8_t instance, PowerChangeResult result, PowerOperationSource source) const;
     /** @brief Returns the bit mask of currently-on logical Light endpoints. */
     [[nodiscard]] std::uint32_t state_mask() const;
 
@@ -196,10 +201,7 @@ class LightService final {
     bool tuya_{};        /**< A TuyaMCU light owns the channels. */
     bool mode_switch_{}; /**< The TuyaMCU light has a mode data point. */
     std::uint16_t channel_mask_{};
-#if USE_POWER_PROVENANCE || USE_POWER_TARGETS
-    PowerService*
-        power_{}; /**< Non-owning provenance sink; initialized before Light accepts intent. */
-#endif
+    PowerService* power_{}; /**< Non-owning Power owner; initialized before Light accepts intent. */
     Settings* settings_{};
     std::array<std::uint8_t, 5> effect_channels_{};
     std::uint32_t next_effect_{};

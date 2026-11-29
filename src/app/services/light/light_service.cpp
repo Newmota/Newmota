@@ -70,9 +70,7 @@ void LightService::initialize(
         (void)settings.set_option(105U, 1U);
         (void)settings.set_light_settings(converted, true);
     }
-#if USE_POWER_PROVENANCE || USE_POWER_TARGETS
     power_ = &power;
-#endif
 #if USE_POWER_TARGETS
     PowerService::TargetUpdate target_update(power_);
 #endif
@@ -802,6 +800,13 @@ std::uint32_t LightService::intent_mask() const {
     return on;
 }
 #endif
+
+void LightService::log_power(const std::uint8_t instance, const PowerChangeResult result,
+    const PowerOperationSource source) const {
+    const auto endpoint = endpoints_.index(PowerOwner::light, instance);
+    if (power_ != nullptr && endpoint != 0U)
+        power_->log_runtime_result(endpoint, result, source);
+}
 
 PowerChangeResult LightService::set(
     const std::uint8_t instance, const PowerAction action, PowerOperationSource source) {

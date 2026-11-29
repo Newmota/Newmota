@@ -38,7 +38,6 @@ PowerChangeResult PowerService::write_direct(std::uint32_t selection, std::uint3
         last_force_source_ = source;
     record_source(source);
 #else
-    (void)source;
     (void)forced;
 #endif
 #if USE_ZERO_CROSS
@@ -48,6 +47,7 @@ PowerChangeResult PowerService::write_direct(std::uint32_t selection, std::uint3
     TargetUpdate target_update(this);
 #endif
     bool available = false, changed = false, failed = false;
+    std::uint32_t written{};
 #if USE_POWER_TARGETS
     const auto previous_intent = target_intent_mask();
 #else
@@ -92,6 +92,7 @@ PowerChangeResult PowerService::write_direct(std::uint32_t selection, std::uint3
             }
             const auto mask = std::uint32_t{1} << i;
             state_mask_ = next ? state_mask_ | mask : state_mask_ & ~mask;
+            written |= mask;
             if (previous != next) {
                 changed = true;
                 if (!++state_revision_)
@@ -112,6 +113,8 @@ PowerChangeResult PowerService::write_direct(std::uint32_t selection, std::uint3
             failed = failed || result == PowerChangeResult::failed ||
                      result == PowerChangeResult::unavailable;
             changed = changed || result == PowerChangeResult::changed;
+            if (result == PowerChangeResult::changed || result == PowerChangeResult::unchanged)
+                written |= std::uint32_t{1} << i;
         }
     }
     if (cancel_selected) {
@@ -121,6 +124,11 @@ PowerChangeResult PowerService::write_direct(std::uint32_t selection, std::uint3
                 io_.has_relay(static_cast<std::uint8_t>(i + 1)))
                 arm_pulse(static_cast<std::uint8_t>(i), now_);
     }
+    /** SetAllPower and ExecuteCommandPower publish every written device, changed or not. */
+    for (unsigned i = 0; i < kMaximumPowerOutputs; ++i)
+        if (written & selection & (std::uint32_t{1} << i))
+            log_runtime_result(
+                static_cast<std::uint8_t>(i + 1), PowerChangeResult::changed, source);
     return failed       ? PowerChangeResult::failed
            : !available ? PowerChangeResult::unavailable
            : changed    ? PowerChangeResult::changed
