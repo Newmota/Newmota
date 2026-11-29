@@ -31,10 +31,13 @@ from newmota.model import (
     BuildContext,
     BuildError,
     Environment,
+    MemoryUsage,
     PlatformAdapter,
 )
+from newmota.package import package_manifest_path
 from newmota.platforms import platform_for_build
 from newmota.progress import format_elapsed
+from newmota.sizes import format_usage, package_usage
 
 PHASES = (
     "resolve",
@@ -118,7 +121,7 @@ def _verify_artifacts(item: Environment, artifacts: list[Artifact]) -> None:
         )
 
 
-def _write_manifest(context: BuildContext) -> Path:
+def _write_manifest(context: BuildContext, sizes: tuple[MemoryUsage, ...]) -> Path:
     item = context.environment
     _verify_artifacts(item, context.artifacts)
     manifest = {
@@ -204,6 +207,7 @@ def _write_manifest(context: BuildContext) -> Path:
             }
             for artifact in context.artifacts
         ],
+        "sizes": [{"name": row.name, "used": row.used, "total": row.total} for row in sizes],
     }
     destination = context.work_dir / "artifacts.json"
     destination.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
@@ -333,12 +337,29 @@ def build_environment(
     _phase("package")
     context.package = adapter.package()
     context.artifacts.extend(context.package.artifacts)
-    manifest = _write_manifest(context)
+    sizes = _size_usage(adapter)
+    manifest = _write_manifest(context, sizes)
     print(
         f"Artifacts: {manifest.relative_to(ROOT)} (elapsed {format_elapsed(time.monotonic() - started)})",
         flush=True,
     )
     print_setup_codes(context)
+    lines = format_usage(sizes)
+    if lines:
+        print("\n" + "\n".join(lines), flush=True)
+
+
+def _size_usage(adapter: PlatformAdapter) -> tuple[MemoryUsage, ...]:
+    """Collect slot use from the firmware package and static RAM from the linked image."""
+
+    context = adapter.context
+    package = package_manifest_path(context.environment.name, context.version)
+    slots = (
+        package_usage(package)
+        if context.environment.role == "application" and context.package.flashable
+        else ()
+    )
+    return slots + adapter.ram_usage()
 
 
 def build_application_update(item: Environment, jobs: int | None) -> ApplicationUpdate:

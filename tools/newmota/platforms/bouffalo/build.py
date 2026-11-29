@@ -43,6 +43,7 @@ from newmota.model import (
     BuildContext,
     BuildError,
     Environment,
+    MemoryUsage,
     NativeConfigSpec,
     PackageResult,
     PlatformAdapter,
@@ -56,6 +57,7 @@ from newmota.platforms.bouffalo.images import (
     resolve_layout,
     validate_bouffalo_safeboot,
 )
+from newmota.sizes import linker_ram_usage
 
 
 @dataclass(frozen=True)
@@ -489,6 +491,25 @@ class BouffaloAdapter(PlatformAdapter):
             Artifact(boot_files[0], "native"),
             Artifact(partition_files[0], "native"),
             Artifact(map_files[0], "debug"),
+        )
+
+    def ram_usage(self) -> tuple[MemoryUsage, ...]:
+        output = self.native / "build_out"
+        stem = f"newmota_{self.context.environment.sdk_target}"
+        # The nocache windows alias ram_memory: their sections count, their length does not.
+        return (
+            linker_ram_usage(
+                min(output.glob(f"{stem}*.elf")),
+                min(output.glob(f"{stem}*.map")),
+                {
+                    "itcm_memory": True,
+                    "dtcm_memory": True,
+                    "ram_memory": True,
+                    "ram_wifi": True,
+                    "ram_nocache": False,
+                    "nocache_memory": False,
+                },
+            ),
         )
 
     def package(self) -> PackageResult:

@@ -37,6 +37,7 @@ from newmota.model import (
     BuildContext,
     BuildError,
     Environment,
+    MemoryUsage,
     NativeConfigSpec,
     PackageResult,
     PlatformAdapter,
@@ -740,6 +741,36 @@ class EspIdfAdapter(PlatformAdapter):
             Artifact(work / "flasher_args.json", "metadata"),
         )
 
+    def ram_usage(self) -> tuple[MemoryUsage, ...]:
+        # esp_idf_size knows which IRAM and DRAM windows share one physical SRAM.
+        # ESP_IDF_SIZE_NG selects the json2 format on 1.x; 2.x has only that format.
+        result = subprocess.run(
+            [
+                str(self.python),
+                "-m",
+                "esp_idf_size",
+                "--format",
+                "json2",
+                str(self.context.work_dir / "newmota.map"),
+            ],
+            env={**self.environment, "ESP_IDF_SIZE_NG": "1"},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        layout = [
+            entry
+            for entry in json.loads(result.stdout)["layout"]
+            if entry["total"] and "RAM" in entry["name"] and "RTC" not in entry["name"]
+        ]
+        if not layout:
+            raise BuildError("esp_idf_size reported no internal RAM")
+        if len(layout) == 1:
+            return (MemoryUsage("ram", layout[0]["used"], layout[0]["total"]),)
+        return tuple(
+            MemoryUsage(entry["name"].lower(), entry["used"], entry["total"]) for entry in layout
+        )
+
     def package(self) -> PackageResult:
         item = self.context.environment
         if item.role == "safeboot":
@@ -1173,8 +1204,7 @@ def _wifi_crypto(environment: Environment, values: Mapping[str, bool]) -> tuple[
         # The option would only add dead SAE code, and with HTTPS its symmetric
         # primitives would collide with the supplicant's mbedTLS adapter.
         raise BuildError(
-            f"USE_WIFI_WPA3_BEARSSL: {environment.name} builds without WPA3 "
-            f"(flash below 4 MB)"
+            f"USE_WIFI_WPA3_BEARSSL: {environment.name} builds without WPA3 (flash below 4 MB)"
         )
     internal = (wpa3_removed or sae_bearssl) and not values.get("USE_WEB_HTTPS", False)
     return sae_bearssl, internal
@@ -1183,7 +1213,9 @@ def _wifi_crypto(environment: Environment, values: Mapping[str, bool]) -> tuple[
 def _sdk_is_fork(environment: Environment) -> bool:
     """The Newmota ESP-IDF fork: mbedTLS optional, supplicant crypto from the application."""
     sdk = load_sdk_version(esp_sdk_key(environment.idf_version)).source
-    return _has_kconfig_symbol(sdk / "components" / "esp_wifi" / "Kconfig", "ESP_WIFI_EXTERNAL_CRYPTO")
+    return _has_kconfig_symbol(
+        sdk / "components" / "esp_wifi" / "Kconfig", "ESP_WIFI_EXTERNAL_CRYPTO"
+    )
 
 
 def links_sdk_mbedtls(environment: Environment, values: Mapping[str, bool]) -> bool:

@@ -42,6 +42,7 @@ from newmota.model import (
     BuildContext,
     BuildError,
     Environment,
+    MemoryUsage,
     NativeConfigSpec,
     PackageResult,
     PlatformAdapter,
@@ -55,6 +56,7 @@ from newmota.platforms.pico.images import (
     resolve_layout,
     validate_pico_safeboot,
 )
+from newmota.sizes import linker_ram_usage
 
 PICOTOOL_PACKAGES = {
     ("2.3.1", "darwin-arm64"): (
@@ -435,6 +437,16 @@ class PicoSdkAdapter(PlatformAdapter):
             Artifact(elf, "debug"),
             Artifact(binary, "native"),
             Artifact(uf2, "native"),
+        )
+
+    def ram_usage(self) -> tuple[MemoryUsage, ...]:
+        elf = self.native / "newmota.elf"
+        return (
+            linker_ram_usage(
+                elf,
+                self.native / "newmota.elf.map",
+                {"RAM": True, "SCRATCH_X": True, "SCRATCH_Y": True},
+            ),
         )
 
     def package(self) -> PackageResult:

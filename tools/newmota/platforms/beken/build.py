@@ -42,6 +42,7 @@ from newmota.model import (
     BuildContext,
     BuildError,
     Environment,
+    MemoryUsage,
     NativeConfigSpec,
     PackageResult,
     PlatformAdapter,
@@ -64,6 +65,7 @@ from newmota.platforms.beken.profile import (
     BekenTargetProfile,
     resolve_target_profile,
 )
+from newmota.sizes import linker_ram_usage
 
 RBL_ENCRYPTION_CODES = {"none": 0, "xor": 1, "aes256": 2}
 RBL_COMPRESSION_CODES = {"none": 0, "gzip": 1}
@@ -594,6 +596,17 @@ class BekenAdapter(PlatformAdapter):
             f"{ota.offset:#x} ({image_set.ota.stat().st_size}/{limit} bytes)"
         )
         return ApplicationUpdate(image_set.ota, ota.offset, limit)
+
+    def ram_usage(self) -> tuple[MemoryUsage, ...]:
+        stem = self.overlay / "apps" / "newmota" / "output" / self.context.version
+        stem = stem / f"newmota_{self.context.version}"
+        return (
+            linker_ram_usage(
+                Path(f"{stem}.axf"),
+                Path(f"{stem}.map"),
+                {"ram": True, "tcm": True, "itcm": True},
+            ),
+        )
 
     def package(self) -> PackageResult:
         if self.context.layout is None:

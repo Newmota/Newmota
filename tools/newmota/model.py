@@ -192,6 +192,15 @@ class Artifact:
 
 
 @dataclass(frozen=True)
+class MemoryUsage:
+    """Bytes one image or memory class uses out of what the target offers."""
+
+    name: str
+    used: int
+    total: int
+
+
+@dataclass(frozen=True)
 class ApplicationUpdate:
     """One native application image and its fixed writable partition boundary."""
 
@@ -314,6 +323,11 @@ class PlatformAdapter(ABC):
         raise BuildError(
             f"{self.context.environment.platform} has no qualified application-only output"
         )
+
+    def ram_usage(self) -> tuple[MemoryUsage, ...]:
+        """Report static RAM use of the linked image; empty when the platform has no reader."""
+
+        return ()
 
     @abstractmethod
     def compilation_database(self) -> Path:

@@ -55,6 +55,7 @@ from newmota.model import (
     BuildContext,
     BuildError,
     Environment,
+    MemoryUsage,
     NativeConfigSpec,
     PackageResult,
     PlatformAdapter,
@@ -70,6 +71,7 @@ from newmota.platforms.amebad.images import (
     package_amebad,
     resolve_layout,
 )
+from newmota.sizes import linker_ram_usage
 
 TOOLCHAIN_RELEASE = (
     "https://github.com/Ameba-AIoT/ameba-toolchain/releases/download/V10.4.1-ameba-rtos-pro2"
@@ -1135,6 +1137,15 @@ class AmebadAdapter(PlatformAdapter):
         if self.context.environment.role == "application":
             artifacts.append(Artifact(hp_image / "OTA_All.bin", "native"))
         return tuple(artifacts)
+
+    def ram_usage(self) -> tuple[MemoryUsage, ...]:
+        # KM4 application image; target_img2.map is a symbol list, the linker map is separate.
+        image = self.release / "project_hp" / "asdk" / "image"
+        return (
+            linker_ram_usage(
+                image / "target_img2.axf", image / "text_image2_ns.map", {"BD_RAM_NS": True}
+            ),
+        )
 
     def package(self) -> PackageResult:
         loader = _flashloader(self.context.sdk.source)
