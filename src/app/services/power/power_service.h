@@ -439,6 +439,8 @@ class PowerService final {
     [[nodiscard]] PowerChangeResult set_logical(std::uint8_t instance, PowerAction action);
     /** @brief Writes one logical state while bypassing high-level policies. */
     [[nodiscard]] PowerChangeResult write_logical(std::uint8_t instance, bool on);
+    /** @brief Stops blink and pulse of one interlocked relay and writes it off. */
+    [[nodiscard]] PowerChangeResult interlock_off(std::uint8_t instance);
     /** @brief Stops one blink and restores its retained logical state. */
     [[nodiscard]] PowerChangeResult stop_blink(std::uint8_t instance);
     /** @brief Starts or refreshes one relay blink sequence. */

@@ -261,7 +261,8 @@ their settings.
 
 `WebLog 3` or `SerialLog 3` adds press diagnostics. Successful button, native timer
 and pulse-timer operations, web page light switches, TuyaMCU light changes, overtemperature
-and MaxPower/MaxEnergy cutoffs and restores, and the end of a blink, also log
+and MaxPower/MaxEnergy cutoffs and restores, the end of a blink, and relays that interlock
+switches off (from any source, commands included, as Tasmota), also log
 `RSL: POWER = ON` (or indexed `POWER<n>`) at level 2 while MQTT is not connected; an
 unpublished MaxPower/MaxEnergy event logs as `RSL: WARNING = {...}`. Like Tasmota, a cutoff
 logs every relay it writes, changed or not; brightness that switches a light on or off logs

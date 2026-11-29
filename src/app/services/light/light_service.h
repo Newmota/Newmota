@@ -174,7 +174,9 @@ class LightService final {
     [[nodiscard]] platform::PwmResult last_result() const { return last_result_; }
 
   private:
-    [[nodiscard]] platform::PwmResult retarget(std::uint32_t now, std::uint16_t selected);
+    /** @brief Starts fades to target(); an intent change republishes now and once it settles. */
+    [[nodiscard]] platform::PwmResult retarget(
+        std::uint32_t now, std::uint16_t selected, bool announce);
     [[nodiscard]] platform::PwmResult sample(std::uint32_t now, std::uint16_t selected);
     [[nodiscard]] std::array<std::uint16_t, 16> target() const;
     [[nodiscard]] std::uint16_t endpoint_channels(std::uint8_t instance) const;
@@ -226,6 +228,8 @@ class LightService final {
     std::array<std::uint32_t, 16> started_{};
     std::array<std::uint32_t, 16> duration_{};
     std::uint16_t transition_mask_{};
+    /** Channels whose intent-change fade still runs; its end bumps revision_ once. */
+    std::uint16_t settling_{};
     std::uint32_t revision_{};
     std::uint32_t next_sample_{};
     std::uint16_t owned_mask_{};

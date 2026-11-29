@@ -280,12 +280,14 @@ void LightService::effect_step(const std::uint32_t now) {
                             ? 65535U
                             : static_cast<std::uint16_t>(
                                   static_cast<std::uint64_t>(elapsed) * 65535U / duration);
-        (void)retarget(now, separate_ ? endpoint_channels(1U) : channel_mask_);
+        (void)retarget(now, separate_ ? endpoint_channels(1U) : channel_mask_, false);
         if (elapsed >= duration) {
             auto next = intent();
             next.scheme = 0U;
-            if (settings_->set_light_settings(next) != SettingsUpdateResult::failed)
+            if (settings_->set_light_settings(next) != SettingsUpdateResult::failed) {
                 active_scheme_ = 0U;
+                ++revision_; // Scheme 0 and the full level, once
+            }
         }
         return;
     }
@@ -344,7 +346,7 @@ void LightService::effect_step(const std::uint32_t now) {
             break;
         }
     }
-    (void)retarget(now, separate_ ? endpoint_channels(1U) : channel_mask_);
+    (void)retarget(now, separate_ ? endpoint_channels(1U) : channel_mask_, false);
 }
 
 /** @brief Applies white blend and RGBWWTable after gamma, as Tasmota's calcGammaBulbs does. */
@@ -442,7 +444,8 @@ std::array<std::uint16_t, 16> LightService::target() const {
     return duties;
 }
 
-platform::PwmResult LightService::retarget(const std::uint32_t now, const std::uint16_t selected) {
+platform::PwmResult LightService::retarget(
+    const std::uint32_t now, const std::uint16_t selected, const bool announce) {
     if ((transition_mask_ & selected) != 0U) {
         const auto result = sample(now, static_cast<std::uint16_t>(transition_mask_ & selected));
         if (result != platform::PwmResult::success)
@@ -478,7 +481,12 @@ platform::PwmResult LightService::retarget(const std::uint32_t now, const std::u
         else
             transition_mask_ &= static_cast<std::uint16_t>(~bit);
     }
-    ++revision_;
+    // Effect steps are motion, like fade frames; only an intent change republishes STATE.
+    if (announce) {
+        ++revision_;
+        settling_ =
+            static_cast<std::uint16_t>((settling_ & ~selected) | (transition_mask_ & selected));
+    }
     next_sample_ = now;
     return sample(now, selected);
 }
@@ -550,15 +558,12 @@ platform::PwmResult LightService::sample(const std::uint32_t now, const std::uin
             outputs_.status(i) != platform::PwmResult::success)
             confirmed &= static_cast<std::uint16_t>(~(1U << i));
     }
-    bool changed = false;
     for (std::size_t i = 0U; i < 16U; ++i) {
         const auto bit = static_cast<std::uint16_t>(1U << i);
         if ((selected & bit) == 0U)
             continue;
-        if ((confirmed & bit) != 0U) {
-            changed = changed || current_[i] != perceptual[i];
+        if ((confirmed & bit) != 0U)
             current_[i] = perceptual[i];
-        }
         if ((confirmed & bit) == 0U || now - started_[i] >= duration_[i])
             transition_mask_ &= static_cast<std::uint16_t>(~bit);
     }
@@ -573,7 +578,11 @@ platform::PwmResult LightService::sample(const std::uint32_t now, const std::uin
         }
     } else if (result == platform::PwmResult::success)
         applied_on_ = desired_on_;
-    if (changed || prior != applied_on_ || result != platform::PwmResult::success)
+    // A frame alone does not republish STATE; the end of each channel's fade does, so its
+    // Light.Transition and PWMStatus.Duty show the finished state.
+    const auto settled = static_cast<std::uint16_t>(settling_ & ~transition_mask_);
+    settling_ &= transition_mask_;
+    if (prior != applied_on_ || result != last_result_ || settled != 0U)
         ++revision_;
     last_result_ = result;
     return result;
@@ -722,10 +731,11 @@ platform::PwmResult LightService::update(const LightSettings& value, const bool 
     if (turn_on && next.scheme >= 2U && next.scheme < 5U &&
         (selected & endpoint_channels(1U)) != 0U &&
         static_cast<std::int32_t>(now - next_effect_) >= 0) {
+        ++revision_;
         effect_step(now);
         return last_result_;
     }
-    return retarget(now, selected);
+    return retarget(now, selected, true);
 }
 
 platform::PwmResult LightService::raw_write(const std::size_t index, const std::uint16_t value) {
@@ -872,7 +882,7 @@ PowerChangeResult LightService::set(
     PowerService::TargetUpdate target_update(power_);
 #endif
     transition_mask_ &= static_cast<std::uint16_t>(~selected);
-    const auto result = retarget(platform::monotonic_milliseconds(), selected);
+    const auto result = retarget(platform::monotonic_milliseconds(), selected, true);
     return result != platform::PwmResult::success ? PowerChangeResult::failed
            : prior == desired_on_                 ? PowerChangeResult::unchanged
                                                   : PowerChangeResult::changed;

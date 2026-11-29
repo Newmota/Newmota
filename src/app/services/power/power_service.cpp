@@ -400,6 +400,19 @@ void PowerService::update_blink_count() {
                              : static_cast<std::uint16_t>(settings_->blink_count * 2U);
 }
 
+/** @brief Switches off one relay an interlock overrides; a change logs as Tasmota publishes it. */
+PowerChangeResult PowerService::interlock_off(const std::uint8_t instance) {
+    if (stop_blink(instance) == PowerChangeResult::failed) {
+        return PowerChangeResult::failed;
+    }
+    pulse_active_mask_ &= ~(1U << (instance - 1U));
+    const auto result = write_logical(instance, false);
+    if (result == PowerChangeResult::changed) {
+        log_power_line(instance, false, true);
+    }
+    return result;
+}
+
 /** @brief Turns off conflicting live states after interlock changes. */
 PowerChangeResult PowerService::apply_interlock() {
 #if USE_ZERO_CROSS
@@ -425,12 +438,7 @@ PowerChangeResult PowerService::apply_interlock() {
             if ((group & mask) == 0U) {
                 continue;
             }
-            const auto instance = static_cast<std::uint8_t>(relay + 1U);
-            if (stop_blink(instance) == PowerChangeResult::failed) {
-                return PowerChangeResult::failed;
-            }
-            pulse_active_mask_ &= ~mask;
-            const auto result = write_logical(instance, false);
+            const auto result = interlock_off(static_cast<std::uint8_t>(relay + 1U));
             if (result == PowerChangeResult::failed) {
                 return result;
             }
@@ -700,12 +708,7 @@ PowerChangeResult PowerService::set_logical(const std::uint8_t instance, const P
                 if ((conflicts & conflict_mask) == 0U) {
                     continue;
                 }
-                const auto conflict = static_cast<std::uint8_t>(relay + 1U);
-                if (stop_blink(conflict) == PowerChangeResult::failed) {
-                    return PowerChangeResult::failed;
-                }
-                pulse_active_mask_ &= ~conflict_mask;
-                const auto result = write_logical(conflict, false);
+                const auto result = interlock_off(static_cast<std::uint8_t>(relay + 1U));
                 if (result == PowerChangeResult::failed) {
                     return result;
                 }
@@ -810,12 +813,8 @@ PowerChangeResult PowerService::start_blink(const std::uint8_t instance) {
                 if ((conflicts & conflict_mask) == 0U) {
                     continue;
                 }
-                const auto conflict = static_cast<std::uint8_t>(relay + 1U);
-                if (stop_blink(conflict) == PowerChangeResult::failed) {
-                    return PowerChangeResult::failed;
-                }
-                pulse_active_mask_ &= ~conflict_mask;
-                if (write_logical(conflict, false) == PowerChangeResult::failed) {
+                if (interlock_off(static_cast<std::uint8_t>(relay + 1U)) ==
+                    PowerChangeResult::failed) {
                     return PowerChangeResult::failed;
                 }
             }
