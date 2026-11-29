@@ -37,9 +37,10 @@ static_assert(BasicIoDriver::kMaximumRelays == kMaximumPowerOutputs);
 
 /** @brief Initializes safe pins and applies Tasmota-compatible startup state. */
 BasicIoInitializationResult PowerService::initialize(const Hardware& hardware,
-    const std::uint32_t now, const PowerSettings& settings, const bool save_state,
-    const bool power_on_reset) {
+    const std::uint32_t now, const PowerSettings& settings, const bool* const power_index,
+    const bool save_state, const bool power_on_reset) {
     settings_ = &settings;
+    power_index_ = power_index;
     save_state_ = save_state;
     state_mask_ = 0U;
     state_revision_ = 0U;
@@ -277,7 +278,7 @@ void PowerService::log_power_line(
     if (published && MqttLogged())
         return;
     const auto word = state_text(on);
-    if (instance == 1U && endpoint_count() == 1U) {
+    if (plain_power_key(instance)) {
         AddLog(LogLevel::info, "RSL: POWER = %.*s", static_cast<int>(word.size()), word.data());
     } else {
         AddLog(LogLevel::info, "RSL: POWER%u = %.*s", unsigned(instance),
@@ -327,6 +328,12 @@ bool PowerService::state(const std::uint8_t instance, bool& on) const {
     }
     on = (state_mask_ & (1U << (instance - 1U))) != 0U;
     return true;
+}
+
+/** @brief Names a sole endpoint 1 POWER unless SetOption26 indexes it, as Tasmota. */
+bool PowerService::plain_power_key(const std::uint8_t instance) const {
+    bool on = false;
+    return instance == 1U && !*power_index_ && state(1U, on) && endpoint_count() == 1U;
 }
 
 /** @brief Reports whether a one-based relay instance is configured. */

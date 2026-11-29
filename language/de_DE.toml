@@ -108,7 +108,7 @@ mqtt_test_running = "Broker-Test gestartet. Das Ergebnis erscheint im Verbindung
 mqtt_password_set = "Ein Broker-Passwort ist gespeichert."
 mqtt_password_empty = "Kein Broker-Passwort ist gespeichert."
 
-mqtt_power_index = "POWER-Topics immer nummerieren (SetOption26)"
+mqtt_power_index = "POWER immer nummerieren (SetOption26)"
 mqtt_response_topic = "Antwort auf Befehls-Topic (SetOption4)"
 mqtt_offline_lwt = "Vorheriges Topic als Offline markieren (SetOption10)"
 mqtt_group_topic_mode = "Einfache Gruppen-Topics verwenden (SetOption75)"

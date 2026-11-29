@@ -388,7 +388,8 @@ struct Identity final {
     case Kind::relay: {
         char key[16];
         const bool single = power.endpoint_count() == 1U && entity.relay == 1U;
-        std::snprintf(key, sizeof(key), single ? "POWER" : "POWER%u", unsigned(entity.relay));
+        std::snprintf(key, sizeof(key), power.plain_power_key(entity.relay) ? "POWER" : "POWER%u",
+            unsigned(entity.relay));
         char name[16];
         std::snprintf(name, sizeof(name), "Relay %u", unsigned(entity.relay));
         char leaf[16];
@@ -537,6 +538,7 @@ struct Identity final {
 #endif
     }
     fnv(hash, power.endpoint_count() == 1U ? "single" : "many");
+    fnv(hash, settings.mqtt_settings().power_index ? "1" : "0"); // SetOption26 renames the key
     return hash;
 }
 

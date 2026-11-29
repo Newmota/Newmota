@@ -320,7 +320,7 @@ bool light_power_field(const LightService& light, CommandOutput& output, const s
     const bool indexed) {
     const auto index = light.endpoints().index(PowerOwner::light, local);
     const bool on = (light.intent().desired_power & (1U << (local - 1U))) != 0U;
-    return (!indexed && index == 1U && light.power_endpoint_count() == 1U
+    return (!indexed && light.plain_power_key(index)
                    ? output.write("\"POWER\":")
                    : output.format("\"POWER%u\":", static_cast<unsigned>(index))) &&
            output.json_string(state_text(on));

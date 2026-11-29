@@ -1234,9 +1234,9 @@ void InitializeHardware() {
 #endif
     std::uint8_t save_state = 0U;
     (void)settings.option(0U, save_state);
-    const auto io =
-        power.initialize(hardware_runtime.hardware(), platform::monotonic_milliseconds(),
-            settings.power_settings(), save_state != 0U, platform::reset_was_power_on());
+    const auto io = power.initialize(hardware_runtime.hardware(),
+        platform::monotonic_milliseconds(), settings.power_settings(),
+        &settings.mqtt_settings().power_index, save_state != 0U, platform::reset_was_power_on());
 #ifndef NEWMOTA_IMAGE_SAFEBOOT
     power.set_button_event_handler(RouteButtonEvent, nullptr);
 #endif

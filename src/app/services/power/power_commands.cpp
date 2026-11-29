@@ -82,7 +82,7 @@ PowerOperationSource power_source(CommandSource source) {
 /** @brief Writes a Tasmota-style Power response with an explicit state word. */
 [[nodiscard]] bool write_power_word(CommandOutput& output, const PowerService& power,
     const std::uint8_t instance, const std::string_view word) {
-    const bool prefix = power.endpoint_count() == 1U && instance == 1U
+    const bool prefix = power.plain_power_key(instance)
                             ? output.write("{\"POWER\":")
                             : output.format("{\"POWER%u\":", unsigned(instance));
     return prefix && output.json_string(word) && output.write("}");
@@ -100,6 +100,7 @@ PowerOperationSource power_source(CommandSource source) {
         return false;
     }
     bool first = true;
+    const bool plain = power.plain_power_key(1U); // Then Power1 is the only endpoint.
     for (std::size_t index = 0; index < BasicIoDriver::kMaximumRelays; ++index) {
         bool on = false;
         const auto instance = static_cast<std::uint8_t>(index + 1U);
@@ -107,8 +108,7 @@ PowerOperationSource power_source(CommandSource source) {
             continue;
         }
         if ((!first && !output.write(",")) ||
-            !(power.endpoint_count() == 1U && instance == 1U
-                    ? output.write("\"POWER\":")
+            !(plain ? output.write("\"POWER\":")
                     : output.format("\"POWER%u\":", unsigned(instance))) ||
             !output.json_string(state_text(on)))
             return false;

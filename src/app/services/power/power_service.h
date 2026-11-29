@@ -93,10 +93,16 @@ struct SwitchPolicy final {
 
 class PowerService final {
   public:
-    /** @brief Initializes safe pins and then applies the selected boot policy. */
+    /**
+     * @brief Initializes safe pins and then applies the selected boot policy.
+     *
+     * @p settings and @p power_index (the persisted SetOption26) are read in place for the
+     * service's lifetime.
+     */
     [[nodiscard]] BasicIoInitializationResult initialize(const Hardware& hardware,
         std::uint32_t now, const PowerSettings& settings = kDefaultPowerSettings,
-        bool save_state = false, bool power_on_reset = true);
+        const bool* power_index = &kDefaultPowerIndex, bool save_state = false,
+        bool power_on_reset = true);
     /** @brief Applies one logical action to a configured one-based relay.
      * @param instance One-based configured endpoint.
      * @param action Requested logical operation.
@@ -252,6 +258,9 @@ class PowerService final {
 #else
     [[nodiscard]] constexpr std::uint32_t state_revision() const { return state_revision_; }
 #endif
+    /** @brief Whether this endpoint is plain POWER: endpoint 1 as the sole one, SetOption26 0. */
+    [[nodiscard]] bool plain_power_key(std::uint8_t instance) const;
+
     [[nodiscard]] std::uint8_t endpoint_count() const {
         std::uint8_t count = 0U;
         for (std::uint8_t i = 1U; i <= 32U; ++i) {
@@ -507,6 +516,9 @@ class PowerService final {
     const PowerSettings* settings_{&kDefaultPowerSettings};
     bool blink_output_on_{};
     bool save_state_{};
+    /** Persisted SetOption26, read in place, so a change applies at once. */
+    const bool* power_index_{&kDefaultPowerIndex};
+    static constexpr bool kDefaultPowerIndex{};
 #if USE_POWER_PROVENANCE
     PowerOperationSource last_source_{PowerOperationSource::unspecified};
     PowerOperationSource last_force_source_{PowerOperationSource::unspecified};

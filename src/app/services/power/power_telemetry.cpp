@@ -53,11 +53,10 @@ bool append(char* const output, const std::size_t capacity, std::size_t& size,
 
 /** @brief Appends one JSON relay field into caller-owned storage. */
 bool append_power_field(char* const output, const std::size_t capacity, std::size_t& size,
-    bool& first, const std::uint8_t relay_count, const std::uint8_t instance, const bool on) {
+    bool& first, const bool plain, const std::uint8_t instance, const bool on) {
     const char* const separator = first ? "" : ",";
     first = false;
-    if (!(relay_count == 1U && instance == 1U
-                ? append(output, capacity, size, "%s\"POWER\":", separator)
+    if (!(plain ? append(output, capacity, size, "%s\"POWER\":", separator)
                 : append(output, capacity, size, "%s\"POWER%u\":", separator, unsigned(instance))))
         return false;
 
@@ -82,15 +81,14 @@ bool append_power_field(char* const output, const std::size_t capacity, std::siz
 }
 
 /** @brief Appends one JSON relay field to a command response. */
-bool write_power_field(CommandOutput& output, bool& first, const std::uint8_t relay_count,
+bool write_power_field(CommandOutput& output, bool& first, const bool plain,
     const std::uint8_t instance, const bool on) {
     if (!first && !output.write(",")) {
         return false;
     }
     first = false;
-    return (relay_count == 1U && instance == 1U
-                   ? output.write("\"POWER\":")
-                   : output.format("\"POWER%u\":", unsigned(instance))) &&
+    return (plain ? output.write("\"POWER\":")
+                  : output.format("\"POWER%u\":", unsigned(instance))) &&
            output.json_string(state_text(on));
 }
 
@@ -107,13 +105,13 @@ bool write_sleep_state_fields(CommandOutput& output) {
 
 /** @brief Writes all currently configured relay fields in Tasmota order. */
 bool write_power_state_fields(CommandOutput& output, const PowerService& power, bool first) {
-    const auto relay_count = power.endpoint_count();
+    const bool plain = power.plain_power_key(1U); // Then Power1 is the only endpoint.
     for (std::uint8_t instance = 1U; instance <= kMaximumPowerOutputs; ++instance) {
         bool on = false;
         if (!power.state(instance, on)) {
             continue;
         }
-        if (!write_power_field(output, first, relay_count, instance, on)) {
+        if (!write_power_field(output, first, plain, instance, on)) {
             return false;
         }
     }
@@ -143,13 +141,13 @@ bool serialize_power_state(const PowerService& power, const std::uint32_t uptime
     }
 
     bool first = false;
-    const auto relay_count = power.endpoint_count();
+    const bool plain = power.plain_power_key(1U); // Then Power1 is the only endpoint.
     for (std::uint8_t instance = 1U; instance <= kMaximumPowerOutputs; ++instance) {
         bool on = false;
         if (!power.state(instance, on)) {
             continue;
         }
-        if (!append_power_field(output, capacity, size, first, relay_count, instance, on)) {
+        if (!append_power_field(output, capacity, size, first, plain, instance, on)) {
             size = 0U;
             return false;
         }
