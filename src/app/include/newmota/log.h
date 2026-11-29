@@ -13,6 +13,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
+#include <string_view>
 
 namespace newmota {
 
@@ -70,6 +72,19 @@ using LogClock = bool (*)(std::uint32_t& local_seconds, std::uint16_t& milliseco
 /** @brief Binds the clock behind log timestamps; null falls back to the time since boot. */
 void SetLogClock(LogClock clock);
 
+/** @brief Reports whether MQTT is connected, so results reach the log as its MQT: lines. */
+using MqttLogRoute = bool (*)();
+
+/** @brief Binds the MQTT connection check behind MqttLogged; null means not connected. */
+void SetMqttLogRoute(MqttLogRoute route);
+
+/**
+ * @brief Tests whether MQTT logs results as "MQT: topic = payload" when it publishes them.
+ * Tasmota's MqttPublishPayload logs MQT: when it publishes and RSL: when it does not, so a
+ * caller prints its own RSL: line only while this is false.
+ */
+[[nodiscard]] bool MqttLogged();
+
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((format(printf, 2, 3)))
 #endif
@@ -80,6 +95,12 @@ __attribute__((format(printf, 2, 3)))
  * @param format printf-compatible format string followed by its arguments.
  */
 void AddLog(LogLevel level, const char* format, ...);
+
+/**
+ * @brief Logs the parts as one line. Serial gets it whole however long, as Tasmota's AddLogData
+ * logs a publication; the Web Console line is cut at the log line limit.
+ */
+void AddLogParts(LogLevel level, std::initializer_list<std::string_view> parts);
 
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((format(printf, 2, 3)))

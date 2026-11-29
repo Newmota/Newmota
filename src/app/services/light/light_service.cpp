@@ -804,8 +804,10 @@ std::uint32_t LightService::intent_mask() const {
 void LightService::log_power(const std::uint8_t instance, const PowerChangeResult result,
     const PowerOperationSource source) const {
     const auto endpoint = endpoints_.index(PowerOwner::light, instance);
-    if (power_ != nullptr && endpoint != 0U)
-        power_->log_runtime_result(endpoint, result, source);
+    // The requested state: applied_on_ trails it while separate channels still fade.
+    if (power_ != nullptr && endpoint != 0U && instance != 0U)
+        power_->log_runtime_result(
+            endpoint, result, source, (desired_on_ & (1U << (instance - 1U))) != 0U);
 }
 
 PowerChangeResult LightService::set(

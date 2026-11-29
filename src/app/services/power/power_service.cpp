@@ -236,7 +236,7 @@ PowerChangeResult PowerService::set(
             (result == PowerChangeResult::changed || result == PowerChangeResult::unchanged))
             operation_handler_(operation_context_);
 #endif
-        log_runtime_result(instance, result, source);
+        light_->log_power(endpoint.instance, result, source);
         return result;
     }
 #endif
@@ -254,6 +254,13 @@ PowerChangeResult PowerService::set(
 /** @brief Reports successful autonomous operations independently of MQTT and command replies. */
 void PowerService::log_runtime_result(const std::uint8_t instance, const PowerChangeResult result,
     const PowerOperationSource source) const {
+    bool on = false;
+    if (state(instance, on))
+        log_runtime_result(instance, result, source, on);
+}
+
+void PowerService::log_runtime_result(const std::uint8_t instance, const PowerChangeResult result,
+    const PowerOperationSource source, const bool on) const {
     if ((source != PowerOperationSource::button && source != PowerOperationSource::switch_input &&
             source != PowerOperationSource::timer && source != PowerOperationSource::pulse_timer &&
             source != PowerOperationSource::web_gui && source != PowerOperationSource::max_power &&
@@ -262,10 +269,13 @@ void PowerService::log_runtime_result(const std::uint8_t instance, const PowerCh
         (result != PowerChangeResult::changed && result != PowerChangeResult::unchanged)) {
         return;
     }
-    bool on = false;
-    if (!state(instance, on)) {
+    log_power_line(instance, on, result == PowerChangeResult::changed);
+}
+
+void PowerService::log_power_line(
+    const std::uint8_t instance, const bool on, const bool published) const {
+    if (published && MqttLogged())
         return;
-    }
     const auto word = state_text(on);
     if (instance == 1U && endpoint_count() == 1U) {
         AddLog(LogLevel::info, "RSL: POWER = %.*s", static_cast<int>(word.size()), word.data());
@@ -529,7 +539,11 @@ void PowerService::poll_timers(const std::uint32_t now) {
         const auto active = blink_mask_;
         for (std::size_t index = 0; index < kMaximumPowerOutputs; ++index) {
             if ((active & (1U << index)) != 0U) {
-                (void)stop_blink(static_cast<std::uint8_t>(index + 1U));
+                const auto instance = static_cast<std::uint8_t>(index + 1U);
+                // StopAllPowerBlink restores each output with ExecuteCommandPower, which
+                // publishes its POWER state; the logical state is unchanged, so MQTT does not.
+                if (stop_blink(instance) == PowerChangeResult::changed)
+                    log_power_line(instance, (state_mask_ & (1U << index)) != 0U, false);
             }
         }
         return;

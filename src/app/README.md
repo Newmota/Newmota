@@ -261,11 +261,16 @@ their settings.
 
 `WebLog 3` or `SerialLog 3` adds press diagnostics. Successful button, native timer
 and pulse-timer operations, web page light switches, TuyaMCU light changes, overtemperature
-and MaxPower/MaxEnergy cutoffs and restores also log `RSL: POWER = ON` (or indexed `POWER<n>`)
-at level 2, including when MQTT is disabled. Like Tasmota, a cutoff logs every relay it writes,
-changed or not; brightness that switches a light on or off logs nothing beyond its command reply. Command replies go to their caller; results of web, MQTT and
-Berry commands are also printed on serial (timestamped, without a label) from `SerialLog 2`,
-and Web Console commands log `CMD: <command>` there first.
+and MaxPower/MaxEnergy cutoffs and restores, and the end of a blink, also log
+`RSL: POWER = ON` (or indexed `POWER<n>`) at level 2 while MQTT is not connected; an
+unpublished MaxPower/MaxEnergy event logs as `RSL: WARNING = {...}`. Like Tasmota, a cutoff
+logs every relay it writes, changed or not; brightness that switches a light on or off logs
+nothing beyond its command reply. While MQTT is connected, every publication logs as
+`MQT: <topic> = <payload>` instead (application images; serial shows the whole line, the
+Web Console cuts it at 192 characters).
+Command replies go to their caller; results of web, MQTT and Berry commands are also printed
+on serial (timestamped, without a label) from `SerialLog 2` while MQTT is not connected, and
+Web Console commands log `CMD: <command>` there first.
 Safeboot excludes physical button handling and `ButtonDebounce`, `ButtonTopic` and
 `ButtonRetain` commands. It preserves application assignments, debounce and routing settings.
 

@@ -426,7 +426,7 @@ bool MqttService::route_key(const MqttSettings& current, const KeyKind kind,
     const bool retain = switch_key ? current.switch_retain : current.button_retain;
     // This is an intended command, including a command to ourselves. Do not register it
     // as a response/telemetry echo when the configured command/status prefixes coincide.
-    if (!transport_.publish(transport_.context, topic.data(), state_text(state),
+    if (!transmit(topic.data(), state_text(state),
             retain && !current.no_retain && (key_state != 3U || !no_hold_retain))) {
         ++stats_.failed;
         AddLog(
@@ -525,7 +525,7 @@ bool MqttService::publish_key_clear(const std::uint32_t now) {
             clear.cursor = 0U;
             continue;
         }
-        if (transport_.publish(transport_.context, topic.data(), {}, true)) {
+        if (transmit(topic.data(), {}, true)) {
             ++stats_.published;
             if (++clear.cursor > key_count(kind))
                 clear.cursor = 0U;
@@ -536,10 +536,21 @@ bool MqttService::publish_key_clear(const std::uint32_t now) {
 }
 #endif
 
+/** @brief Publishes and logs it like Tasmota's MqttPublishPayload: "MQT: topic = payload". */
+bool MqttService::transmit(
+    const std::string_view topic, const std::string_view payload, const bool retained) {
+    if (!transport_.publish(transport_.context, topic, payload, retained))
+        return false;
+#ifndef NEWMOTA_IMAGE_SAFEBOOT
+    AddLogParts(LogLevel::info,
+        {"MQT: ", topic, " = ", payload, retained ? " (retained)" : std::string_view{}});
+#endif
+    return true;
+}
+
 bool MqttService::send(
     const std::string_view topic, const std::string_view payload, const bool retained) {
-    const bool accepted =
-        transport_.publish(transport_.context, topic, payload, retained && !config_.no_retain);
+    const bool accepted = transmit(topic, payload, retained && !config_.no_retain);
     if (accepted &&
         (config_.prefix(0) == config_.prefix(1) || config_.prefix(0) == config_.prefix(2))) {
         echo_hashes_[echo_cursor_++ % echo_hashes_.size()] = publication_hash(topic, payload);
@@ -1226,7 +1237,7 @@ bool MqttService::publish_cleanup() {
     // Clearing retained records must bypass the new no-retain policy.
     const auto payload = cleanup_cursor_ == 0U && config_.offline_lwt ? std::string_view{"Offline"}
                                                                       : std::string_view{};
-    if (!transport_.publish(transport_.context, topic.data(), payload, retained)) {
+    if (!transmit(topic.data(), payload, retained)) {
         ++stats_.failed;
         return false;
     }

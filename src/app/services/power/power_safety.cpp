@@ -47,7 +47,7 @@ PowerChangeResult PowerService::write_direct(std::uint32_t selection, std::uint3
     TargetUpdate target_update(this);
 #endif
     bool available = false, changed = false, failed = false;
-    std::uint32_t written{};
+    std::uint32_t written{}, written_on{}, written_changed{};
 #if USE_POWER_TARGETS
     const auto previous_intent = target_intent_mask();
 #else
@@ -93,8 +93,10 @@ PowerChangeResult PowerService::write_direct(std::uint32_t selection, std::uint3
             const auto mask = std::uint32_t{1} << i;
             state_mask_ = next ? state_mask_ | mask : state_mask_ & ~mask;
             written |= mask;
+            written_on |= next ? mask : 0U;
             if (previous != next) {
                 changed = true;
+                written_changed |= mask;
                 if (!++state_revision_)
                     state_revision_ = 1;
             }
@@ -113,8 +115,12 @@ PowerChangeResult PowerService::write_direct(std::uint32_t selection, std::uint3
             failed = failed || result == PowerChangeResult::failed ||
                      result == PowerChangeResult::unavailable;
             changed = changed || result == PowerChangeResult::changed;
-            if (result == PowerChangeResult::changed || result == PowerChangeResult::unchanged)
+            if (result == PowerChangeResult::changed)
+                written_changed |= std::uint32_t{1} << i;
+            if (result == PowerChangeResult::changed || result == PowerChangeResult::unchanged) {
                 written |= std::uint32_t{1} << i;
+                written_on |= next ? std::uint32_t{1} << i : 0U;
+            }
         }
     }
     if (cancel_selected) {
@@ -127,8 +133,10 @@ PowerChangeResult PowerService::write_direct(std::uint32_t selection, std::uint3
     /** SetAllPower and ExecuteCommandPower publish every written device, changed or not. */
     for (unsigned i = 0; i < kMaximumPowerOutputs; ++i)
         if (written & selection & (std::uint32_t{1} << i))
-            log_runtime_result(
-                static_cast<std::uint8_t>(i + 1), PowerChangeResult::changed, source);
+            log_runtime_result(static_cast<std::uint8_t>(i + 1),
+                written_changed & (std::uint32_t{1} << i) ? PowerChangeResult::changed
+                                                          : PowerChangeResult::unchanged,
+                source, (written_on & (std::uint32_t{1} << i)) != 0U);
     return failed       ? PowerChangeResult::failed
            : !available ? PowerChangeResult::unavailable
            : changed    ? PowerChangeResult::changed

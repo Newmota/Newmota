@@ -106,11 +106,16 @@ void Service::publish_protection_event(
     /** A bounded copying sink is fire-and-forget like the source. Disconnected/full
      * queues are diagnosed, never delay an enforcement attempt or replay a stale warning.
      */
-    if (!okay || !protection_event_sink_ ||
-        !protection_event_sink_(protection_event_context_,
-            retry ? (energy ? "EnergyMonitor" : "PowerMonitor") : "WARNING",
-            {bytes.data(), buffer.used}, retry))
+    const char* const suffix = retry ? (energy ? "EnergyMonitor" : "PowerMonitor") : "WARNING";
+    const std::string_view payload{bytes.data(), buffer.used};
+    if (!okay)
         AddLog(LogLevel::error, "NRG: %s event unavailable", key);
+    // Unpublished, MqttPublishPayload logs the event by its leaf, as "RSL: WARNING = {...}";
+    // PowerMonitor and EnergyMonitor go to RESULT.
+    else if (!protection_event_sink_ ||
+             !protection_event_sink_(protection_event_context_, suffix, payload, retry))
+        AddLog(LogLevel::info, "RSL: %s = %.*s", retry ? "RESULT" : suffix,
+            static_cast<int>(payload.size()), payload.data());
     if (!retry && protection_sensor_)
         protection_sensor_(protection_event_context_);
 }

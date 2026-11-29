@@ -1154,7 +1154,9 @@ CommandResult CommandProcessor::execute(std::string_view line, const CommandSour
     CommandOutput& web_destination = caller_output;
 #endif
 #if USE_TASMOTA_STATE
-    bool serial_copy = source != CommandSource::serial && SerialLogEnabled(LogLevel::info);
+    // While MQTT is connected the result reaches serial as its MQT: line instead.
+    bool serial_copy =
+        source != CommandSource::serial && !MqttLogged() && SerialLogEnabled(LogLevel::info);
 #if USE_DEFER
     serial_copy = serial_copy && !deferred_;
 #endif

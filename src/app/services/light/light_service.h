@@ -99,6 +99,12 @@ class LightService final {
      */
     void log_power(
         std::uint8_t instance, PowerChangeResult result, PowerOperationSource source) const;
+
+    /** @brief Returns Power's endpoint count, which decides between POWER and POWER1. */
+    [[nodiscard]] std::uint8_t power_endpoint_count() const {
+        return power_ != nullptr ? power_->endpoint_count() : endpoint_count();
+    }
+
     /** @brief Returns the bit mask of currently-on logical Light endpoints. */
     [[nodiscard]] std::uint32_t state_mask() const;
 

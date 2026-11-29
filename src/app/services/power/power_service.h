@@ -386,6 +386,13 @@ class PowerService final {
     /** @brief Logs accepted button, timer and pulse results without repeating command replies. */
     void log_runtime_result(
         std::uint8_t instance, PowerChangeResult result, PowerOperationSource source) const;
+    /** @brief As above, with the state just written, which a fading Light reports late. */
+    void log_runtime_result(std::uint8_t instance, PowerChangeResult result,
+        PowerOperationSource source, bool on) const;
+    /** @brief Logs "RSL: POWER = ON" unless MQTT publishes the change and logs that instead.
+     * @param published MQTT publishes it: a changed state, which only the next stat/POWER shows.
+     */
+    void log_power_line(std::uint8_t instance, bool on, bool published) const;
 #if USE_PWM || USE_WS2812
     friend class LightService; /**< Light reports explicit logical power origins without recursive
                                   routing. */

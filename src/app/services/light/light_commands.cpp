@@ -16,6 +16,7 @@
 #include "services/light/light_commands.h"
 #include "services/light/light_color.h"
 #include "services/light/light_service.h"
+#include "services/settings/state_text.h"
 #include "newmota/log.h"
 #include "support/number.h"
 #include "support/text.h"
@@ -265,23 +266,26 @@ CommandStatus white_state(const LightService& light, CommandOutput& output) {
     return scalar(output, "White", white_brightness(light));
 }
 
-CommandStatus color_components(CommandOutput& output, const char* name,
-    const std::uint8_t* channels, const std::size_t count, const bool decimal) {
-    if (!output.format("{\"%s\":\"", name))
-        return CommandStatus::failed;
-    for (std::size_t i = 0U; i < count; ++i) {
-        if (decimal) {
-            if (i != 0U && !output.write(","))
-                return CommandStatus::failed;
-            if (!output.format("%u", static_cast<unsigned>(channels[i])))
-                return CommandStatus::failed;
-        } else if (!output.format("%02X", static_cast<unsigned>(channels[i])))
-            return CommandStatus::failed;
-    }
-    return output.write("\"}") ? CommandStatus::handled : CommandStatus::failed;
+bool color_digits(CommandOutput& output, const std::uint8_t* channels, const std::size_t count,
+    const bool decimal) {
+    for (std::size_t i = 0U; i < count; ++i)
+        if (!(decimal ? (i == 0U || output.write(",")) &&
+                            output.format("%u", static_cast<unsigned>(channels[i]))
+                      : output.format("%02X", static_cast<unsigned>(channels[i]))))
+            return false;
+    return true;
 }
 
-CommandStatus color_state(const LightService& light, CommandOutput& output) {
+CommandStatus color_components(CommandOutput& output, const char* name,
+    const std::uint8_t* channels, const std::size_t count, const bool decimal) {
+    return output.format("{\"%s\":\"", name) && color_digits(output, channels, count, decimal) &&
+                   output.write("\"}")
+               ? CommandStatus::handled
+               : CommandStatus::failed;
+}
+
+/** @brief Returns each channel at its dimmer, as Tasmota's current_color. */
+std::array<std::uint8_t, 5> effective_channels(const LightService& light) {
     std::array<std::uint8_t, 5> channels{};
     for (std::size_t i = 0U; i < light.channel_count(); ++i) {
         channels[i] = static_cast<std::uint8_t>(
@@ -291,38 +295,89 @@ CommandStatus color_state(const LightService& light, CommandOutput& output) {
                 50U) /
             100U);
     }
+    return channels;
+}
+
+CommandStatus color_state(const LightService& light, CommandOutput& output) {
+    const auto channels = effective_channels(light);
     return color_components(
         output, "Color", channels.data(), light.channel_count(), light.option(17U) != 0U);
 }
 
-CommandStatus hsb_state(const LightService& light, CommandOutput& output) {
+/** @brief Returns hue, saturation and RGB brightness as HSBColor shows them. */
+std::array<std::uint32_t, 3> hsb_values(const LightService& light) {
     std::uint16_t hue = 0U;
     std::uint8_t saturation = 0U;
     rgb_to_hs(light.intent().channels, hue, saturation);
-    const auto rgb_peak = std::max(
+    const auto peak = std::max(
         {light.intent().channels[0], light.intent().channels[1], light.intent().channels[2]});
-    const auto rgb_brightness =
-        (static_cast<std::uint32_t>(rgb_peak) * light.intent().dimmer + 50U) / 100U;
-    return output.format("{\"HsbColor\":\"%u,%u,%u\"}", static_cast<unsigned>(hue),
-               static_cast<unsigned>(scale_color(saturation, 255U, 100U)),
-               static_cast<unsigned>(scale_color(rgb_brightness, 255U, 100U)))
-               ? CommandStatus::handled
-               : CommandStatus::failed;
+    const auto brightness = (static_cast<std::uint32_t>(peak) * light.intent().dimmer + 50U) / 100U;
+    return {{hue, scale_color(saturation, 255U, 100U), scale_color(brightness, 255U, 100U)}};
 }
 
-CommandStatus hsb_component_state(
-    const LightService& light, const std::uint16_t component, CommandOutput& output) {
-    std::uint16_t hue = 0U;
-    std::uint8_t saturation = 0U;
-    rgb_to_hs(light.intent().channels, hue, saturation);
-    const auto rgb_peak = std::max(
-        {light.intent().channels[0], light.intent().channels[1], light.intent().channels[2]});
-    const auto rgb_brightness =
-        (static_cast<std::uint32_t>(rgb_peak) * light.intent().dimmer + 50U) / 100U;
-    constexpr std::array<const char*, 3> names{{"HsbColor1", "HsbColor2", "HsbColor3"}};
-    const std::array<std::uint32_t, 3> values{
-        {hue, scale_color(saturation, 255U, 100U), scale_color(rgb_brightness, 255U, 100U)}};
-    return scalar(output, names[component - 1U], values[component - 1U]);
+/** @brief Writes one Light endpoint's Power field, named as Power's own replies name it. */
+bool light_power_field(const LightService& light, CommandOutput& output, const std::uint8_t local,
+    const bool indexed) {
+    const auto index = light.endpoints().index(PowerOwner::light, local);
+    const bool on = (light.intent().desired_power & (1U << (local - 1U))) != 0U;
+    return (!indexed && index == 1U && light.power_endpoint_count() == 1U
+                   ? output.write("\"POWER\":")
+                   : output.format("\"POWER%u\":", static_cast<unsigned>(index))) &&
+           output.json_string(state_text(on));
+}
+
+/** @brief Writes Tasmota's ResponseLightState(0), the reply to Light setters. */
+CommandStatus light_state(const LightService& light, CommandOutput& output) {
+    const auto count = light.channel_count();
+    const auto channels = effective_channels(light);
+    const bool decimal = light.option(17U) != 0U;
+    const auto first = light.endpoints().index(PowerOwner::light, 1U);
+    bool okay = output.write("{");
+    if (light.independent()) {
+        for (std::uint8_t i = 0U; okay && i < count; ++i)
+            okay = light_power_field(light, output, static_cast<std::uint8_t>(i + 1U), true) &&
+                   output.format(",\"Channel%u\":%u,", static_cast<unsigned>(first + i),
+                       static_cast<unsigned>(scale_color(channels[i], 255U, 100U)));
+        okay = okay && output.write("\"Color\":\"");
+    } else {
+        if (light.separate())
+            okay =
+                okay && light_power_field(light, output, 1U, true) &&
+                output.format(",\"Dimmer1\":%u,", static_cast<unsigned>(light.intent().dimmer)) &&
+                light_power_field(light, output, 2U, true) &&
+                output.format(
+                    ",\"Dimmer2\":%u", static_cast<unsigned>(light.intent().white_dimmer));
+        else
+            okay = okay && light_power_field(light, output, 1U, false) &&
+                   output.format(",\"Dimmer\":%u", static_cast<unsigned>(light.intent().dimmer));
+        if (count <= 1U)
+            return okay && output.write("}") ? CommandStatus::handled : CommandStatus::failed;
+        okay = okay && output.write(",\"Color\":\"");
+    }
+    okay = okay && color_digits(output, channels.data(), count, decimal) && output.write("\"");
+    if (!light.independent()) {
+        if (count >= 3U) {
+            const auto hsb = hsb_values(light);
+            okay =
+                okay && output.format(",\"HSBColor\":\"%u,%u,%u\"", static_cast<unsigned>(hsb[0]),
+                            static_cast<unsigned>(hsb[1]), static_cast<unsigned>(hsb[2]));
+        }
+        if (count == 2U || count >= 4U)
+            okay = okay &&
+                   output.format(",\"White\":%u", static_cast<unsigned>(white_brightness(light)));
+        if (count == 2U || count == 5U)
+            okay = okay && output.format(",\"CT\":%u",
+                               static_cast<unsigned>(light.intent().color_temperature));
+        okay = okay && output.write(",\"Channel\":[");
+        for (std::size_t i = 0U; okay && i < count; ++i) {
+            auto percent = scale_color(channels[i], 255U, 100U);
+            if (percent == 0U && channels[i] != 0U)
+                percent = 1U;
+            okay = output.format("%s%u", i == 0U ? "" : ",", static_cast<unsigned>(percent));
+        }
+        okay = okay && output.write("]");
+    }
+    return okay && output.write("}") ? CommandStatus::handled : CommandStatus::failed;
 }
 
 bool percent(const CommandRequest& request, const std::uint32_t old, std::uint32_t& value) {
@@ -367,18 +422,10 @@ CommandStatus pixel_state(
     if (!output.format("{\"%s%u\":\"", name, static_cast<unsigned>(index)))
         return CommandStatus::failed;
     const std::array<std::uint8_t, 4> channels{{pixel.r, pixel.g, pixel.b, pixel.w}};
-    const auto count = light.channel_count();
-    const bool decimal = light.option(17U) != 0U;
-    for (std::size_t i = 0U; i < count; ++i) {
-        if (decimal) {
-            if (i != 0U && !output.write(","))
-                return CommandStatus::failed;
-            if (!output.format("%u", static_cast<unsigned>(channels[i])))
-                return CommandStatus::failed;
-        } else if (!output.format("%02X", static_cast<unsigned>(channels[i])))
-            return CommandStatus::failed;
-    }
-    return output.write("\"}") ? CommandStatus::handled : CommandStatus::failed;
+    return color_digits(output, channels.data(), light.channel_count(), light.option(17U) != 0U) &&
+                   output.write("\"}")
+               ? CommandStatus::handled
+               : CommandStatus::failed;
 }
 
 CommandStatus clock_color_state(
@@ -879,6 +926,7 @@ CommandStatus dispatch_light(
             const auto applied = light.update(next, true, light.separate() ? 4U : 0U);
             if (applied != platform::PwmResult::success)
                 return result(applied, output);
+            return light_state(light, output);
         }
         return white_state(light, output);
     }
@@ -924,6 +972,7 @@ CommandStatus dispatch_light(
             const auto applied = light.update(next, true, static_cast<std::uint8_t>(local + 1U));
             if (applied != platform::PwmResult::success)
                 return result(applied, output);
+            return light_state(light, output);
         }
         return output.format("{\"Channel%u\":%u}", static_cast<unsigned>(index),
                    static_cast<unsigned>(
@@ -980,6 +1029,7 @@ CommandStatus dispatch_light(
             const auto applied = light.update(next, true);
             if (applied != platform::PwmResult::success)
                 return result(applied, output);
+            return light_state(light, output);
         }
         return color_state(light, output);
     }
@@ -988,8 +1038,7 @@ CommandStatus dispatch_light(
             (light.independent() && !light.addressable()) || light.channel_count() < 3U)
             return CommandStatus::invalid;
         if (request.is_query())
-            return request.has_index ? hsb_component_state(light, request.index, output)
-                                     : hsb_state(light, output);
+            return light_state(light, output); // CmndHsbColor answers queries this way too
         std::array<std::uint16_t, 3> values{};
         std::uint8_t current_saturation = 0U;
         rgb_to_hs(next.channels, values[0], current_saturation);
@@ -1026,8 +1075,7 @@ CommandStatus dispatch_light(
         const auto applied = light.update(next, true, light.separate() ? 1U : 0U);
         if (applied != platform::PwmResult::success)
             return result(applied, output);
-        return request.has_index ? hsb_component_state(light, request.index, output)
-                                 : hsb_state(light, output);
+        return light_state(light, output);
     }
     const bool white_dimmer =
         dimmer && light.separate() && request.has_index && request.index == 2U;
@@ -1052,6 +1100,7 @@ CommandStatus dispatch_light(
             const auto applied = light.update(next, true, light.separate() ? 4U : 0U);
             if (applied != platform::PwmResult::success)
                 return result(applied, output);
+            return light_state(light, output);
         }
         return scalar(output, "CT", light.intent().color_temperature);
     }
@@ -1080,6 +1129,8 @@ CommandStatus dispatch_light(
                 next, dimmer, light.separate() && dimmer ? (white_dimmer ? 4U : 1U) : 0U);
             if (applied != platform::PwmResult::success)
                 return result(applied, output);
+            if (dimmer)
+                return light_state(light, output);
         }
         return scalar(output,
             white_dimmer ? "Dimmer2"

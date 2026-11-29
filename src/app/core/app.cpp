@@ -1977,6 +1977,10 @@ void SynchronizeMqttConfiguration() {
         },
         &mqtt_runtime);
 #endif
+#ifndef NEWMOTA_IMAGE_SAFEBOOT
+    // Safeboot logs no MQT: lines, so its RSL: lines stay.
+    SetMqttLogRoute([] { return mqtt_runtime != nullptr && mqtt_runtime->service.connected(); });
+#endif
     command_processor.set_mqtt_result_publisher(
         [](void* context, std::string_view suffix, std::string_view payload) {
             auto* const runtime_owner = static_cast<MqttRuntime**>(context);

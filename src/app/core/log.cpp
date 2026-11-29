@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <array>
+#include <initializer_list>
 #include <cstdarg>
 #include <cstdio>
 #include <string_view>
@@ -35,6 +36,7 @@ constexpr std::size_t kLogLineCapacity = 192;
 #if USE_TIME
 LogClock log_clock{};
 #endif
+MqttLogRoute mqtt_log_route{};
 
 /**
  * @brief Tests whether a message passes one configured sink threshold.
@@ -104,6 +106,14 @@ void SetLogClock(const LogClock clock) {
 }
 #endif
 
+void SetMqttLogRoute(const MqttLogRoute route) {
+    mqtt_log_route = route;
+}
+
+bool MqttLogged() {
+    return mqtt_log_route != nullptr && mqtt_log_route();
+}
+
 void AddLog(const LogLevel level, const char* const format, ...) {
     const bool serial_enabled = IsEnabled(level, log_detail::serial_log_level);
 #if USE_WEB_CONSOLE
@@ -118,6 +128,54 @@ void AddLog(const LogLevel level, const char* const format, ...) {
     va_start(arguments, format);
     WriteLog(serial_enabled, web_enabled, format, arguments);
     va_end(arguments);
+}
+
+void AddLogParts(const LogLevel level, const std::initializer_list<std::string_view> parts) {
+    const bool serial_enabled = IsEnabled(level, log_detail::serial_log_level);
+#if USE_WEB_CONSOLE
+    const bool web_enabled = IsEnabled(level, log_detail::web_log_level);
+#else
+    constexpr bool web_enabled = false;
+#endif
+    if (!serial_enabled && !web_enabled)
+        return;
+    std::array<char, kLogLineCapacity> line{};
+    std::size_t size = 0U;
+#if USE_TASMOTA_STATE
+    size = WriteLogTimestamp(line.data(), line.size());
+#endif
+    const auto prefix = size;
+    std::size_t total = size;
+    for (const auto part : parts) {
+        total += part.size();
+        const auto room = line.size() - 1U - size;
+        const auto count = std::min(room, part.size());
+        std::copy(part.begin(), part.begin() + static_cast<std::ptrdiff_t>(count),
+            line.begin() + static_cast<std::ptrdiff_t>(size));
+        size += count;
+    }
+    const bool truncated = total >= line.size();
+    if (serial_enabled) {
+        if (truncated) {
+            // Serial gets the whole line, as Tasmota's AddLogData; the web line stays bounded.
+            (void)platform::write_console({line.data(), prefix});
+            for (const auto part : parts)
+                if (!part.empty())
+                    (void)platform::write_console(part);
+            (void)platform::write_console("\r\n");
+        } else
+            platform::write_log({line.data(), size});
+    }
+#if USE_WEB_CONSOLE
+    if (web_enabled) {
+        if (truncated) {
+            line[line.size() - 4] = '.';
+            line[line.size() - 3] = '.';
+            line[line.size() - 2] = '.';
+        }
+        console_history::record_web_output({line.data(), size});
+    }
+#endif
 }
 
 void AddLogSerial(const LogLevel level, const char* const format, ...) {

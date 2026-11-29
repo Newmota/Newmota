@@ -405,6 +405,7 @@ class MqttService final {
     bool last_command_fallback_{};
     bool response_fallback_{};
     [[nodiscard]] bool send(std::string_view topic, std::string_view payload, bool retained);
+    [[nodiscard]] bool transmit(std::string_view topic, std::string_view payload, bool retained);
     [[nodiscard]] bool publish_announcements();
     [[nodiscard]] bool publish_power(const CanonicalMessage& snapshot);
     /** @brief Publishes one canonical sensor snapshot when its policy is due. */
