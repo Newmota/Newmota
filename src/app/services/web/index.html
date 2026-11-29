@@ -1595,13 +1595,25 @@ function signedOut(message) {
   eb("onboarding-screen").hidden = true;
   if (message !== undefined) eb("login-message").textContent = message;
 }
-let requestQueue=Promise.resolve();
-function queueRequest(send){
-  const result=requestQueue.then(send,send);
-  requestQueue=result.then(()=>undefined,()=>undefined);
-  return result;
+/* One request at a time. User actions go ahead of waiting polls (never ahead of the request
+   in flight); each kind keeps its own order. */
+const requestWaiting=[];
+let requestRunning=false;
+function queueRequest(send,urgent){
+  return new Promise((resolve,reject)=>{
+    const job={send,resolve,reject,urgent:!!urgent};
+    const at=urgent?requestWaiting.findIndex(item=>!item.urgent):-1;
+    requestWaiting.splice(at<0?requestWaiting.length:at,0,job);
+    nextRequest();
+  });
 }
-function api(path, body, login, contentType, extraHeaders = {}) {
+function nextRequest(){
+  if(requestRunning||requestWaiting.length===0)return;
+  requestRunning=true;
+  const job=requestWaiting.shift();
+  Promise.resolve().then(()=>job.send()).then(job.resolve,job.reject).finally(()=>{requestRunning=false;nextRequest()});
+}
+function api(path, body, login, contentType, extraHeaders = {}, urgent = false) {
   if(fsBusy)return Promise.reject(new Error(fsWords.failed));
   return queueRequest(async()=>{
   const controller = new AbortController();
@@ -1629,7 +1641,7 @@ function api(path, body, login, contentType, extraHeaders = {}) {
   } finally {
     clearTimeout(deadline);
   }
-  });
+  }, urgent);
 }
 async function json(path) {
   return JSON.parse(await api(path));
@@ -1736,19 +1748,35 @@ function pollConsoleOutput() {
   });
   return consolePollPromise;
 }
+/* Sends one console command ahead of waiting polls and logs CMND/RSLT; returns the reply text. */
+async function consoleCommand(command) {
+  appendLog("CMND:", command, "tag-cmnd");
+  const response = decodeConsoleCommandResponse(
+      await api("/api/console/command", command, false, undefined, {}, true));
+  if (eb("nav-console").checked && response.text && response.text !== "Accepted") {
+    rememberConsoleResultGroup(response.group, response.generation);
+    appendLog("RSLT:", response.text, "tag-rslt");
+  }
+  return response.text;
+}
+/* Merges the JSON records of a console reply; a line may start with a log timestamp. */
+function consoleJson(text) {
+  const data = {};
+  for (const line of String(text).split("\n")) {
+    const at = line.indexOf("{");
+    if (at < 0) continue;
+    try { Object.assign(data, JSON.parse(line.slice(at))); } catch (error) {}
+  }
+  return data;
+}
 async function runCommand(command) {
   command = String(command || "").trim();
   if (!command) return "";
   if (busy) throw Error(NEWMOTA_I18N.anotherCommand);
   busy = true;
-  appendLog("CMND:", command, "tag-cmnd");
   try {
     if (consolePolling) await consolePollPromise;
-    const response = decodeConsoleCommandResponse(await api("/api/console/command", command));
-    if (eb("nav-console").checked && response.text && response.text !== "Accepted") {
-      rememberConsoleResultGroup(response.group, response.generation);
-      appendLog("RSLT:", response.text, "tag-rslt");
-    }
+    await consoleCommand(command);
     setStatus("");
     await refreshState();
     return "";
@@ -1876,19 +1904,31 @@ function relayCard(index, on) {
   const foot = document.createElement("div");
   foot.className = "relay-card-foot";
   foot.textContent = "Power" + index;
-  input.addEventListener("change", async () => {
-    const wanted = input.checked;
-    input.disabled = true;
-    try {
-      await runCommand("Power" + index + " " + (wanted ? "ON" : "OFF"));
-    } catch (error) {
-      input.checked = !wanted;
-    } finally {
-      input.disabled = false;
-    }
-  });
+  input.addEventListener("change", () => setRelay(index, input));
   card.append(head, body, foot);
   return card;
+}
+/* The switch follows the command reply and is usable again at once; the state poll that
+   follows in the background picks up relays the command changed too (Interlock). A disabled
+   switch is in flight; renderState leaves it alone. Relays are independent of each other. */
+async function setRelay(index, input) {
+  const wanted = input.checked;
+  input.disabled = true;
+  try {
+    const reply = consoleJson(await consoleCommand("Power" + index + " " + (wanted ? "ON" : "OFF")));
+    const word = relayWord(reply, index);
+    if (typeof word !== "string") throw Error(String(reply.Command || NEWMOTA_I18N.requestFailed));
+    input.checked = word === onWord;
+    setStatus("");
+  } catch (error) {
+    appendLog("ERR:", error.message, "tag-err");
+    input.checked = !wanted;
+    setStatus(error.message);
+  } finally {
+    input.disabled = false;
+    pollConsoleOutput();
+    poll();
+  }
 }
 /* ---------- Home light controls ----------
    The page knows endpoints only by kind (dimmer, ct, rgb, rgbw, rgbct); /api/light hides
@@ -2140,7 +2180,7 @@ async function sendLight(card) {
   card.last = performance.now();
   const body = new URLSearchParams(Object.assign({endpoint: card.endpoint}, fields)).toString();
   try {
-    const light = JSON.parse(await api("/api/light", body));
+    const light = JSON.parse(await api("/api/light", body, false, undefined, {}, true));
     if (!card.dragging && !card.pending) applyLightState(card, light);
     setStatus("");
   } catch (error) {
@@ -2906,6 +2946,10 @@ async function refreshOnWord() {
     onWord = "ON";
   }
 }
+/* A single relay reports POWER, more report POWERn; POWER stands for relay 1. */
+function relayWord(data, index) {
+  return data["POWER" + index] ?? (index === 1 ? data.POWER : undefined);
+}
 function stateRelays(data) {
   const relays = [];
   if (Object.prototype.hasOwnProperty.call(data, "POWER")) {
@@ -2947,7 +2991,7 @@ function renderState(data) {
   } else {
     for (let index = 1; index <= 32; index++) {
       const input = eb("relay-" + index);
-      if (input) input.checked = ((power >>> (index - 1)) & 1) !== 0;
+      if (input && !input.disabled) input.checked = ((power >>> (index - 1)) & 1) !== 0;
     }
   }
 }
@@ -3495,9 +3539,15 @@ async function pollOnboarding() {
     onboardingTimer = setTimeout(pollOnboarding, 700);
   }
 }
+/* A call while a poll runs asks for another right after it: that one may predate a command. */
+let pollAgain = false;
 function poll() {
   clearTimeout(timer);
-  if (eb("app").hidden || document.hidden || polling) return;
+  if (eb("app").hidden || document.hidden) return;
+  if (polling) {
+    pollAgain = true;
+    return;
+  }
   if (busy || fsBusy) {
     timer = setTimeout(poll, 500);
     return;
@@ -3510,8 +3560,10 @@ function poll() {
     setStatus(error.message);
   }).finally(() => {
     polling = false;
+    const again = pollAgain;
+    pollAgain = false;
     if (!eb("app").hidden && !document.hidden) {
-      const interval = busy ? 500 : Math.max(0, 1000 - (performance.now() - started));
+      const interval = busy ? 500 : again ? 0 : Math.max(0, 1000 - (performance.now() - started));
       timer = setTimeout(poll, interval);
     }
   });

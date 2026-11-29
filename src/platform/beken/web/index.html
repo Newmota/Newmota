@@ -529,7 +529,7 @@ const relays=new Map();
 function relayCard(n){
  const root=document.createElement("section"),head=document.createElement("h3"),sw=document.createElement("input");
  head.textContent="Relay "+n;sw.type="checkbox";sw.className="sw";sw.setAttribute("aria-label","Relay "+n+" power");head.append(sw);root.append(head);
- sw.addEventListener("change",async()=>{const on=sw.checked;sw.disabled=true;try{await hw("Power"+n+(on?" ON":" OFF"))}catch(error){sw.checked=!on;say(error.message)}finally{sw.disabled=false}});
+ sw.addEventListener("change",async()=>{const on=sw.checked;sw.disabled=true;try{const data=await hw("Power"+n+(on?" ON":" OFF")),word=data["POWER"+n]??(n===1?data.POWER:undefined);if(typeof word!=="string")throw Error("Request failed");sw.checked=word===onWord}catch(error){sw.checked=!on;say(error.message)}finally{sw.disabled=false}});
  relays.set(n,sw);return root}
 function renderRelays(data){
  const owned=new Set([...lights.values()].map(c=>c.l.Power)),shown=powerIndices.filter(n=>!owned.has(n)),layout=shown.join();

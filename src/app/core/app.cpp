@@ -1047,6 +1047,20 @@ void PublishStateSnapshot(MessageRouter& message_router, const std::uint32_t now
         AddLog(LogLevel::error, "MSG: state snapshot rejected");
     }
 }
+
+#if USE_WEB
+/**
+ * @brief Republishes STATE when power changed since the last snapshot.
+ *
+ * Runs before every web poll, so /api/state never trails a change from any source (web,
+ * console, MQTT, buttons, timers, Berry); the 100 ms tick alone could leave it 100 ms behind.
+ */
+void PublishChangedStateSnapshot(const std::uint32_t now) {
+    const auto* const state = messages.latest_snapshot("power");
+    if (state == nullptr || state->metadata().revision != power.state_revision())
+        PublishStateSnapshot(messages, now);
+}
+#endif
 #endif
 
 #if USE_MESSAGE_ROUTING && (USE_SENSORS || USE_ENERGY || USE_SWITCHES)
@@ -2149,6 +2163,7 @@ void SynchronizeMqttConfiguration() {
 #endif
         );
 #endif
+        PublishChangedStateSnapshot(now);
         web.poll(now, network.available());
 #endif
 #if USE_RECOVERY_WEB || USE_BEKEN_UPDATE_WEB
@@ -2431,6 +2446,7 @@ void SynchronizeMqttConfiguration() {
 #endif
             bool work = console.poll(command_processor);
 #if USE_WEB
+            PublishChangedStateSnapshot(platform::monotonic_milliseconds());
             work = web.poll(platform::monotonic_milliseconds(), network.available()) || work;
 #endif
             if (work)
