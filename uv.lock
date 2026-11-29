@@ -8,15 +8,14 @@ resolution-markers = [
 
 [[package]]
 name = "bflb-fw-post-proc"
-version = "1.4.5"
-source = { registry = "https://pypi.org/simple" }
+version = "1.4.5.post1"
+source = { git = "https://github.com/Staars/bflb-fw-post-proc?rev=4777dde2c60f9e4eb456e05ec7e7fe9ea60a7e36#4777dde2c60f9e4eb456e05ec7e7fe9ea60a7e36" }
 dependencies = [
     { name = "colorama" },
     { name = "cryptography" },
     { name = "devicetree" },
     { name = "toml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/32/42/c8e70a1591b10496aa4543b6e110ab89c664083a3813459f8e10c9b31a3b/bflb_fw_post_proc-1.4.5.tar.gz", hash = "sha256:427091fff44112589a06b6268a41a4ec80e06ea8e9e3628c902165f3ae588ebe", size = 74660, upload-time = "2026-08-20T06:17:38.19Z" }
 
 [[package]]
 name = "bk7231tools"
@@ -391,7 +390,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "bflb-fw-post-proc", specifier = "==1.4.5" },
+    { name = "bflb-fw-post-proc", git = "https://github.com/Staars/bflb-fw-post-proc?rev=4777dde2c60f9e4eb456e05ec7e7fe9ea60a7e36" },
     { name = "bk7231tools", specifier = "==2.1.2" },
     { name = "blflashcommand", git = "https://github.com/Staars/blflashcommand?rev=968427c6a2bd18f2f8ee85bc4743c07e653ab9d7" },
     { name = "brotli", specifier = "==1.2.0" },

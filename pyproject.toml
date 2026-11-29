@@ -6,7 +6,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
   "blflashcommand @ git+https://github.com/Staars/blflashcommand@968427c6a2bd18f2f8ee85bc4743c07e653ab9d7",
-  "bflb-fw-post-proc==1.4.5",
+  "bflb-fw-post-proc @ git+https://github.com/Staars/bflb-fw-post-proc@4777dde2c60f9e4eb456e05ec7e7fe9ea60a7e36",
   "bk7231tools==2.1.2",
   "brotli==1.2.0",
   "littlefs-python==0.18.0",
