@@ -43,6 +43,41 @@ LogClock log_clock{};
     return level != LogLevel::none && static_cast<std::uint8_t>(level) <= threshold;
 }
 
+/**
+ * @brief Formats one bounded log line and forwards it to the enabled sinks.
+ */
+void WriteLog(const bool serial_enabled, [[maybe_unused]] const bool web_enabled,
+    const char* const format, va_list arguments) {
+    std::array<char, kLogLineCapacity> line{};
+    std::size_t prefix = 0U;
+#if USE_TASMOTA_STATE
+    prefix = WriteLogTimestamp(line.data(), line.size());
+#endif
+    const int length =
+        std::vsnprintf(line.data() + prefix, line.size() - prefix, format, arguments);
+
+    if (length <= 0) {
+        return;
+    }
+
+    const bool truncated = static_cast<std::size_t>(length) >= line.size() - prefix;
+    if (truncated) {
+        line[line.size() - 4] = '.';
+        line[line.size() - 3] = '.';
+        line[line.size() - 2] = '.';
+    }
+    const auto size = std::min(prefix + static_cast<std::size_t>(length), line.size() - 1);
+    const std::string_view message{line.data(), size};
+    if (serial_enabled) {
+        platform::write_log(message);
+    }
+#if USE_WEB_CONSOLE
+    if (web_enabled) {
+        console_history::record_web_output(message);
+    }
+#endif
+}
+
 } // namespace
 
 #if USE_TASMOTA_STATE
@@ -69,51 +104,30 @@ void SetLogClock(const LogClock clock) {
 }
 #endif
 
-/**
- * @brief Formats one bounded log line and forwards it to the platform sink.
- */
 void AddLog(const LogLevel level, const char* const format, ...) {
     const bool serial_enabled = IsEnabled(level, log_detail::serial_log_level);
 #if USE_WEB_CONSOLE
     const bool web_enabled = IsEnabled(level, log_detail::web_log_level);
-    if (!serial_enabled && !web_enabled) {
 #else
-    if (!serial_enabled) {
+    constexpr bool web_enabled = false;
 #endif
+    if (!serial_enabled && !web_enabled) {
         return;
     }
-
-    std::array<char, kLogLineCapacity> line{};
     va_list arguments;
     va_start(arguments, format);
-    std::size_t prefix = 0U;
-#if USE_TASMOTA_STATE
-    prefix = WriteLogTimestamp(line.data(), line.size());
-#endif
-    const int length =
-        std::vsnprintf(line.data() + prefix, line.size() - prefix, format, arguments);
+    WriteLog(serial_enabled, web_enabled, format, arguments);
     va_end(arguments);
+}
 
-    if (length <= 0) {
+void AddLogSerial(const LogLevel level, const char* const format, ...) {
+    if (!IsEnabled(level, log_detail::serial_log_level)) {
         return;
     }
-
-    const bool truncated = static_cast<std::size_t>(length) >= line.size() - prefix;
-    if (truncated) {
-        line[line.size() - 4] = '.';
-        line[line.size() - 3] = '.';
-        line[line.size() - 2] = '.';
-    }
-    const auto size = std::min(prefix + static_cast<std::size_t>(length), line.size() - 1);
-    const std::string_view message{line.data(), size};
-    if (serial_enabled) {
-        platform::write_log(message);
-    }
-#if USE_WEB_CONSOLE
-    if (web_enabled) {
-        console_history::record_web_output(message);
-    }
-#endif
+    va_list arguments;
+    va_start(arguments, format);
+    WriteLog(true, false, format, arguments);
+    va_end(arguments);
 }
 
 } // namespace newmota

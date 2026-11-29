@@ -2218,6 +2218,10 @@ void WebService::handle(platform::WebExchange& exchange, const std::uint32_t now
         CommandOutput console_output{append_console_command, &response};
 #endif
         CommandOutput& command_output = console_command ? console_output : output;
+        // Tasmota logs Web Console commands; the browser shows its own CMND line already.
+        if (console_command)
+            AddLogSerial(
+                LogLevel::info, "CMD: %.*s", static_cast<int>(command.size()), command.data());
         const auto result = commands_.execute(command, CommandSource::web_console, command_output,
             console_command ? &group : nullptr);
         if (result.output_failed) {

@@ -98,6 +98,9 @@
 #if USE_WEB_CONSOLE
 #include "newmota/console_history.h"
 #endif
+#if USE_TASMOTA_STATE
+#include "core/command/result_timestamp.h"
+#endif
 #include "support/number.h"
 #include "support/text.h"
 #if USE_WIFI
@@ -655,6 +658,53 @@ class MqttResultOutput final {
 };
 #endif
 
+#if USE_TASMOTA_STATE
+/**
+ * @brief Copies the results of web, MQTT and Berry commands to the serial console.
+ *
+ * Tasmota logs every result at INFO; Newmota prints results directly to the caller, so this
+ * is the serial share of that: timestamped like a serial reply, streamed without a line
+ * limit. Serial and deferred commands are skipped, they already print there.
+ */
+class SerialResultOutput final {
+  public:
+    SerialResultOutput(CommandOutput& destination, const bool enabled)
+        : destination_(destination), enabled_(enabled) {}
+
+    ~SerialResultOutput() {
+        if (written_)
+            (void)platform::write_console("\r\n");
+    }
+
+    SerialResultOutput(const SerialResultOutput&) = delete;
+    SerialResultOutput& operator=(const SerialResultOutput&) = delete;
+
+    static bool write(void* const context, const std::string_view text) {
+        auto& self = *static_cast<SerialResultOutput*>(context);
+        if (!self.destination_.write(text))
+            return false;
+        if (self.enabled_ && self.recording_ && !text.empty()) {
+            (void)TimestampedOutput::write(&self.stamped_, text);
+            self.written_ = true;
+        }
+        return true;
+    }
+
+    void set_recording(const bool enabled) { recording_ = enabled; }
+
+  private:
+    static bool console(void*, const std::string_view text) {
+        return platform::write_console(text);
+    }
+
+    CommandOutput& destination_;
+    TimestampedOutput stamped_{console, nullptr};
+    bool enabled_;
+    bool recording_{true};
+    bool written_{};
+};
+#endif
+
 /** @brief Holds one synchronous command-chain execution. */
 struct CommandChainContext final {
     CommandProcessor* processor;
@@ -666,6 +716,9 @@ struct CommandChainContext final {
 #endif
 #if USE_WEB_CONSOLE
     WebConsoleOutput* web_output;
+#endif
+#if USE_TASMOTA_STATE
+    SerialResultOutput* serial_output;
 #endif
     std::size_t count;
     std::size_t index{};
@@ -1033,12 +1086,18 @@ bool CommandProcessor::execute_chain_segment(void* const context, const std::str
         chain.mqtt_output->begin_segment(command.empty() || command.front() != '_');
     }
 #endif
-#if USE_WEB_CONSOLE
-    if (chain.web_output != nullptr) {
+#if USE_WEB_CONSOLE || USE_TASMOTA_STATE
+    {
         const auto command = support::trim_ascii(text);
         const bool berry_suppressed =
             chain.source == CommandSource::berry && !command.empty() && command.front() == '_';
-        chain.web_output->set_recording(!berry_suppressed);
+#if USE_WEB_CONSOLE
+        if (chain.web_output != nullptr)
+            chain.web_output->set_recording(!berry_suppressed);
+#endif
+#if USE_TASMOTA_STATE
+        chain.serial_output->set_recording(!berry_suppressed);
+#endif
     }
 #endif
     const auto before = chain.output->size();
@@ -1088,11 +1147,22 @@ CommandResult CommandProcessor::execute(std::string_view line, const CommandSour
     if (web_output_group != nullptr)
         *web_output_group = web_output.group();
     CommandOutput mirrored_output{WebConsoleOutput::write, &web_output};
-    CommandOutput& destination = mirrored_output;
+    CommandOutput& web_destination = mirrored_output;
 #else
     if (web_output_group != nullptr)
         *web_output_group = 0U;
-    CommandOutput& destination = caller_output;
+    CommandOutput& web_destination = caller_output;
+#endif
+#if USE_TASMOTA_STATE
+    bool serial_copy = source != CommandSource::serial && SerialLogEnabled(LogLevel::info);
+#if USE_DEFER
+    serial_copy = serial_copy && !deferred_;
+#endif
+    SerialResultOutput serial_output{web_destination, serial_copy};
+    CommandOutput serial_destination{SerialResultOutput::write, &serial_output};
+    CommandOutput& destination = serial_destination;
+#else
+    CommandOutput& destination = web_destination;
 #endif
     std::size_t count = 0;
     if (!validate_command_line(line, &count)) {
@@ -1162,6 +1232,9 @@ CommandResult CommandProcessor::execute(std::string_view line, const CommandSour
 #endif
 #if USE_WEB_CONSOLE
         &web_output,
+#endif
+#if USE_TASMOTA_STATE
+        &serial_output,
 #endif
         count};
     (void)for_each_command_segment(line, &CommandProcessor::execute_chain_segment, &context);

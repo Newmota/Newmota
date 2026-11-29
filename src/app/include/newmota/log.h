@@ -45,6 +45,12 @@ inline void ConfigureLogLevels(const std::uint8_t serial, const std::uint8_t web
     }
 }
 
+/** @brief Tests whether a message of @p level reaches the serial log (SerialLog). */
+[[nodiscard]] inline bool SerialLogEnabled(const LogLevel level) {
+    return level != LogLevel::none &&
+           static_cast<std::uint8_t>(level) <= log_detail::serial_log_level;
+}
+
 /** @brief Room for the "HH:MM:SS.mmm " log timestamp and its terminator. */
 inline constexpr std::size_t kLogTimestampCapacity = 14U;
 
@@ -74,5 +80,13 @@ __attribute__((format(printf, 2, 3)))
  * @param format printf-compatible format string followed by its arguments.
  */
 void AddLog(LogLevel level, const char* format, ...);
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((format(printf, 2, 3)))
+#endif
+/**
+ * @brief As AddLog, but serial only: for lines the Web Console already shows its own way.
+ */
+void AddLogSerial(LogLevel level, const char* format, ...);
 
 } // namespace newmota

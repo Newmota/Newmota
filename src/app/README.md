@@ -261,7 +261,9 @@ their settings.
 
 `WebLog 3` or `SerialLog 3` adds press diagnostics. Successful button, native timer
 and pulse-timer operations also log `RSL: POWER = ON` (or indexed `POWER<n>`) at level 2,
-including when MQTT is disabled. Command replies retain their own delivery path.
+including when MQTT is disabled. Command replies go to their caller; results of web, MQTT and
+Berry commands are also printed on serial (timestamped, without a label) from `SerialLog 2`,
+and Web Console commands log `CMD: <command>` there first.
 Safeboot excludes physical button handling and `ButtonDebounce`, `ButtonTopic` and
 `ButtonRetain` commands. It preserves application assignments, debounce and routing settings.
 
