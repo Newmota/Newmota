@@ -142,8 +142,8 @@ interchangeable (Pico Safeboot, for example, must not embed a partition table).
 A browser recovery updater validates the application target, slot bounds, chunk offsets,
 native image and checksum rules, and activation state before selecting a new application. It
 never writes Safeboot, the bootloader, partition metadata, or LittleFS, and an interrupted or
-invalid upload leaves Safeboot usable. Password, session, Host/origin, CSRF, rate-limit, and
-fail-closed behavior apply even over HTTP. Uploads use bounded sequential chunks, never a
+invalid upload leaves Safeboot usable. Host/origin checks apply even over HTTP; password,
+session, CSRF and rate limits apply when a WebPassword is set, as in the application. Uploads use bounded sequential chunks, never a
 whole-image RAM buffer.
 
 Application-only updates never build or write Safeboot. Mocked protocol tests and native

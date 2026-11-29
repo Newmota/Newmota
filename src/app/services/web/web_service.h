@@ -32,6 +32,9 @@ class BerryService;
 class LightService;
 class TimeService;
 
+/** @brief Random per-boot identifier; a page that sees another one knows the device restarted. */
+[[nodiscard]] std::uint32_t web_boot_id();
+
 class WebService final {
   public:
     /** @brief Binds web behavior to the application-owned settings and command services. */

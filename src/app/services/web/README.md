@@ -137,7 +137,11 @@ firmware uploads until its asynchronous download finishes. Existing browser uplo
   starts `Upgrade 1`, then polls `Upgrade` once a second while that page is open and an update
   is active; platforms that download in Safeboot report the handoff and restart. "Upload
   firmware file" restarts into the Safeboot recovery page with `Restart 3`, where the file is
-  uploaded; the page warns when no WebPassword is set because Safeboot then refuses access. The
+  uploaded. Once Safeboot answers, the page loads the recovery page; with unsaved drafts open it
+  says so and waits until they are discarded or "Open recovery page" is clicked; the button also
+  appears after the handoff and links to `http://<host>/` from an HTTPS page, because Safeboot
+  serves plain HTTP only. The recovery page loads the application's page again once the
+  application's bootstrap answers. The
   update-channel card has no backend yet and stays visibly unavailable.
 - Requests use random session cookies, a separate CSRF token, Host/origin checks, and bounded
   headers, bodies, responses, and connection counts. Commands are never retried automatically.
@@ -211,7 +215,7 @@ features. The generic page uses the same markers; there only the audio card (`US
 and its file suggestions (`USE_WEB_FILESYSTEM`) are cut so far. Update
 requests use sequential binary chunks capped at 1 KiB, with verification before activation.
 The normal application login policy applies to Beken, including its existing open mode when
-WebPassword is empty. Beken's compact root page uses the same filesystem listing and transfer routes. Safeboot requires a configured WebPassword and fails closed without it.
+WebPassword is empty. Beken's compact root page uses the same filesystem listing and transfer routes. Safeboot follows the same login policy.
 Beken updates keep LittleFS, because it lies outside the update area. These routes compile in
 the five-family native matrix; end-to-end upload, reboot, and recovery behavior still needs
 hardware qualification.

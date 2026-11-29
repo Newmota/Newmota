@@ -10,7 +10,7 @@
 :root[data-theme=light]{--bg:#eef1f4;--raised:#fff;--panel:#fff;--border:#d8dee4;--text:#10151b;--dim:#57626d;--accent:#1a9e68;--on:#fff;--danger:#c93b45;color-scheme:light}
 :root[data-theme=slate]{--bg:#252525;--raised:#1f1f1f;--panel:#4f4f4f;--border:#777;--text:#eaeaea;--dim:#bbb;--accent:#1fa3ec;--on:#fff;--danger:#f06b75}
 :root[data-theme=warm]{--bg:#191610;--raised:#211c14;--panel:#292219;--border:#443a2b;--text:#f3eadb;--dim:#b2a38b;--accent:#f2a93b;--on:#2b1d06;--danger:#ff7777}
-*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--bg);color:var(--text)}h1{font-size:1.65rem;margin:0 0 .5rem}h2{font-size:1.1rem;margin:0 0 1rem}h3{font-size:1rem;margin:.2rem 0 .6rem}p{line-height:1.6}button,input,textarea,select{font:inherit}button{background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:.6rem 1rem;cursor:pointer}button:hover{border-color:var(--accent)}button:disabled{opacity:.5;cursor:default}input[type=text],input[type=password],input[type=number],input[type=time],input[type=file],select,textarea{width:100%;padding:.7rem;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px}input:focus,textarea:focus,select:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}label{display:block;margin:.7rem 0}.primary{background:var(--accent);color:var(--on);border-color:var(--accent)}.muted{color:var(--dim)}.row{display:flex;align-items:center;justify-content:space-between;gap:.7rem;flex-wrap:wrap}.sidebar{width:252px;position:fixed;inset:0 auto 0 0;background:var(--raised);border-right:1px solid var(--border);padding:1.5rem 1rem;display:flex;flex-direction:column;gap:1.5rem}.device-name{font-size:1.1rem;font-weight:650}.device-name:before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--accent);margin-right:.7rem}.device-sub{padding:.5rem 0 0 1.2rem;color:var(--dim);font-size:.85rem}nav{display:grid;gap:.3rem}nav button{text-align:left;background:transparent;border-color:transparent}nav button[aria-current=page]{background:var(--panel);border-color:var(--border);color:var(--accent)}nav button:before{content:"";display:inline-block;width:6px;height:6px;border:1px solid currentColor;border-radius:50%;margin-right:.8rem}.sidebar-foot{margin-top:auto;color:var(--dim);font-size:.85rem}.content{margin-left:252px}.topbar{min-height:64px;padding:1rem 2rem;border-bottom:1px solid var(--border);background:var(--raised);display:flex;gap:1rem;justify-content:flex-end;align-items:center}.topbar select{width:auto;padding:.4rem}.workspace{max-width:1200px;margin:auto;padding:2rem}section{border:1px solid var(--border);border-radius:10px;padding:1.25rem;background:var(--panel);margin:1rem 0}.screen{max-width:440px;margin:10vh auto;padding:1.5rem}.console-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}.console-grid>section{min-width:0;margin:.5rem 0}.console-grid form{display:flex;align-items:center;gap:.5rem}.console-grid input,.console-grid textarea{min-width:0;flex:1}.console-grid textarea{min-height:7.5em;resize:vertical;font-family:ui-monospace,monospace}.console-grid form button{flex:none}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#0b0f13;color:#d7dee4;border:1px solid #232c36;padding:.8rem;border-radius:6px;max-height:22rem;min-height:12rem;overflow:auto;margin:.6rem 0;font:12px/1.6 ui-monospace,monospace}.terminal-line{white-space:pre-wrap;overflow-wrap:anywhere}#berryStatus,#fsStatus{min-height:1.3em}#status{min-height:1.5rem;overflow-wrap:anywhere;color:var(--dim);padding:0 1rem}.warning{border-left:3px solid #f2a93b}progress{width:100%;height:1rem;margin-top:1rem;accent-color:var(--accent)}.fs-controls{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}.fs-controls strong{flex:1 1 10rem;font-family:monospace;overflow-wrap:anywhere}.file-table{width:100%;border-collapse:collapse}.file-table th,.file-table td{text-align:left;padding:.7rem .4rem;border-bottom:1px solid var(--border);overflow-wrap:anywhere}.file-table th{font-size:.8rem;color:var(--dim)}.file-link{border:0;background:transparent;color:var(--accent);text-align:left;padding:.1rem}#menu{display:none}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--bg);color:var(--text)}h1{font-size:1.65rem;margin:0 0 .5rem}h2{font-size:1.1rem;margin:0 0 1rem}h3{font-size:1rem;margin:.2rem 0 .6rem}p{line-height:1.6}button,input,textarea,select{font:inherit}button{background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:.6rem 1rem;cursor:pointer}button:hover{border-color:var(--accent)}button:disabled{opacity:.5;cursor:default}input[type=text],input[type=password],input[type=number],input[type=time],input[type=file],select,textarea{width:100%;padding:.7rem;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px}input:focus,textarea:focus,select:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}label{display:block;margin:.7rem 0}.primary{background:var(--accent);color:var(--on);border-color:var(--accent)}.muted{color:var(--dim)}.row{display:flex;align-items:center;justify-content:space-between;gap:.7rem;flex-wrap:wrap}.sidebar{width:252px;position:fixed;inset:0 auto 0 0;background:var(--raised);border-right:1px solid var(--border);padding:1.5rem 1rem;display:flex;flex-direction:column;gap:1.5rem}.device-name{font-size:1.1rem;font-weight:650}.device-name:before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--dim);margin-right:.7rem}.device-name.online:before{background:var(--accent)}.device-sub{padding:.5rem 0 0 1.2rem;color:var(--dim);font-size:.85rem}nav{display:grid;gap:.3rem}nav button{text-align:left;background:transparent;border-color:transparent}nav button[aria-current=page]{background:var(--panel);border-color:var(--border);color:var(--accent)}nav button:before{content:"";display:inline-block;width:6px;height:6px;border:1px solid currentColor;border-radius:50%;margin-right:.8rem}.sidebar-foot{margin-top:auto;color:var(--dim);font-size:.85rem}.content{margin-left:252px}.topbar{min-height:64px;padding:1rem 2rem;border-bottom:1px solid var(--border);background:var(--raised);display:flex;gap:1rem;justify-content:flex-end;align-items:center}.topbar select{width:auto;padding:.4rem}.workspace{max-width:1200px;margin:auto;padding:2rem}section{border:1px solid var(--border);border-radius:10px;padding:1.25rem;background:var(--panel);margin:1rem 0}.screen{max-width:440px;margin:10vh auto;padding:1.5rem}.console-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}.console-grid>section{min-width:0;margin:.5rem 0}.console-grid form{display:flex;align-items:center;gap:.5rem}.console-grid input,.console-grid textarea{min-width:0;flex:1}.console-grid textarea{min-height:7.5em;resize:vertical;font-family:ui-monospace,monospace}.console-grid form button{flex:none}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#0b0f13;color:#d7dee4;border:1px solid #232c36;padding:.8rem;border-radius:6px;max-height:22rem;min-height:12rem;overflow:auto;margin:.6rem 0;font:12px/1.6 ui-monospace,monospace}.terminal-line{white-space:pre-wrap;overflow-wrap:anywhere}#berryStatus,#fsStatus{min-height:1.3em}#status{min-height:1.5rem;overflow-wrap:anywhere;color:var(--dim);padding:0 1rem}.warning{border-left:3px solid #f2a93b}progress{width:100%;height:1rem;margin-top:1rem;accent-color:var(--accent)}.fs-controls{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}.fs-controls strong{flex:1 1 10rem;font-family:monospace;overflow-wrap:anywhere}.file-table{width:100%;border-collapse:collapse}.file-table th,.file-table td{text-align:left;padding:.7rem .4rem;border-bottom:1px solid var(--border);overflow-wrap:anywhere}.file-table th{font-size:.8rem;color:var(--dim)}.file-link{border:0;background:transparent;color:var(--accent);text-align:left;padding:.1rem}#menu{display:none}
 @media(max-width:900px){.sidebar{width:210px}.content{margin-left:210px}.workspace{padding:1.25rem}.console-grid{grid-template-columns:1fr}}
 @media(max-width:600px){.sidebar{display:none;z-index:2;top:64px;width:252px}.sidebar.open{display:flex}.content{margin-left:0}.topbar{position:sticky;top:0;z-index:3;padding:.75rem 1rem;min-height:64px}#menu{display:block;margin-right:auto}.workspace{padding:1rem}.screen{margin:2rem 1rem}.console-grid form{flex-wrap:wrap}.file-table{font-size:.85rem}}
 .fs-icon-btn{width:2.1rem;height:2.1rem;padding:0;display:inline-flex;align-items:center;justify-content:center;font-size:1rem}.fs-icon-btn.danger:hover{border-color:var(--danger);color:var(--danger)}
@@ -195,6 +195,12 @@ function handleInputHistory(event,input,history,multiline){
 }
 /*#endif*/
 let requestQueue=Promise.resolve();
+// Editors with drafts add a check here; a restart reload waits until none reports unsaved work.
+const unsavedWork=[];
+// Forms without an editor flag keep the values they last loaded or saved; a changed field is a draft.
+const fieldValue=field=>field.type==="checkbox"?field.checked:field.value;
+const formSnapshot=ids=>Object.fromEntries(ids.map(id=>[id,fieldValue(byId(id))]));
+const formChanged=saved=>!!saved&&Object.entries(saved).some(([id,value])=>fieldValue(byId(id))!==value);
 function queueRequest(send){
  const result=requestQueue.then(send,send);
  requestQueue=result.then(()=>undefined,()=>undefined);
@@ -207,10 +213,16 @@ function request(path,method="GET",body=null,contentType="application/json",extr
  if(method==="POST"){headers["Content-Type"]=contentType;headers["X-Newmota-CSRF"]=csrf}
  Object.assign(headers,extraHeaders);
  const response=await fetch(path,{method,body,headers,credentials:"same-origin",cache:"no-store"});
- const text=await response.text();let data={};try{data=JSON.parse(text)}catch{}
+ const text=await response.text();deviceAnswered();let data={};try{data=JSON.parse(text)}catch{}
  if(!response.ok){
+  // A rejected password is no lost session: /api/login reports its own error.
+  const expired=response.status===401&&path!=="/api/login";
+  if(expired&&await sessionLost())throw new Error("Restarting");
   if(response.status===401){csrf="";clearTimeout(stateTimer);clearTimeout(setupTimer);clearTimeout(consoleTimer);byId("login").hidden=false;byId("app").hidden=true;byId("onboarding").hidden=true}
-  const error=new Error(data.error||text||`Request failed (${response.status})`);error.status=response.status;throw error;
+  const message=expired&&deviceRestartSeen?"The device restarted. Sign in to save your changes.":data.error||text||`Request failed (${response.status})`;
+  // The caller may show the error on a panel the login screen hides, so the login screen says it too.
+  if(expired)byId("loginStatus").textContent=message;
+  const error=new Error(message);error.status=response.status;throw error;
  }
  return {data,text,response};
  };
@@ -218,7 +230,7 @@ function request(path,method="GET",body=null,contentType="application/json",extr
 }
 async function connect(){
  try{
-  const {data:boot}=await request("/api/bootstrap");bootstrap=boot;
+  const {data:boot}=await request("/api/bootstrap");bootstrap=boot;deviceRestarted(boot.boot);
   if(boot.auth_required){const {data:session}=await request("/api/session");csrf=session.csrf||""}else csrf="";
   if(boot.mode==="onboarding"||boot.mode==="recovery"){
    byId("login").hidden=true;byId("app").hidden=true;byId("onboarding").hidden=false;
@@ -235,11 +247,12 @@ async function connect(){
   await refreshInfo();
   /*#if USE_PWM*/await pollLights();/*#endif*/
   /*#if USE_SENSORS*/pollSensors();/*#endif*//*#if USE_BERRY*/pollWidgets();/*#endif*/
-  await refreshWifiSettings();
+  // A sign-in after a restart keeps the drafts that held the reload back.
+  if(!formChanged(wifiSaved))await refreshWifiSettings();
   // POWERn values use the StateText2 alias when USE_STATE_TEXT is built in.
   try{onWord=(await hw("StateText2")).StateText2||"ON"}catch{}
   await refreshState();pollState();
-  /*#if USE_MQTT*/loadMqtt();/*#endif*/
+  /*#if USE_MQTT*/if(formChanged(mqttSaved))pollMqttStatus();else loadMqtt();/*#endif*/
 /*#if USE_WEB_FILESYSTEM*/
   filesystemPath="/";
   await loadFilesystemPage(0);
@@ -288,7 +301,10 @@ async function refreshWifiSettings(){
  const {data}=await request("/api/command","POST","SSId","text/plain");
  byId("wifiSsid1").value=data.SSId1||"";
  byId("wifiSsid2").value=data.SSId2||"";
+ // Passwords are never read back: a typed one stays a draft even across this refresh.
+ wifiSaved={...formSnapshot(["wifiSsid1","wifiSsid2"]),wifiPassword1:"",wifiPassword2:""};
 }
+let wifiSaved=null;unsavedWork.push(()=>formChanged(wifiSaved));
 
 const hw=async command=>{const {data}=await request("/api/command","POST",command,"text/plain");if(typeof data.Command==="string")throw Error(data.Command);return data};
 /*#if USE_WEB_GPIO*/
@@ -297,6 +313,8 @@ const hw=async command=>{const {data}=await request("/api/command","POST",comman
 let gpioCat=null,gpioSt=null,gpioRows=[],tplRows=[],tplValues=[];
 // Drafts survive page switches; only the saved or explicitly reloaded editor re-renders.
 const dirty={module:false,template:false};
+// The draft a save is writing stays unsaved work until the write succeeds.
+let gpioSubmitted=false;unsavedWork.push(()=>dirty.module||dirty.template||gpioSubmitted);
 const gpioDesc=v=>gpioCat.Functions.find(([f,n])=>v>=f&&v<f+n);
 const gpioName=v=>v===0?"None":v===1?"User":(d=>d?d[3]+(d[1]>1?v-d[0]+1:""):"Unknown "+v)(gpioDesc(v));
 function gpioControl(cell,value,caps,user,changed){
@@ -331,8 +349,10 @@ byId("gpioModule").addEventListener("change",()=>{dirty.module=true;moduleHint()
 async function gpioDone(msg,restart,editor){if(restart){msg.textContent="Saved. Restarting…";await hw("Restart 1").catch(()=>{})}else{dirty[editor]=false;msg.textContent="Saved. Restart to apply.";await loadGpio(editor)}}
 function reloadGpio(editor,msg){if(dirty[editor]&&!confirm("Discard unsaved changes?"))return;byId(msg).textContent="";dirty[editor]=false;loadGpio(editor)}
 async function saveModule(restart){const msg=byId("gpioMsg");if(busy)return;if(gpioDup(gpioRows)){msg.textContent="A function is assigned to more than one pin.";return}busy=true;
- try{const module=Number(byId("gpioModule").value);if(module!==gpioSt.Module)await hw("Module "+module);else{const values=gpioRows.filter(r=>r.user).map(r=>r.value());if(values.length)await hw("GPIO "+JSON.stringify({GPIO:values}))}await gpioDone(msg,restart,"module")}
- catch(error){msg.textContent=error.message}finally{busy=false}}
+ // Edits made while the save runs set the flag again; only they hold back the restart reload.
+ gpioSubmitted=dirty.module;dirty.module=false;
+ try{const module=Number(byId("gpioModule").value);if(module!==gpioSt.Module)await hw("Module "+module);else{const values=gpioRows.filter(r=>r.user).map(r=>r.value());if(values.length)await hw("GPIO "+JSON.stringify({GPIO:values}))}gpioSubmitted=false;await gpioDone(msg,restart,"module")}
+ catch(error){dirty.module||=gpioSubmitted;msg.textContent=error.message}finally{gpioSubmitted=false;busy=false}}
 byId("gpioSave").addEventListener("click",()=>saveModule(false));byId("gpioSaveRestart").addEventListener("click",()=>saveModule(true));
 byId("gpioReload").addEventListener("click",()=>reloadGpio("module","gpioMsg"));
 function renderTemplate(source){
@@ -348,17 +368,17 @@ const tplJson=()=>{byId("tplJson").value=JSON.stringify(tplDoc())};
 for(const id of ["tplName","tplFlag","tplBase"])byId(id).addEventListener("input",()=>{dirty.template=true;tplJson()});
 for(const id of ["tplJson","tplActivate"])byId(id).addEventListener("input",()=>{dirty.template=true});
 byId("tplApply").addEventListener("click",()=>{try{const t=JSON.parse(byId("tplJson").value);if(!t||!Array.isArray(t.GPIO)||(t.ARCH&&t.ARCH!==gpioCat.Arch))throw Error();renderTemplate(t);byId("tplMsg").textContent=""}catch{byId("tplMsg").textContent="Template JSON is invalid or for another architecture."}});
-async function saveTemplate(restart){const msg=byId("tplMsg");if(busy)return;if(gpioDup(tplRows)){msg.textContent="A function is assigned to more than one pin.";return}busy=true;
+async function saveTemplate(restart){const msg=byId("tplMsg");if(busy)return;if(gpioDup(tplRows)){msg.textContent="A function is assigned to more than one pin.";return}busy=true;gpioSubmitted=dirty.template;dirty.template=false;
  try{const command="Template "+JSON.stringify(tplDoc());if(new TextEncoder().encode(command).length>512)throw Error("Template exceeds the 512-byte web command limit; shorten the name.");
-  await hw(command);if(byId("tplActivate").checked&&gpioSt.Module!==0)await hw("Module 0");await gpioDone(msg,restart,"template")}
- catch(error){msg.textContent=error.message}finally{busy=false}}
+  await hw(command);if(byId("tplActivate").checked&&gpioSt.Module!==0)await hw("Module 0");gpioSubmitted=false;await gpioDone(msg,restart,"template")}
+ catch(error){dirty.template||=gpioSubmitted;msg.textContent=error.message}finally{gpioSubmitted=false;busy=false}}
 byId("tplSave").addEventListener("click",()=>saveTemplate(false));byId("tplSaveRestart").addEventListener("click",()=>saveTemplate(true));
 byId("tplReload").addEventListener("click",()=>reloadGpio("template","tplMsg"));
 /*#endif*/
 /*#if USE_TIMERS*/
 /* Timers: /api/timers lists the global switch, solar settings and 16 timers; saves send one
    complete TimerN record, TimerN 0, Timers ON|OFF, Latitude, Longitude and Sunrise. */
-let tm=null,tmIndex=0,tmDirty=false;
+let tm=null,tmIndex=0,tmDirty=false,tmSolarSaved=null;unsavedWork.push(()=>tmDirty||formChanged(tmSolarSaved));
 const TM_DAYS=["Su","Mo","Tu","We","Th","Fr","Sa"],TM_ACTIONS=["Off","On","Toggle","Berry"];
 const tmTime=t=>t.Mode===0?t.Time:(t.Mode===1?"☀↑ ":"☀↓ ")+(t.Time.startsWith("-")?"−":"+")+t.Time.replace("-","");
 async function loadTimers(){try{tm=await controllerApi("/api/timers");renderTimers()}catch(error){byId("tmMsg").textContent=error.message}}
@@ -367,8 +387,10 @@ function renderTimers(){
  tm.List.forEach((t,i)=>{const tr=document.createElement("tr");if(!t.Enable)tr.className="off";
   for(const text of [i+1,t.Enable?"✓":"—",tmTime(t),[...t.Days].map((on,d)=>on==="1"?TM_DAYS[d]:"·").join(" "),"Power"+t.Output,TM_ACTIONS[t.Action]]){const td=document.createElement("td");td.textContent=String(text);tr.append(td)}
   const td=document.createElement("td"),b=document.createElement("button");b.type="button";b.textContent="Edit";b.setAttribute("aria-label","Edit timer "+(i+1));b.addEventListener("click",()=>openTimer(i));td.append(b);tr.append(td);body.append(tr)});
- byId("tmSolar").hidden=!(tm.List.some(t=>t.Mode!==0)||(!byId("tmEditor").hidden&&byId("tmMode").value!=="0"));
- byId("tmLat").value=tm.Latitude;byId("tmLon").value=tm.Longitude;byId("tmTwilight").value=String(tm.Sunrise)}
+ // A location draft stays visible; only a clean form takes the device's values.
+ const solarDraft=formChanged(tmSolarSaved);
+ byId("tmSolar").hidden=!(tm.List.some(t=>t.Mode!==0)||(!byId("tmEditor").hidden&&byId("tmMode").value!=="0")||solarDraft);
+ if(solarDraft)return;byId("tmLat").value=tm.Latitude;byId("tmLon").value=tm.Longitude;byId("tmTwilight").value=String(tm.Sunrise);tmSolarSaved=formSnapshot(["tmLat","tmLon","tmTwilight"])}
 function openTimer(i){
  if(tmDirty&&i!==tmIndex&&!confirm("Discard unsaved changes?"))return;tmIndex=i;const t=tm.List[i];byId("tmEditor").hidden=false;byId("tmTitle").textContent="Timer"+(i+1);
  byId("tmEnable").checked=!!t.Enable;byId("tmMode").value=String(t.Mode);byId("tmSign").value=t.Time.startsWith("-")?"-":"+";byId("tmTime").value=t.Time.replace("-","");
@@ -389,11 +411,12 @@ async function saveTimer(clear){if(busy||(clear&&!confirm("Clear this timer?")))
  try{const n=tmIndex+1,data=await hw("Timer"+n+" "+(clear?"0":JSON.stringify(tmRecord())));tm.List[tmIndex]=data["Timer"+n];tmDirty=false;openTimer(tmIndex);byId("tmMsg").textContent="Saved."}
  catch(error){byId("tmMsg").textContent=error.message}finally{busy=false}}
 byId("tmSave").addEventListener("click",()=>saveTimer(false));byId("tmClear").addEventListener("click",()=>saveTimer(true));
-byId("tmClose").addEventListener("click",()=>{if(tmDirty&&!confirm("Discard unsaved changes?"))return;tmDirty=false;byId("tmEditor").hidden=true;renderTimers()});
+// Without a saved solar timer the location card closes with the editor, and so does its draft.
+byId("tmClose").addEventListener("click",()=>{const solarDraft=!tm.List.some(t=>t.Mode!==0)&&formChanged(tmSolarSaved);if((tmDirty||solarDraft)&&!confirm("Discard unsaved changes?"))return;tmDirty=false;if(solarDraft)tmSolarSaved=null;byId("tmEditor").hidden=true;renderTimers()});
 byId("tmEnabled").addEventListener("change",async()=>{const on=byId("tmEnabled").checked;try{tm.Timers=(await hw("Timers "+(on?"ON":"OFF"))).Timers}catch(error){byId("tmEnabled").checked=!on;byId("tmMsg").textContent=error.message}});
 byId("tmSolarSave").addEventListener("click",async()=>{if(busy)return;busy=true;const msg=byId("tmSolarMsg");
  try{const lat=byId("tmLat").value.trim(),lon=byId("tmLon").value.trim(),re=/^[+-]?\d{1,3}(\.\d{1,6})?$/;if(!re.test(lat)||!re.test(lon))throw Error("Enter latitude and longitude in decimal degrees, at most six decimals.");
-  await hw("Latitude "+lat);await hw("Longitude "+lon);await hw("Sunrise "+byId("tmTwilight").value);tm=await controllerApi("/api/timers");renderTimers();msg.textContent="Saved."}
+  await hw("Latitude "+lat);await hw("Longitude "+lon);await hw("Sunrise "+byId("tmTwilight").value);tm=await controllerApi("/api/timers");tmSolarSaved=null;renderTimers();msg.textContent="Saved."}
  catch(error){msg.textContent=error.message}finally{busy=false}});
 /*#endif*/
 // Pages poll only while shown: Home data, Configuration MQTT status, Console output.
@@ -444,7 +467,8 @@ async function mqttRequest(path, body, type) { return (await request(path, body 
 
 const mqttTextFields = ["host","port","client","user","topic","fulltopic","keep_alive","retry","timeout","tele_period","prefix1","prefix2","prefix3","group1","group2","group3","group4"];
 const mqttFlags = ["enabled","response_topic","offline_lwt","group_topic_mode","only_json","no_retain","power_retain","info_retain","state_retain","status_retain","power_index"];
-let mqttTimer, mqttBusy = false, mqttLoaded = false, mqttStatusBusy = false;
+let mqttTimer, mqttBusy = false, mqttLoaded = false, mqttStatusBusy = false, mqttSaved = null;
+unsavedWork.push(() => formChanged(mqttSaved));
 function mqttFormBody() {
   const body = new URLSearchParams();
   mqttTextFields.forEach(key => body.set(key, byId("mqtt-" + key).value));
@@ -469,6 +493,7 @@ async function loadMqtt() {
     byId("mqtt-password-state").textContent = data.password_set ? mqttStrings.passwordSet : mqttStrings.passwordEmpty;
     byId("mqtt-message").textContent = data.tls ? mqttStrings.tlsDeferred : "";
     byId("mqtt-save").disabled = !!data.tls;
+    mqttSaved = formSnapshot([...mqttTextFields, ...mqttFlags].map(key => "mqtt-" + key).concat("mqtt-password-action", "mqtt-password"));
     mqttLoaded = true;
     pollMqttStatus();
   } catch(error) {
@@ -535,8 +560,23 @@ function renderRelays(data){
  const owned=new Set([...lights.values()].map(c=>c.l.Power)),shown=powerIndices.filter(n=>!owned.has(n)),layout=shown.join();
  if(layout!==relayLayout){relayLayout=layout;relays.clear();byId("relay-grid").replaceChildren(...shown.map(relayCard))}
  for(const [n,sw] of relays)if(!sw.disabled)sw.checked=(data["POWER"+n]??(n===1?data.POWER:""))===onWord}
+// The dot before the device name is lit while the device answers; the state poll asks every second.
+let deviceAnswerAt=0;
+function deviceAnswered(){deviceAnswerAt=Date.now();showDeviceOnline(true)}
+function showDeviceOnline(online){const name=byId("deviceName");if(name.classList.contains("online")===online)return;name.classList.toggle("online",online);name.title=online?"Connected to the device":"No answer from the device"}
+setInterval(()=>{if(Date.now()-deviceAnswerAt>4000)showDeviceOnline(false)},1000);
+// A restart makes the whole page stale, so it loads again: /api/bootstrap and /api/state name the
+// boot. Unsaved drafts hold the reload back until they are saved or discarded; every poll asks again.
+let deviceBoot=null,deviceRestartSeen=false;
+const restartedUnsaved="The device restarted. Save or discard your changes to load the page again.";
+function deviceRestarted(boot){if(typeof boot!=="number")return false;if(deviceBoot===null)deviceBoot=boot;if(boot===deviceBoot)return false;deviceRestartSeen=true;if(unsavedWork.some(check=>check()))say(restartedUnsaved);else location.reload();return true}
+// A restart also ends the session: a 401 asks /api/bootstrap, which needs none, before the sign-in.
+// Runs inside the request queue, so it calls fetch directly. Beken has no Safeboot, so a bootstrap
+// without a boot (an error reply) tells nothing. @return true while the page reloads.
+async function sessionLost(){try{const response=await fetch("/api/bootstrap",{credentials:"same-origin",cache:"no-store",signal:AbortSignal.timeout(3000)});const boot=JSON.parse(await response.text()).boot;
+ if(deviceRestarted(boot)&&!unsavedWork.some(check=>check()))return true}catch{}return false}
 async function refreshState(){
- const {data}=await request("/api/state");powerIndices=Object.keys(data).filter(k=>/^POWER\d*$/.test(k)).map(k=>Number(k.slice(5))||1);renderRelays(data);
+ const {data}=await request("/api/state");deviceRestarted(data.boot);powerIndices=Object.keys(data).filter(k=>/^POWER\d*$/.test(k)).map(k=>Number(k.slice(5))||1);renderRelays(data);
  const seconds=Math.max(0,Number(data.UptimeSec)||0);byId("netUptime").textContent=`${Math.floor(seconds/86400)}d ${String(Math.floor(seconds/3600)%24).padStart(2,"0")}:${String(Math.floor(seconds/60)%60).padStart(2,"0")}:${String(seconds%60).padStart(2,"0")}`;
 }
 function pollState(){
@@ -619,6 +659,7 @@ const fsRender=renderFilesystem,fsBreadcrumb=()=>{byId("fsPath").textContent=fil
 const fsWords={edit:'Edit',remove:'Delete',discard:'Discard unsaved changes?',deleteConfirm:'Delete this file?',deleteDirectoryConfirm:'Delete this empty directory?',replace:'Replace the existing file?',cancelled:'Transfer cancelled.',cancelling:'Cancelling…',failed:'Filesystem request failed.',pathInvalid:'Invalid file path.',done:'Files saved.',binary:'The editor requires UTF-8 text without NUL bytes.',unsupported:'Folder drop is unavailable in this browser. Use Upload for files.',loading:'Loading directory…',empty:'This directory is empty.',new:'New file',save:'Save',back:'Back / Cancel',cancel:'Cancel transfer',drop:'Drop files or folders here. Empty folders are not transferred.',filename:'File path',text:'File contents'};
 let fsBusy=false,fsCancelled=false,fsEditorOriginal="",fsEditorSaved="",fsEditorSavedPath="";
 function fsDirty(){return !fsElement("editor").hidden&&(fsElement("text").value!==fsEditorSaved||fsElement("filename").value!==fsEditorSavedPath)}
+unsavedWork.push(()=>fsDirty()||fsBusy);
 function fsLeave(){return !fsDirty()||confirm(fsWords.discard)}
 function fsMessage(text){fsElement("message").textContent=text||""}
 const fsPause=()=>new Promise(resolve=>setTimeout(resolve,100));
@@ -628,7 +669,7 @@ function fsRequest(route,body,type="text/plain",headers={},binary=false){
  if(route==="upload/finish"&&fsCancelled)throw new Error(fsWords.cancelled);
  const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),10000);
  try{
-  const response=await fetch("/api/filesystem/"+route,{method:"POST",body,credentials:"same-origin",cache:"no-store",signal:controller.signal,headers:{"Content-Type":type,"X-Newmota-CSRF":csrf,...headers}});
+  const response=await fetch("/api/filesystem/"+route,{method:"POST",body,credentials:"same-origin",cache:"no-store",signal:controller.signal,headers:{"Content-Type":type,"X-Newmota-CSRF":csrf,...headers}});deviceAnswered();
   if(!response.ok){let message=fsWords.failed;try{message=(await response.json()).error||message}catch{}throw new Error(message)}
   return binary?new Uint8Array(await response.arrayBuffer()):response.json();
  }finally{clearTimeout(timeout)}
@@ -982,6 +1023,8 @@ byId("loginForm").addEventListener("submit",async event=>{
 });
 byId("refresh").addEventListener("click",async()=>{try{await refreshInfo();say("Device status refreshed.")}catch(error){say(error.message)}});
 /*#if USE_WEB_CONSOLE*/
+// Unsent console input is a draft too.
+unsavedWork.push(()=>!!(byId("command").value.trim()||byId("berrySource").value.trim()));
 byId("command").addEventListener("input",()=>webInputHistory.edited());
 byId("command").addEventListener("keydown",event=>{
  if(event.isComposing||event.keyCode===229)return;

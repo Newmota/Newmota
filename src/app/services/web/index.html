@@ -388,8 +388,6 @@
   .relay-card:has(.switch-input:checked){ border-color:var(--accent-dim); }
   .relay-card-head{ display:flex; align-items:center; gap:9px; }
   .led{ width:9px; height:9px; border-radius:50%; background:var(--text-faint); flex:0 0 auto; }
-  .relay-card:has(.switch-input:checked) .led{ background:var(--accent); box-shadow:0 0 7px 1px var(--accent-glow); }
-  .relay-card.relay-pulse .led{ background:var(--warn); }
   .led-active{ background:var(--accent); box-shadow:0 0 7px 1px var(--accent-glow); }
   .relay-name{ font-size:14px; font-weight:600; }
   .relay-card-body{ display:flex; align-items:center; gap:10px; }
@@ -840,8 +838,8 @@
   <input type="checkbox" id="nav-toggle" class="visually-hidden-input">
 
   <aside class="sidebar">
-    <div class="device-id" title="{{i18n.web.device_title}}">
-      <span class="led led-active"></span>
+    <div class="device-id" id="device-id" title="{{i18n.web.device_title}}">
+      <span class="led" id="device-led"></span>
       <div>
         <div class="device-name" id="device-name">{{i18n.web.device_title}}</div>
         <div class="device-sub" id="device-sub">{{i18n.web.connecting}}</div>
@@ -881,6 +879,7 @@
       <label for="nav-toggle" class="hamburger" aria-label="{{i18n.web.open_menu}}"><span></span><span></span><span></span></label>
       <div class="topbar-spacer"></div>
       <div class="field-hint" id="web-status" role="status" aria-live="polite"></div>
+      <button class="btn btn-sm" id="safeboot-open" type="button" hidden>{{i18n.web.safeboot_open}}</button>
       <div class="topbar-actions">
         <div class="theme-switch">
           <input type="radio" name="theme" id="theme-dark" class="theme-input visually-hidden-input" checked>
@@ -1319,6 +1318,11 @@
 "use strict";
 const NEWMOTA_I18N = Object.freeze({
   sessionExpired: {{i18n.js.session_expired}},
+  restartedUnsaved: {{i18n.js.restarted_unsaved}},
+  restartedSignIn: {{i18n.js.restarted_sign_in}},
+  safebootUnsaved: {{i18n.js.safeboot_unsaved}},
+  deviceOnline: {{i18n.js.device_online}},
+  deviceOffline: {{i18n.js.device_offline}},
   requestFailed: {{i18n.js.request_failed}},
   anotherCommand: {{i18n.js.another_command}},
   consoleHistoryLost: {{i18n.js.console_history_lost}},
@@ -1422,7 +1426,6 @@ const NEWMOTA_I18N = Object.freeze({
   gpioDiscard: {{i18n.js.fs_discard}},
   fwRestarting: {{i18n.js.fw_restarting}},
   fwUrlUnavailable: {{i18n.js.fw_url_unavailable}},
-  fwNoPassword: {{i18n.js.fw_no_password}},
   fwUrlInvalid: {{i18n.js.fw_url_invalid}},
   fwUrlSaved: {{i18n.js.fw_url_saved}},
   fwConfirmUpgrade: {{i18n.js.fw_confirm_upgrade}},
@@ -1631,7 +1634,9 @@ function api(path, body, login, contentType, extraHeaders = {}, urgent = false) 
     }
     const response = await fetch(path, options);
     const text = await response.text();
-    if (response.status === 401 && !login) signedOut(NEWMOTA_I18N.sessionExpired);
+    deviceAnswered();
+    if ((response.status === 401 || response.status === 404) && !login) await deviceCheck(response.status === 401);
+    if (safebootSeen) throw Error(NEWMOTA_I18N.safebootUnsaved);
     if (!response.ok) {
       let reason = "";
       try { reason = JSON.parse(text).error || ""; } catch (error) {}
@@ -1875,12 +1880,10 @@ function relayCard(index, on) {
   card.className = "relay-card";
   const head = document.createElement("div");
   head.className = "relay-card-head";
-  const led = document.createElement("span");
-  led.className = "led";
   const name = document.createElement("span");
   name.className = "relay-name";
   name.textContent = NEWMOTA_I18N.relay + " " + index;
-  head.append(led, name);
+  head.append(name);
   const body = document.createElement("div");
   body.className = "relay-card-body";
   const input = document.createElement("input");
@@ -2021,12 +2024,10 @@ function lightCard(light) {
   const head = document.createElement("div");
   head.className = "relay-card-head";
   const title = document.createElement("span");
-  const led = document.createElement("span");
-  led.className = "led";
   const name = document.createElement("span");
   name.className = "relay-name";
   name.textContent = NEWMOTA_I18N.lightName + " " + (light.Endpoint + 1);
-  title.append(led, name);
+  title.append(name);
   const toggle = document.createElement("span");
   const input = document.createElement("input");
   input.type = "checkbox";
@@ -2244,6 +2245,8 @@ function pollLights() {
 let gpioCatalog = null, gpioState = null;
 // Unsaved drafts survive tab switches; only the saved or explicitly reloaded editor re-renders.
 const gpioDirty = {module: false, template: false};
+// The draft a save is writing stays unsaved work until the write succeeds.
+let gpioSubmitted = false;
 const GPIO_USER = 1, GPIO_AVAILABLE = 1, GPIO_CAUTION = 2;
 async function hardwareCommand(command) {
   const data = JSON.parse(await api("/api/command", command));
@@ -2368,6 +2371,9 @@ async function saveGpioModule(restart) {
   if (busy) return;
   if (gpioMarkDuplicates(gpioRows)) { message.textContent = NEWMOTA_I18N.gpioDuplicate; return; }
   busy = true;
+  // Edits made while the save runs set the flag again; only they hold back the restart reload.
+  gpioSubmitted = gpioDirty.module;
+  gpioDirty.module = false;
   try {
     const module = Number(eb("gpio-module").value);
     if (module !== gpioState.Module) {
@@ -2377,10 +2383,13 @@ async function saveGpioModule(restart) {
       const values = gpioRows.filter(row => row.user).map(row => row.value());
       if (values.length) await hardwareCommand("GPIO " + JSON.stringify({GPIO: values}));
     }
+    gpioSubmitted = false;
     await gpioSaved(message, restart, "module");
   } catch (error) {
+    gpioDirty.module ||= gpioSubmitted;
     message.textContent = error.message;
   } finally {
+    gpioSubmitted = false;
     busy = false;
   }
 }
@@ -2475,15 +2484,20 @@ async function saveGpioTemplate(restart) {
   if (busy) return;
   if (gpioMarkDuplicates(templateRows)) { message.textContent = NEWMOTA_I18N.gpioDuplicate; return; }
   busy = true;
+  gpioSubmitted = gpioDirty.template;
+  gpioDirty.template = false;
   try {
     const command = "Template " + JSON.stringify(templateDocument());
     if (bytes(command) > 512) throw Error(NEWMOTA_I18N.tplTooLong);
     await hardwareCommand(command);
     if (eb("tpl-activate").checked && gpioState.Module !== 0) await hardwareCommand("Module 0");
+    gpioSubmitted = false;
     await gpioSaved(message, restart, "template");
   } catch (error) {
+    gpioDirty.template ||= gpioSubmitted;
     message.textContent = error.message;
   } finally {
+    gpioSubmitted = false;
     busy = false;
   }
 }
@@ -2533,6 +2547,7 @@ async function loadFirmware() {
   try {
     if (!firmwareLoaded) {
       eb("fw-url").value = (await firmwareCommand("OtaUrl")).OtaUrl || "";
+      savedForms.firmware = formSnapshot(["fw-url"]);
       firmwareLoaded = true;
     }
     await pollUpgrade();
@@ -2540,7 +2555,6 @@ async function loadFirmware() {
     eb("fw-url-message").textContent = NEWMOTA_I18N.fwUrlUnavailable;
     for (const id of ["fw-url", "fw-url-save", "fw-upgrade"]) eb(id).disabled = true;
   }
-  eb("fw-file-message").textContent = bootstrap && bootstrap.auth_required === false ? NEWMOTA_I18N.fwNoPassword : "";
 }
 eb("fw-url-save").addEventListener("click", async () => {
   if (busy) return;
@@ -2549,6 +2563,7 @@ eb("fw-url-save").addEventListener("click", async () => {
     const url = eb("fw-url").value.trim();
     if (/[\s;]/.test(url)) throw Error(NEWMOTA_I18N.fwUrlInvalid);
     eb("fw-url").value = (await firmwareCommand("OtaUrl " + (url || "0"))).OtaUrl || "";
+    savedForms.firmware = formSnapshot(["fw-url"]);
     eb("fw-url-message").textContent = NEWMOTA_I18N.fwUrlSaved;
   } catch (error) {
     eb("fw-url-message").textContent = error.message;
@@ -2575,6 +2590,7 @@ eb("fw-safeboot").addEventListener("click", async () => {
   try {
     await firmwareCommand("Restart 3");
     eb("fw-file-message").textContent = NEWMOTA_I18N.fwSafebootStarting;
+    eb("safeboot-open").hidden = false;
   } catch (error) {
     eb("fw-file-message").textContent = error.message;
   } finally {
@@ -2636,10 +2652,14 @@ function renderTimers() {
     body.append(tr);
   });
   const solar = timerData.List.some(timer => timer.Mode !== 0) || (!eb("timer-editor").hidden && eb("timer-mode").value !== "0");
-  eb("timer-solar").hidden = !solar;
+  /* A location draft survives re-renders and stays visible; only a clean form takes the device's values. */
+  const solarDraft = formChanged(savedForms.timerSolar);
+  eb("timer-solar").hidden = !solar && !solarDraft;
+  if (solarDraft) return;
   eb("timer-latitude").value = timerData.Latitude;
   eb("timer-longitude").value = timerData.Longitude;
   eb("timer-sunrise").value = String(timerData.Sunrise);
+  savedForms.timerSolar = formSnapshot(["timer-latitude", "timer-longitude", "timer-sunrise"]);
 }
 function openTimer(index) {
   if (timerDirty && index !== timerIndex && !confirm(NEWMOTA_I18N.gpioDiscard)) return;
@@ -2722,8 +2742,11 @@ async function saveTimer(clear) {
 eb("timer-save").addEventListener("click", () => saveTimer(false));
 eb("timer-clear").addEventListener("click", () => saveTimer(true));
 eb("timer-close").addEventListener("click", () => {
-  if (timerDirty && !confirm(NEWMOTA_I18N.gpioDiscard)) return;
+  // Without a saved solar timer the location card closes with the editor, and so does its draft.
+  const solarDraft = !timerData.List.some(timer => timer.Mode !== 0) && formChanged(savedForms.timerSolar);
+  if ((timerDirty || solarDraft) && !confirm(NEWMOTA_I18N.gpioDiscard)) return;
   timerDirty = false;
+  if (solarDraft) savedForms.timerSolar = null;
   eb("timer-editor").hidden = true;
   renderTimers();
 });
@@ -2749,6 +2772,7 @@ eb("timer-solar-save").addEventListener("click", async () => {
     await timerCommand("Longitude " + longitude);
     await timerCommand("Sunrise " + eb("timer-sunrise").value);
     timerData = await json("/api/timers");
+    savedForms.timerSolar = null;
     renderTimers();
     message.textContent = NEWMOTA_I18N.timerSaved;
   } catch (error) {
@@ -2963,8 +2987,75 @@ function stateRelays(data) {
   }
   return relays;
 }
+/* The LED next to the device name is lit while the device answers: any reply counts, and the
+   state poll asks every second, so no reply for 4 s means the connection is gone. */
+let deviceAnswerAt = 0;
+function deviceAnswered() {
+  deviceAnswerAt = Date.now();
+  showDeviceOnline(true);
+}
+function showDeviceOnline(online) {
+  const led = eb("device-led");
+  if (led.classList.contains("led-active") === online) return;
+  led.classList.toggle("led-active", online);
+  eb("device-id").title = online ? NEWMOTA_I18N.deviceOnline : NEWMOTA_I18N.deviceOffline;
+}
+setInterval(() => { if (Date.now() - deviceAnswerAt > 4000) showDeviceOnline(false); }, 1000);
+/* A restart makes the whole page stale, so it loads again. /api/bootstrap and /api/state name the
+   device's boot; another boot means it restarted. Unsaved editor drafts hold the reload back
+   until they are saved or discarded: every state poll asks again. */
+let deviceBoot = null, deviceRestartSeen = false;
+/* Forms without an editor flag keep the values they last loaded or saved; a field that differs
+   is an unsaved draft. Blank password fields are part of the snapshot, so typing one counts. */
+const savedForms = {wifi: null, mqtt: null, timerSolar: null, firmware: null};
+function fieldValue(field) { return field.type === "checkbox" ? field.checked : field.value; }
+function formSnapshot(ids) { return Object.fromEntries(ids.map(id => [id, fieldValue(eb(id))])); }
+function formChanged(saved) { return !!saved && Object.entries(saved).some(([id, value]) => fieldValue(eb(id)) !== value); }
+function unsavedWork() {
+  return gpioDirty.module || gpioDirty.template || gpioSubmitted || timerDirty || fsDirty() || fsBusy ||
+    Object.values(savedForms).some(formChanged) ||
+    !!(eb("console-input").value.trim() || eb("berry-console-input").value.trim());
+}
+function deviceRestarted(boot) {
+  if (typeof boot !== "number") return false;
+  safebootSeen = false;
+  if (deviceBoot === null) deviceBoot = boot;
+  if (boot === deviceBoot) return false;
+  deviceRestartSeen = true;
+  eb("safeboot-open").hidden = true;
+  if (!unsavedWork()) location.reload();
+  return true;
+}
+/* A restart also ends the session, and Safeboot serves none of this page's routes: a 401 or 404
+   asks /api/bootstrap, which needs no session; only a 401 then signs out. Runs inside the request
+   queue, so it calls fetch directly. */
+async function deviceCheck(expired) {
+  try {
+    const response = await fetch("/api/bootstrap", {credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(3000)});
+    const boot = JSON.parse(await response.text()).boot;
+    // Only a bootstrap that succeeded tells anything; an error reply names no boot either.
+    if (response.ok && typeof boot !== "number") { safebootReached(); return; }
+    if (deviceRestarted(boot) && !unsavedWork()) return;
+  } catch (error) {}
+  if (expired) signedOut(deviceRestartSeen ? NEWMOTA_I18N.restartedSignIn : NEWMOTA_I18N.sessionExpired);
+}
+/* Safeboot's bootstrap names no boot, and its own recovery page loads with the next page load.
+   Safeboot cannot save drafts, so they stay on screen to be copied: every request asks again,
+   the page loads once they are discarded or the user opens the recovery page, and the
+   application's boot answering again ends it. Safeboot serves plain HTTP only, so an HTTPS
+   page links there instead of loading itself. */
+let safebootSeen = false;
+function safebootReached() {
+  if (!unsavedWork()) { location.reload(); return; }
+  safebootSeen = true;
+  setStatus(NEWMOTA_I18N.safebootUnsaved);
+  eb("safeboot-open").hidden = false;
+}
+eb("safeboot-open").addEventListener("click", () => location.assign(location.protocol === "https:" ? "http://" + location.hostname + "/" : "/"));
 let lastPowerIndices = [];
 function renderState(data) {
+  // A restart reloads the page, or waits for unsaved drafts; the new state is shown either way.
+  deviceRestarted(data.boot);
   const grid = eb("dashboard-grid");
   const relays = stateRelays(data);
   lastPowerIndices = relays.map(relay => relay.index);
@@ -3079,6 +3170,7 @@ async function loadMqtt() {
     eb("mqtt-password-state").textContent = data.password_set ? mqttStrings.passwordSet : mqttStrings.passwordEmpty;
     eb("mqtt-message").textContent = data.tls ? mqttStrings.tlsDeferred : "";
     eb("mqtt-save").disabled = !!data.tls;
+    savedForms.mqtt = formSnapshot([...mqttTextFields, ...mqttFlags].map(key => "mqtt-" + key).concat("mqtt-password-action", "mqtt-password"));
     mqttLoaded = true;
     pollMqttStatus();
   } catch(error) {
@@ -3143,6 +3235,8 @@ async function refreshWifiSettings() {
   const settings = JSON.parse(await api("/api/command", "SSId"));
   setValue("wlan-ssid1", settings.SSId1);
   setValue("wlan-ssid2", settings.SSId2);
+  // Passwords are never read back: a typed one stays a draft even across this refresh.
+  savedForms.wifi = {...formSnapshot(["wlan-ssid1", "wlan-ssid2"]), "wlan-pass1": "", "wlan-pass2": ""};
 }
 function setFilesystemMessage(message) {
   const element = eb("fs-message");
@@ -3233,6 +3327,7 @@ function fsRequest(route,body,type="text/plain",headers={},binary=false){
  const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),10000);
  try{
   const response=await fetch("/api/filesystem/"+route,{method:"POST",body,credentials:"same-origin",cache:"no-store",signal:controller.signal,headers:{"Content-Type":type,"X-Newmota-CSRF":csrf,...headers}});
+  deviceAnswered();
   if(!response.ok){let message=fsWords.failed;try{message=(await response.json()).error||message}catch{}throw new Error(message)}
   return binary?new Uint8Array(await response.arrayBuffer()):response.json();
  }finally{clearTimeout(timeout)}
@@ -3555,7 +3650,7 @@ function poll() {
   polling = true;
   const started = performance.now();
   refreshState().then(() => {
-    setStatus("");
+    setStatus(deviceRestartSeen ? NEWMOTA_I18N.restartedUnsaved : "");
   }).catch(error => {
     setStatus(error.message);
   }).finally(() => {
@@ -3601,6 +3696,7 @@ function sensorQuestion() {
 async function resume() {
   const info = await json("/api/bootstrap");
   bootstrap = info;
+  deviceRestarted(info.boot);
   if (info.auth_required) {
     const session = await json("/api/session");
     csrf = session.csrf;
@@ -3621,11 +3717,12 @@ async function resume() {
   eb("app").hidden = false;
   eb("login-message").textContent = "";
   await refreshInfo();
-  await refreshWifiSettings();
+  // A sign-in after a restart keeps the drafts that held the reload back.
+  if (!formChanged(savedForms.wifi)) await refreshWifiSettings();
   await refreshLights();
   await refreshOnWord();
   await refreshState();
-  loadMqtt();
+  if (formChanged(savedForms.mqtt)) pollMqttStatus(); else loadMqtt();
   if (eb("nav-tools").checked) {
     loadFilesystemPage();
   }

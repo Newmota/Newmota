@@ -872,6 +872,15 @@ bool write_provisioning_state(CommandOutput& output, const NetworkService& netwo
 
 } // namespace
 
+std::uint32_t web_boot_id() {
+    static std::uint32_t id{};
+    if (id == 0 && !platform::web_random(&id, sizeof id))
+        id = platform::monotonic_milliseconds();
+    if (id == 0)
+        id = 1;
+    return id;
+}
+
 /** @brief Binds web behavior to commands and canonical message snapshots. */
 WebService::WebService(Settings& settings, CommandProcessor& commands, MessageRouter& messages,
     NetworkService* network, UpdateWebService* updates, BerryService* berry,
@@ -1074,7 +1083,7 @@ void WebService::handle(platform::WebExchange& exchange, const std::uint32_t now
         (void)output.write(",\"station_access_point\":");
         (void)output.write(
             network_ != nullptr && network_->provisioning_supported() ? "true" : "false");
-        (void)output.write("}");
+        (void)output.format(",\"boot\":%lu}", static_cast<unsigned long>(web_boot_id()));
         return;
     }
 
@@ -1989,7 +1998,11 @@ void WebService::handle(platform::WebExchange& exchange, const std::uint32_t now
 #endif
     } else if (!post && path == "/api/state") {
         const auto* const state = messages_.latest_snapshot("power");
-        if (state == nullptr || !output.write(state->payload())) {
+        const auto payload = state == nullptr ? std::string_view{} : state->payload();
+        // The STATE object gains the boot identifier, so the page sees a restart in its poll.
+        if (payload.size() < 2 || payload.back() != '}' ||
+            !output.write(payload.substr(0, payload.size() - 1)) ||
+            !output.format(",\"boot\":%lu}", static_cast<unsigned long>(web_boot_id()))) {
             error(response, 503, "State unavailable");
             return;
         }

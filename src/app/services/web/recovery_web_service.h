@@ -25,7 +25,7 @@ namespace newmota {
 class Settings;
 class UpdateWebService;
 
-/** @brief Serves only the small authenticated Safeboot firmware recovery page. */
+/** @brief Serves the small Safeboot recovery page; sign-in only with a WebPassword. */
 class RecoveryWebService final {
   public:
     /** @brief Binds persisted credentials and the native recovery writer. */

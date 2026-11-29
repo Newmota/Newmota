@@ -262,13 +262,14 @@ void RecoveryWebService::handle(platform::WebExchange& exchange, const std::uint
         return;
     }
 
-    if (credential_size_ == 0U) {
-        error(response, 403U, "Browser recovery requires a configured WebPassword");
-        return;
-    }
-
-    auto* current = session(request.cookie.data(), now);
+    // Like the application: sessions and CSRF only with a WebPassword, open access without one.
+    const bool auth_required = credential_size_ != 0U;
+    auto* current = auth_required ? session(request.cookie.data(), now) : nullptr;
     if (post && path == "/api/login") {
+        if (!auth_required) {
+            error(response, 400U, "Authentication disabled");
+            return;
+        }
         if (std::string_view{request.csrf.data()} != "login") {
             error(response, 403U, "Login header required");
             return;
@@ -307,29 +308,32 @@ void RecoveryWebService::handle(platform::WebExchange& exchange, const std::uint
         return;
     }
 
-    if (current == nullptr) {
-        error(response, 401U, "Login required");
-        return;
-    }
-    if (!UpdateWebService::self_paced(post, path)) {
-        if (now - current->rate_start >= 1000U) {
-            current->rate_start = now;
-            current->requests = 0U;
-        }
-        if (current->requests >= 25U) {
-            error(response, 429U, "Request rate exceeded");
+    if (auth_required) {
+        if (current == nullptr) {
+            error(response, 401U, "Login required");
             return;
         }
-        ++current->requests;
+        if (!UpdateWebService::self_paced(post, path)) {
+            if (now - current->rate_start >= 1000U) {
+                current->rate_start = now;
+                current->requests = 0U;
+            }
+            if (current->requests >= 25U) {
+                error(response, 429U, "Request rate exceeded");
+                return;
+            }
+            ++current->requests;
+        }
+        if (post && !equal_secret(request.csrf.data(), current->csrf.data())) {
+            error(response, 403U, "CSRF token required");
+            return;
+        }
+        current->last_used = now;
     }
-    if (post && !equal_secret(request.csrf.data(), current->csrf.data())) {
-        error(response, 403U, "CSRF token required");
-        return;
-    }
-    current->last_used = now;
     if (!post && path == "/api/session") {
         const auto size = std::snprintf(response.body.data(), response.body.size(),
-            "{\"auth_required\":true,\"csrf\":\"%s\"}", current->csrf.data());
+            "{\"auth_required\":%s,\"csrf\":\"%s\"}", auth_required ? "true" : "false",
+            auth_required ? current->csrf.data() : "");
         response.status = 200U;
         response.content_type = "application/json";
         response.size = size < 0 || static_cast<std::size_t>(size) >= response.body.size()

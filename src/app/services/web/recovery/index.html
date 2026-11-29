@@ -37,7 +37,7 @@ async function send(path,method="GET",body=null,extra={}){
  return data;
 }
 async function connect(){
- try{const bootstrap=await send("/api/bootstrap");if(!bootstrap.auth_required){byId("login").hidden=true;byId("upload").hidden=true;say("Browser recovery requires a configured WebPassword. Use serial or physical recovery to set one.");return}const session=await send("/api/session");csrf=session.csrf||"";byId("login").hidden=true;byId("upload").hidden=false;const caps=await send("/api/update/capabilities");if(!caps.available)say("Recovery writer unavailable for this layout.");else say(`Ready. Maximum image size: ${caps.max_image_size} bytes.`)}
+ try{const session=await send("/api/session");csrf=session.csrf||"";byId("login").hidden=true;byId("upload").hidden=false;const caps=await send("/api/update/capabilities");if(!caps.available)say("Recovery writer unavailable for this layout.");else say(`Ready. Maximum image size: ${caps.max_image_size} bytes.`)}
  catch(error){if(error.message.includes("401")||error.message==="Login required"){byId("login").hidden=false;byId("upload").hidden=true;say("")}else say(error.message)}
 }
 byId("loginForm").addEventListener("submit",async event=>{event.preventDefault();try{const response=await fetch("/api/login",{method:"POST",headers:{"Content-Type":"text/plain","X-Newmota-CSRF":"login"},body:byId("password").value,credentials:"same-origin",cache:"no-store"});const data=await response.json();if(!response.ok)throw new Error(data.error||"Login failed");csrf=data.csrf;byId("password").value="";await connect()}catch(error){say(error.message)}});
@@ -79,6 +79,8 @@ byId("start").addEventListener("click",async()=>{
  finally{busy=false;byId("start").disabled=false;byId("cancel").hidden=true}
 });
 byId("cancel").addEventListener("click",()=>{cancelRequested=true;say("Cancelling after the current chunk…")});
+// Only the application's bootstrap names a boot: once it answers here again, its page loads.
+setInterval(async()=>{if(busy)return;try{const response=await fetch("/api/bootstrap",{credentials:"same-origin",cache:"no-store"});if(response.ok&&typeof(await response.json()).boot==="number")location.reload()}catch{}},5000);
 connect();
 </script>
 </body>

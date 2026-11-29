@@ -13,6 +13,7 @@
  * @brief Fixed-slot registry; only the stored markup and data are heap-allocated.
  */
 #include "services/web/widgets.h"
+#include "services/web/web_service.h"
 #include "core/command/command.h"
 #include "newmota/platform/platform.h"
 #include "newmota/platform/web.h"
@@ -38,7 +39,7 @@ struct Entry {
 };
 
 std::array<Entry, kCapacity> entries{};
-std::uint32_t next_sequence{}, revision{}, generation{};
+std::uint32_t next_sequence{}, revision{};
 std::array<Action, kActionCapacity> actions{};
 std::size_t action_count{};
 std::uint32_t last_viewer{};
@@ -205,11 +206,7 @@ bool viewers(const std::uint32_t now) {
 
 bool write_updates(const std::uint32_t since, CommandOutput& output, const std::size_t limit) {
     // A page that survived a restart sees another generation and starts over.
-    if (generation == 0 && !platform::web_random(&generation, sizeof generation))
-        generation = platform::monotonic_milliseconds();
-    if (generation == 0)
-        generation = 1;
-    if (!output.format("{\"gen\":%lu,\"widgets\":[", static_cast<unsigned long>(generation)))
+    if (!output.format("{\"gen\":%lu,\"widgets\":[", static_cast<unsigned long>(web_boot_id())))
         return false;
     const Entry* previous = nullptr;
     for (std::size_t written = 0;; ++written) {
