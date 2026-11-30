@@ -496,7 +496,8 @@ class BouffaloAdapter(PlatformAdapter):
     def ram_usage(self) -> tuple[MemoryUsage, ...]:
         output = self.native / "build_out"
         stem = f"newmota_{self.context.environment.sdk_target}"
-        # The nocache windows alias ram_memory: their sections count, their length does not.
+        # BL616 and BL618DG reserve ram_nocache in the cached ram region via
+        # .ram_skip_nocache_region, which already accounts for those bytes and their padding.
         return (
             linker_ram_usage(
                 min(output.glob(f"{stem}*.elf")),
@@ -504,9 +505,9 @@ class BouffaloAdapter(PlatformAdapter):
                 {
                     "itcm_memory": True,
                     "dtcm_memory": True,
+                    "ram": True,
                     "ram_memory": True,
                     "ram_wifi": True,
-                    "ram_nocache": False,
                     "nocache_memory": False,
                 },
             ),
