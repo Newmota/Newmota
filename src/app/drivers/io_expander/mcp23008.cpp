@@ -21,7 +21,7 @@ Mcp23008::~Mcp23008() {
 }
 
 bool Mcp23008::open(std::uint8_t bus, std::uint8_t address) {
-    if (lease_.generation || address < 0x20 || address > 0x27 ||
+    if (lease_.held() || address < 0x20 || address > 0x27 ||
         !i2c_devices::claim(bus, address, lease_))
         return false;
     bus_ = bus;
@@ -30,13 +30,12 @@ bool Mcp23008::open(std::uint8_t bus, std::uint8_t address) {
     if (read(0x05, configuration))
         return true;
     i2c_devices::release(lease_);
-    lease_ = {};
     return false;
 }
 
 bool Mcp23008::read(std::uint8_t reg, std::uint8_t& value) const {
     std::uint8_t result{};
-    if (!lease_.generation || reg > 0x0a ||
+    if (!lease_.held() || reg > 0x0a ||
         platform::i2c::transfer(bus_, address_, &reg, 1, &result, 1) !=
             platform::i2c::Result::success)
         return false;
@@ -46,7 +45,7 @@ bool Mcp23008::read(std::uint8_t reg, std::uint8_t& value) const {
 
 bool Mcp23008::write(std::uint8_t reg, std::uint8_t value) {
     const std::uint8_t data[]{reg, value};
-    return lease_.generation && reg <= 0x0a && reg != 7 && reg != 8 &&
+    return lease_.held() && reg <= 0x0a && reg != 7 && reg != 8 &&
            platform::i2c::transfer(bus_, address_, data, 2, nullptr, 0) ==
                platform::i2c::Result::success;
 }

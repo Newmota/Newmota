@@ -23,6 +23,7 @@
 #include "services/time/time_service.h"
 #include <array>
 #include <limits>
+#include <utility>
 
 namespace newmota::rtc {
 namespace {
@@ -124,7 +125,6 @@ void Service::reset() {
     if (time_)
         time_->bind_automatic_sync(nullptr, nullptr);
     i2c_devices::release(lease_);
-    lease_ = {};
     driver_ = nullptr;
     prepared_ = false;
     time_ = nullptr;
@@ -179,7 +179,7 @@ void Service::initialize(TimeService& time, const std::uint32_t now) {
                 continue;
             }
             driver_ = driver;
-            lease_ = candidate;
+            lease_ = std::move(candidate);
             snapshot_.chip = driver->name;
             snapshot_.bus = static_cast<std::uint8_t>(bus + 1);
             prepared_ = !driver_->prepare || driver_->prepare(bus);

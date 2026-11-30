@@ -169,6 +169,7 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
     "USE_BH1750": ("Sensors", "BH1750 illuminance sensor (I2C)."),
     "USE_TC74": ("Sensors", "TC74 temperature sensor (I2C)."),
     "USE_BME280": ("Sensors", "BME280 temperature, pressure and humidity sensor (I2C)."),
+    "USE_SHT3X": ("Sensors", "SHT3x, SHTC3 and SHT4x temperature and humidity sensors (I2C)."),
     "USE_DHT": ("Sensors", "DHT temperature and humidity sensor."),
     # Display and UI
     "USE_DISPLAY": ("Display and UI", "Descriptor-driven display service and Berry module."),

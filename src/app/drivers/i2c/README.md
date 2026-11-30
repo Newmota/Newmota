@@ -9,14 +9,22 @@ With `USE_WEBCAM`, the Template's `WEBCAM_SIOC`/`WEBCAM_SIOD` pins become the fi
 has no `I2C SCL`/`I2C SDA` pins. That bus enables the weak internal pull-ups, because camera
 modules commonly rely on them for SCCB; see the [camera guide](../camera/README.md).
 
-## Slave-address leases
+## Slave-address claims
 
-ADE7953 I2C, ADE7880, MCP23008, universal display touch, and the optional external RTC
-owner select `i2c_device_claims.cpp` as a shared dependency. Its
-application-task-only owner provides at most 16 exclusive bus/address leases.
-Generation IDs are never reused; a stale release cannot free a newer lease.
-The implementation is included once when several participating drivers are selected.
-SPI-only ADE7953 selections do not include or call it.
+ADE7953 I2C, ADE7880, MCP23008, universal display touch, the optional external RTC
+owner and the I2C sensor drivers select `i2c_device_claims.cpp` as a shared dependency.
+Like Tasmota's `I2cSetActive`, it keeps one bit per bus and seven-bit address (a 128-bit
+map per bus, so every address can be claimed at once), owned by the application task.
+Drivers outside the sensor frame hold a two-byte move-only lease; releasing it is
+idempotent and empties it, so a second release frees nothing. The implementation is
+included once when several participating drivers are selected. SPI-only ADE7953
+selections do not include or call it.
+
+The first claim wins. Explicitly configured owners claim first: energy meters, the RTC
+and display touch initialize before the sensors scan. Sensor drivers then claim in
+registry order, drivers that identify their chip before those that only see an ACK
+(TC74). After `SensorDriver <name> 0` and a restart, the next driver can claim that driver's
+addresses.
 
 An address lease reserves a logical slave, independently of the hardware owner's
 SCL/SDA pad claims. Device teardown releases the lease after its protocol work stops.

@@ -281,6 +281,11 @@ ENERGY_INJECT_FEATURES = ("USE_ENERGY_DUMMY", "USE_BERRY_ENERGY_API")
 
 # Standard and Large default to what Tasmota's tasmota32 build carries and Newmota implements.
 STANDARD_PROFILES = ("Standard", "Large")
+# Shared by the in-house I2C sensor drivers; listed once per driver, built once.
+I2C_SENSOR_FRAME = (
+    "app/drivers/sensors/i2c_sensor.cpp",
+    "app/drivers/i2c/i2c_device_claims.cpp",
+)
 
 # Optional modules, off unless their profiles name the environment's profile. Extend this
 # registry when a module is added; native adapters translate the resolved requirements only.
@@ -1105,21 +1110,18 @@ OPTIONAL_FEATURES = {
     "USE_RX8130": FeatureSpec(("app/drivers/rtc/epson.cpp",), dependencies=("USE_RTC_CHIPS",)),
     # Upstream spells RX8130CE as RX8030; both names select one physical model.
     "USE_RX8030": FeatureSpec((), dependencies=("USE_RX8130",)),
+    # I2C sensors claim addresses in this order: chips the drivers identify come before
+    # drivers that only see an ACK (TC74), so an identified chip is never taken.
     "USE_BH1750": FeatureSpec(
-        ("app/drivers/sensors/bh1750.cpp",),
+        ("app/drivers/sensors/bh1750.cpp", *I2C_SENSOR_FRAME),
         sensor=SensorSpec(
             1, "bh1750_driver", "BH1750", "Illuminance", output_fields=("Illuminance",)
         ),
         dependencies=("USE_I2C",),
         profiles=STANDARD_PROFILES,
     ),
-    "USE_TC74": FeatureSpec(
-        ("app/drivers/sensors/tc74.cpp",),
-        sensor=SensorSpec(2, "tc74_driver", "TC74", "Temperature", output_fields=("Temperature",)),
-        dependencies=("USE_I2C",),
-    ),
     "USE_BME280": FeatureSpec(
-        ("app/drivers/sensors/bme280.cpp",),
+        ("app/drivers/sensors/bme280.cpp", *I2C_SENSOR_FRAME),
         sensor=SensorSpec(
             3,
             "bme280_driver",
@@ -1129,6 +1131,23 @@ OPTIONAL_FEATURES = {
         ),
         dependencies=("USE_I2C",),
         profiles=STANDARD_PROFILES,
+    ),
+    # One driver for SHT3x, SHTC3 and SHT4x, as Tasmota's xsns_14_sht3x.
+    "USE_SHT3X": FeatureSpec(
+        ("app/drivers/sensors/sht3x.cpp", *I2C_SENSOR_FRAME),
+        sensor=SensorSpec(
+            8,
+            "sht3x_driver",
+            "SHT3X",
+            "Temperature,Humidity,DewPoint",
+            output_fields=("Temperature", "Humidity", "DewPoint"),
+        ),
+        dependencies=("USE_I2C",),
+    ),
+    "USE_TC74": FeatureSpec(
+        ("app/drivers/sensors/tc74.cpp", *I2C_SENSOR_FRAME),
+        sensor=SensorSpec(2, "tc74_driver", "TC74", "Temperature", output_fields=("Temperature",)),
+        dependencies=("USE_I2C",),
     ),
     "USE_DHT": FeatureSpec(
         ("app/drivers/sensors/dht.cpp",),

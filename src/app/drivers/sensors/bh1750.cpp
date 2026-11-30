@@ -1,5 +1,5 @@
 /*
-  bh1750.cpp - owned I2C and optional driver support for Newmota
+  bh1750.cpp - Optional BH1750 illuminance driver
 
   Copyright (C) 2026 Christian Baars and Newmota contributors
 
@@ -9,73 +9,50 @@
   (at your option) any later version.
 */
 
-#include "drivers/sensors/sensor_service.h"
-#include "core/command/command.h"
-#include "newmota/platform/i2c.h"
-#include <cstdio>
+/** @file bh1750.cpp
+ * @brief BH1750 in continuous high-resolution mode on the shared I2C sensor frame.
+ */
+#include "drivers/sensors/i2c_sensor.h"
 
 namespace newmota {
+// External and uniquely named, so the hooks generated from it are unique to this driver.
+extern const i2c_sensor::Driver bh1750_frame;
+
 namespace {
-std::array<SensorSample, 4> samples{};
-std::uint32_t initialized_at{};
+using namespace i2c_sensor;
 
-/** @brief Clears discovery and current output without touching the bus. */
-void reset() {
-    samples = {};
+struct Bh1750Slot {
+    Slot head;
+    std::int32_t value[1];
+};
+
+static_assert(layout<Bh1750Slot>(1));
+
+Bh1750Slot slots[4]{};
+constexpr std::uint8_t kAddresses[]{0x23, 0x5c};
+constexpr Field kFields[]{{"Illuminance", SensorQuantity::illuminance}};
+constexpr Model kModels[]{{"BH1750", 1}};
+
+/** @brief Starts continuous measurements; the chip has no ID, so an ACK is the detection. */
+bool attach(Slot& dev) {
+    const std::uint8_t command = 0x10; // Continuous high resolution, default MTreg 69.
+    return write_bytes(dev, &command, 1);
 }
 
-/** @brief Starts default continuous measurements at the selected device addresses. */
-void initialize(std::uint32_t now, const Hardware*) {
-    initialized_at = now;
-    std::size_t i = 0;
-    for (std::uint8_t bus = 0; bus < 2; ++bus)
-        for (std::uint8_t address : {std::uint8_t{0x23}, std::uint8_t{0x5c}}) {
-            auto& sample = samples[i++];
-            sample = {bus, address};
-            const std::uint8_t command = 0x10; // Continuous high resolution, default MTreg 69.
-            sample.detected = platform::i2c::transfer(bus, address, &command, 1, nullptr, 0) ==
-                              platform::i2c::Result::success;
-        }
-}
-
-/** @brief Reads fresh illuminance after the maximum conversion interval. */
-void poll(std::uint32_t now) {
-    if (now - initialized_at < 180)
-        return; // Maximum default conversion time.
-    for (auto& sample : samples) {
-        if (!sample.detected)
-            continue;
-        std::uint8_t data[2]{};
-        sample.valid = platform::i2c::transfer(sample.bus, sample.address, nullptr, 0, data, 2) ==
-                       platform::i2c::Result::success;
-        if (sample.valid)
-            sample.value = ((std::uint32_t(data[0]) << 8) | data[1]) * 10000 / 12;
-    }
-}
-
-bool visit_readings(SensorReadingVisitor visitor, void* context) {
-    unsigned detected = 0;
-    for (const auto& sample : samples)
-        if (sample.detected)
-            ++detected;
-    for (const auto& sample : samples) {
-        if (!sample.valid)
-            continue;
-        char sensor[16]{};
-        if (detected == 1) {
-            std::snprintf(sensor, sizeof(sensor), "BH1750");
-        } else {
-            std::snprintf(sensor, sizeof(sensor), "BH1750-%02X%s", unsigned(sample.address),
-                sample.bus == 0 ? "" : "-2");
-        }
-        if (!visitor(context, {sensor, "Illuminance", SensorQuantity::illuminance, sample.value}))
-            return false;
-    }
-    return true;
+/** @brief Reads the latest conversion; at most 180 ms old after the warm-up poll. */
+Read read(Slot& dev, std::uint32_t) {
+    std::uint8_t data[2]{};
+    if (!read_bytes(dev, data, sizeof data))
+        return Read::fail;
+    as<Bh1750Slot>(dev).value[0] = std::int32_t(be16(data) * 10000U / 12U);
+    return Read::fresh;
 }
 
 } // namespace
 
+constexpr i2c_sensor::Driver bh1750_frame{kAddresses, std::size(kAddresses), kModels, kFields,
+    std::size(kFields), &slots[0].head, sizeof(Bh1750Slot), std::size(slots), attach, read, false};
+
 // Constant lifecycle descriptor: no static constructor or linker discovery.
-extern const SensorDriverHooks bh1750_driver{reset, initialize, poll, visit_readings};
+extern const SensorDriverHooks bh1750_driver = i2c_sensor::hooks<bh1750_frame>();
 } // namespace newmota

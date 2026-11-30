@@ -1899,6 +1899,11 @@ void SynchronizeMqttConfiguration() {
     gps::service().initialize(
         hardware_runtime.hardware(), time_service, platform::monotonic_milliseconds());
 #endif
+#if USE_DISPLAY
+    // Explicitly configured I2C owners (energy, RTC, touch) claim their addresses before the
+    // sensor scan, so a scanning sensor driver never takes a configured device.
+    (void)initialize_display_from_filesystem(hardware_runtime.hardware());
+#endif
 #if USE_SENSORS
     sensor_service().initialize(platform::monotonic_milliseconds(), settings.sensor_settings(),
         &hardware_runtime.hardware());
@@ -1908,9 +1913,6 @@ void SynchronizeMqttConfiguration() {
         (void)settings.option(177U, exact_history); // SetOption177: 5-minute history points
         (void)sensor_history().initialize(exact_history != 0U);
     }
-#endif
-#if USE_DISPLAY
-    (void)initialize_display_from_filesystem(hardware_runtime.hardware());
 #endif
 
 #if USE_ESP_HOSTED

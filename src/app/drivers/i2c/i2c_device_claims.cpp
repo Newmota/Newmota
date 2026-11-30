@@ -10,7 +10,7 @@
 */
 
 /** @file i2c_device_claims.cpp
- * @brief Retains exclusive logical slave leases for cooperating I2C drivers.
+ * @brief Keeps the per-bus 128-bit ownership bitmap for cooperating I2C drivers.
  */
 #include "drivers/i2c/i2c_device_claims.h"
 #include "newmota/platform/i2c.h"
@@ -18,38 +18,37 @@
 
 namespace newmota::i2c_devices {
 namespace {
-struct Entry {
-    std::uint32_t generation{};
-    std::uint8_t bus{}, address{};
-};
-
-std::array<Entry, 16> entries{};
-std::uint32_t generation{};
+using Bitmap = std::array<std::uint32_t, 4>; // 128 addresses
+std::array<Bitmap, platform::i2c::kBusCount> claimed{};
 } // namespace
 
-bool claim(std::uint8_t bus, std::uint8_t address, Lease& lease) {
-    if (lease.generation || !address || address > 0x7f || !platform::i2c::available(bus) ||
-        generation == UINT32_MAX)
+bool claim(const std::uint8_t bus, const std::uint8_t address) {
+    if (!address || address > 0x7f || bus >= claimed.size() || !platform::i2c::available(bus))
         return false;
-    Entry* free{};
-    for (auto& entry : entries) {
-        if (entry.generation && entry.bus == bus && entry.address == address)
-            return false;
-        if (!entry.generation && !free)
-            free = &entry;
-    }
-    if (!free)
+    auto& word = claimed[bus][address >> 5];
+    const auto bit = std::uint32_t{1} << (address & 31);
+    if (word & bit)
         return false;
-    *free = {++generation, bus, address};
-    lease = {generation};
+    word |= bit;
     return true;
 }
 
-void release(Lease lease) {
-    for (auto& entry : entries)
-        if (lease.generation && entry.generation == lease.generation) {
-            entry = {};
-            return;
-        }
+void release(const std::uint8_t bus, const std::uint8_t address) {
+    if (address <= 0x7f && bus < claimed.size())
+        claimed[bus][address >> 5] &= ~(std::uint32_t{1} << (address & 31));
+}
+
+bool claim(const std::uint8_t bus, const std::uint8_t address, Lease& lease) {
+    if (lease.held() || !claim(bus, address))
+        return false;
+    lease.bus_ = bus;
+    lease.address_ = address;
+    return true;
+}
+
+void release(Lease& lease) {
+    if (lease.held())
+        release(lease.bus_, lease.address_);
+    lease.address_ = 0;
 }
 } // namespace newmota::i2c_devices

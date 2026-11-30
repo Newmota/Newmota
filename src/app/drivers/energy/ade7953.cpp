@@ -125,7 +125,7 @@ bool i2c_claim(std::uint8_t bus, i2c_devices::Lease& lease) {
 #endif
 }
 
-void i2c_release(i2c_devices::Lease lease) {
+void i2c_release(i2c_devices::Lease& lease) {
 #if USE_ADE7953_EM || USE_ADE7953_PLUS2PM
     i2c_devices::release(lease);
 #else

@@ -394,6 +394,9 @@ bool initialize_display_from_filesystem(const Hardware& hardware) {
     const auto opened = platform::display::open(
         resolved_descriptor.data(), resolved_size, parsed_info, error.data(), error.size());
     if (opened != platform::display::Result::success) {
+#if USE_UNIVERSAL_TOUCH
+        i2c_devices::release(touch_lease); // Leaves the address to the sensor scan.
+#endif
         AddLog(LogLevel::error, "DSP: initialization failed: %s (%s)", result_name(opened),
             error[0] == '\0' ? "no driver detail" : error.data());
         return false;

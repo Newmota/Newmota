@@ -320,10 +320,15 @@ MK SKY BLU, SolaX X1, Teleinfo and BIOPDU runtime drivers are deferred until exp
 request; their permanent IDs remain provenance only. BL6523 and the Shelly 2.5
 ADE7953 mapping are excluded; other ADE7953 variants and generic ADE7880 remain.
 
-Optional `USE_BH1750`, `USE_TC74`, and `USE_BME280` drivers automatically select `USE_I2C`
-and use the configured shared buses. `USE_I2C` also exposes `I2CScan` for probing active
-buses. The Bosch driver detects BME280 and BMP280 devices;
-BMP280 readings omit humidity. `USE_DHT` adds DHT11, DHT22, and SI7021 pulse-reading support
+Optional `USE_BH1750`, `USE_TC74`, `USE_BME280`, and `USE_SHT3X` drivers automatically select
+`USE_I2C` and use the configured shared buses. `USE_I2C` also exposes `I2CScan` for probing
+active buses. The Bosch driver detects BME280 and BMP280 devices;
+BMP280 readings omit humidity. `USE_SHT3X` covers Sensirion SHT3x (0x44/0x45), SHTC3 (0x70)
+and SHT4x (0x44–0x46), named `SHT3X`, `SHTC3` and `SHT4X` as in Tasmota, with temperature,
+humidity and dew point; it is off in every profile. These I2C drivers share one frame: at boot
+each claims the free addresses it finds, logs `I2C: <name> found at 0x<addr> on bus<n>`,
+skips the first one-second poll while the chip converts, then reads once per second. Several
+devices of one driver are named `<name>-<addr>`, with `-2` on the second bus. `USE_DHT` adds DHT11, DHT22, and SI7021 pulse-reading support
 on all five platform families when assigned to a pin with digital input and output capability.
 Use the matching `GPIO_DHT11`, `GPIO_DHT22`, or `GPIO_SI7021` assignment. The DHT driver
 supports one assignment of each model. BH1750, BME280 and DHT are on by default in Standard and
@@ -337,8 +342,9 @@ Celsius or Fahrenheit. Pressure uses `SetOption24` to select hPa or mercury unit
 `SetOption139` selects inHg instead of mmHg. `TempRes`, `HumRes`, and `PressRes` set each
 measurement's decimal precision from 0 through 3; each defaults to one decimal place.
 `TempOffset` accepts -12.6 through 12.6 and `HumOffset` accepts -10.0 through 10.0, in
-tenths. Temperature compensation is applied in the selected output unit. A failed sensor
-sample is omitted until the next successful reading. Browser readings include sensor names,
+tenths. Temperature compensation is applied in the selected output unit. A failed I2C
+sensor read or one with no new data keeps the last values; after five such polls in a row they
+are omitted until the next successful reading. Other failed sensor samples are omitted until the next successful reading. Browser readings include sensor names,
 fields, labels, projected units, and numeric values. Drivers do not render individual HTML
 callbacks.
 
@@ -531,7 +537,7 @@ and not kept.
 
 `SensorDriver` maps compiled stable IDs to driver names. `SensorDriver <name>` reports the
 measurement fields, output routes, and enabled state; for example, `SensorDriver BH1750`,
-`SensorDriver TC74`, `SensorDriver BME280`, `SensorDriver DHT`, or `SensorDriver ENERGY`, which
+`SensorDriver TC74`, `SensorDriver BME280`, `SensorDriver SHT3X`, `SensorDriver DHT`, or `SensorDriver ENERGY`, which
 is the energy meter's Home card. Append `0` to disable a
 driver or `1` to enable and probe again. Changes are saved before they take effect.
 Disabled drivers clear current samples and perform no probing or polling, including after
