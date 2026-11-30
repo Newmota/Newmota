@@ -345,6 +345,9 @@ void sensor_classes(const Entity& entity, const char*& device_class, const char*
     case SensorQuantity::volatile_organic:
         device_class = "volatile_organic_compounds";
         break;
+    case SensorQuantity::volatile_organic_parts:
+        device_class = "volatile_organic_compounds_parts";
+        break;
     case SensorQuantity::distance:
         device_class = "distance";
         break;
@@ -362,6 +365,8 @@ void sensor_classes(const Entity& entity, const char*& device_class, const char*
         break;
     case SensorQuantity::impedance:
     case SensorQuantity::particulate:
+    case SensorQuantity::particulate_tenths:
+    case SensorQuantity::air_quality_index:
     case SensorQuantity::count:
     case SensorQuantity::uv_index:
     case SensorQuantity::state:

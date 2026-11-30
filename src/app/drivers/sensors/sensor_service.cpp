@@ -242,11 +242,16 @@ const char* unit(SensorQuantity quantity, const SensorPresentation& settings) {
         return "var";
     case SensorQuantity::frequency:
         return "Hz";
+    case SensorQuantity::volatile_organic_parts:
+        return "ppb";
+    case SensorQuantity::particulate_tenths:
+        return "µg/m³";
     case SensorQuantity::power_factor:
     case SensorQuantity::other:
     case SensorQuantity::state:
     case SensorQuantity::count:
     case SensorQuantity::uv_index:
+    case SensorQuantity::air_quality_index:
         break;
     }
     return "";
@@ -342,6 +347,7 @@ bool project_reading(const SensorReading& reading, const SensorPresentation& set
         precision = 3;
         break;
     case SensorQuantity::uv_index:
+    case SensorQuantity::particulate_tenths:
         precision = 1;
         break;
     default:
@@ -433,8 +439,11 @@ bool write_field(void* opaque, const SensorReading& reading) {
     c.temperature |= reading.quantity == SensorQuantity::temperature ||
                      reading.quantity == SensorQuantity::dew_point;
     c.pressure |= reading.quantity == SensorQuantity::pressure;
-    // The dashboard needs a self-named unit; StatusSNS and MQTT carry the plain value.
-    const bool own_unit = c.dashboard && reading.quantity == SensorQuantity::other;
+    // The dashboard needs a self-named unit; StatusSNS and MQTT carry the plain value. Its unit
+    // table gives TVOC in µg/m³ (BLE), so a TVOC in ppb names its unit too.
+    const bool own_unit =
+        c.dashboard && (reading.quantity == SensorQuantity::other ||
+                           reading.quantity == SensorQuantity::volatile_organic_parts);
     return c.output.json_string(reading.field) && c.output.write(own_unit ? ":{\"v\":" : ":") &&
            number(c.output, value, precision) &&
            (!own_unit || (c.output.write(",\"u\":") &&

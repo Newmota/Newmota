@@ -1110,9 +1110,10 @@ OPTIONAL_FEATURES = {
     "USE_RX8130": FeatureSpec(("app/drivers/rtc/epson.cpp",), dependencies=("USE_RTC_CHIPS",)),
     # Upstream spells RX8130CE as RX8030; both names select one physical model.
     "USE_RX8030": FeatureSpec((), dependencies=("USE_RX8130",)),
-    # I2C sensors claim addresses in this order, Tasmota's xsns order where it matters: chips the
-    # drivers identify come before drivers that only see an ACK or a power-on register value
-    # (LM75AD before TC74, which would accept an LM75), so an identified chip is never taken.
+    # I2C sensors claim addresses in Tasmota's xsns order (HTU 08, BMP 09, BH1750 10, SHT3X 14,
+    # SGP30 21, SCD30 42, AHT1X 63, SCD40 92, SEN5X 103) except that chips the drivers identify
+    # come before drivers that only see an ACK or a power-on register value (LM75AD 26 last but
+    # one, before TC74, which would accept an LM75), so an identified chip is never taken.
     # One driver for HTU21, Si7013, Si7020 and Si7021, as Tasmota's xsns_08_htu21.
     "USE_HTU": FeatureSpec(
         ("app/drivers/sensors/htu21.cpp", *I2C_SENSOR_FRAME),
@@ -1126,14 +1127,7 @@ OPTIONAL_FEATURES = {
         dependencies=("USE_I2C",),
         profiles=STANDARD_PROFILES,
     ),
-    "USE_BH1750": FeatureSpec(
-        ("app/drivers/sensors/bh1750.cpp", *I2C_SENSOR_FRAME),
-        sensor=SensorSpec(
-            1, "bh1750_driver", "BH1750", "Illuminance", output_fields=("Illuminance",)
-        ),
-        dependencies=("USE_I2C",),
-        profiles=STANDARD_PROFILES,
-    ),
+    # One driver for BME280, BMP280 and BMP085/BMP180, as Tasmota's xsns_09_bmp (USE_BMP).
     "USE_BME280": FeatureSpec(
         ("app/drivers/sensors/bme280.cpp", *I2C_SENSOR_FRAME),
         sensor=SensorSpec(
@@ -1142,6 +1136,14 @@ OPTIONAL_FEATURES = {
             "BME280",
             "Temperature,Pressure,Humidity",
             output_fields=("Temperature", "Pressure", "Humidity"),
+        ),
+        dependencies=("USE_I2C",),
+        profiles=STANDARD_PROFILES,
+    ),
+    "USE_BH1750": FeatureSpec(
+        ("app/drivers/sensors/bh1750.cpp", *I2C_SENSOR_FRAME),
+        sensor=SensorSpec(
+            1, "bh1750_driver", "BH1750", "Illuminance", output_fields=("Illuminance",)
         ),
         dependencies=("USE_I2C",),
         profiles=STANDARD_PROFILES,
@@ -1155,6 +1157,26 @@ OPTIONAL_FEATURES = {
             "SHT3X",
             "Temperature,Humidity,DewPoint",
             output_fields=("Temperature", "Humidity", "DewPoint"),
+        ),
+        dependencies=("USE_I2C",),
+        profiles=STANDARD_PROFILES,
+    ),
+    # As Tasmota's xsns_21_sgp30.
+    "USE_SGP30": FeatureSpec(
+        ("app/drivers/sensors/sgp30.cpp", *I2C_SENSOR_FRAME),
+        sensor=SensorSpec(14, "sgp30_driver", "SGP30", "eCO2,TVOC", output_fields=("eCO2", "TVOC")),
+        dependencies=("USE_I2C",),
+        profiles=STANDARD_PROFILES,
+    ),
+    # As Tasmota's xsns_42_scd30.
+    "USE_SCD30": FeatureSpec(
+        ("app/drivers/sensors/scd30.cpp", *I2C_SENSOR_FRAME),
+        sensor=SensorSpec(
+            13,
+            "scd30_driver",
+            "SCD30",
+            "CarbonDioxide,Temperature,Humidity,DewPoint",
+            output_fields=("CarbonDioxide", "Temperature", "Humidity", "DewPoint"),
         ),
         dependencies=("USE_I2C",),
         profiles=STANDARD_PROFILES,
@@ -1180,6 +1202,29 @@ OPTIONAL_FEATURES = {
             "SCD40",
             "CarbonDioxide,Temperature,Humidity,DewPoint",
             output_fields=("CarbonDioxide", "Temperature", "Humidity", "DewPoint"),
+        ),
+        dependencies=("USE_I2C",),
+        profiles=STANDARD_PROFILES,
+    ),
+    # SEN50, SEN54 and SEN55, as Tasmota's xsns_103_sen5x.
+    "USE_SEN5X": FeatureSpec(
+        ("app/drivers/sensors/sen5x.cpp", *I2C_SENSOR_FRAME),
+        sensor=SensorSpec(
+            15,
+            "sen5x_driver",
+            "SEN5X",
+            "PM1,PM2.5,PM4,PM10,NOx,VOC,Temperature,Humidity,DewPoint",
+            output_fields=(
+                "PM1",
+                "PM2.5",
+                "PM4",
+                "PM10",
+                "NOx",
+                "VOC",
+                "Temperature",
+                "Humidity",
+                "DewPoint",
+            ),
         ),
         dependencies=("USE_I2C",),
         profiles=STANDARD_PROFILES,

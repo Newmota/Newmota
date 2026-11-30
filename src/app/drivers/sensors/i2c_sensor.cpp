@@ -22,6 +22,8 @@
 #include <cstring>
 
 namespace newmota::i2c_sensor {
+static_assert(platform::i2c::kBusCount <= 2, "Slot::bus holds one bit");
+
 namespace {
 Slot& slot(const Driver& driver, std::size_t index) {
     return *reinterpret_cast<Slot*>(
@@ -74,7 +76,7 @@ void initialize(const Driver& driver) {
             if (!i2c_devices::claim(bus, address))
                 continue; // Absent bus or owned by an earlier driver.
             auto& dev = slot(driver, used);
-            dev.bus = bus;
+            dev.bus = bus & 1U;
             dev.address = address;
             if (!driver.attach(dev)) {
                 i2c_devices::release(bus, address);
@@ -166,13 +168,15 @@ bool sensirion_read_words(const Slot& dev, std::uint16_t* const words, const std
         return false;
     if (wait_ms)
         platform::delay_microseconds(std::min<std::uint32_t>(wait_ms, 50) * 1000U);
-    if (!read_bytes(dev, data, count * 3))
-        return false;
-    for (std::size_t i = 0; i < count; ++i) {
-        const auto* word = data + i * 3;
-        if (crc8_sensirion(word, 2) != word[2])
+    return read_bytes(dev, data, count * 3) && sensirion_words(data, words, count);
+}
+
+bool sensirion_words(
+    const std::uint8_t* data, std::uint16_t* const words, const std::size_t count) {
+    for (std::size_t i = 0; i < count; ++i, data += 3) {
+        if (crc8_sensirion(data, 2) != data[2])
             return false;
-        words[i] = be16(word);
+        words[i] = be16(data);
     }
     return true;
 }

@@ -54,6 +54,9 @@ constexpr std::int32_t kStep[] = {
     0,    // reactive power
     0,    // power factor
     0,    // frequency
+    1000, // volatile organic compounds: ppb
+    100,  // particulates: 0.1 µg/m³
+    1000, // VOC or NOx index
     0,    // other: a unit of the reading's own
 };
 static_assert(sizeof(kStep) / sizeof(kStep[0]) == std::size_t(SensorQuantity::other) + 1);

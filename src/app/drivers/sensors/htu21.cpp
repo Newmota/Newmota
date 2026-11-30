@@ -44,8 +44,7 @@ constexpr Field kFields[]{{"Temperature", SensorQuantity::temperature},
 
 enum : std::uint8_t { kHtu21, kSi7013, kSi7020, kSi7021, kOther };
 
-constexpr Model kModels[]{
-    {"HTU21", 7}, {"SI7013", 7}, {"SI7020", 7}, {"SI7021", 7}, {"T/RH?", 7}};
+constexpr Model kModels[]{{"HTU21", 7}, {"SI7013", 7}, {"SI7020", 7}, {"SI7021", 7}, {"T/RH?", 7}};
 constexpr std::uint8_t kMeasureTemperature = 0xf3, kMeasureHumidity = 0xf5; // No hold master.
 
 bool send(const Slot& dev, const std::uint8_t command) {

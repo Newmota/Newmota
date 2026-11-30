@@ -35,7 +35,8 @@ struct SensorSample {
 // hPa, percent battery charge, percent soil moisture, µS/cm, kg, ohm, dBm, seconds since the
 // last observation, 0/1 for a binary state (motion, door, leak), V, A, W, kWh, ppm, µg/m³ for
 // volatile organic compounds and particulates, m, a plain count, the UV index, VA, var, a power
-// factor, Hz, and a value in the unit the reading names itself.
+// factor, Hz, ppb for volatile organic compounds, µg/m³ for particulates shown to 0.1, a
+// Sensirion VOC or NOx index, and a value in the unit the reading names itself.
 enum class SensorQuantity : std::uint8_t {
     illuminance,
     temperature,
@@ -64,6 +65,9 @@ enum class SensorQuantity : std::uint8_t {
     reactive_power,
     power_factor,
     frequency,
+    volatile_organic_parts,
+    particulate_tenths,
+    air_quality_index,
     other
 };
 

@@ -2858,7 +2858,8 @@ function sensorCard(name, readings) {
 // Fixed units by field name, as in Tasmota's JSON; a field not listed shows its number alone.
 const SENSOR_UNITS = {Humidity: "%", Illuminance: "lx", Battery: "%", Moisture: "%", Fertility: "µS/cm",
   Weight: "kg", Impedance: "Ω", RSSI: "dBm", LastSeen: "s", NMT: "s", Voltage: "V", Current: "A",
-  Power: "W", Energy: "kWh", CarbonDioxide: "ppm", TVOC: "µg/m³", "PM2.5": "µg/m³", PM10: "µg/m³",
+  Power: "W", Energy: "kWh", CarbonDioxide: "ppm", eCO2: "ppm", TVOC: "µg/m³", PM1: "µg/m³",
+  "PM2.5": "µg/m³", PM4: "µg/m³", PM10: "µg/m³",
   Distance: "m", PowerTotal: "W", ApparentPower: "VA", ReactivePower: "var", Frequency: "Hz",
   Today: "kWh", Yesterday: "kWh", Total: "kWh", ExportActive: "kWh", CurrentNeutral: "A"};
 const SENSOR_AGE_FIELDS = new Set(["LastSeen", "NMT"]);

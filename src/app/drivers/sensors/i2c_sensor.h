@@ -27,12 +27,12 @@
 namespace newmota::i2c_sensor {
 /** @brief Common slot header; a driver's slot type starts with it as member `head`. */
 struct Slot {
-    std::uint8_t bus;        ///< Zero-based bus.
     std::uint8_t address;    ///< Seven-bit address; 0 marks a free slot.
+    std::uint8_t bus : 1;    ///< Zero-based bus (two at most).
     std::uint8_t model : 3;  ///< Index into Driver::models, set by attach.
     std::uint8_t misses : 3; ///< Polls without a new reading in a row, saturating at kMaxMisses.
     std::uint8_t fresh : 1;  ///< Attached and not polled yet: the first poll only clears it.
-    std::uint8_t valid; ///< Mask of fields whose value is current, bit n for Driver::fields[n].
+    std::uint16_t valid; ///< Mask of fields whose value is current, bit n for Driver::fields[n].
 };
 
 static_assert(sizeof(Slot) == 4);
@@ -56,8 +56,8 @@ struct Field {
 };
 
 struct Model {
-    const char* name;    ///< Sensor name, also the "found" log name.
-    std::uint8_t fields; ///< Mask over Driver::fields this model reports.
+    const char* name;     ///< Sensor name, also the "found" log name.
+    std::uint16_t fields; ///< Mask over Driver::fields this model reports.
 };
 
 /** @brief One driver, kept in flash. */
@@ -65,7 +65,7 @@ struct Driver {
     const std::uint8_t* addresses; ///< Candidate addresses, scanned on each active bus.
     std::uint8_t address_count;
     const Model* models;
-    const Field* fields; ///< Output order; at most eight.
+    const Field* fields; ///< Output order; at most sixteen.
     std::uint8_t field_count;
     Slot* slots;           ///< Header of the driver's first static slot.
     std::uint16_t stride;  ///< sizeof the driver's slot type.
@@ -124,6 +124,11 @@ template <const Driver& D> [[nodiscard]] constexpr SensorDriverHooks hooks() {
  */
 [[nodiscard]] bool sensirion_read_words(
     const Slot& dev, std::uint16_t* words, std::size_t count, std::uint32_t wait_ms = 0);
+/** @brief Decodes @p count received Sensirion words (two bytes and a CRC each); false on any CRC
+ * mismatch. For drivers that read with their own transfer deadline (SCD30).
+ */
+[[nodiscard]] bool sensirion_words(
+    const std::uint8_t* data, std::uint16_t* words, std::size_t count);
 /** @brief Sensirion CRC-8: polynomial 0x31, initial value 0xFF; HTU21 and Si70xx start at 0. */
 [[nodiscard]] std::uint8_t crc8_sensirion(
     const std::uint8_t* data, std::size_t size, std::uint8_t init = 0xff);

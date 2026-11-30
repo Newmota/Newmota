@@ -87,8 +87,7 @@ bool attach(Slot& dev) {
 
 Read read(Slot& dev, std::uint32_t) {
     std::uint8_t data[7]{};
-    const bool ok =
-        as<AhtSlot>(dev).started && read_bytes(dev, data, dev.model == kAht1x ? 6 : 7);
+    const bool ok = as<AhtSlot>(dev).started && read_bytes(dev, data, dev.model == kAht1x ? 6 : 7);
     if (ok && (data[0] & kBusy))
         return Read::wait; // Still converting: read it on the next poll.
     start(dev);            // A failed start shows as a failed read one second later.
