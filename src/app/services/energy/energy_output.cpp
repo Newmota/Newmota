@@ -114,22 +114,32 @@ bool project_ac(const Sample& sample, const Sample& voltage, AcProjection& resul
         result.reactive = sample.current ? sample.reactive_mvar : 0;
         return true;
     }
-    const auto apparent = static_cast<long double>(result.apparent);
-    const auto active = static_cast<long double>(power);
-    const auto square = (apparent * apparent - active * active) / 1000000;
-    if (!std::isfinite(square) || result.apparent < 0 || square < 0) {
+    // Exact integer math in mVA and mW; apparent >= power holds here. The source's W^2 domain
+    // is the mW^2 value below divided by 10^6.
+    const auto apparent = result.apparent;
+    if (apparent < 0 || power < -apparent) {
         result.reactive_valid = false;
         return true;
     }
-    const auto difference = std::floor((std::trunc(apparent / 10) - std::trunc(active / 10)) / 10);
-    if (sample.current > 5 && (difference > 15 || difference > std::trunc(apparent / 10000))) {
-        if (square < 10737418) {
-            const auto root = floor_root(static_cast<std::uint32_t>(square * 100) * 4);
-            result.reactive = std::int64_t((root + 1) / 2) * 100;
-        } else if (square <= UINT32_MAX)
-            result.reactive = std::int64_t(floor_root(static_cast<std::uint32_t>(square))) * 1000;
-        else
+    // apparent^2 - power^2 = (apparent - power) * (apparent + power); both factors lie in
+    // [0, 2^64), so unsigned wrap-around yields their exact values.
+    const auto below = std::uint64_t(apparent) - std::uint64_t(power);
+    const auto above = std::uint64_t(apparent) + std::uint64_t(power);
+    // Source deci-watt difference of centi-watt values truncated toward zero; never negative.
+    const auto difference = (apparent / 10 - power / 10) / 10;
+    if (sample.current > 5 && (difference > 15 || difference > apparent / 10000)) {
+        constexpr std::uint64_t mw_per_w2 = 1000000;
+        if (above && below > std::uint64_t(UINT32_MAX) * mw_per_w2 / above) {
             result.reactive_valid = false;
+            return true;
+        }
+        const auto square = below * above;
+        if (square < 10737418 * mw_per_w2) {
+            const auto root = floor_root(static_cast<std::uint32_t>(square / 10000) * 4);
+            result.reactive = std::int64_t((root + 1) / 2) * 100;
+        } else
+            result.reactive =
+                std::int64_t(floor_root(static_cast<std::uint32_t>(square / mw_per_w2))) * 1000;
     }
     return true;
 }

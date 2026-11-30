@@ -12,8 +12,6 @@ from newmota.host import write_if_changed
 from newmota.model import ROOT, BuildError, Environment, esp_keeps_wpa3
 from newmota.package import LayoutFacts
 
-AUDIO_MINIMUM_FLASH_KB = 4096
-
 
 @dataclass(frozen=True)
 class ResolvedFeatures:
@@ -260,7 +258,6 @@ class FeatureSpec:
     settings: tuple[FeatureSetting, ...] = ()
 
 
-MATTER_MINIMUM_FLASH_KB = 4096
 # ESP targets whose vector units esp-dsp's assembly kernels drive for Newmota.
 ESP_DSP_TARGETS = ("esp32s3", "esp32p4")
 # Cortex-M33 SDK targets whose spectrum FFT runs on CMSIS-DSP.
@@ -277,20 +274,22 @@ CMSIS_DSP_SOURCES = (
 SPI_CONTROLLER_PLATFORMS = ("pico", "amebad", "bouffalo")
 # Bouffalo targets whose SDH controller carries SDIO cards (sd_card_sdh.cpp).
 SDH_TARGETS = ("bl616", "bl618dg")
-# Beken has no Safeboot and keeps LittleFS outside its update area, so Matter fits 2 MiB there;
-# the image checks against the application slot and update area decide each build.
-MATTER_SMALL_FLASH_PLATFORMS = ("beken",)
 # Drivers overriding Device::configure_registers, write_registers or the profile hooks.
 ENERGY_REGISTER_DRIVERS = ("USE_ENERGY_DUMMY", "USE_ADE7880", "USE_ENERGY_ANALOG")
 # Features reaching Device::inject: the virtual meters and the Berry energy API.
 ENERGY_INJECT_FEATURES = ("USE_ENERGY_DUMMY", "USE_BERRY_ENERGY_API")
 
-# Keep niche modules off in every existing profile. Extend this registry when a
-# module is added; native adapters translate the resolved requirements only.
+# Standard and Large default to what Tasmota's tasmota32 build carries and Newmota implements.
+STANDARD_PROFILES = ("Standard", "Large")
+
+# Optional modules, off unless their profiles name the environment's profile. Extend this
+# registry when a module is added; native adapters translate the resolved requirements only.
 OPTIONAL_FEATURES = {
     # Plan 44: Home Assistant MQTT discovery, one retained message per entity.
     "USE_HA_DISCOVERY": FeatureSpec(
-        ("app/services/mqtt/ha_discovery.cpp",), dependencies=("USE_MQTT",)
+        ("app/services/mqtt/ha_discovery.cpp",),
+        dependencies=("USE_MQTT",),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_CRYPTO_HW_P256": FeatureSpec(
         (), roles=("application", "safeboot"), platforms=("esp",), crypto=("EC",)
@@ -326,136 +325,192 @@ OPTIONAL_FEATURES = {
         dependencies=("USE_TIME", "USE_WIFI"),
     ),
     "USE_ENERGY_LIVE_DAILY": FeatureSpec(
-        ("app/services/energy/energy_live_daily.cpp",), dependencies=("USE_ENERGY_CALENDAR",)
+        ("app/services/energy/energy_live_daily.cpp",),
+        dependencies=("USE_ENERGY_CALENDAR",),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_ENERGY_PROTECTION_POLICY": FeatureSpec(
         ("app/services/energy/energy_protection_policy.cpp",),
         dependencies=("USE_ENERGY_PROTECTION_BINDINGS", "USE_TIME"),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_ENERGY_MAX_ENERGY": FeatureSpec(
         ("app/services/energy/energy_max_energy.cpp",),
         dependencies=("USE_ENERGY_PROTECTION_POLICY", "USE_ENERGY_LIVE_DAILY"),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_ENERGY_MAX_POWER": FeatureSpec(
         ("app/services/energy/energy_max_power.cpp",),
         dependencies=("USE_ENERGY_PROTECTION_POLICY",),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_ENERGY_PROTECTION_BINDINGS": FeatureSpec(
         ("app/services/energy/energy_protection.cpp",),
         dependencies=("USE_ENERGY", "USE_POWER_TARGETS"),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_POWER_TARGETS": FeatureSpec(
-        ("app/services/power/power_targets.cpp",), dependencies=("USE_POWER_FORCE_OFF",)
+        ("app/services/power/power_targets.cpp",),
+        dependencies=("USE_POWER_FORCE_OFF",),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_ENERGY_STATUS9": FeatureSpec(
-        ("app/services/energy/energy_status.cpp",), dependencies=("USE_ENERGY",)
+        ("app/services/energy/energy_status.cpp",),
+        dependencies=("USE_ENERGY",),
+        profiles=STANDARD_PROFILES,
     ),
-    "USE_STATE_TEXT": FeatureSpec(("app/services/settings/state_text.cpp",)),
+    "USE_STATE_TEXT": FeatureSpec(
+        ("app/services/settings/state_text.cpp",), profiles=STANDARD_PROFILES
+    ),
     "USE_GLOBAL_TEMPERATURE_COMMANDS": FeatureSpec(
         (
             "app/services/temperature/global_temperature_commands.cpp",
             "app/services/temperature/global_temperature_selection.cpp",
         ),
         dependencies=("USE_GLOBAL_TEMPERATURE",),
+        profiles=STANDARD_PROFILES,
     ),
-    "USE_POWER_PROVENANCE": FeatureSpec((), dependencies=("USE_POWER_FORCE_OFF",)),
-    "USE_GLOBAL_TEMPERATURE": FeatureSpec(("app/services/temperature/global_temperature.cpp",)),
-    "USE_POWER_FORCE_OFF": FeatureSpec(("app/services/power/power_safety.cpp",)),
+    "USE_POWER_PROVENANCE": FeatureSpec(
+        (), dependencies=("USE_POWER_FORCE_OFF",), profiles=STANDARD_PROFILES
+    ),
+    "USE_GLOBAL_TEMPERATURE": FeatureSpec(
+        ("app/services/temperature/global_temperature.cpp",), profiles=STANDARD_PROFILES
+    ),
+    "USE_POWER_FORCE_OFF": FeatureSpec(
+        ("app/services/power/power_safety.cpp",), profiles=STANDARD_PROFILES
+    ),
     "USE_ENERGY_OVERTEMP": FeatureSpec(
         ("app/services/energy/energy_overtemperature.cpp",),
         dependencies=("USE_ENERGY", "USE_GLOBAL_TEMPERATURE", "USE_POWER_FORCE_OFF"),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_ENERGY_COUNTER_FILTER": FeatureSpec(
-        ("app/services/energy/energy_counter_filter.cpp",), dependencies=("USE_ENERGY",)
+        ("app/services/energy/energy_counter_filter.cpp",),
+        dependencies=("USE_ENERGY",),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_ENERGY_HARDWARE_TOTAL": FeatureSpec(
         ("app/services/energy/energy_hardware_total.cpp",),
         dependencies=("USE_ENERGY_TOTAL_COMPAT", "USE_ENERGY_COUNTER_FILTER"),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_ENERGY_CALIBRATION_LEARNING": FeatureSpec(
-        ("app/services/energy/energy_calibration_learning.cpp",), dependencies=("USE_ENERGY",)
+        ("app/services/energy/energy_calibration_learning.cpp",),
+        dependencies=("USE_ENERGY",),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_ENERGY_POWER_POLICY": FeatureSpec(
-        ("app/services/energy/energy_power_policy.cpp",), dependencies=("USE_ENERGY",)
+        ("app/services/energy/energy_power_policy.cpp",),
+        dependencies=("USE_ENERGY",),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_ENERGY_MARGINS": FeatureSpec(
-        ("app/services/energy/energy_margins.cpp",), dependencies=("USE_ENERGY_POWER_DELTA",)
+        ("app/services/energy/energy_margins.cpp",),
+        dependencies=("USE_ENERGY_POWER_DELTA",),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_ENERGY_POWER_DELTA": FeatureSpec(
-        ("app/services/energy/energy_power_delta.cpp",), dependencies=("USE_ENERGY", "USE_MQTT")
+        ("app/services/energy/energy_power_delta.cpp",),
+        dependencies=("USE_ENERGY", "USE_MQTT"),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_ENERGY_PRECISION": FeatureSpec(
-        ("app/services/energy/energy_precision.cpp",), dependencies=("USE_ENERGY",)
+        ("app/services/energy/energy_precision.cpp",),
+        dependencies=("USE_ENERGY",),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_MODBUS_USER_PRECISION": FeatureSpec(
-        (), dependencies=("USE_MODBUS_ENERGY", "USE_ENERGY_PRECISION")
+        (), dependencies=("USE_MODBUS_ENERGY", "USE_ENERGY_PRECISION"), profiles=STANDARD_PROFILES
     ),
     "USE_ENERGY_BALANCED_DAILY": FeatureSpec(
-        ("app/services/energy/energy_balanced_daily.cpp",), dependencies=("USE_ENERGY",)
+        ("app/services/energy/energy_balanced_daily.cpp",),
+        dependencies=("USE_ENERGY_CALENDAR",),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_ENERGY_PERIOD_COMPAT": FeatureSpec(
-        ("app/services/energy/energy_period.cpp",), dependencies=("USE_ENERGY", "USE_MQTT")
+        ("app/services/energy/energy_period.cpp",),
+        dependencies=("USE_ENERGY_CALENDAR", "USE_MQTT"),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_ENERGY_TARIFF_COMPAT": FeatureSpec(
         ("app/services/energy/energy_tariff_compat.cpp",),
         dependencies=("USE_ENERGY_TARIFF", "USE_ENERGY"),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_ENERGY_EXPORT_COMPAT": FeatureSpec(
         ("app/services/energy/energy_export_commands.cpp",),
         dependencies=("USE_ENERGY_TOTAL_COMPAT",),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_ENERGY_TOTAL_COMPAT": FeatureSpec(
         ("app/services/energy/energy_total_commands.cpp",),
         dependencies=("USE_ENERGY_DAILY_COMPAT",),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_ENERGY_DAILY_COMPAT": FeatureSpec(
-        ("app/services/energy/energy_daily_commands.cpp",), dependencies=("USE_ENERGY_LIVE_DAILY",)
+        ("app/services/energy/energy_daily_commands.cpp",),
+        dependencies=("USE_ENERGY_LIVE_DAILY",),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_ENERGY_TARIFF": FeatureSpec(
-        ("app/services/energy/energy_tariff.cpp",), dependencies=("USE_ENERGY_CALENDAR",)
+        ("app/services/energy/energy_tariff.cpp",),
+        dependencies=("USE_ENERGY_CALENDAR",),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_ENERGY_CALENDAR": FeatureSpec(
-        ("app/services/energy/energy_calendar.cpp",), dependencies=("USE_ENERGY", "USE_TIME")
+        ("app/services/energy/energy_calendar.cpp",),
+        dependencies=("USE_ENERGY", "USE_TIME"),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_ENERGY_ANALOG": FeatureSpec(
         ("app/drivers/energy/analog_energy.cpp",),
         dependencies=("USE_ENERGY", "USE_ADC"),
         energy=EnergySpec(33, "create_analog_energy", "Analog voltage/current", 7),
     ),
-    "USE_ADC": FeatureSpec(("app/drivers/adc/adc_service.cpp",)),
-    "USE_BL09XX": FeatureSpec((), dependencies=("USE_BL0939", "USE_BL0940", "USE_BL0942")),
+    "USE_ADC": FeatureSpec(("app/drivers/adc/adc_service.cpp",), profiles=STANDARD_PROFILES),
     "USE_BL0939": FeatureSpec(
         ("app/drivers/energy/bl09xx.cpp",),
         dependencies=("USE_ENERGY", "USE_ENERGY_POWER_POLICY", "USE_SERIAL"),
         energy=EnergySpec(14, "create_bl0939", "BL0939", 2),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_BL0940": FeatureSpec(
         ("app/drivers/energy/bl09xx.cpp",),
         dependencies=("USE_ENERGY", "USE_ENERGY_POWER_POLICY", "USE_SERIAL"),
         energy=EnergySpec(41, "create_bl0940", "BL0940", 1),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_BL0942": FeatureSpec(
         ("app/drivers/energy/bl09xx.cpp",),
         dependencies=("USE_ENERGY", "USE_ENERGY_POWER_POLICY", "USE_SERIAL"),
         energy=EnergySpec(42, "create_bl0942", "BL0942", 1),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_BERRY_ENERGY_API": FeatureSpec(
         ("app/services/berry/modules/energy/energy_module.cpp",),
         dependencies=("USE_ENERGY", "USE_BERRY"),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_BERRY_ENERGY_ACCOUNTING_API": FeatureSpec(
-        (), dependencies=("USE_BERRY_ENERGY_API", "USE_ENERGY_LIVE_DAILY")
+        (),
+        dependencies=("USE_BERRY_ENERGY_API", "USE_ENERGY_LIVE_DAILY"),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_BERRY_ENERGY_BALANCED_API": FeatureSpec(
-        (), dependencies=("USE_BERRY_ENERGY_API", "USE_ENERGY_BALANCED_DAILY")
+        (),
+        dependencies=("USE_BERRY_ENERGY_API", "USE_ENERGY_BALANCED_DAILY"),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_BERRY_ENERGY_PERIOD_API": FeatureSpec(
-        (), dependencies=("USE_BERRY_ENERGY_API", "USE_ENERGY_PERIOD_COMPAT")
+        (),
+        dependencies=("USE_BERRY_ENERGY_API", "USE_ENERGY_PERIOD_COMPAT"),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_BERRY_ENERGY": FeatureSpec(
         ("app/drivers/energy/berry_energy.cpp",),
         dependencies=("USE_BERRY_ENERGY_API",),
         energy=EnergySpec(27, "create_berry_energy", "Berry", 8, default_flags=27),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_V9240": FeatureSpec(
         ("app/drivers/energy/v9240.cpp",),
@@ -463,31 +518,38 @@ OPTIONAL_FEATURES = {
         energy=EnergySpec(25, "create_v9240", "V9240", 1),
     ),
     "USE_ZERO_CROSS": FeatureSpec(
-        ("app/drivers/gpio/zero_cross.cpp",), dependencies=("USE_EDGE_CAPTURE",)
+        ("app/drivers/gpio/zero_cross.cpp",),
+        dependencies=("USE_EDGE_CAPTURE",),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_CSE7761": FeatureSpec(
         ("app/drivers/energy/cse7761.cpp",),
         dependencies=("USE_ENERGY", "USE_ENERGY_POWER_POLICY", "USE_SERIAL"),
         energy=EnergySpec(19, "create_cse7761", "CSE7761 Dual R3", 2),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_CSE7761_POWCT": FeatureSpec(
         ("app/drivers/energy/cse7761.cpp",),
         dependencies=("USE_ENERGY", "USE_ENERGY_POWER_POLICY", "USE_SERIAL"),
         energy=EnergySpec(40, "create_cse7761_powct", "CSE7761 PowCT", 1),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_MCP23008": FeatureSpec(
         ("app/drivers/io_expander/mcp23008.cpp", "app/drivers/i2c/i2c_device_claims.cpp"),
         dependencies=("USE_I2C",),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_BL0906": FeatureSpec(
         ("app/drivers/energy/bl0906.cpp",),
         dependencies=("USE_ENERGY", "USE_SERIAL"),
         energy=EnergySpec(23, "create_bl0906", "BL0906", 6),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_ADE7880": FeatureSpec(
         ("app/drivers/energy/ade7880.cpp", "app/drivers/i2c/i2c_device_claims.cpp"),
         dependencies=("USE_ENERGY", "USE_I2C", "USE_EDGE_CAPTURE"),
         energy=EnergySpec(22, "create_ade7880", "ADE7880", 3),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_ADE7953_EM": FeatureSpec(
         (
@@ -497,6 +559,7 @@ OPTIONAL_FEATURES = {
         ),
         dependencies=("USE_ENERGY", "USE_ENERGY_POWER_POLICY", "USE_I2C"),
         energy=EnergySpec(35, "create_ade7953_em", "ADE7953 EM", 2),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_ADE7953_PLUS2PM": FeatureSpec(
         (
@@ -506,26 +569,33 @@ OPTIONAL_FEATURES = {
         ),
         dependencies=("USE_ENERGY", "USE_ENERGY_POWER_POLICY", "USE_I2C"),
         energy=EnergySpec(36, "create_ade7953_plus2pm", "ADE7953 Plus 2PM", 2),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_ADE7953_PRO1PM": FeatureSpec(
         ("app/drivers/energy/ade7953.cpp",),
         dependencies=("USE_ENERGY", "USE_ENERGY_POWER_POLICY", "USE_DEVICE_SPI"),
         energy=EnergySpec(37, "create_ade7953_pro1pm", "ADE7953 Pro 1PM", 1),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_ADE7953_PRO2PM": FeatureSpec(
         ("app/drivers/energy/ade7953.cpp",),
         dependencies=("USE_ENERGY", "USE_ENERGY_POWER_POLICY", "USE_DEVICE_SPI"),
         energy=EnergySpec(38, "create_ade7953_pro2pm", "ADE7953 Pro 2PM", 2),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_ADE7953_PRO4PM": FeatureSpec(
         ("app/drivers/energy/ade7953.cpp",),
         dependencies=("USE_ENERGY", "USE_ENERGY_POWER_POLICY", "USE_DEVICE_SPI"),
         energy=EnergySpec(39, "create_ade7953_pro4pm", "ADE7953 Pro 4PM", 4),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_DEVICE_SPI": FeatureSpec(
-        ("app/drivers/spi/spi_service.cpp", "app/core/hardware/runtime_pin_claims.cpp")
+        ("app/drivers/spi/spi_service.cpp", "app/core/hardware/runtime_pin_claims.cpp"),
+        profiles=STANDARD_PROFILES,
     ),
-    "USE_EDGE_CAPTURE": FeatureSpec(("app/drivers/gpio/edge_capture_service.cpp",)),
+    "USE_EDGE_CAPTURE": FeatureSpec(
+        ("app/drivers/gpio/edge_capture_service.cpp",), profiles=STANDARD_PROFILES
+    ),
     "USE_SDCARD": FeatureSpec(
         (
             "app/core/storage/sd_card_mount.cpp",
@@ -535,16 +605,19 @@ OPTIONAL_FEATURES = {
             "third_party/fatfs/ffunicode.c",
         ),
         platforms=("esp", "bouffalo", "amebad", "pico"),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_HLW8012": FeatureSpec(
         ("app/drivers/energy/hlw8012.cpp",),
         dependencies=("USE_ENERGY", "USE_ENERGY_POWER_POLICY", "USE_EDGE_CAPTURE"),
         energy=EnergySpec(1, "create_hlw8012", "HLW8012", 1),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_BL0937": FeatureSpec(
         ("app/drivers/energy/hlw8012.cpp",),
         dependencies=("USE_ENERGY", "USE_ENERGY_POWER_POLICY", "USE_EDGE_CAPTURE"),
         energy=EnergySpec(34, "create_bl0937", "BL0937", 1),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_ENERGY": FeatureSpec(
         (
@@ -558,7 +631,7 @@ OPTIONAL_FEATURES = {
             "app/services/energy/energy_sensor.cpp",
             "app/services/energy/energy_output.cpp",
         ),
-        dependencies=("USE_ENERGY_EXPORT_COMPAT",),
+        dependencies=("USE_TIME",),
         # The meter is one more card on the sensor dashboard; StatusSNS keeps its ENERGY object.
         sensor=SensorSpec(
             6,
@@ -581,11 +654,13 @@ OPTIONAL_FEATURES = {
             ),
             output_routes="GET /api/sensors/readings",
         ),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_ENERGY_DUMMY": FeatureSpec(
         ("app/drivers/energy/dummy.cpp",),
         dependencies=("USE_ENERGY", "USE_ENERGY_POWER_POLICY"),
         energy=EnergySpec(30, "create_dummy", "Dummy", 8),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_CSE7766": FeatureSpec(
         ("app/drivers/energy/cse7766.cpp",),
@@ -596,46 +671,55 @@ OPTIONAL_FEATURES = {
             "USE_SERIAL",
         ),
         energy=EnergySpec(2, "create_cse7766", "CSE7759/CSE7766/HLW8032", 1),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_PZEM004T": FeatureSpec(
         ("app/drivers/energy/pzem004t.cpp",),
         dependencies=("USE_ENERGY", "USE_SERIAL"),
         energy=EnergySpec(3, "create_pzem004t", "PZEM004T", 3),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_MCP39F501": FeatureSpec(
         ("app/drivers/energy/mcp39f501.cpp",),
         dependencies=("USE_ENERGY", "USE_ENERGY_POWER_POLICY", "USE_SERIAL"),
         energy=EnergySpec(4, "create_mcp39f501", "MCP39F501", 1),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_PZEM_AC": FeatureSpec(
         ("app/drivers/energy/pzem.cpp",),
         dependencies=("USE_ENERGY", "USE_MODBUS_RTU"),
         energy=EnergySpec(5, "create_pzem_ac", "PZEM AC", 3),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_PZEM_DC": FeatureSpec(
         ("app/drivers/energy/pzem.cpp",),
         dependencies=("USE_ENERGY", "USE_MODBUS_RTU"),
         energy=EnergySpec(6, "create_pzem_dc", "PZEM DC", 3),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_SDM120": FeatureSpec(
         ("app/drivers/energy/modbus_meter.cpp", "app/drivers/energy/modbus_meter_profiles.cpp"),
         dependencies=("USE_ENERGY", "USE_MODBUS_RTU"),
         energy=EnergySpec(8, "create_sdm120", "SDM120", 1),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_DDS2382": FeatureSpec(
         ("app/drivers/energy/modbus_meter.cpp", "app/drivers/energy/modbus_meter_profiles.cpp"),
         dependencies=("USE_ENERGY", "USE_MODBUS_RTU"),
         energy=EnergySpec(9, "create_dds2382", "DDS2382", 1),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_SDM630": FeatureSpec(
         ("app/drivers/energy/modbus_meter.cpp", "app/drivers/energy/modbus_meter_profiles.cpp"),
         dependencies=("USE_ENERGY", "USE_MODBUS_RTU"),
         energy=EnergySpec(10, "create_sdm630", "SDM630", 3),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_DDSU666": FeatureSpec(
         ("app/drivers/energy/modbus_meter.cpp", "app/drivers/energy/modbus_meter_profiles.cpp"),
         dependencies=("USE_ENERGY", "USE_MODBUS_RTU"),
         energy=EnergySpec(11, "create_ddsu666", "DDSU666", 1),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_FIF_LE01MR": FeatureSpec(
         ("app/drivers/energy/modbus_meter.cpp", "app/drivers/energy/modbus_meter_profiles.cpp"),
@@ -651,16 +735,19 @@ OPTIONAL_FEATURES = {
         ("app/drivers/energy/modbus_meter.cpp", "app/drivers/energy/modbus_meter_profiles.cpp"),
         dependencies=("USE_ENERGY", "USE_MODBUS_RTU"),
         energy=EnergySpec(17, "create_we517", "WE517", 3),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_SDM72": FeatureSpec(
         ("app/drivers/energy/modbus_meter.cpp", "app/drivers/energy/modbus_meter_profiles.cpp"),
         dependencies=("USE_ENERGY", "USE_MODBUS_RTU"),
         energy=EnergySpec(18, "create_sdm72", "SDM72", 1),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_SDM230": FeatureSpec(
         ("app/drivers/energy/modbus_meter.cpp", "app/drivers/energy/modbus_meter_profiles.cpp"),
         dependencies=("USE_ENERGY", "USE_MODBUS_RTU"),
         energy=EnergySpec(20, "create_sdm230", "SDM230", 1),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_MODBUS_ENERGY": FeatureSpec(
         (
@@ -670,9 +757,11 @@ OPTIONAL_FEATURES = {
         ),
         dependencies=("USE_ENERGY", "USE_MODBUS_RTU"),
         energy=EnergySpec(28, "create_configured_modbus", "Configured Modbus", 3),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_LVGL": FeatureSpec(
-        ("app/services/berry/modules/lvgl/lvgl_runtime.cpp",), dependencies=("USE_BERRY",)
+        ("app/services/berry/modules/lvgl/lvgl_runtime.cpp",),
+        dependencies=("USE_BERRY", "USE_DISPLAY"),
     ),
     "USE_DISPLAY": FeatureSpec(
         (
@@ -718,18 +807,21 @@ OPTIONAL_FEATURES = {
             "app/drivers/modbus/rtu_configuration.cpp",
         ),
         dependencies=("USE_SERIAL",),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_GPS": FeatureSpec(
         ("app/drivers/gps/ubx_protocol.cpp", "app/drivers/gps/gps_service.cpp"),
         dependencies=("USE_TIME", "USE_SERIAL"),
     ),
-    "USE_SERIAL": FeatureSpec(("app/drivers/serial/serial_service.cpp",)),
+    "USE_SERIAL": FeatureSpec(
+        ("app/drivers/serial/serial_service.cpp",), profiles=STANDARD_PROFILES
+    ),
     # No profile selects BLE until its footprint is measured and qualified.
     "USE_BLE": FeatureSpec(
         ("app/services/ble/ble_commands.cpp", "app/services/ble/ble_advertisements.cpp"),
         platforms=("esp", "bouffalo", "amebad", "pico"),
     ),
-    # No profile selects Matter; the other families follow once their network prerequisites exist.
+    # Bouffalo and AmebaD follow once their network prerequisites exist.
     "USE_MATTER": FeatureSpec(
         (
             "app/services/matter/berry/matter_module.cpp",
@@ -765,6 +857,7 @@ OPTIONAL_FEATURES = {
             ),
             FeatureSetting("discriminator", "NEWMOTA_MATTER_DISCRIMINATOR", 0, 4095),
         ),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_MATTER_BLE": FeatureSpec(
         (
@@ -775,7 +868,10 @@ OPTIONAL_FEATURES = {
         platforms=("esp", "pico"),
     ),
     "USE_MATTER_BRIDGE": FeatureSpec(
-        (), dependencies=("USE_MATTER", "USE_MQTT"), platforms=("esp", "pico")
+        (),
+        dependencies=("USE_MATTER", "USE_MQTT"),
+        platforms=("esp", "pico"),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_MATTER_ENERGY": FeatureSpec((), dependencies=("USE_MATTER", "USE_ENERGY")),
     # Large messages over TCP, and the device as a client of its controllers.
@@ -833,6 +929,7 @@ OPTIONAL_FEATURES = {
         ),
         dependencies=("USE_WIFI",),
         platforms=("esp",),
+        profiles=STANDARD_PROFILES,
     ),
     # Tasmota's Berry ULP module for the ESP32 ULP-FSM, the S2/S3 ULP-RISC-V and the LP core.
     "USE_BERRY_ULP": FeatureSpec(
@@ -848,6 +945,7 @@ OPTIONAL_FEATURES = {
             "app/services/berry/modules/newmota/driver_class.c",
         ),
         dependencies=("USE_BERRY",),
+        profiles=STANDARD_PROFILES,
     ),
     # Tasmota's DeepSleepTime; the families add their native deep-sleep entry.
     "USE_DEEPSLEEP": FeatureSpec(
@@ -857,6 +955,7 @@ OPTIONAL_FEATURES = {
         ),
         dependencies=("USE_TIME",),
         platforms=("esp", "beken", "bouffalo", "amebad", "pico"),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_WEBCAM": FeatureSpec(
         (
@@ -915,11 +1014,16 @@ OPTIONAL_FEATURES = {
         dependencies=("USE_PWM",),
         roles=("application",),
         platforms=("esp", "bouffalo", "amebad", "pico"),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_LED_DRIVER": FeatureSpec(
-        ("app/drivers/led_driver/led_driver.cpp",), dependencies=("USE_PWM",)
+        ("app/drivers/led_driver/led_driver.cpp",),
+        dependencies=("USE_PWM",),
+        profiles=STANDARD_PROFILES,
     ),
-    "USE_TUYA_MCU": FeatureSpec(("app/drivers/tuya/tuya_mcu.cpp",), dependencies=("USE_SERIAL",)),
+    "USE_TUYA_MCU": FeatureSpec(
+        ("app/drivers/tuya/tuya_mcu.cpp",), dependencies=("USE_SERIAL",), profiles=STANDARD_PROFILES
+    ),
     # Tasmota's TuyaSNS (fnId 71-84) on the sensor service, which a relay-only build does without.
     "USE_TUYA_MCU_SENSORS": FeatureSpec(
         ("app/drivers/tuya/tuya_sensors.cpp",),
@@ -946,31 +1050,42 @@ OPTIONAL_FEATURES = {
                 "Timer4",
             ),
         ),
+        profiles=STANDARD_PROFILES,
     ),
     # Tasmota's XNRG_32 (fnId 31-37) on the energy service, which a relay-only build does without.
     "USE_TUYA_MCU_ENERGY": FeatureSpec(
         ("app/drivers/tuya/tuya_energy.cpp",),
         dependencies=("USE_TUYA_MCU", "USE_ENERGY"),
         energy=EnergySpec(32, "create_tuya_energy", "TuyaMCU", 1),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_BP5758D": FeatureSpec(
-        ("app/drivers/led_driver/bp5758d.cpp",), dependencies=("USE_LED_DRIVER",)
+        ("app/drivers/led_driver/bp5758d.cpp",),
+        dependencies=("USE_LED_DRIVER",),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_BP1658CJ": FeatureSpec(
-        ("app/drivers/led_driver/bp1658cj.cpp",), dependencies=("USE_LED_DRIVER",)
+        ("app/drivers/led_driver/bp1658cj.cpp",),
+        dependencies=("USE_LED_DRIVER",),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_SM2335": FeatureSpec(
-        ("app/drivers/led_driver/sm2335.cpp",), dependencies=("USE_LED_DRIVER",)
+        ("app/drivers/led_driver/sm2335.cpp",),
+        dependencies=("USE_LED_DRIVER",),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_SM2135": FeatureSpec(
-        ("app/drivers/led_driver/sm2135.cpp",), dependencies=("USE_LED_DRIVER",)
+        ("app/drivers/led_driver/sm2135.cpp",),
+        dependencies=("USE_LED_DRIVER",),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_I2C": FeatureSpec(
         (
             "platform/i2c.cpp",
             "app/drivers/i2c/i2c_service.cpp",
             "app/drivers/i2c/i2c_commands.cpp",
-        )
+        ),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_RTC_CHIPS": FeatureSpec(
         (
@@ -996,6 +1111,7 @@ OPTIONAL_FEATURES = {
             1, "bh1750_driver", "BH1750", "Illuminance", output_fields=("Illuminance",)
         ),
         dependencies=("USE_I2C",),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_TC74": FeatureSpec(
         ("app/drivers/sensors/tc74.cpp",),
@@ -1012,6 +1128,7 @@ OPTIONAL_FEATURES = {
             output_fields=("Temperature", "Pressure", "Humidity"),
         ),
         dependencies=("USE_I2C",),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_DHT": FeatureSpec(
         ("app/drivers/sensors/dht.cpp",),
@@ -1022,6 +1139,7 @@ OPTIONAL_FEATURES = {
             "Temperature,Humidity,DewPoint",
             output_fields=("Temperature", "Humidity", "DewPoint"),
         ),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_BLE_SENSORS": FeatureSpec(
         ("app/drivers/sensors/ble_sensors.cpp",),
@@ -1503,9 +1621,13 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
     crypto_flags, _ = crypto_selection(environment)
     assignments += tuple(sorted(crypto_flags.items()))
     values = dict(assignments)
+    # Profile defaults apply only where the feature's role and platform allow it.
     values.update(
         {
-            name: environment.profile in spec.profiles and (name != "USE_WEB_HTTPS" or use_wifi)
+            name: environment.profile in spec.profiles
+            and environment.role in spec.roles
+            and environment.platform in spec.platforms
+            and (name != "USE_WEB_HTTPS" or use_wifi)
             for name, spec in OPTIONAL_FEATURES.items()
         }
     )
@@ -1554,17 +1676,12 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
         values[name] = enabled
         if not enabled:
             disabled.add(name)
-    # LVGL renders to the descriptor-selected panel on every native family.
-    if values["USE_LVGL"] and environment.role == "application":
-        if overrides.get("USE_DISPLAY") is False:
-            raise BuildError("USE_LVGL requires USE_DISPLAY")
-        values["USE_DISPLAY"] = True
     # Turning a feature off also drops what is only on by default above it.
     while True:
         changed = False
         for name, dependencies in FEATURE_DEPENDENCIES.items():
             if (
-                values[name]
+                name not in disabled
                 and name not in overrides
                 and any(dependency in disabled for dependency in dependencies)
             ):
@@ -1580,11 +1697,21 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
                 continue
             for dependency in dependencies:
                 if dependency in disabled:
+                    # Name the explicit setting that turned the dependency off.
+                    blocker = dependency
+                    while blocker not in overrides:
+                        blocker = next(d for d in FEATURE_DEPENDENCIES[blocker] if d in disabled)
                     raise BuildError(
-                        f"{name} requires {dependency}, explicitly disabled in features: "
-                        f"{dependency_reason(name, dependency)}"
+                        f"{name} requires {dependency}"
+                        + (f", off because {blocker} is" if blocker != dependency else ",")
+                        + f" explicitly disabled in features: {dependency_reason(name, dependency)}"
                     )
                 if not values[dependency]:
+                    if dependency in CORE_FEATURES:
+                        raise BuildError(
+                            f"{name} requires {dependency}, unavailable for this environment: "
+                            f"{unavailable_reason(dependency, environment.role)}"
+                        )
                     values[dependency] = True
                     changed = True
         if not changed:
@@ -1611,8 +1738,6 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
             raise BuildError(
                 f"RTC address {address} requires one model selection: {', '.join(selected)}"
             )
-    if values["USE_NTP_SERVER"] and not environment.base_environment:
-        raise BuildError("USE_NTP_SERVER is available only in custom application variants")
     if values["USE_NTP_SERVER"] and not use_wifi:
         raise BuildError("USE_NTP_SERVER requires native Wi-Fi capability")
     if (
@@ -1623,8 +1748,6 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
         raise BuildError(
             "USE_GPS requires an available auxiliary UART; only BL602 supports it on Bouffalo"
         )
-    if values["USE_I2S"] and environment.flash_kb < AUDIO_MINIMUM_FLASH_KB:
-        raise BuildError("USE_I2S requires at least 4 MiB flash")
     if values["USE_WEBCAM"] and environment.capabilities.get("camera-dvp") is not True:
         raise BuildError(f"USE_WEBCAM requires a DVP camera interface; {environment.chip} has none")
     if values["USE_WEBCAM"] and environment.board_data.get("psram") is None:
@@ -1637,15 +1760,8 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
         raise BuildError("USE_BERRY_IMAGE requires a board with PSRAM for its image buffers")
     if values["USE_WEBCAM"] and values["USE_CSI_WEBCAM"]:
         raise BuildError("USE_WEBCAM and USE_CSI_WEBCAM exclude each other: one camera per device")
-    matter_small_flash = (
-        environment.flash_kb < MATTER_MINIMUM_FLASH_KB
-        and environment.platform not in MATTER_SMALL_FLASH_PLATFORMS
-    )
-    if values["USE_MATTER"] and (matter_small_flash or environment.chip == "rp2040"):
-        raise BuildError(
-            "USE_MATTER requires at least 4 MiB flash and hardware entropy; "
-            f"{environment.name} is unsupported"
-        )
+    if values["USE_MATTER"] and environment.chip == "rp2040":
+        raise BuildError(f"USE_MATTER requires hardware entropy; {environment.name} has none")
     for name, spec in OPTIONAL_FEATURES.items():
         if values[name] and (
             environment.role not in spec.roles or environment.platform not in spec.platforms

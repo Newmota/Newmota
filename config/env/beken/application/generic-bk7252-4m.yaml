@@ -5,3 +5,7 @@ board: generic-bk7252-4m
 role: application
 profile: Standard
 language: en_GB
+# Standard defaults that exceed the BK7252 application container.
+features:
+  USE_MATTER: false
+  USE_ENERGY: false

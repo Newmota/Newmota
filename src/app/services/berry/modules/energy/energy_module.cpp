@@ -22,6 +22,7 @@
 #include "services/berry/modules/energy/energy_module.h"
 #include "services/energy/energy_service.h"
 #include "newmota/platform/platform.h"
+#include "support/math.h"
 #include "support/number.h"
 #include <cmath>
 #include <cstdio>
@@ -499,11 +500,10 @@ int Write(bvm* vm) {
     if (scaled < -static_cast<long double>(INT64_MAX / 60000) ||
         scaled > static_cast<long double>(INT64_MAX / 60000))
         be_raise(vm, "value_error", "energy measurement out of range");
-    /** @brief Convert the already range-checked scaled value to double and use global llround
-     * for nearest, half-away-from-zero rounding; the pinned toolchain omits its std export.
-     * The existing bound keeps the rounded result inside long long and the accounting range.
-     */
-    const auto canonical = static_cast<std::int64_t>(::llround(static_cast<double>(scaled)));
+    // Nearest, half away from zero; the bound above keeps the result inside long long and the
+    // accounting range.
+    const auto canonical =
+        static_cast<std::int64_t>(newmota::math::llround(static_cast<double>(scaled)));
     // These fields are 32-bit; only power-like fields keep the wider accounting range.
     if ((field == "voltage" || field == "current" || field == "power_factor" ||
             field == "temperature" || field == "battery_voltage" || field == "battery_current") &&

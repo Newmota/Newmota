@@ -86,10 +86,12 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
     ),
     "USE_WIFI_WPA3_BEARSSL": (
         "Network and time",
-        "WPA3-SAE, SAE-PK (P-256) and OWE STA on BearSSL instead of mbedTLS (ESP-IDF fork; "
-        "default on ESP-IDF 5.5 chips with their own radio). On Beken: the supplicant's "
-        "crypto backend on BearSSL, SAE group 19 and OWE (default on BK7231N, BK7238, BK7252N). "
-        "Default on Bouffalo BL602, BL616, BL618DG.",
+        (
+            "WPA3-SAE, SAE-PK (P-256) and OWE STA on BearSSL instead of mbedTLS (ESP-IDF fork; "
+            "default on ESP-IDF 5.5 chips with their own radio). On Beken: the supplicant's "
+            "crypto backend on BearSSL, SAE group 19 and OWE (default on BK7231N, BK7238, BK7252N). "
+            "Default on Bouffalo BL602, BL616, BL618DG."
+        ),
     ),
     # Network and time
     "USE_WIFI": ("Network and time", "Wi-Fi and the network stack."),
@@ -120,10 +122,7 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
     "USE_NTP": ("Network and time", "Network time synchronisation. Turn off with an external RTC."),
     "USE_NTP_SERVER": ("Network and time", "Serve the device clock over NTP (UDP 123)."),
     "USE_WEB_HTTPS": ("Network and time", "HTTPS for the web interface (default on for Large)."),
-    "USE_MATTER": (
-        "Network and time",
-        "Matter device stack (at least 4 MiB flash; 2 MiB on Beken).",
-    ),
+    "USE_MATTER": ("Network and time", "Matter device stack."),
     "USE_MATTER_BRIDGE": (
         "Network and time",
         "Bridges remote Tasmota devices to Matter over MQTT.",
@@ -185,7 +184,7 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
     "USE_DISPLAY_FONT_16X32": ("Display and UI", "Adds the 16x32 font to the Berry font class."),
     "USE_LVGL": ("Display and UI", "LVGL graphics library for Berry."),
     # Audio
-    "USE_I2S": ("Audio", "I2S audio output and input (at least 4 MiB flash)."),
+    "USE_I2S": ("Audio", "I2S audio output and input."),
     "USE_AUDIO_MP3": ("Audio", "MP3 decoder."),
     "USE_AUDIO_AAC": ("Audio", "AAC decoder."),
     "USE_AUDIO_OPUS": ("Audio", "Opus decoder."),
@@ -229,7 +228,6 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
     "USE_ENERGY": ("Energy meter drivers", "Energy service core; drivers below select it."),
     "USE_ENERGY_DUMMY": ("Energy meter drivers", "Simulated meter for testing."),
     "USE_ENERGY_ANALOG": ("Energy meter drivers", "Analog voltage and current inputs."),
-    "USE_BL09XX": ("Energy meter drivers", "BL0939, BL0940 and BL0942 together."),
     "USE_BL0939": ("Energy meter drivers", "BL0939 two-channel meter."),
     "USE_BL0940": ("Energy meter drivers", "BL0940 meter."),
     "USE_BL0942": ("Energy meter drivers", "BL0942 meter."),
@@ -329,6 +327,7 @@ DEPENDENCY_REASONS: dict[str | tuple[str, str], str] = {
     ("USE_MATTER", "USE_BERRY"): "the stack above authentication is written in Berry",
     ("USE_BERRY_PERSIST", "USE_BERRY"): "a module of the Berry runtime",
     ("USE_DISPLAY_FONTS", "USE_DISPLAY"): "fonts are drawn for a display",
+    ("USE_LVGL", "USE_DISPLAY"): "LVGL renders to the display panel",
     ("USE_DISPLAY_FONTS", "USE_BERRY_PIXMAT"): "text is drawn into a pixmat",
     ("USE_DISPLAY_DRAW", "USE_DISPLAY"): "shapes are drawn for a display",
     ("USE_DISPLAY_DRAW", "USE_BERRY_PIXMAT"): "shapes are drawn into a pixmat",
@@ -336,9 +335,6 @@ DEPENDENCY_REASONS: dict[str | tuple[str, str], str] = {
     ("USE_DISPLAY_FONT_12X24", "USE_DISPLAY_FONTS"): "adds a size to the font class",
     ("USE_DISPLAY_FONT_16X32", "USE_DISPLAY_FONTS"): "adds a size to the font class",
     "USE_BERRY_ENERGY_API": "extends the Berry energy module",
-    "USE_BL0939": "selects every BL09xx chip",
-    "USE_BL0940": "selects every BL09xx chip",
-    "USE_BL0942": "selects every BL09xx chip",
     "USE_BLE": "communicates over Bluetooth LE",
     "USE_DEVICE_SPI": "the chip is on SPI",
     "USE_DISPLAY": "extends the display service",
@@ -346,10 +342,11 @@ DEPENDENCY_REASONS: dict[str | tuple[str, str], str] = {
     "USE_ENERGY": "feeds or extends the shared energy service",
     "USE_ENERGY_BALANCED_DAILY": "exposes balanced-daily values",
     "USE_ENERGY_CALENDAR": "keeps its values in the energy calendar",
+    ("USE_ENERGY", "USE_TIME"): "the ENERGY object dates TotalStartTime with the clock",
+    ("USE_ENERGY_PERIOD_COMPAT", "USE_ENERGY_CALENDAR"): "sums the calendar's confirmed deltas",
     "USE_ENERGY_CALIBRATION_LEARNING": "the driver learns its calibration",
     "USE_ENERGY_COUNTER_FILTER": "filters the hardware counter it reads",
     "USE_ENERGY_DAILY_COMPAT": "builds on the Tasmota daily commands",
-    "USE_ENERGY_EXPORT_COMPAT": "builds on the Tasmota export commands",
     "USE_ENERGY_LIVE_DAILY": "needs the live daily totals",
     "USE_ENERGY_PERIOD_COMPAT": "exposes interval energy",
     "USE_ENERGY_POWER_DELTA": "extends the power change report",

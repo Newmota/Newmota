@@ -74,8 +74,8 @@ The adapter checks the selected source, IPv4 header length, complete ICMP length
 type/code, identifier, sequence, and payload token before consuming a reply pbuf. ICMP owns
 its socket independently of the NTP UDP exchange and outbound TCP stream.
 
-Optional custom-variant `USE_NTP_SERVER` owns a separate raw-lwIP IPv4 UDP123
-listener across all five families. Copied clock publications cross to the lwIP core
+Optional `USE_NTP_SERVER` owns a separate raw-lwIP IPv4 UDP123 listener across all five
+families. Copied clock publications cross to the lwIP core
 (Pico CYW43 lock); arrival/departure timestamps and replies stay in that context.
 Replies preserve the receiving interface and local address. See
 [source quality and traffic limits](../app/services/time/README.md).
@@ -203,9 +203,8 @@ qualify the resulting baud or signal timing on a board.
 
 ## Optional I2S audio
 
-`USE_I2S` requires at least 4 MiB flash and is not available on Beken. Each backend reports
-its compiled SoC capabilities and rejects unsupported modes, directions, formats, and routes
-before acquiring pins. A shared owner claims the complete pin set and native controller for
+`USE_I2S` is not available on Beken. Each backend reports its compiled SoC capabilities and
+rejects unsupported modes, directions, formats, and routes before acquiring pins. A shared owner claims the complete pin set and native controller for
 the life of an audio session.
 
 | SoC family and current target | I2S implementation | Limits and resource ownership |

@@ -2,7 +2,8 @@
 
 Many Tuya devices keep their relays, dimmers and sensors on a separate MCU that talks to the
 Wi-Fi module over a serial link. `USE_TUYA_MCU` ports Tasmota's TuyaMCU v2 driver
-(`xdrv_16_tuyamcu_v2.ino`). It is off by default; enable it in a personal environment:
+(`xdrv_16_tuyamcu_v2.ino`). It is on by default in Standard and Large builds and off in
+Compact; enable it in a personal environment:
 
 ```yaml
 name: tuya-cb2s

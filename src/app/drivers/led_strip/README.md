@@ -1,7 +1,9 @@
 # WS2812 RGB and RGBW strips
 
 Optional `USE_WS2812` builds select a portable strip owner and native waveform
-adapter. It defaults off. Enable it in a personal environment, for example:
+adapter. It is on by default in Standard and Large builds where the platform has an adapter
+(not Beken, and on Bouffalo only BL602), and off in Compact. Enable it in a personal
+environment, for example:
 
 ```yaml
 name: strip-pico

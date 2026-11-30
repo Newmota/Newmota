@@ -20,6 +20,7 @@
 #include "core/command/command.h"
 #include "core/message/message.h"
 #include "newmota/log.h"
+#include "support/math.h"
 #include "support/number.h"
 #include <cstring>
 #include <algorithm>
@@ -296,7 +297,7 @@ bool project_reading(const SensorReading& reading, const SensorPresentation& set
             return false;
         if (settings.fahrenheit)
             dew_point = dew_point * 1.8 + 32.0;
-        value = static_cast<std::int64_t>(::llround(dew_point * 1000.0));
+        value = static_cast<std::int64_t>(newmota::math::llround(dew_point * 1000.0));
         precision = settings.temperature_resolution;
         break;
     }

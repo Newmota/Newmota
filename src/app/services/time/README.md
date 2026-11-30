@@ -8,9 +8,9 @@ Network-capable applications select the NTP client by default. Configure its thr
 servers with `NtpServer1` through `NtpServer3`; `0` disables one entry. Setting
 `features.USE_NTP: false` removes the client while retaining the shared clock.
 
-`USE_NTP_SERVER` is a separate default-off feature available only in personal
-application variants. It selects Wi-Fi and Time independently of GPS and the NTP
-client. Selecting it explicitly trusts valid manual/RTC time as a local fallback.
+`USE_NTP_SERVER` is a separate default-off feature. It selects Wi-Fi and Time independently
+of GPS and the NTP client. Selecting it explicitly trusts valid manual/RTC time as a local
+fallback.
 
 ```yaml
 name: lan-clock

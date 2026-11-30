@@ -153,8 +153,8 @@ void poll(std::uint32_t now) {
         if (!std::isfinite(temperature) || !std::isfinite(pressure) || temperature < -40 ||
             temperature > 85 || pressure < 30000 || pressure > 110000)
             continue;
-        d.temperature = static_cast<std::int32_t>(::lround(temperature * 1000));
-        d.pressure = static_cast<std::int32_t>(::lround(pressure * 10)); // Pa -> milli-hPa.
+        d.temperature = static_cast<std::int32_t>(math::lround(temperature * 1000));
+        d.pressure = static_cast<std::int32_t>(math::lround(pressure * 10)); // Pa -> milli-hPa.
         d.valid = true;
         if (d.chip == 0x60) {
             const unsigned raw_h = (unsigned(data[6]) << 8) | data[7];
@@ -169,7 +169,7 @@ void poll(std::uint32_t now) {
             if (!std::isfinite(humidity))
                 continue;
             humidity = math::fmin(100.0, math::fmax(0.0, humidity));
-            d.humidity = static_cast<std::int32_t>(::lround(humidity * 1000));
+            d.humidity = static_cast<std::int32_t>(math::lround(humidity * 1000));
             d.humidity_valid = true;
         }
     }

@@ -10,6 +10,7 @@
 */
 #pragma once
 
+#include "support/math.h"
 #include <cmath>
 #include <cstdint>
 
@@ -87,7 +88,7 @@ struct DhtTiming {
     const double dew_point = b * gamma / (a - gamma);
     if (!std::isfinite(dew_point) || dew_point < -100.0 || dew_point > 100.0)
         return false;
-    dew_point_milli_celsius = static_cast<std::int32_t>(::lround(dew_point * 1000.0));
+    dew_point_milli_celsius = static_cast<std::int32_t>(newmota::math::lround(dew_point * 1000.0));
     return true;
 }
 

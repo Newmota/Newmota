@@ -1,8 +1,8 @@
 # Shared Modbus RTU buses
 
 `USE_MODBUS_RTU` selects a portable, poll-driven RTU owner and `USE_SERIAL`.
-It defaults off. The owner uses the existing native UART adapters on ESP-IDF,
-Beken, Bouffalo, AmebaD and Pico. Native framing, route, console and pad restrictions
+It is on by default in Standard and Large builds and off in Compact. The owner uses the
+existing native UART adapters on ESP-IDF, Beken, Bouffalo, AmebaD and Pico. Native framing, route, console and pad restrictions
 still apply. Safeboot excludes this application feature.
 
 One configured physical bus owns one UART, an optional active-HIGH RS-485 DE

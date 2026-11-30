@@ -4,3 +4,6 @@ role: application
 profile: Standard
 safeboot: bl618dgdk-safeboot
 language: en_GB
+# Bouffalo has the WS2812 waveform adapter on BL602 only.
+features:
+  USE_WS2812: false

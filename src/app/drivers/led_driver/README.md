@@ -2,7 +2,8 @@
 
 Tuya RGBCW bulbs often drive their LEDs through a two-wire chip instead of PWM. Each chip
 has its own build feature, as in Tasmota, and selects the shared `USE_LED_DRIVER` bus. All
-of them default off. Enable one in a personal environment, for example:
+of them are on by default in Standard and Large builds and off in Compact. Enable one in a
+personal environment, for example:
 
 ```yaml
 name: bulb-cb2s

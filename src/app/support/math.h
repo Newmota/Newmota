@@ -61,4 +61,43 @@ template <typename T> [[nodiscard]] inline T fmax(T a, T b) {
 #endif
 }
 
+/**
+ * @brief Rounds a same-type float or double to the nearest long, halfway cases away from zero.
+ * @tparam T Must be float or double.
+ * @param value Value whose rounded result must fit long.
+ * @return The platform math library's lround result.
+ */
+template <typename T> [[nodiscard]] inline long lround(T value) {
+    static_assert(std::is_same_v<T, float> || std::is_same_v<T, double>,
+        "newmota::math::lround supports only float or double operands");
+#if defined(BOUFFALO_SDK)
+    if constexpr (std::is_same_v<T, float>)
+        return ::lroundf(value);
+    else
+        return ::lround(value);
+#else
+    return std::lround(value);
+#endif
+}
+
+/**
+ * @brief Rounds a same-type float or double to the nearest long long, halfway cases away from
+ * zero.
+ * @tparam T Must be float or double.
+ * @param value Value whose rounded result must fit long long.
+ * @return The platform math library's llround result.
+ */
+template <typename T> [[nodiscard]] inline long long llround(T value) {
+    static_assert(std::is_same_v<T, float> || std::is_same_v<T, double>,
+        "newmota::math::llround supports only float or double operands");
+#if defined(BOUFFALO_SDK)
+    if constexpr (std::is_same_v<T, float>)
+        return ::llroundf(value);
+    else
+        return ::llround(value);
+#else
+    return std::llround(value);
+#endif
+}
+
 } // namespace newmota::math

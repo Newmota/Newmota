@@ -1,10 +1,9 @@
 # Native audio
 
 `USE_I2S` selects the native transport, shared pin ownership, bounded audio sessions,
-audio commands, and Berry `audio` module. Audio requires a firmware configuration with
-at least 4 MiB of flash. Beken support is deferred. Native capabilities and pin routes depend
-on the selected SoC; unsupported modes fail before a session starts. Codec selection is
-independent.
+audio commands, and Berry `audio` module. Beken support is deferred. Native capabilities and
+pin routes depend on the selected SoC; unsupported modes fail before a session starts. Codec
+selection is independent.
 
 **Staging driver:** audio is optional and excluded from standard builds. Correctness and
 efficiency still need review; real-world hardware testing and qualification are deferred.

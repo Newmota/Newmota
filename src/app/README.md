@@ -38,9 +38,9 @@ UBX receiver setup, UTC priority over NTP, and navigation diagnostics; see
 Optional default-off RTC chip features add an external
 RTC bootstrap and verified automatic-time-to-chip updates through the generic `USE_RTC_CHIPS`
 owner; see the [RTC contract and limits](drivers/rtc/README.md).
-Independent default-off `USE_NTP_SERVER` serves the shared UTC clock over IPv4
-UDP123 in custom application variants, including explicit RTC/manual local fallback;
-see [time serving and quality limits](services/time/README.md).
+Independent default-off `USE_NTP_SERVER` serves the shared UTC clock over IPv4 UDP123,
+including explicit RTC/manual local fallback; see
+[time serving and quality limits](services/time/README.md).
 `newmota.wifi()` reports the connected station's signal quality from 0 through 100 and includes
 `ip` when an address is available.
 `USE_BERRY_ENERGY_API` adds safe `import energy` snapshots; `USE_BERRY_ENERGY`
@@ -298,7 +298,7 @@ support SPI mode, and BL616/BL618DG also four-bit SDIO; on Beken the card report
 unavailable.
 
 Optional `USE_CSE7766`, `USE_PZEM004T`, `USE_MCP39F501`, `USE_ENERGY_DUMMY`,
-`USE_BL0939`, `USE_BL0940`, `USE_BL0942` (or the `USE_BL09XX` umbrella), `USE_ENERGY_ANALOG`, the pulse selections
+`USE_BL0939`, `USE_BL0940`, `USE_BL0942`, `USE_ENERGY_ANALOG`, the pulse selections
 `USE_HLW8012`/`USE_BL0937`, and Modbus `USE_PZEM_AC`, `USE_PZEM_DC`, `USE_SDM120`,
 `USE_DDS2382`, `USE_SDM630`, `USE_DDSU666`, `USE_FIF_LE01MR`, `USE_IEM3000`,
 `USE_ORNO_WE517`, `USE_SDM72`, `USE_SDM230`, and `USE_MODBUS_ENERGY` provide independently selectable
@@ -326,8 +326,9 @@ buses. The Bosch driver detects BME280 and BMP280 devices;
 BMP280 readings omit humidity. `USE_DHT` adds DHT11, DHT22, and SI7021 pulse-reading support
 on all five platform families when assigned to a pin with digital input and output capability.
 Use the matching `GPIO_DHT11`, `GPIO_DHT22`, or `GPIO_SI7021` assignment. The DHT driver
-supports one assignment of each model. All four drivers default off. Selected
-drivers form a generated constant registry; `USE_SENSORS` is derived from feature metadata.
+supports one assignment of each model. BH1750, BME280 and DHT are on by default in Standard and
+Large builds; TC74 is off there, and all four are off in Compact. Selected drivers form a
+generated constant registry; `USE_SENSORS` is derived from feature metadata.
 
 The sensor service keeps canonical samples in Celsius, percent relative humidity, and hPa,
 then applies unit conversion and precision consistently to StatusSNS, MQTT SENSOR, the
@@ -350,8 +351,8 @@ index. A driver measuring elsewhere, such as a radio sensor, is marked
 
 ### Berry drivers and commands
 
-With the default-off `USE_BERRY_DRIVERS` feature, Berry scripts do the jobs of Tasmota Rules
-the way Tasmota's Berry drivers and commands do. `newmota.add_driver(obj)` registers any
+With the `USE_BERRY_DRIVERS` feature, on by default in Standard and Large builds, Berry
+scripts do the jobs of Tasmota Rules the way Tasmota's Berry drivers and commands do. `newmota.add_driver(obj)` registers any
 instance, without a limit; `newmota.remove_driver(obj)` removes it. For each event Newmota looks
 up the method name on every driver, in registration order, as Tasmota does: a class method or
 any member that holds a function, also one assigned after `add_driver()`. It calls the function

@@ -1,8 +1,10 @@
 # Matter
 
-Work in progress, and not yet tested beyond a first commissioning. `USE_MATTER` runs on ESP-IDF and
-RP2350 with at least 4 MiB of flash and on Beken with 2 MiB; other targets give a build error. No
-profile selects it. Enable it in a [user configuration](../../../../user_config/README.md):
+Work in progress, and not yet tested beyond a first commissioning. `USE_MATTER` runs on ESP-IDF,
+Beken and RP2350; RP2040 has no hardware entropy, and other families give a build error. Whether
+the image fits is decided by the image-size checks of each build. Standard and Large builds
+select it where it runs. Elsewhere, enable it in a
+[user configuration](../../../../user_config/README.md):
 
 ```yaml
 name: my-matter

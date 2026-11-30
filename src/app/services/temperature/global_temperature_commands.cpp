@@ -19,6 +19,7 @@
 #include "services/temperature/global_temperature.h"
 #include "services/settings/settings.h"
 #include "newmota/platform/platform.h"
+#include "support/math.h"
 #include "support/number.h"
 #include "support/text.h"
 #include <cmath>
@@ -64,7 +65,7 @@ bool manual_value(std::string_view payload, bool fahrenheit, std::int32_t& celsi
         value = (value - 32.0f) / 1.8f;
     if (value < -50.0f || value > 100.0f)
         return false;
-    celsius = static_cast<std::int32_t>(std::lround(value * 1000.0f));
+    celsius = static_cast<std::int32_t>(newmota::math::lround(value * 1000.0f));
     return true;
 }
 } // namespace

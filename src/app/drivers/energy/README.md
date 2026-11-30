@@ -7,8 +7,9 @@ that does not create several running meters.
 
 ## Set up a metering plug
 
-1. Build firmware with the product's meter driver enabled. Energy drivers are optional
-   and off by default; a template cannot add missing firmware code.
+1. Build firmware with the product's meter driver enabled. Standard and Large builds
+   include the meters of Tasmota's `tasmota32` build; Compact builds include none. A
+   template cannot add missing firmware code.
 2. Select the product's module or paste its template in Configuration. The template
    assigns the button, relay, indicator and meter signals together.
 3. Apply the configuration and issue `Restart 1`. GPIO changes do not restart implicitly.
@@ -39,7 +40,6 @@ Actual product wiring, available UART routes and reserved pins still apply.
 | Dummy / Berry | `USE_ENERGY_DUMMY` / `USE_BERRY_ENERGY` | Source Option A2 / Option A9 |
 | TuyaMCU | `USE_TUYA_MCU_ENERGY` | Tuya Tx/Rx and `TuyaMCU 31,<dp>` or `36,<dp>`; see [TuyaMCU](../tuya/README.md#energy) |
 
-`USE_BL09XX` selects all three BL09xx chips. Model-specific features remain independent.
 Shared I2C wiring alone does not identify an energy chip. Do not assign two different
 meter signatures: conflicting selections leave the provider closed and log the problem.
 Functions missing from the firmware are retained as inactive template assignments and
