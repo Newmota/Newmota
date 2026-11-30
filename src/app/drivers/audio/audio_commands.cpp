@@ -551,7 +551,7 @@ CommandStatus configure(const CommandRequest& request, CommandOutput& output) {
                ? CommandStatus::handled
                : CommandStatus::failed;
 }
-#if USE_AUDIO_SAM
+#if USE_AUDIO_SAM && USE_TIME
 /** @brief Longest phrase is about 45 characters; the location buffer holds 320. */
 constexpr std::size_t kSayTimeBytes = 64;
 
@@ -714,7 +714,7 @@ CommandStatus dispatch_audio_say_time(
     const CommandRequest& request, const TimeService& time, CommandOutput& output) {
     if (!support::ascii_iequals(request.name, "I2STime"))
         return CommandStatus::unknown;
-#if USE_AUDIO_SAM
+#if USE_AUDIO_SAM && USE_TIME
     if (request.has_index)
         return CommandStatus::invalid;
     const auto snapshot = time.snapshot(platform::monotonic_milliseconds());

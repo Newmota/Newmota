@@ -901,9 +901,11 @@ CommandStatus CommandProcessor::dispatch(const CommandRequest& request, CommandO
         return i2c_status;
 #endif
 #if USE_I2S
+#if USE_TIME
     const auto say_time_status = commands::dispatch_audio_say_time(request, time_, output);
     if (say_time_status != CommandStatus::unknown)
         return say_time_status;
+#endif
     const auto audio_status = commands::dispatch_audio(request, output);
     if (audio_status != CommandStatus::unknown)
         return audio_status;

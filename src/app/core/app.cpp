@@ -926,9 +926,9 @@ bool WriteDuration(CommandOutput& output, const char* const name, const std::uin
  * left out rather than guessed.
  */
 bool WriteStateFields(CommandOutput& output) {
-    const auto now = platform::monotonic_milliseconds();
     const auto uptime = uptime_seconds();
 #if USE_TIME
+    const auto now = platform::monotonic_milliseconds();
     if (!commands::write_state_time(output, settings, time_service, now) || !output.write(","))
         return false;
 #endif
