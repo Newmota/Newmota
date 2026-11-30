@@ -177,8 +177,9 @@ bool sensirion_read_words(const Slot& dev, std::uint16_t* const words, const std
     return true;
 }
 
-std::uint8_t crc8_sensirion(const std::uint8_t* const data, const std::size_t size) {
-    std::uint8_t crc = 0xff;
+std::uint8_t crc8_sensirion(
+    const std::uint8_t* const data, const std::size_t size, const std::uint8_t init) {
+    std::uint8_t crc = init;
     for (std::size_t i = 0; i < size; ++i) {
         crc ^= data[i];
         for (unsigned bit = 0; bit < 8; ++bit)

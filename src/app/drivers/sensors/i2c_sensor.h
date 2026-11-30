@@ -124,8 +124,23 @@ template <const Driver& D> [[nodiscard]] constexpr SensorDriverHooks hooks() {
  */
 [[nodiscard]] bool sensirion_read_words(
     const Slot& dev, std::uint16_t* words, std::size_t count, std::uint32_t wait_ms = 0);
-/** @brief Sensirion CRC-8: polynomial 0x31, initial value 0xFF. */
-[[nodiscard]] std::uint8_t crc8_sensirion(const std::uint8_t* data, std::size_t size);
+/** @brief Sensirion CRC-8: polynomial 0x31, initial value 0xFF; HTU21 and Si70xx start at 0. */
+[[nodiscard]] std::uint8_t crc8_sensirion(
+    const std::uint8_t* data, std::size_t size, std::uint8_t init = 0xff);
+
+/** @brief Sensirion temperature -45 + 175 * raw / (2^16 - 1) °C (SHT3x, SHTC3, SHT4x, SCD4x) in
+ * milli-units; 2^16 - 1 = 5 * 13107 keeps it within 32 bits.
+ */
+[[nodiscard]] constexpr std::int32_t sensirion_temperature(const std::uint16_t raw) {
+    return std::int32_t(raw * 35000U / 13107U) - 45000;
+}
+
+/** @brief Sensirion relative humidity 100 * raw / (2^16 - 1) % (SHT3x, SHTC3, SCD4x) in
+ * milli-units.
+ */
+[[nodiscard]] constexpr std::int32_t sensirion_humidity(const std::uint16_t raw) {
+    return std::int32_t(raw * 20000U / 13107U);
+}
 
 [[nodiscard]] constexpr std::uint16_t be16(const std::uint8_t* data) {
     return static_cast<std::uint16_t>((unsigned(data[0]) << 8) | data[1]);

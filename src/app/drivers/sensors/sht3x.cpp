@@ -86,10 +86,10 @@ Read read(Slot& dev, std::uint32_t) {
     if (!ok)
         return Read::fail;
     auto& d = as<ShtSlot>(dev);
-    // Datasheet scaling with 2^16 - 1 = 5 * 13107, in milli-units without overflow.
-    d.value[0] = std::int32_t(words[0] * 35000U / 13107U) - 45000;
+    d.value[0] = sensirion_temperature(words[0]);
+    // SHT4x: -6 + 125 * raw / (2^16 - 1) %.
     const auto humidity = dev.model == kSht4x ? std::int32_t(words[1] * 25000U / 13107U) - 6000
-                                              : std::int32_t(words[1] * 20000U / 13107U);
+                                              : sensirion_humidity(words[1]);
     d.value[1] = std::clamp<std::int32_t>(humidity, 0, 100000); // SHT4x datasheet: crop to 0-100.
     return Read::fresh;
 }

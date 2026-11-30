@@ -1110,8 +1110,22 @@ OPTIONAL_FEATURES = {
     "USE_RX8130": FeatureSpec(("app/drivers/rtc/epson.cpp",), dependencies=("USE_RTC_CHIPS",)),
     # Upstream spells RX8130CE as RX8030; both names select one physical model.
     "USE_RX8030": FeatureSpec((), dependencies=("USE_RX8130",)),
-    # I2C sensors claim addresses in this order: chips the drivers identify come before
-    # drivers that only see an ACK (TC74), so an identified chip is never taken.
+    # I2C sensors claim addresses in this order, Tasmota's xsns order where it matters: chips the
+    # drivers identify come before drivers that only see an ACK or a power-on register value
+    # (LM75AD before TC74, which would accept an LM75), so an identified chip is never taken.
+    # One driver for HTU21, Si7013, Si7020 and Si7021, as Tasmota's xsns_08_htu21.
+    "USE_HTU": FeatureSpec(
+        ("app/drivers/sensors/htu21.cpp", *I2C_SENSOR_FRAME),
+        sensor=SensorSpec(
+            10,
+            "htu21_driver",
+            "HTU21",
+            "Temperature,Humidity,DewPoint",
+            output_fields=("Temperature", "Humidity", "DewPoint"),
+        ),
+        dependencies=("USE_I2C",),
+        profiles=STANDARD_PROFILES,
+    ),
     "USE_BH1750": FeatureSpec(
         ("app/drivers/sensors/bh1750.cpp", *I2C_SENSOR_FRAME),
         sensor=SensorSpec(
@@ -1143,6 +1157,40 @@ OPTIONAL_FEATURES = {
             output_fields=("Temperature", "Humidity", "DewPoint"),
         ),
         dependencies=("USE_I2C",),
+        profiles=STANDARD_PROFILES,
+    ),
+    # One driver for AHT1x, AHT2x and AHT3x, as Tasmota's xsns_63_aht1x.
+    "USE_AHT1X": FeatureSpec(
+        ("app/drivers/sensors/aht1x.cpp", *I2C_SENSOR_FRAME),
+        sensor=SensorSpec(
+            9,
+            "aht1x_driver",
+            "AHT1X",
+            "Temperature,Humidity,DewPoint",
+            output_fields=("Temperature", "Humidity", "DewPoint"),
+        ),
+        dependencies=("USE_I2C",),
+    ),
+    # SCD40, SCD41, SCD42 and SCD43, as Tasmota's xsns_92_scd40.
+    "USE_SCD40": FeatureSpec(
+        ("app/drivers/sensors/scd40.cpp", *I2C_SENSOR_FRAME),
+        sensor=SensorSpec(
+            11,
+            "scd40_driver",
+            "SCD40",
+            "CarbonDioxide,Temperature,Humidity,DewPoint",
+            output_fields=("CarbonDioxide", "Temperature", "Humidity", "DewPoint"),
+        ),
+        dependencies=("USE_I2C",),
+        profiles=STANDARD_PROFILES,
+    ),
+    "USE_LM75AD": FeatureSpec(
+        ("app/drivers/sensors/lm75ad.cpp", *I2C_SENSOR_FRAME),
+        sensor=SensorSpec(
+            12, "lm75ad_driver", "LM75AD", "Temperature", output_fields=("Temperature",)
+        ),
+        dependencies=("USE_I2C",),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_TC74": FeatureSpec(
         ("app/drivers/sensors/tc74.cpp", *I2C_SENSOR_FRAME),
