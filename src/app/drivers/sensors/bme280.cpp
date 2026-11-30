@@ -14,8 +14,6 @@
 
 #include "drivers/sensors/i2c_sensor.h"
 #include "newmota/log.h"
-#include "support/math.h"
-#include <cmath>
 
 namespace newmota {
 // External and uniquely named, so the hooks generated from it are unique to this driver.
@@ -24,7 +22,7 @@ extern const i2c_sensor::Driver bme280_frame;
 namespace {
 using namespace i2c_sensor;
 
-// Independently implemented from Bosch BST-BME280-DS001, compensation equations.
+// Independently implemented from Bosch BST-BME280-DS001, integer compensation equations.
 // No vendor driver source is linked. Trimming values are read per device.
 struct Trimming {
     std::uint16_t t1{}, p1{};
@@ -117,38 +115,42 @@ Read read(Slot& dev, std::uint32_t) {
     const unsigned raw_h = (unsigned(data[6]) << 8) | data[7];
     if (raw_t == 0x80000 || raw_p == 0x80000)
         return Read::fail;
-    const double delta = raw_t / 16384.0 - t.t1 / 1024.0;
-    const double curve = raw_t / 131072.0 - t.t1 / 8192.0;
-    const double fine = delta * t.t2 + curve * curve * t.t3;
-    const double temperature = fine / 5120.0;
-    double a = fine / 2.0 - 64000.0;
-    double b = a * a * t.p[4] / 32768.0 + a * t.p[3] * 2.0;
-    b = b / 4.0 + t.p[2] * 65536.0;
-    a = (t.p[1] * a * a / 524288.0 + t.p[0] * a) / 524288.0;
-    a = (1.0 + a / 32768.0) * t.p1;
+    // Bosch integer compensation; signed right shifts are arithmetic, as Bosch requires.
+    const auto adc_t = std::int32_t(raw_t), adc_p = std::int32_t(raw_p);
+    const auto t1 = std::int32_t(t.t1), delta = (adc_t >> 4) - t1;
+    const std::int32_t fine =
+        ((((adc_t >> 3) - t1 * 2) * t.t2) >> 11) + ((((delta * delta) >> 12) * t.t3) >> 14);
+    const std::int32_t temperature = (fine * 5 + 128) >> 8; // 0.01 °C
+    // 64-bit pressure as in Tasmota; Bosch's 32-bit variant resolves only 1 Pa and drifts
+    // several Pa from the floating-point formula.
+    std::int64_t a = std::int64_t(fine) - 128000;
+    std::int64_t b = a * a * t.p[4] + a * t.p[3] * 131072 + std::int64_t(t.p[2]) * (1LL << 35);
+    a = ((a * a * t.p[1]) >> 8) + a * t.p[0] * 4096;
+    a = ((1LL << 47) + a) * t.p1 >> 33;
     if (a == 0)
         return Read::fail;
-    double pressure = (1048576.0 - raw_p - b / 4096.0) * 6250.0 / a;
-    pressure +=
-        (t.p[7] * pressure * pressure / 2147483648.0 + pressure * t.p[6] / 32768.0 + t.p[5]) / 16.0;
-    if (!std::isfinite(temperature) || !std::isfinite(pressure) || temperature < -40 ||
-        temperature > 85 || pressure < 30000 || pressure > 110000)
+    std::int64_t pressure = (std::int64_t(1048576 - adc_p) * (1LL << 31) - b) * 3125 / a;
+    a = (std::int64_t(t.p[7]) * (pressure >> 13) * (pressure >> 13)) >> 25;
+    b = (std::int64_t(t.p[6]) * pressure) >> 19;
+    pressure = ((pressure + a + b) >> 8) + std::int64_t(t.p[5]) * 16; // Q24.8 Pa
+    if (temperature < -4000 || temperature > 8500 || pressure < 30000 * 256 ||
+        pressure > 110000 * 256)
         return Read::fail;
-    d.value[0] = static_cast<std::int32_t>(math::lround(temperature * 1000));
-    d.value[1] = static_cast<std::int32_t>(math::lround(pressure * 10)); // Pa -> milli-hPa.
+    d.value[0] = temperature * 10;
+    d.value[1] = std::int32_t((pressure * 10 + 128) >> 8); // Pa -> milli-hPa.
     if (dev.model == kBmp280)
         return Read::fresh;
-    double relative = fine - 76800.0;
-    relative = (raw_h - (t.h4 * 64.0 + t.h5 * relative / 16384.0)) *
-               (t.h2 / 65536.0 *
-                   (1.0 + t.h6 * relative / 67108864.0 * (1.0 + t.h3 * relative / 67108864.0)));
-    relative *= 1.0 - t.h1 * relative / 524288.0;
-    if (raw_h == 0x8000 || !std::isfinite(relative)) {
-        dev.valid = kModels[kBmp280].fields; // Humidity skipped or invalid: T and P stay fresh.
+    if (raw_h == 0x8000) {
+        dev.valid = kModels[kBmp280].fields; // Humidity skipped: T and P stay fresh.
         return Read::partial;
     }
-    relative = math::fmin(100.0, math::fmax(0.0, relative));
-    d.value[2] = static_cast<std::int32_t>(math::lround(relative * 1000));
+    std::int32_t h = fine - 76800;
+    h = ((((std::int32_t(raw_h) << 14) - t.h4 * 1048576 - t.h5 * h) + 16384) >> 15) *
+        (((((((h * t.h6) >> 10) * (((h * t.h3) >> 11) + 32768)) >> 10) + 2097152) * t.h2 + 8192) >>
+            14);
+    h -= ((((h >> 15) * (h >> 15)) >> 7) * t.h1) >> 4;
+    h = h < 0 ? 0 : h > 419430400 ? 419430400 : h;
+    d.value[2] = (h >> 12) * 125 / 128; // Q22.10 % -> milli-%.
     return Read::fresh;
 }
 
