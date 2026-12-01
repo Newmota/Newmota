@@ -30,6 +30,9 @@
 #if USE_BERRY_IMAGE
 #include "services/berry/modules/img/img_module.h"
 #endif
+#if USE_BERRY_UDP
+#include "services/berry/modules/udp/udp_module.h"
+#endif
 #if USE_MATTER
 #include "services/matter/berry/matter_module.h"
 #endif
@@ -298,6 +301,10 @@ bool BerryService::initialize(CommandProcessor& commands, LightService* const li
     comp_set_strict(vm_);
     be_set_obs_hook(vm_, ObserveBerry);
     bool modules_ready = install_newmota_module(vm_, commands, time);
+#if USE_BERRY_UDP
+    if (modules_ready)
+        install_udp_module(vm_);
+#endif
 #if USE_BERRY_PIXMAT
     if (modules_ready)
         modules_ready = install_pixmat_module(vm_);

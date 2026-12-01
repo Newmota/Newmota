@@ -100,6 +100,8 @@ in double.
 The global [`pixmat` class](services/berry/modules/pixmat/README.md) provides mutable
 grayscale, RGB, and RGBW framebuffers, clipped drawing, matrix copies, packed glyph
 rendering, and scrolling independently of the strip hardware feature.
+The global [`udp` class](services/berry/modules/udp/README.md) sends and receives datagrams
+in Wi-Fi builds with Berry.
 Optional `USE_BERRY_IMAGE` adds Tasmota's global [`img` class](services/berry/modules/img/README.md):
 one image in a kept native buffer, JPEG decoding, format conversion and regions of interest.
 Optional `USE_GLOBAL_TEMPERATURE` owns canonical automatic observations independently of

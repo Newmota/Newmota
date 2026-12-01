@@ -30,6 +30,9 @@
 #define MEM_ALIGNMENT 4
 #define MEM_SIZE 16384
 #define MEMP_NUM_UDP_PCB 8
+#if USE_BERRY_UDP
+#define LWIP_IGMP 1
+#endif
 #if USE_MATTER
 #define LWIP_IPV6 1
 #define LWIP_IPV6_AUTOCONFIG 1

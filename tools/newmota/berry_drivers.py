@@ -32,6 +32,7 @@ FIRMWARE_GLOBALS = (
     "pixmat",
     "serial",
     "tasmota",
+    "udp",
     "wire1",
     "wire2",
 )

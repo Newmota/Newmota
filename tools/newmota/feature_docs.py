@@ -35,6 +35,7 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
     "USE_BERRY_PERSIST": ("Core services", "Berry persist module."),
     "USE_BERRY_GPIO": ("Core services", "Berry gpio module."),
     "USE_BERRY_PIXMAT": ("Core services", "Berry pixmat class for pixel matrices."),
+    "USE_BERRY_UDP": ("Core services", "Berry udp class for unicast and multicast datagrams."),
     "USE_BERRY_IMAGE": (
         "Core services",
         "Berry img class: one image in a kept native buffer, JPEG decoding.",
