@@ -547,7 +547,7 @@ def _aes_encrypt(data: bytes, key: bytes, iv: bytes) -> bytes:
         from Crypto.Cipher import AES
     except ImportError as error:  # pragma: no cover - depends on host installation
         raise BekenImageError(
-            "Beken AES OTA packaging requires pycryptodome; run make uv-setup"
+            "Beken AES OTA packaging requires pycryptodome; run make setup"
         ) from error
     padding = 16 - len(data) % 16
     return AES.new(key, AES.MODE_CBC, iv).encrypt(data + bytes([padding]) * padding)
@@ -558,7 +558,7 @@ def _aes_decrypt(data: bytes, key: bytes, iv: bytes) -> bytes:
         from Crypto.Cipher import AES
     except ImportError as error:  # pragma: no cover - depends on host installation
         raise BekenImageError(
-            "Beken AES OTA validation requires pycryptodome; run make uv-setup"
+            "Beken AES OTA validation requires pycryptodome; run make setup"
         ) from error
     if not data or len(data) % 16:
         raise BekenImageError("Beken AES OTA payload is not 16-byte aligned")

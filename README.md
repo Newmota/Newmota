@@ -42,8 +42,8 @@ Available features depend on platform and flash size.
 ## Quick start
 
 ```bash
-make uv-setup                     # project Python environment
-make build ENV=esp32c3            # installs the SDK on first use
+make setup                        # Python environment and ESP-IDF sources
+make build ENV=esp32c3            # installs the platform toolchain on first use
 make flash-monitor ENV=esp32c3    # flash over serial and open the console
 ```
 

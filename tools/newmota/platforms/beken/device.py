@@ -62,7 +62,7 @@ def _serial_class() -> type[Any]:
         installed = package_version(PROGRAMMER_PACKAGE)
     except PackageNotFoundError as error:
         raise DeviceError(
-            f"{PROGRAMMER_PACKAGE} {sdk.programmer_version} is not installed; run make uv-setup"
+            f"{PROGRAMMER_PACKAGE} {sdk.programmer_version} is not installed; run make setup"
         ) from error
     if installed != sdk.programmer_version:
         raise DeviceError(
@@ -73,7 +73,7 @@ def _serial_class() -> type[Any]:
         from bk7231tools.serial import BK7231Serial
     except ImportError as error:
         raise DeviceError(
-            f"cannot import {PROGRAMMER_PACKAGE} {sdk.programmer_version}; run make uv-setup"
+            f"cannot import {PROGRAMMER_PACKAGE} {sdk.programmer_version}; run make setup"
         ) from error
     return BK7231Serial
 

@@ -42,9 +42,6 @@ class PlatformDefinition:
             return self.build.setup_issue(chips, sdk_key=sdk_key)
         return self.build.setup_issue(chips)
 
-    def setup_checkout(self, dry_run: bool, sdk_key: str) -> None:
-        self.build.setup_checkout(dry_run, sdk_key)
-
     def flasher(self) -> DeviceAdapter:
         return getattr(import_module(f"{self.package}.device"), self.flasher_name)()
 

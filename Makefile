@@ -62,9 +62,13 @@ ifneq ($(strip $(SDK_PYTHON)),)
 export NEWMOTA_SETUP_PYTHON := $(SDK_PYTHON)
 endif
 
-.PHONY: setup sdk-check sdk-checkout sdk-fetch uv-setup list config validate-catalog build test test-host test-crypto all clangd format-cpp format-check-cpp probe backup flash flash-monitor update flash-only flash-only-monitor monitor clean help $(ENV_TARGETS) $(BOARD_ONLY_TARGETS)
+.PHONY: setup sdk-check sdk-checkout sdk-fetch list config validate-catalog build test test-host test-crypto all clangd format-cpp format-check-cpp probe backup flash flash-monitor update flash-only flash-only-monitor monitor clean help $(ENV_TARGETS) $(BOARD_ONLY_TARGETS)
 
+# Python environment and ESP-IDF sources (the catalog reads ESP chip data from them);
+# PLATFORM or ENV also installs that platform's SDKs and toolchains.
 setup:
+	@if [ -z "$(UV)" ]; then echo "uv not found — install it from https://docs.astral.sh/uv/"; exit 1; fi
+	@uv sync --locked
 	@$(NEWMOTA) setup \
 		$(if $(PLATFORM),--platform $(PLATFORM),) \
 		$(if $(ENV),--env $(ENV),) \
@@ -79,9 +83,6 @@ sdk-checkout:
 
 sdk-fetch:
 	@$(NEWMOTA) sdk-fetch $(SDK) $(if $(DRY_RUN),--dry-run,)
-
-uv-setup:
-	@if [ -n "$(UV)" ]; then uv sync --locked; else echo "uv not found — install it from https://docs.astral.sh/uv/"; exit 1; fi
 
 list:
 	@$(NEWMOTA) list
@@ -246,7 +247,7 @@ clean:
 
 help:
 	@echo "Newmota project commands"
-	@echo "  make uv-setup                      # create/update the project Python environment"
+	@echo "  make setup                         # Python environment and ESP-IDF sources (run first)"
 	@echo "  make setup PLATFORM=esp            # install ESP-IDF tools for all ESP envs"
 	@echo "  make setup PLATFORM=bouffalo       # install Bouffalo SDK and toolchain"
 	@echo "  make setup PLATFORM=beken          # install Beken SDK and toolchain"

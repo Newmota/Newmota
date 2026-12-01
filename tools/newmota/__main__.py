@@ -50,9 +50,29 @@ def command_clangd(args: argparse.Namespace) -> None:
 def command_setup(args: argparse.Namespace) -> int:
     # This command also runs under the isolated host Python, outside the project venv.
     from .catalog import load_environments, load_user_environments, resolve_environment
-    from .host import SdkVersionError, check_sdk_version
+    from .host import SdkVersionError, check_sdk_versions, ensure_sdk_source
     from .model import esp_sdk_key
     from .platforms import platform_for_setup
+
+    if not args.target:
+        # The catalog reads ESP chip capabilities from both ESP-IDF sources, so every
+        # setup installs them first, whatever platform it selects.
+        esp_sources = ("esp-idf", "esp-idf-v6.1")
+        print("\n== ESP-IDF sources ==", flush=True)
+        try:
+            for sdk_key in esp_sources:
+                ensure_sdk_source(sdk_key, args.dry_run)
+        except (OSError, subprocess.CalledProcessError, SdkVersionError) as error:
+            print(f"setup unavailable: {error}", file=sys.stderr)
+            return 1
+        if not args.platform and not args.env:
+            return 0
+        if args.dry_run:
+            try:
+                check_sdk_versions(esp_sources)
+            except SdkVersionError:
+                print("dry run stops here: the catalog needs the ESP-IDF sources installed")
+                return 0
 
     grouped: dict[tuple[str, str | None], set[str]] = {}
     if args.target:
@@ -119,23 +139,6 @@ def command_setup(args: argparse.Namespace) -> int:
         except SetupUnavailable as error:
             print(f"setup unavailable: {error}", file=sys.stderr)
             failures.append(platform)
-    if args.platform in {"esp", "all"}:
-        for sdk_key in ("esp-idf", "esp-idf-v6.1"):
-            if ("esp", sdk_key) in grouped:
-                continue
-            print(f"\n== esp checkout {sdk_key} ==", flush=True)
-            try:
-                if args.ensure and not args.dry_run:
-                    try:
-                        check_sdk_version(sdk_key)
-                        print(f"{sdk_key} checkout is ready")
-                        continue
-                    except SdkVersionError:
-                        pass
-                platform_for_setup("esp").setup_checkout(args.dry_run, sdk_key)
-            except (OSError, subprocess.CalledProcessError, SdkVersionError) as error:
-                print(f"setup unavailable: {error}", file=sys.stderr)
-                failures.append(sdk_key)
     if failures:
         print(f"setup incomplete: {', '.join(failures)}", file=sys.stderr)
         return 1
@@ -241,8 +244,10 @@ def parser() -> argparse.ArgumentParser:
     clangd.add_argument("-j", "--jobs", type=int)
     clangd.set_defaults(handler=command_clangd)
 
-    setup = commands.add_parser("setup", help="install pinned SDK tools")
-    selection = setup.add_mutually_exclusive_group(required=True)
+    setup = commands.add_parser(
+        "setup", help="install ESP-IDF sources, plus the SDK tools of a platform or env"
+    )
+    selection = setup.add_mutually_exclusive_group()
     selection.add_argument("--platform", type=str.lower, choices=(*PLATFORMS, "all"))
     selection.add_argument("--env", metavar="NAME", nargs="+")
     selection.add_argument("--target", metavar="PLATFORM:SDK_TARGET", nargs="+")

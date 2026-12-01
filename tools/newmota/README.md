@@ -7,15 +7,17 @@ to see the full CLI. Platform ownership and extension rules are in the
 ## Setup
 
 ```bash
-make uv-setup                 # lockfile-pinned Python tools, including blflashcommand
-make setup ENV=esp32c2-2m     # SDK and tools for one environment
+make setup                    # Python tools and ESP-IDF sources; run this first
+make setup ENV=esp32c2-2m     # also the SDK and tools for one environment
 make setup PLATFORM=esp       # one platform; PLATFORM=all for every platform
 make sdk-check                # verify every installed SDK against its pin
 make sdk-fetch                # download every pinned SDK archive, for offline builds
 make sdk-checkout SDK=beken   # git checkout in .sdk/ for SDK patch work
 ```
 
-Setup is optional: a build installs what it needs. SDK installers need a host Python 3.10 or
+`make setup` is required once: it installs the lockfile-pinned Python tools and both ESP-IDF
+sources, which the catalog reads ESP chip capabilities from. After that, a build installs the
+SDK and toolchain it needs. SDK installers need a host Python 3.10 or
 newer outside the project virtual environment. `PLATFORM=esp` and `PLATFORM=all` prepare both
 pinned ESP-IDF tracks (5.5 and 6.1); `make sdk-check` without arguments requires
 `make setup PLATFORM=all` or `make sdk-fetch`.

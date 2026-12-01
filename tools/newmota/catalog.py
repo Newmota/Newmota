@@ -303,12 +303,17 @@ def _derive_capabilities(
             / "soc"
             / "soc_caps.h"
         )
-        if header.is_file():
-            content = header.read_text(encoding="utf-8", errors="replace")
-            defined = set(re.findall(r"^#define\s+(SOC_[A-Z0-9_]+)\b", content, re.MULTILINE))
-            capabilities.update(
-                {name: macro in defined for name, macro in ESP_IDF_CAPABILITY_MACROS.items()}
+        if not header.is_file():
+            from newmota.host import display_path
+
+            raise CatalogError(
+                f"ESP-IDF capability data is missing ({display_path(header)}); run make setup"
             )
+        content = header.read_text(encoding="utf-8", errors="replace")
+        defined = set(re.findall(r"^#define\s+(SOC_[A-Z0-9_]+)\b", content, re.MULTILINE))
+        capabilities.update(
+            {name: macro in defined for name, macro in ESP_IDF_CAPABILITY_MACROS.items()}
+        )
     capabilities.update(overrides)
     return capabilities
 
@@ -1165,7 +1170,6 @@ MAKE_TARGETS = {
     "test-crypto",
     "test-host",
     "update",
-    "uv-setup",
     "validate-catalog",
 }
 

@@ -327,18 +327,18 @@ class BouffaloFlasher(DeviceAdapter):
             installed = metadata.version("blflashcommand")
         except metadata.PackageNotFoundError as error:
             raise BouffaloProgrammerError(
-                "blflashcommand is not installed; run make uv-setup"
+                "blflashcommand is not installed; run make setup"
             ) from error
         if installed != sdk.programmer_version:
             raise BouffaloProgrammerError(
                 f"blflashcommand version mismatch: expected {sdk.programmer_version}, "
-                f"got {installed}; run make uv-setup"
+                f"got {installed}; run make setup"
             )
         try:
             import blflashcommand
         except ImportError as error:
             raise BouffaloProgrammerError(
-                f"cannot import blflashcommand {installed}; run make uv-setup"
+                f"cannot import blflashcommand {installed}; run make setup"
             ) from error
         return blflashcommand
 
