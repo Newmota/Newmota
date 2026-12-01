@@ -321,8 +321,8 @@ request; their permanent IDs remain provenance only. BL6523 and the Shelly 2.5
 ADE7953 mapping are excluded; other ADE7953 variants and generic ADE7880 remain.
 
 Optional `USE_BH1750`, `USE_TC74`, `USE_BME280`, `USE_SHT3X`, `USE_HTU`, `USE_AHT1X`,
-`USE_SGP30`, `USE_SCD30`, `USE_SCD40`, `USE_SEN5X`, `USE_SEN6X`, `USE_HIH6`, `USE_DHT12`,
-`USE_VEML6070`, `USE_INA219`, and `USE_LM75AD` drivers automatically select `USE_I2C` and use the configured shared buses. `USE_I2C` also exposes `I2CScan` for
+`USE_SGP30`, `USE_CCS811_V2`, `USE_SCD30`, `USE_IAQ`, `USE_SCD40`, `USE_SEN5X`, `USE_SEN6X`,
+`USE_HIH6`, `USE_DHT12`, `USE_VEML6070`, `USE_INA219`, and `USE_LM75AD` drivers automatically select `USE_I2C` and use the configured shared buses. `USE_I2C` also exposes `I2CScan` for
 probing active buses. The Bosch driver detects BME280, BMP280 and BMP085/BMP180 (named
 `BMP180`, as in Tasmota) devices; BMP280 and BMP180 readings omit humidity. `USE_SHT3X` covers Sensirion SHT3x (0x44/0x45), SHTC3 (0x70)
 and SHT4x (0x44–0x46), named `SHT3X`, `SHTC3` and `SHT4X` as in Tasmota, with temperature,
@@ -337,7 +337,16 @@ point; finding one adds half a second to startup while it stops an earlier measu
 in the sensor (2 s by default), with the same fields; it needs up to 2 s after power-on before
 it answers, so a sensor powered up together with a fast-booting device may only be found after
 a restart. `USE_SGP30` covers the Sensirion SGP30 (0x58) with `eCO2` in ppm and `TVOC` in ppb,
-measured once per second; it has no humidity compensation. `USE_SEN5X` covers the Sensirion
+measured once per second; it has no humidity compensation. `USE_CCS811_V2` covers one or two
+ScioSense CCS811 (0x5A/0x5B), named `CCS811`, with `eCO2` in ppm and `TVOC` in ppb, measured
+once per second; it is identified by its hardware ID, finding one adds 0.2 s to startup, and it
+has no temperature or humidity compensation (Newmota has no global humidity). Its WAKE pin must
+be tied to GND. `USE_IAQ` covers the ams iAQ-Core C/P (0x5A), named `IAQ`, with `eCO2` in ppm,
+`TVOC` in ppb and the sensor `Resistance` in Ω as in Tasmota (`Resistance` is a JSON field
+only, without a Home Assistant entity or history); values appear once the module has warmed up
+(five minutes after power-on). The module has no ID: a CCS811 at 0x5A is claimed first, and
+another chip at 0x5A whose nine-byte read looks like an iAQ-Core status is taken for one;
+`SensorDriver IAQ 0` frees it. `USE_SEN5X` covers the Sensirion
 SEN50, SEN54 and SEN55 (0x69), named `SEN5X` as in Tasmota, with `PM1`, `PM2.5`, `PM4` and
 `PM10` in µg/m³ (one decimal), the `NOx` and `VOC` indices, temperature, humidity and dew point
 where the model provides them; finding one adds 0.3 s to startup. `USE_SEN6X` covers the
@@ -362,8 +371,8 @@ devices of one driver are named `<name>-<addr>`, with `-2` on the second bus. `U
 on all five platform families when assigned to a pin with digital input and output capability.
 Use the matching `GPIO_DHT11`, `GPIO_DHT22`, or `GPIO_SI7021` assignment. The DHT driver
 supports one assignment of each model. As in Tasmota's `tasmota32` build, HTU, BH1750, BME280,
-VEML6070, INA219, SHT3X, SGP30, SCD30, HIH6, DHT12, SCD40, SEN5X, SEN6X, LM75AD and DHT are on
-by default in Standard and Large builds and off in Compact; TC74 and AHT1X are off in every profile. Selected drivers form a
+VEML6070, INA219, SHT3X, SGP30, CCS811_V2, SCD30, HIH6, DHT12, IAQ, SCD40, SEN5X, SEN6X, LM75AD
+and DHT are on by default in Standard and Large builds and off in Compact; TC74 and AHT1X are off in every profile. Selected drivers form a
 generated constant registry; `USE_SENSORS` is derived from feature metadata.
 
 The sensor service keeps canonical samples in Celsius, percent relative humidity, and hPa,
@@ -569,7 +578,8 @@ and not kept.
 `SensorDriver` maps compiled stable IDs to driver names. `SensorDriver <name>` reports the
 measurement fields, output routes, and enabled state; for example, `SensorDriver BH1750`,
 `SensorDriver TC74`, `SensorDriver BME280`, `SensorDriver SHT3X`, `SensorDriver HTU21`,
-`SensorDriver AHT1X`, `SensorDriver SGP30`, `SensorDriver SCD30`, `SensorDriver SCD40`,
+`SensorDriver AHT1X`, `SensorDriver SGP30`, `SensorDriver CCS811`, `SensorDriver SCD30`,
+`SensorDriver IAQ`, `SensorDriver SCD40`,
 `SensorDriver SEN5X`, `SensorDriver SEN6X`, `SensorDriver HIH`, `SensorDriver DHT12`,
 `SensorDriver VEML6070`, `SensorDriver INA219`, `SensorDriver LM75AD`, `SensorDriver DHT`, or `SensorDriver ENERGY`, which
 is the energy meter's Home card. Append `0` to disable a

@@ -82,7 +82,8 @@ struct Driver {
      */
     std::uint8_t span{1};
     /** @brief Optional preformatted JSON members written after field @p field, as Tasmota's text
-     * next to a value (VEML6070 UvIndexText); nullptr for none. Must outlive the visit.
+     * next to a value (VEML6070 UvIndexText, iAQ-Core Resistance); nullptr for none. Read during
+     * the visitor call only, so a driver may format into one buffer of its own.
      */
     const char* (*members)(const Slot& dev, std::size_t field){};
 };

@@ -180,7 +180,9 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
     "USE_HIH6": ("Sensors", "Honeywell HIH6130 temperature and humidity sensor (I2C)."),
     "USE_DHT12": ("Sensors", "DHT12 temperature and humidity sensor (I2C)."),
     "USE_SGP30": ("Sensors", "SGP30 eCO2 and TVOC air quality sensor (I2C)."),
+    "USE_CCS811_V2": ("Sensors", "CCS811 eCO2 and TVOC air quality sensors (I2C)."),
     "USE_SCD30": ("Sensors", "SCD30 CO2 sensor (I2C)."),
+    "USE_IAQ": ("Sensors", "iAQ-Core eCO2 and TVOC air quality sensor (I2C)."),
     "USE_SCD40": ("Sensors", "SCD40, SCD41, SCD42 and SCD43 CO2 sensors (I2C)."),
     "USE_SEN5X": ("Sensors", "SEN50, SEN54 and SEN55 particulate, VOC and NOx sensors (I2C)."),
     "USE_SEN6X": (
