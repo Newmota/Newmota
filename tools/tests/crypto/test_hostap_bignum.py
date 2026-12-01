@@ -5,7 +5,6 @@ from __future__ import annotations
 import random
 import subprocess
 import unittest
-from pathlib import Path
 
 from newmota.model import ROOT
 
@@ -21,7 +20,12 @@ def _hex(x: int) -> str:
 
 
 def _operand(rng: random.Random, bits: int) -> int:
-    k = min(rng.choice([1, 2, 31, 32, 33, 63, 64, 65, 96, 128, 255, 256, 257, 384, 511, 512, 513, 1000, bits]), bits)
+    k = min(
+        rng.choice(
+            [1, 2, 31, 32, 33, 63, 64, 65, 96, 128, 255, 256, 257, 384, 511, 512, 513, 1000, bits]
+        ),
+        bits,
+    )
     r = rng.random()
     if r < 0.05:
         return 0
@@ -42,8 +46,23 @@ def _modulus(rng: random.Random) -> int:
 
 
 def _case(rng: random.Random) -> tuple[str, str]:
-    op = rng.choice(["add", "sub", "mod", "div", "mulmod", "addmod", "sqrmod", "exptmod",
-                     "inverse", "rshift", "legendre", "cmp", "bits"])
+    op = rng.choice(
+        [
+            "add",
+            "sub",
+            "mod",
+            "div",
+            "mulmod",
+            "addmod",
+            "sqrmod",
+            "exptmod",
+            "inverse",
+            "rshift",
+            "legendre",
+            "cmp",
+            "bits",
+        ]
+    )
     a, b, m = _operand(rng, 1024), _operand(rng, 1024), _modulus(rng)
     if op in ("mulmod", "sqrmod", "exptmod", "inverse", "legendre", "addmod"):
         a, b = _operand(rng, 600), _operand(rng, 600)
@@ -91,15 +110,20 @@ def _case(rng: random.Random) -> tuple[str, str]:
     return f"{op} {_hex(a)} {_hex(b)} {_hex(m)}", e
 
 
-@unittest.skipUnless(FUZZ.is_file(), "build/host/hostap-bignum-fuzz not built (needs the ESP-IDF 5.5 source)")
+@unittest.skipUnless(
+    FUZZ.is_file(), "build/host/hostap-bignum-fuzz not built (needs the ESP-IDF 5.5 source)"
+)
 class HostapBignumTest(unittest.TestCase):
     def test_operations_match_python_integers(self):
         for seed in (1, 2, 3):
             rng = random.Random(seed)
             cases = [_case(rng) for _ in range(20000)]
             out = subprocess.run(
-                [str(FUZZ)], input="\n".join(c for c, _ in cases) + "\n",
-                capture_output=True, text=True, check=True,
+                [str(FUZZ)],
+                input="\n".join(c for c, _ in cases) + "\n",
+                capture_output=True,
+                text=True,
+                check=True,
             ).stdout.split("\n")
             self.assertGreaterEqual(len(out), len(cases))
             bad = [(c, e, o) for (c, e), o in zip(cases, out) if e.strip() != o.strip()]

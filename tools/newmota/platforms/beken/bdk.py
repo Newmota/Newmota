@@ -844,11 +844,7 @@ static inline void (os_printf)(const char *format, ...)
         LIBC_HEAP_WRAPS
         + (("bk_printf",) if sdk_log_level == 0 else ())
         + (("os_get_random",) if context.features.enabled("USE_WIFI") else ())
-        + (
-            ("rtos_create_thread",)
-            if context.features.enabled("USE_WIFI_WPA3_BEARSSL")
-            else ()
-        )
+        + (("rtos_create_thread",) if context.features.enabled("USE_WIFI_WPA3_BEARSSL") else ())
     )
     runtime_wraps = " ".join(f"-Wl,--wrap={name}" for name in wrapped_symbols)
     objects_c = [f"$(OBJ_DIR)/{path[:-2]}.o" for path in c_sources]
