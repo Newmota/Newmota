@@ -35,6 +35,7 @@ extern "C" {
 
 #include <array>
 #include <atomic>
+#include <cstdint>
 #include <cstring>
 #include <new>
 
@@ -109,23 +110,25 @@ UdpSocket* create_socket() {
 
 enum class DnsState : std::uint8_t { failed, pending, resolved };
 
-// DNS cannot be cancelled. A late reply only touches this slot, even after a VM is destroyed.
+// DNS cannot be cancelled. A late reply only touches these slots, even after a VM is destroyed.
+// Each lookup has a core-owned generation, so a reply to an abandoned lookup is ignored.
 std::atomic<DnsState> dns_state{};
+std::uintptr_t dns_generation{};
 ip_addr_t dns_address{};
 
-void dns_found(const char*, const ip_addr_t* const address, void*) {
+void dns_found(const char*, const ip_addr_t* const address, void* const generation) {
+    if (reinterpret_cast<std::uintptr_t>(generation) != dns_generation)
+        return;
     if (address != nullptr)
         dns_address = *address;
     dns_state.store(address != nullptr ? DnsState::resolved : DnsState::failed);
 }
 
 void start_dns(void* const argument) {
-    auto& host = *static_cast<const char**>(argument);
-    if (dns_state.load() == DnsState::pending) {
-        host = nullptr;
-        return;
-    }
-    const auto result = dns_gethostbyname(host, &dns_address, dns_found, nullptr);
+    const auto* const host = static_cast<const char*>(argument);
+    ++dns_generation;
+    const auto result =
+        dns_gethostbyname(host, &dns_address, dns_found, reinterpret_cast<void*>(dns_generation));
     dns_state.store(result == ERR_OK           ? DnsState::resolved
                     : result == ERR_INPROGRESS ? DnsState::pending
                                                : DnsState::failed);
@@ -135,9 +138,7 @@ void start_dns(void* const argument) {
 bool resolve(UdpSocket& socket, const char* host, ip_addr_t& address) {
     if (ipaddr_aton(host, &address))
         return true;
-    on_core(socket, start_dns, &host);
-    if (host == nullptr)
-        return false;
+    on_core(socket, start_dns, const_cast<char*>(host));
     const auto started = monotonic_milliseconds();
     auto state = dns_state.load();
     while (state == DnsState::pending && monotonic_milliseconds() - started < 1000U) {
@@ -172,12 +173,12 @@ bool multicast_link(netif* const link, [[maybe_unused]] const ip_addr_t& group) 
     if (!link_up(link))
         return false;
 #if LWIP_IPV6 && LWIP_IPV6_MLD
-    if (IP_IS_V6(&group))
+    if (IP_IS_V6_VAL(group))
         return (link->flags & NETIF_FLAG_MLD6) != 0 &&
                ip6_addr_isvalid(netif_ip6_addr_state(link, 0));
 #endif
 #if LWIP_IPV4 && LWIP_IGMP
-    if (IP_IS_V4(&group))
+    if (IP_IS_V4_VAL(group))
         return (link->flags & NETIF_FLAG_IGMP) != 0 && !ip4_addr_isany_val(*netif_ip4_addr(link));
 #endif
     return false;
@@ -185,12 +186,12 @@ bool multicast_link(netif* const link, [[maybe_unused]] const ip_addr_t& group) 
 
 bool group_membership(netif* const link, const ip_addr_t& group, const bool join) {
 #if LWIP_IPV6 && LWIP_IPV6_MLD
-    if (IP_IS_V6(&group))
+    if (IP_IS_V6_VAL(group))
         return (join ? mld6_joingroup_netif(link, ip_2_ip6(&group))
                      : mld6_leavegroup_netif(link, ip_2_ip6(&group))) == ERR_OK;
 #endif
 #if LWIP_IPV4 && LWIP_IGMP
-    if (IP_IS_V4(&group))
+    if (IP_IS_V4_VAL(group))
         return (join ? igmp_joingroup_netif(link, ip_2_ip4(&group))
                      : igmp_leavegroup_netif(link, ip_2_ip4(&group))) == ERR_OK;
 #endif
@@ -261,7 +262,8 @@ void bind_on_core(void* const argument) {
     auto* const pcb = udp_new_ip_type(IP_GET_TYPE(&job.address));
     if (pcb == nullptr)
         return;
-    ip_set_option(pcb, SOF_BROADCAST);
+    // Share ports with other sockets (Matter's mDNS, a second udp()) as Arduino's WiFiUDP does.
+    ip_set_option(pcb, SOF_BROADCAST | SOF_REUSEADDR);
     ip_addr_t local = job.address;
     if (job.multicast)
         ip_addr_set_any(IP_IS_V6(&local), &local);

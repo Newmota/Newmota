@@ -36,6 +36,8 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
     "USE_BERRY_GPIO": ("Core services", "Berry gpio module."),
     "USE_BERRY_PIXMAT": ("Core services", "Berry pixmat class for pixel matrices."),
     "USE_BERRY_UDP": ("Core services", "Berry udp class for unicast and multicast datagrams."),
+    "USE_BERRY_WEBCLIENT": ("Core services", "Berry webclient class for outbound HTTP requests."),
+    "USE_BERRY_WEBCLIENT_TLS": ("Core services", "Certificate-pinned HTTPS for Berry webclient."),
     "USE_BERRY_IMAGE": (
         "Core services",
         "Berry img class: one image in a kept native buffer, JPEG decoding.",
@@ -348,6 +350,7 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
 DEPENDENCY_REASONS: dict[str | tuple[str, str], str] = {
     "USE_ADC": "reads its values through the analog input service",
     "USE_BERRY": "ships a Berry module",
+    "USE_BERRY_WEBCLIENT": "adds client TLS to Berry webclient",
     ("USE_MATTER", "USE_BERRY"): "the stack above authentication is written in Berry",
     ("USE_BERRY_PERSIST", "USE_BERRY"): "a module of the Berry runtime",
     ("USE_DISPLAY_FONTS", "USE_DISPLAY"): "fonts are drawn for a display",

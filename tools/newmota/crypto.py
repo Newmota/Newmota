@@ -205,6 +205,18 @@ PRIMITIVE_SOURCES: dict[str, tuple[str, ...]] = {
     ),
     # The TLS 1.2 PRF alone, for protocols that derive keys like TLS without its engine.
     "TLS12_PRF": ("ssl/prf.c", "ssl/prf_sha256.c"),
+    "TLS_CLIENT": (
+        "rand/hmac_drbg.c",
+        "rand/sysrng.c",
+        "rsa/rsa_i15_pkcs1_vrfy.c",
+        "rsa/rsa_i15_pub.c",
+        "rsa/rsa_pkcs1_sig_unpad.c",
+        "ssl/ssl_client.c",
+        "ssl/ssl_engine.c",
+        "ssl/ssl_hs_client.c",
+        "ssl/ssl_rec_gcm.c",
+        "x509/x509_decoder.c",
+    ),
     "RSA_SIGN": (
         "rsa/rsa_i15_pkcs1_sign.c",
         "rsa/rsa_pkcs1_sig_pad.c",
@@ -214,25 +226,24 @@ PRIMITIVE_SOURCES: dict[str, tuple[str, ...]] = {
 }
 
 # Imported sources that no portable selection uses, matched by path prefix, with the
-# reason the selection cannot include them yet. The ESP32 replacements and the TLS,
-# X.509, RSA, and random-generator layers are separate work with their own gates.
+# reason those units are outside the selected portable primitive and client profiles.
 UNSELECTED_REASONS: dict[str, str] = {
     "ec/_ec_c25519_m15.c": "ESP32 ROM EC implementation behind USE_SHA_ROM",
     "ec/_ec_p256_m15.c": "ESP32 ROM EC implementation behind USE_SHA_ROM",
     "hash/_sha_hal_idf5x.c": "ESP-IDF SHA HAL implementation behind USE_SHA_ROM",
     "hash/ghash_ctmul64.c": "SSE2-only GHASH, not a portable selection",
     "hash/ghash_pclmul.c": "x86 PCLMULQDQ-only GHASH, not a portable selection",
-    "hash/md5sha1.c": "only the TLS PRF needs it; MD5 and SHA-1 are selected directly",
+    "hash/md5sha1.c": "the client profile uses the TLS 1.2 SHA-256 PRF",
     "hash/mgf1.c": "only the RSA key generation path needs it",
     "kdf/shake.c": "SHA-3, deferred",
     "symcipher/chacha20_sse2.c": "SSE2-only ChaCha20, not a portable selection",
     "symcipher/des_": "DES is outside the required primitive surface",
-    "codec/pemdec.c": "PEM decoding belongs to the later application-TLS work",
-    "codec/pemenc.c": "PEM encoding belongs to the later application-TLS work",
-    "rsa/": "the Berry RSA surface is Phase 1 work with its own gate",
-    "rand/": "needs the platform entropy contract",
-    "ssl/": "the TLS engine is later application-TLS work",
-    "x509/": "certificate validation is later application-TLS work",
+    "codec/pemdec.c": "the client authenticates leaf DER certificates by pin",
+    "codec/pemenc.c": "the client does not emit certificates",
+    "rsa/": "outside the selected RSA signing and client verification algorithms",
+    "rand/": "outside the client's seeded HMAC-DRBG",
+    "ssl/": "outside the bounded TLS 1.2 ECDHE/GCM client profile",
+    "x509/": "outside leaf certificate decoding and the selected private-key decoder",
     # RFC 6979 signers derive deterministic nonces from the private key and
     # reduced message hash without external entropy. Signing is Phase 1 scope.
     "ec/ecdsa_default_sign_asn1.c": "deterministic RFC 6979 signing is Phase 1 work",
@@ -242,8 +253,7 @@ UNSELECTED_REASONS: dict[str, str] = {
 }
 
 # The host baseline compiles the portable subset with the 15-bit low-multiplication
-# selection, which is the same m15 implementation Tasmota links. The remaining
-# directories of the import are TLS, X.509, RSA, and the random generators.
+# selection, which is the same m15 implementation Tasmota links.
 HOST_PRIMITIVES = tuple(PRIMITIVE_SOURCES)
 
 # Defines every host build of the imported sources needs: this tree carries only the

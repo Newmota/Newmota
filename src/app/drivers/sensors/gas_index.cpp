@@ -135,28 +135,28 @@ void calculate_gamma(State& s, const Tuning& t) {
     const float gamma_mean =
         kGammaMean + ((t.gamma_initial_mean - kGammaMean) * sigmoid_gamma_mean);
     const float gating_threshold_mean =
-        t.gating_threshold + ((kGatingThresholdInitial - t.gating_threshold) *
-                                 sigmoid(t.init_duration_mean, kInitTransitionMean,
-                                     s.uptime_gating));
+        t.gating_threshold +
+        ((kGatingThresholdInitial - t.gating_threshold) *
+            sigmoid(t.init_duration_mean, kInitTransitionMean, s.uptime_gating));
     const float sigmoid_gating_mean =
         sigmoid(gating_threshold_mean, kGatingThresholdTransition, s.gas_index);
     s.gamma_mean = sigmoid_gating_mean * gamma_mean;
     const float sigmoid_gamma_variance =
         sigmoid(t.init_duration_variance, kInitTransitionVariance, s.uptime_gamma);
     const float gamma_variance =
-        kGammaVariance + ((kGammaInitialVariance - kGammaVariance) *
-                             (sigmoid_gamma_variance - sigmoid_gamma_mean));
+        kGammaVariance +
+        ((kGammaInitialVariance - kGammaVariance) * (sigmoid_gamma_variance - sigmoid_gamma_mean));
     const float gating_threshold_variance =
-        t.gating_threshold + ((kGatingThresholdInitial - t.gating_threshold) *
-                                 sigmoid(t.init_duration_variance, kInitTransitionVariance,
-                                     s.uptime_gating));
+        t.gating_threshold +
+        ((kGatingThresholdInitial - t.gating_threshold) *
+            sigmoid(t.init_duration_variance, kInitTransitionVariance, s.uptime_gating));
     const float sigmoid_gating_variance =
         sigmoid(gating_threshold_variance, kGatingThresholdTransition, s.gas_index);
     s.gamma_variance = sigmoid_gating_variance * gamma_variance;
     s.gating_minutes =
-        s.gating_minutes + ((kSamplingInterval / 60.f) *
-                               (((1.f - sigmoid_gating_mean) * (1.f + kGatingMaxRatio)) -
-                                   kGatingMaxRatio));
+        s.gating_minutes +
+        ((kSamplingInterval / 60.f) *
+            (((1.f - sigmoid_gating_mean) * (1.f + kGatingMaxRatio)) - kGatingMaxRatio));
     if (s.gating_minutes < 0.f)
         s.gating_minutes = 0.f;
     if (s.gating_minutes > t.gating_max_minutes)

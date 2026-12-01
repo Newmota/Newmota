@@ -587,6 +587,7 @@ def native_requirements(
     if (
         values.get("USE_MQTT", False)
         or values.get("USE_OTA_PULL", False)
+        or values.get("USE_BERRY_WEBCLIENT", False)
         or (values.get("USE_I2S", False) and values.get("USE_WIFI", False))
     ):
         sources.append("platform/lwip/tcp_stream.cpp")

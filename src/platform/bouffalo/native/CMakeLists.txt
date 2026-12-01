@@ -10,6 +10,11 @@ if(CHIP STREQUAL "bl616" OR CHIP STREQUAL "bl618dg")
   sdk_add_compile_definitions(LWIP_NETIF_HOSTNAME=1)
 endif()
 
+# Sockets sharing a port (Matter's mDNS, Berry udp) each receive a copy of a
+# broadcast or multicast datagram, as on ESP-IDF and Beken. The SDK enables
+# SO_REUSE but leaves this lwIP option at its default of 0.
+sdk_add_compile_definitions(SO_REUSE_RXTOALL=1)
+
 # The BL602 E24 core traps on LR/SC although the SDK compiles it for rv32imafc.
 # Compile every SDK and Newmota source without the A extension, as Bouffalo's
 # Matter build does; atomic_bl602.c provides the resulting library calls. Link

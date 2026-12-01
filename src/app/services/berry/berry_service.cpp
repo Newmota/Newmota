@@ -33,6 +33,9 @@
 #if USE_BERRY_UDP
 #include "services/berry/modules/udp/udp_module.h"
 #endif
+#if USE_BERRY_WEBCLIENT
+#include "services/berry/modules/webclient/webclient_module.h"
+#endif
 #if USE_MATTER
 #include "services/matter/berry/matter_module.h"
 #endif
@@ -305,6 +308,10 @@ bool BerryService::initialize(CommandProcessor& commands, LightService* const li
     if (modules_ready)
         install_udp_module(vm_);
 #endif
+#if USE_BERRY_WEBCLIENT
+    if (modules_ready)
+        install_webclient_module(vm_);
+#endif
 #if USE_BERRY_PIXMAT
     if (modules_ready)
         modules_ready = install_pixmat_module(vm_);
@@ -413,6 +420,9 @@ bool BerryService::memory(std::uint32_t& heap_used_kb, std::uint32_t& objects) c
 void BerryService::poll(const std::uint32_t now, const bool timer_tick) {
     if (!vm_ || execution_active)
         return;
+#if USE_BERRY_WEBCLIENT
+    poll_webclient_module();
+#endif
     std::array<NewmotaPendingCallback, kNewmotaCallbackCapacity> due{};
     const auto count = snapshot_newmota_callbacks(now, timer_tick, due.data());
 #if USE_BLE

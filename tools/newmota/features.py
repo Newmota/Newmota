@@ -144,6 +144,10 @@ FEATURE_SOURCES = {
         "app/services/berry/modules/udp/udp_module.cpp",
         "platform/lwip/udp_socket.cpp",
     ),
+    "USE_BERRY_WEBCLIENT": (
+        "app/services/berry/modules/webclient/http_client.cpp",
+        "app/services/berry/modules/webclient/webclient_module.cpp",
+    ),
     "USE_ESP_TASMOTA_SETTINGS_IMPORT": (
         "app/services/migration/tasmota_settings.cpp",
         "app/services/migration/tasmota_settings_import.cpp",
@@ -158,6 +162,7 @@ CORE_FEATURES = (
     "USE_BERRY_GPIO",
     "USE_BERRY_PIXMAT",
     "USE_BERRY_UDP",
+    "USE_BERRY_WEBCLIENT",
     "USE_HARDWARE_COMMANDS",
     "USE_DEFER",
     "USE_STATUS_LEDS",
@@ -192,6 +197,7 @@ FEATURE_DEPENDENCIES = {
     "USE_BERRY_GPIO": ("USE_BERRY",),
     "USE_BERRY_PIXMAT": ("USE_BERRY",),
     "USE_BERRY_UDP": ("USE_BERRY", "USE_WIFI"),
+    "USE_BERRY_WEBCLIENT": ("USE_BERRY", "USE_WIFI"),
     "USE_APP_MESSAGE_ROUTING": ("USE_MESSAGE_ROUTING",),
     "USE_WIFI_POWER": ("USE_WIFI",),
     "USE_ESP_HOSTED": ("USE_WIFI",),
@@ -296,6 +302,12 @@ I2C_SENSOR_FRAME = (
 # Optional modules, off unless their profiles name the environment's profile. Extend this
 # registry when a module is added; native adapters translate the resolved requirements only.
 OPTIONAL_FEATURES = {
+    "USE_BERRY_WEBCLIENT_TLS": FeatureSpec(
+        ("platform/webclient_tls.cpp",),
+        dependencies=("USE_BERRY_WEBCLIENT",),
+        platforms=("esp", "beken", "bouffalo", "pico"),
+        crypto=("TLS_CLIENT",),
+    ),
     # Plan 44: Home Assistant MQTT discovery, one retained message per entity.
     "USE_HA_DISCOVERY": FeatureSpec(
         ("app/services/mqtt/ha_discovery.cpp",),
@@ -1448,6 +1460,7 @@ CRYPTO_PRIMITIVE_DEPENDENCIES = {
     "ECDSA_VERIFY": ("EC", "INT_I15"),
     "EC": ("INT_I15",),
     "TLS12_PRF": ("HMAC", "SHA224_SHA256"),
+    "TLS_CLIENT": ("AES", "ECDSA_VERIFY", "GHASH", "MULTIHASH", "SHA384_SHA512", "TLS12_PRF"),
     "RSA_SIGN": ("INT_I15", "SHA224_SHA256"),
     "GCM": ("AES", "GHASH"),
     "CCM": ("AES",),
@@ -1574,7 +1587,7 @@ def crypto_selection(
         sources += ("src/app/services/berry/modules/crypto/crypto_module.cpp",)
     if "SPAKE2P_MATTER" in berry:
         sources += ("src/app/services/berry/modules/crypto/crypto_spake2p.c",)
-    if "RANDOM" in berry:
+    if "RANDOM" in berry or (values is not None and values.get("USE_BERRY_WEBCLIENT_TLS", False)):
         sources += (
             ("src/platform/esp-idf/crypto_random.cpp",)
             if environment.platform == "esp"
@@ -1582,6 +1595,10 @@ def crypto_selection(
             if environment.platform == "pico"
             else ("src/platform/beken/crypto_random.cpp",)
             if environment.platform == "beken"
+            else ("src/platform/bouffalo/crypto_random.cpp",)
+            if environment.platform == "bouffalo"
+            and values is not None
+            and values.get("USE_BERRY_WEBCLIENT_TLS", False)
             else ("src/platform/crypto_random_unavailable.cpp",)
         )
     return flags, tuple(sorted(set(sources)))
@@ -1757,6 +1774,11 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
         and environment.capabilities.get("wifi-hosted") is True
     )
     use_wifi = environment.capabilities.get("wifi") is True or use_hosted
+    webclient_entropy = use_wifi and (
+        environment.platform in {"beken", "bouffalo"}
+        or (environment.platform == "esp" and not use_hosted)
+        or (environment.platform == "pico" and environment.chip == "rp2350")
+    )
     use_mqtt = use_wifi and environment.platform in {"esp", "beken", "bouffalo", "amebad", "pico"}
     use_message_routing = environment.role == "application" or use_mqtt
     use_web = (
@@ -1772,6 +1794,7 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
         ("USE_BERRY_GPIO", use_berry),
         ("USE_BERRY_PIXMAT", use_berry),
         ("USE_BERRY_UDP", use_berry and use_wifi),
+        ("USE_BERRY_WEBCLIENT", use_berry and use_wifi),
         ("USE_HARDWARE_COMMANDS", environment.role == "application"),
         ("USE_DEFER", environment.role == "application"),
         ("USE_STATUS_LEDS", environment.role == "application"),
@@ -1866,6 +1889,9 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
             for name, spec in OPTIONAL_FEATURES.items()
         }
     )
+    values["USE_BERRY_WEBCLIENT_TLS"] = (
+        use_berry and webclient_entropy and environment.profile in STANDARD_PROFILES
+    )
     # ESP Wi-Fi builds (ESP-IDF 5.5 and 6.1) that keep WPA3 run it on BearSSL, with the hardware
     # SHA-1, SHA-256 and P-256 providers the target has. Beken and Bouffalo Wi-Fi builds run the
     # SDK's supplicant on the same backend. Off elsewhere; each can be turned off per build.
@@ -1959,6 +1985,8 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
     # Matter shows the energy meter only where both are built, unless it is set.
     if "USE_MATTER_ENERGY" not in overrides:
         values["USE_MATTER_ENERGY"] = values["USE_MATTER"] and values["USE_ENERGY"]
+    if values["USE_BERRY_WEBCLIENT_TLS"] and not webclient_entropy:
+        raise BuildError("USE_BERRY_WEBCLIENT_TLS requires a supported platform entropy source")
     # Selected native modules may add C crypto primitives to the profile's own set.
     values.update(crypto_selection(environment, values)[0])
     # These parts have no safe model ID, especially with an invalid calendar.

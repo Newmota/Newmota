@@ -77,4 +77,7 @@ struct TcpStream final {
 /** @brief Returns the single native TCP stream shared by MQTT and OTA pull. */
 [[nodiscard]] TcpStream tcp_stream();
 
+/** @brief Returns the independent native TCP slot for Berry HTTP requests. */
+[[nodiscard]] TcpStream webclient_tcp_stream();
+
 } // namespace newmota::platform

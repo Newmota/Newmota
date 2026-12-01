@@ -15,6 +15,10 @@ the factory filesystem.
 | `read([buffer])` | Returns the next payload as `bytes`, or `nil` if none is pending. A supplied `bytes` buffer is resized and returned. |
 | `close()` | Releases the socket and its group membership and returns `nil`. The instance can be used again. |
 
+Sockets can share a port with each other and with Matter's mDNS, as with Arduino's
+`WiFiUDP`. A unicast datagram reaches one of them. Broadcast and multicast datagrams
+reach each of them, except on AmebaD, where one socket receives them.
+
 A successful read updates `remote_ip` and `remote_port` with that datagram's sender.
 Datagrams contain 1–1460 bytes. Each socket holds one unread datagram and drops arrivals
 while that slot is occupied. Poll from a Berry callback to receive datagrams without

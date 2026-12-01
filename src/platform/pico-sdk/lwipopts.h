@@ -36,7 +36,11 @@
 #if USE_MATTER
 #define LWIP_IPV6 1
 #define LWIP_IPV6_AUTOCONFIG 1
+#endif
+#if USE_MATTER || USE_BERRY_UDP
+// Sockets sharing a port each receive a copy of a broadcast or multicast datagram.
 #define SO_REUSE 1
+#define SO_REUSE_RXTOALL 1
 #endif
 #define TCP_MSS 1460
 #define TCP_WND (8 * TCP_MSS)

@@ -33,6 +33,7 @@ FIRMWARE_GLOBALS = (
     "serial",
     "tasmota",
     "udp",
+    "webclient",
     "wire1",
     "wire2",
 )

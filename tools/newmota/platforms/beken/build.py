@@ -672,7 +672,7 @@ def native_requirements(
             )
     else:
         sources.append("app/support/crc32_portable.cpp")
-    if values.get("USE_MQTT", False) or values.get("USE_OTA_PULL", False):
+    if any(values.get(name, False) for name in ("USE_MQTT", "USE_OTA_PULL", "USE_BERRY_WEBCLIENT")):
         sources.append("platform/lwip/tcp_stream.cpp")
     if values.get("USE_WEB", False):
         sources.append("platform/beken/web.cpp")

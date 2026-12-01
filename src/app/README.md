@@ -102,6 +102,8 @@ grayscale, RGB, and RGBW framebuffers, clipped drawing, matrix copies, packed gl
 rendering, and scrolling independently of the strip hardware feature.
 The global [`udp` class](services/berry/modules/udp/README.md) sends and receives datagrams
 in Wi-Fi builds with Berry.
+The global [`webclient` class](services/berry/modules/webclient/README.md) makes HTTP requests
+from Berry and can stream responses to LittleFS. Supported builds also offer certificate-pinned HTTPS.
 Optional `USE_BERRY_IMAGE` adds Tasmota's global [`img` class](services/berry/modules/img/README.md):
 one image in a kept native buffer, JPEG decoding, format conversion and regions of interest.
 Optional `USE_GLOBAL_TEMPERATURE` owns canonical automatic observations independently of
