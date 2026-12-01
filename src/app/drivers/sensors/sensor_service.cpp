@@ -246,6 +246,8 @@ const char* unit(SensorQuantity quantity, const SensorPresentation& settings) {
         return "ppb";
     case SensorQuantity::particulate_tenths:
         return "µg/m³";
+    case SensorQuantity::irradiance:
+        return "W/m²";
     case SensorQuantity::power_factor:
     case SensorQuantity::other:
     case SensorQuantity::state:
@@ -344,9 +346,12 @@ bool project_reading(const SensorReading& reading, const SensorPresentation& set
         precision = reading.decimals;
         break;
     case SensorQuantity::distance:
+    case SensorQuantity::irradiance: // Tasmota's VEML6070 UvPower.
         precision = 3;
         break;
-    case SensorQuantity::uv_index:
+    case SensorQuantity::uv_index: // One, or two for Tasmota's VEML6070 UvIndex.
+        precision = reading.decimals ? reading.decimals : 1;
+        break;
     case SensorQuantity::particulate_tenths:
         precision = 1;
         break;

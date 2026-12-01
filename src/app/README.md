@@ -321,8 +321,8 @@ request; their permanent IDs remain provenance only. BL6523 and the Shelly 2.5
 ADE7953 mapping are excluded; other ADE7953 variants and generic ADE7880 remain.
 
 Optional `USE_BH1750`, `USE_TC74`, `USE_BME280`, `USE_SHT3X`, `USE_HTU`, `USE_AHT1X`,
-`USE_SGP30`, `USE_SCD30`, `USE_SCD40`, `USE_SEN5X`, and `USE_LM75AD` drivers automatically
-select `USE_I2C` and use the configured shared buses. `USE_I2C` also exposes `I2CScan` for
+`USE_SGP30`, `USE_SCD30`, `USE_SCD40`, `USE_SEN5X`, `USE_SEN6X`, `USE_HIH6`, `USE_DHT12`,
+`USE_VEML6070`, `USE_INA219`, and `USE_LM75AD` drivers automatically select `USE_I2C` and use the configured shared buses. `USE_I2C` also exposes `I2CScan` for
 probing active buses. The Bosch driver detects BME280, BMP280 and BMP085/BMP180 (named
 `BMP180`, as in Tasmota) devices; BMP280 and BMP180 readings omit humidity. `USE_SHT3X` covers Sensirion SHT3x (0x44/0x45), SHTC3 (0x70)
 and SHT4x (0x44–0x46), named `SHT3X`, `SHTC3` and `SHT4X` as in Tasmota, with temperature,
@@ -340,7 +340,20 @@ a restart. `USE_SGP30` covers the Sensirion SGP30 (0x58) with `eCO2` in ppm and 
 measured once per second; it has no humidity compensation. `USE_SEN5X` covers the Sensirion
 SEN50, SEN54 and SEN55 (0x69), named `SEN5X` as in Tasmota, with `PM1`, `PM2.5`, `PM4` and
 `PM10` in µg/m³ (one decimal), the `NOx` and `VOC` indices, temperature, humidity and dew point
-where the model provides them; finding one adds 0.3 s to startup.
+where the model provides them; finding one adds 0.3 s to startup. `USE_SEN6X` covers the
+Sensirion SEN62, SEN63C, SEN65, SEN66, SEN68 and SEN69C (0x6B), named by model as in Tasmota,
+with the same particulate fields, then `CarbonDioxide` in ppm, `Formaldehyde` in ppb (no Home Assistant device class) and the
+`NOx` and `VOC` indices where the model has them, temperature, humidity and dew point;
+finding one adds 1.3 s to startup. `USE_HIH6` covers the Honeywell HIH6130 family (0x27),
+named `HIH`, and `USE_DHT12` the I2C DHT12 (0x5C), named `DHT12`, both with temperature,
+humidity and dew point; the DHT12 is read every two seconds, its data checked against the
+checksum. `USE_VEML6070` covers the Vishay VEML6070 UV sensor, which occupies 0x38 and 0x39,
+with the raw `UvLevel`, `UvIndex` with its `UvIndexText` (Low, Mid, High, Danger, BurnL1/2,
+BurnL3) and `UvPower` in W/m², computed as in Tasmota for a 270 kΩ Rset; out of range only
+`UvLevel` and `UvIndexText` `OoR` remain, where Tasmota reports index 99. `USE_INA219` covers TI INA219 and Renesas ISL28022 current monitors (0x40, 0x41, 0x44,
+0x45), named `INA219` or `ISL28022`, with `Voltage` on the supply side, `Current` and
+`Power` for Tasmota's default 0.1 Ω shunt; `VoltRes`, `AmpRes` and `WattRes` set their
+decimals. These are sensor readings, not an energy meter; the shunt is not configurable.
 `USE_LM75AD` covers LM75A-compatible chips (0x48–0x4F) whose hysteresis register still holds
 its power-on 75 °C, named `LM75AD`. These I2C drivers share one frame: at boot
 each claims the free addresses it finds, logs `I2C: <name> found at 0x<addr> on bus<n>`,
@@ -349,8 +362,8 @@ devices of one driver are named `<name>-<addr>`, with `-2` on the second bus. `U
 on all five platform families when assigned to a pin with digital input and output capability.
 Use the matching `GPIO_DHT11`, `GPIO_DHT22`, or `GPIO_SI7021` assignment. The DHT driver
 supports one assignment of each model. As in Tasmota's `tasmota32` build, HTU, BH1750, BME280,
-SHT3X, SGP30, SCD30, SCD40, SEN5X, LM75AD and DHT are on by default in Standard and Large builds
-and off in Compact; TC74 and AHT1X are off in every profile. Selected drivers form a
+VEML6070, INA219, SHT3X, SGP30, SCD30, HIH6, DHT12, SCD40, SEN5X, SEN6X, LM75AD and DHT are on
+by default in Standard and Large builds and off in Compact; TC74 and AHT1X are off in every profile. Selected drivers form a
 generated constant registry; `USE_SENSORS` is derived from feature metadata.
 
 The sensor service keeps canonical samples in Celsius, percent relative humidity, and hPa,
@@ -557,7 +570,8 @@ and not kept.
 measurement fields, output routes, and enabled state; for example, `SensorDriver BH1750`,
 `SensorDriver TC74`, `SensorDriver BME280`, `SensorDriver SHT3X`, `SensorDriver HTU21`,
 `SensorDriver AHT1X`, `SensorDriver SGP30`, `SensorDriver SCD30`, `SensorDriver SCD40`,
-`SensorDriver SEN5X`, `SensorDriver LM75AD`, `SensorDriver DHT`, or `SensorDriver ENERGY`, which
+`SensorDriver SEN5X`, `SensorDriver SEN6X`, `SensorDriver HIH`, `SensorDriver DHT12`,
+`SensorDriver VEML6070`, `SensorDriver INA219`, `SensorDriver LM75AD`, `SensorDriver DHT`, or `SensorDriver ENERGY`, which
 is the energy meter's Home card. Append `0` to disable a
 driver or `1` to enable and probe again. Changes are saved before they take effect.
 Disabled drivers clear current samples and perform no probing or polling, including after

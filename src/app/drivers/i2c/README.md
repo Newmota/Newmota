@@ -22,10 +22,14 @@ selections do not include or call it.
 
 The first claim wins. Explicitly configured owners claim first: energy meters, the RTC
 and display touch initialize before the sensors scan. Sensor drivers then claim in
-registry order, which follows Tasmota's sensor numbering (HTU, Bosch, BH1750, SHT3X, SGP30,
-SCD30, AHT1X, SCD40, SEN5X), except that drivers that identify their chip come before those that
-only see an ACK or a power-on register value: LM75AD, then TC74, whose check would also accept
-an LM75. After `SensorDriver <name> 0` and a restart, the next driver can claim that driver's
+registry order, which follows Tasmota's sensor numbering (HTU, Bosch, BH1750, VEML6070, SHT3X,
+SGP30, SCD30, HIH, DHT12, AHT1X, SCD40, SEN5X, SEN6X), except that drivers that identify their
+chip come before those that only see an ACK or a register value: INA219 after SHT3X (both use
+0x44 and 0x45; Tasmota probes INA219 first), and LM75AD, then TC74, whose check would also accept
+an LM75. As in Tasmota, BH1750 takes 0x5C before DHT12 and VEML6070 takes 0x38 before AHT1X;
+VEML6070 claims 0x38 and 0x39 together and only when both answer, so an AHT1x at 0x38 next to
+another chip at 0x39 (APDS9960, TSL2561) is taken for a VEML6070, as in Tasmota; `SensorDriver
+VEML6070 0` frees it. After `SensorDriver <name> 0` and a restart, the next driver can claim that driver's
 addresses.
 
 An address lease reserves a logical slave, independently of the hardware owner's

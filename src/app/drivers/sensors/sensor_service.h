@@ -36,7 +36,8 @@ struct SensorSample {
 // last observation, 0/1 for a binary state (motion, door, leak), V, A, W, kWh, ppm, µg/m³ for
 // volatile organic compounds and particulates, m, a plain count, the UV index, VA, var, a power
 // factor, Hz, ppb for volatile organic compounds, µg/m³ for particulates shown to 0.1, a
-// Sensirion VOC or NOx index, and a value in the unit the reading names itself.
+// Sensirion VOC or NOx index, W/m² for (UV) irradiance, and a value in the unit the reading names
+// itself.
 enum class SensorQuantity : std::uint8_t {
     illuminance,
     temperature,
@@ -68,6 +69,7 @@ enum class SensorQuantity : std::uint8_t {
     volatile_organic_parts,
     particulate_tenths,
     air_quality_index,
+    irradiance,
     other
 };
 
@@ -83,7 +85,8 @@ struct SensorReading {
     // Preformatted JSON members after this field in StatusSNS and MQTT SENSOR; lives for the call.
     const char* members{};
     bool no_history{}; // Keeps the reading out of the 24-hour dashboard history.
-    // For SensorQuantity::other: the unit shown with the value, and its decimals (at most three).
+    // For SensorQuantity::other: the unit shown with the value, and its decimals (at most three);
+    // for the UV index, decimals other than its default one.
     const char* unit{};
     std::uint8_t decimals{};
 };

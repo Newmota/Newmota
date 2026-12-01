@@ -1110,10 +1110,11 @@ OPTIONAL_FEATURES = {
     "USE_RX8130": FeatureSpec(("app/drivers/rtc/epson.cpp",), dependencies=("USE_RTC_CHIPS",)),
     # Upstream spells RX8130CE as RX8030; both names select one physical model.
     "USE_RX8030": FeatureSpec((), dependencies=("USE_RX8130",)),
-    # I2C sensors claim addresses in Tasmota's xsns order (HTU 08, BMP 09, BH1750 10, SHT3X 14,
-    # SGP30 21, SCD30 42, AHT1X 63, SCD40 92, SEN5X 103) except that chips the drivers identify
-    # come before drivers that only see an ACK or a power-on register value (LM75AD 26 last but
-    # one, before TC74, which would accept an LM75), so an identified chip is never taken.
+    # I2C sensors claim addresses in Tasmota's xsns order (HTU 08, BMP 09, BH1750 10, VEML6070 11,
+    # SHT3X 14, SGP30 21, SCD30 42, HIH6 55, DHT12 58, AHT1X 63, SCD40 92, SEN5X 103, SEN6X 119)
+    # except that chips the drivers identify come before drivers that only see an ACK or a register
+    # value, so an identified chip is never taken: INA219 13 after SHT3X (both use 0x44/0x45), and
+    # LM75AD 26 last but one, before TC74, which would accept an LM75.
     # One driver for HTU21, Si7013, Si7020 and Si7021, as Tasmota's xsns_08_htu21.
     "USE_HTU": FeatureSpec(
         ("app/drivers/sensors/htu21.cpp", *I2C_SENSOR_FRAME),
@@ -1148,6 +1149,19 @@ OPTIONAL_FEATURES = {
         dependencies=("USE_I2C",),
         profiles=STANDARD_PROFILES,
     ),
+    # As Tasmota's xsns_11_veml6070 with USE_VEML6070_SHOW_RAW; claims 0x38 and 0x39.
+    "USE_VEML6070": FeatureSpec(
+        ("app/drivers/sensors/veml6070.cpp", *I2C_SENSOR_FRAME),
+        sensor=SensorSpec(
+            16,
+            "veml6070_driver",
+            "VEML6070",
+            "UvLevel,UvIndex,UvPower",
+            output_fields=("UvLevel", "UvIndex", "UvPower"),
+        ),
+        dependencies=("USE_I2C",),
+        profiles=STANDARD_PROFILES,
+    ),
     # One driver for SHT3x, SHTC3 and SHT4x, as Tasmota's xsns_14_sht3x.
     "USE_SHT3X": FeatureSpec(
         ("app/drivers/sensors/sht3x.cpp", *I2C_SENSOR_FRAME),
@@ -1157,6 +1171,19 @@ OPTIONAL_FEATURES = {
             "SHT3X",
             "Temperature,Humidity,DewPoint",
             output_fields=("Temperature", "Humidity", "DewPoint"),
+        ),
+        dependencies=("USE_I2C",),
+        profiles=STANDARD_PROFILES,
+    ),
+    # INA219 and ISL28022 values (not an energy meter), as Tasmota's xsns_13_ina219.
+    "USE_INA219": FeatureSpec(
+        ("app/drivers/sensors/ina219.cpp", *I2C_SENSOR_FRAME),
+        sensor=SensorSpec(
+            17,
+            "ina219_driver",
+            "INA219",
+            "Voltage,Current,Power",
+            output_fields=("Voltage", "Current", "Power"),
         ),
         dependencies=("USE_I2C",),
         profiles=STANDARD_PROFILES,
@@ -1177,6 +1204,32 @@ OPTIONAL_FEATURES = {
             "SCD30",
             "CarbonDioxide,Temperature,Humidity,DewPoint",
             output_fields=("CarbonDioxide", "Temperature", "Humidity", "DewPoint"),
+        ),
+        dependencies=("USE_I2C",),
+        profiles=STANDARD_PROFILES,
+    ),
+    # Honeywell HIH6130 and siblings, as Tasmota's xsns_55_hih_series.
+    "USE_HIH6": FeatureSpec(
+        ("app/drivers/sensors/hih6.cpp", *I2C_SENSOR_FRAME),
+        sensor=SensorSpec(
+            18,
+            "hih6_driver",
+            "HIH",
+            "Temperature,Humidity,DewPoint",
+            output_fields=("Temperature", "Humidity", "DewPoint"),
+        ),
+        dependencies=("USE_I2C",),
+        profiles=STANDARD_PROFILES,
+    ),
+    # As Tasmota's xsns_58_dht12; BH1750 claims 0x5C first.
+    "USE_DHT12": FeatureSpec(
+        ("app/drivers/sensors/dht12.cpp", *I2C_SENSOR_FRAME),
+        sensor=SensorSpec(
+            19,
+            "dht12_driver",
+            "DHT12",
+            "Temperature,Humidity,DewPoint",
+            output_fields=("Temperature", "Humidity", "DewPoint"),
         ),
         dependencies=("USE_I2C",),
         profiles=STANDARD_PROFILES,
@@ -1219,6 +1272,31 @@ OPTIONAL_FEATURES = {
                 "PM2.5",
                 "PM4",
                 "PM10",
+                "NOx",
+                "VOC",
+                "Temperature",
+                "Humidity",
+                "DewPoint",
+            ),
+        ),
+        dependencies=("USE_I2C",),
+        profiles=STANDARD_PROFILES,
+    ),
+    # SEN62, SEN63C, SEN65, SEN66, SEN68 and SEN69C, as Tasmota's xsns_119_sen6x.
+    "USE_SEN6X": FeatureSpec(
+        ("app/drivers/sensors/sen6x.cpp", *I2C_SENSOR_FRAME),
+        sensor=SensorSpec(
+            20,
+            "sen6x_driver",
+            "SEN6X",
+            "PM1,PM2.5,PM4,PM10,CarbonDioxide,Formaldehyde,NOx,VOC,Temperature,Humidity,DewPoint",
+            output_fields=(
+                "PM1",
+                "PM2.5",
+                "PM4",
+                "PM10",
+                "CarbonDioxide",
+                "Formaldehyde",
                 "NOx",
                 "VOC",
                 "Temperature",

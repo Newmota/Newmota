@@ -55,13 +55,30 @@ void name(const Driver& driver, const Slot& dev, char (&out)[kSensorNameCapacity
 bool done(platform::i2c::Result result) {
     return result == platform::i2c::Result::success;
 }
+
+void release(const Driver& driver, const std::uint8_t bus, const std::uint8_t address) {
+    for (unsigned i = 0; i < driver.span; ++i)
+        i2c_devices::release(bus, std::uint8_t(address + i));
+}
+
+/** @brief Claims all addresses of one device, or none. */
+bool claim(const Driver& driver, const std::uint8_t bus, const std::uint8_t address) {
+    for (unsigned i = 0; i < driver.span; ++i) {
+        if (!i2c_devices::claim(bus, std::uint8_t(address + i))) {
+            while (i--)
+                i2c_devices::release(bus, std::uint8_t(address + i));
+            return false;
+        }
+    }
+    return true;
+}
 } // namespace
 
 void reset(const Driver& driver) {
     for (std::size_t i = 0; i < driver.capacity; ++i) {
         auto& dev = slot(driver, i);
         if (dev.address)
-            i2c_devices::release(dev.bus, dev.address);
+            release(driver, dev.bus, dev.address);
         clear(driver, dev);
     }
 }
@@ -73,13 +90,13 @@ void initialize(const Driver& driver) {
             continue;
         for (std::size_t a = 0; a < driver.address_count && used < driver.capacity; ++a) {
             const auto address = driver.addresses[a];
-            if (!i2c_devices::claim(bus, address))
+            if (!claim(driver, bus, address))
                 continue; // Absent bus or owned by an earlier driver.
             auto& dev = slot(driver, used);
             dev.bus = bus & 1U;
             dev.address = address;
             if (!driver.attach(dev)) {
-                i2c_devices::release(bus, address);
+                release(driver, bus, address);
                 clear(driver, dev);
                 continue;
             }
@@ -129,11 +146,17 @@ bool visit(const Driver& driver, const SensorReadingVisitor visitor, void* const
         char sensor[kSensorNameCapacity];
         name(driver, dev, sensor);
         const auto* value = values(dev);
-        for (std::size_t f = 0; f < driver.field_count; ++f)
-            if ((dev.valid >> f) & 1U &&
-                !visitor(
-                    context, {sensor, driver.fields[f].name, driver.fields[f].quantity, value[f]}))
+        for (std::size_t f = 0; f < driver.field_count; ++f) {
+            if (!((dev.valid >> f) & 1U))
+                continue;
+            SensorReading reading{
+                sensor, driver.fields[f].name, driver.fields[f].quantity, value[f]};
+            reading.decimals = driver.fields[f].decimals;
+            if (driver.members)
+                reading.members = driver.members(dev, f);
+            if (!visitor(context, reading))
                 return false;
+        }
     }
     return true;
 }
@@ -163,8 +186,8 @@ bool sensirion_command(const Slot& dev, const std::uint16_t command) {
 
 bool sensirion_read_words(const Slot& dev, std::uint16_t* const words, const std::size_t count,
     const std::uint32_t wait_ms) {
-    std::uint8_t data[8 * 3];
-    if (count == 0 || count > 8)
+    std::uint8_t data[kMaxSensirionWords * 3];
+    if (count == 0 || count > kMaxSensirionWords)
         return false;
     if (wait_ms)
         platform::delay_microseconds(std::min<std::uint32_t>(wait_ms, 50) * 1000U);
@@ -179,6 +202,40 @@ bool sensirion_words(
         words[i] = be16(data);
     }
     return true;
+}
+
+bool sensirion_node_start(const Slot& dev, const std::uint16_t read_command) {
+    if (!sensirion_command(dev, 0x0021))
+        return false;
+    platform::sleep_for_milliseconds(50); // Start takes 50 ms before the next command.
+    return sensirion_command(dev, read_command);
+}
+
+Read sensirion_node_read(Slot& dev, std::int32_t* const value, const std::uint16_t read_command,
+    const NodeWord* const words, const std::size_t count, std::uint16_t fields,
+    const unsigned dew_point) {
+    std::uint16_t raw[kMaxSensirionWords];
+    const bool ok = sensirion_read_words(dev, raw, count);
+    (void)sensirion_command(dev, read_command); // A failed request shows as a failed read.
+    if (!ok)
+        return Read::fail;
+    for (std::size_t n = 0; n < count; ++n) {
+        const auto& word = words[n];
+        if (raw[n] == (word.is_signed ? 0x7fffU : 0xffffU)) {
+            fields &= std::uint16_t(~(1U << word.field));
+            continue;
+        }
+        value[word.field] =
+            (word.is_signed ? std::int32_t(std::int16_t(raw[n])) : std::int32_t(raw[n])) *
+            word.scale;
+    }
+    const unsigned ambient = 3U << (dew_point - 2U); // Temperature and humidity.
+    if ((fields & ambient) != ambient)
+        fields &= std::uint16_t(~(1U << dew_point));
+    if (!fields)
+        return Read::wait;
+    dev.valid = fields;
+    return Read::partial;
 }
 
 std::uint8_t crc8_sensirion(

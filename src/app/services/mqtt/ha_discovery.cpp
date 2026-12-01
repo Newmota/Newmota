@@ -346,7 +346,9 @@ void sensor_classes(const Entity& entity, const char*& device_class, const char*
         device_class = "volatile_organic_compounds";
         break;
     case SensorQuantity::volatile_organic_parts:
-        device_class = "volatile_organic_compounds_parts";
+        // Home Assistant has no formaldehyde class; the SEN6x reading is not total VOC.
+        if (std::string_view{entity.field.data()} != "Formaldehyde")
+            device_class = "volatile_organic_compounds_parts";
         break;
     case SensorQuantity::distance:
         device_class = "distance";
@@ -362,6 +364,9 @@ void sensor_classes(const Entity& entity, const char*& device_class, const char*
         break;
     case SensorQuantity::frequency:
         device_class = "frequency";
+        break;
+    case SensorQuantity::irradiance:
+        device_class = "irradiance";
         break;
     case SensorQuantity::impedance:
     case SensorQuantity::particulate:

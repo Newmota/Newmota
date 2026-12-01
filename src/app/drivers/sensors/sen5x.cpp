@@ -17,6 +17,7 @@
  * name selects the fields. The sensor samples once per second; reading needs 20 ms after its
  * command, so each poll reads the response to the command sent one poll earlier and sends the
  * next one instead of waiting. Values the sensor does not know yet (0xFFFF, 0x7FFF) are left out.
+ * The start and read steps are shared with the SEN6x driver.
  */
 #include "drivers/sensors/i2c_sensor.h"
 #include "newmota/platform/platform.h"
@@ -45,6 +46,10 @@ constexpr Field kFields[]{{"PM1", SensorQuantity::particulate_tenths},
 // SEN50: particulates only; SEN54 adds VOC, temperature and humidity; SEN55 adds NOx.
 constexpr Model kModels[]{{"SEN5X", 0x00f}, {"SEN5X", 0x1ef}, {"SEN5X", 0x1ff}};
 constexpr std::uint16_t kReadValues = 0x03c4;
+// Response order: PM1-PM10 in 0.1 µg/m³, humidity in 0.01 %, temperature in 0.005 °C, VOC and NOx
+// index in 0.1.
+constexpr NodeWord kWords[]{{0, false, 100}, {1, false, 100}, {2, false, 100}, {3, false, 100},
+    {7, true, 10}, {6, true, 5}, {5, true, 100}, {4, true, 100}};
 
 /** @brief Resets the sensor (stopping a measurement left running), reads the CRC-checked product
  * name, starts measuring and requests the first values. A found SEN5x adds 0.3 s to startup.
@@ -60,38 +65,12 @@ bool attach(Slot& dev) {
         return false;
     const unsigned kind = name[2] >> 8;
     dev.model = kind == '0' ? 0 : kind == '4' ? 1 : 2;
-    if (!sensirion_command(dev, 0x0021))
-        return false;
-    platform::sleep_for_milliseconds(50); // Start takes 50 ms before the next command.
-    return sensirion_command(dev, kReadValues);
+    return sensirion_node_start(dev, kReadValues);
 }
 
 Read read(Slot& dev, std::uint32_t) {
-    auto& d = as<SenSlot>(dev);
-    std::uint16_t words[8];
-    const bool ok = sensirion_read_words(dev, words, 8);
-    (void)sensirion_command(dev, kReadValues); // A failed request shows as a failed read.
-    if (!ok)
-        return Read::fail;
-    // PM in 0.1 µg/m³, humidity in 0.01 %, temperature in 0.005 °C, indices in 0.1.
-    constexpr std::int32_t kScale[]{100, 100, 100, 100, 10, 5, 100, 100};
-    constexpr std::uint8_t kField[]{0, 1, 2, 3, 7, 6, 5, 4}; // Response order to field order.
-    std::uint16_t valid = kModels[dev.model].fields;
-    for (unsigned n = 0; n < 8; ++n) {
-        const auto field = kField[n];
-        const auto raw = words[n];
-        if (n < 4 ? raw == 0xffff : raw == 0x7fff) {
-            valid &= std::uint16_t(~(1U << field));
-            continue;
-        }
-        d.value[field] = (n < 4 ? std::int32_t(raw) : std::int32_t(std::int16_t(raw))) * kScale[n];
-    }
-    if (!(valid & (1U << 6)) || !(valid & (1U << 7)))
-        valid &= std::uint16_t(~(1U << 8)); // Dew point needs temperature and humidity.
-    if (!valid)
-        return Read::wait;
-    dev.valid = valid;
-    return Read::partial;
+    return sensirion_node_read(dev, as<SenSlot>(dev).value, kReadValues, kWords, std::size(kWords),
+        kModels[dev.model].fields, 8);
 }
 
 } // namespace

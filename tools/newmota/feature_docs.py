@@ -167,6 +167,8 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
     "USE_RX8030": ("Real-time clocks", "Upstream spelling of RX8130CE; selects USE_RX8130."),
     # Sensors
     "USE_BH1750": ("Sensors", "BH1750 illuminance sensor (I2C)."),
+    "USE_VEML6070": ("Sensors", "VEML6070 UV light sensor (I2C)."),
+    "USE_INA219": ("Sensors", "INA219 and ISL28022 voltage, current and power sensors (I2C)."),
     "USE_TC74": ("Sensors", "TC74 temperature sensor (I2C)."),
     "USE_BME280": (
         "Sensors",
@@ -175,10 +177,16 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
     "USE_SHT3X": ("Sensors", "SHT3x, SHTC3 and SHT4x temperature and humidity sensors (I2C)."),
     "USE_HTU": ("Sensors", "HTU21 and Si70xx temperature and humidity sensors (I2C)."),
     "USE_AHT1X": ("Sensors", "AHT1x, AHT2x and AHT3x temperature and humidity sensors (I2C)."),
+    "USE_HIH6": ("Sensors", "Honeywell HIH6130 temperature and humidity sensor (I2C)."),
+    "USE_DHT12": ("Sensors", "DHT12 temperature and humidity sensor (I2C)."),
     "USE_SGP30": ("Sensors", "SGP30 eCO2 and TVOC air quality sensor (I2C)."),
     "USE_SCD30": ("Sensors", "SCD30 CO2 sensor (I2C)."),
     "USE_SCD40": ("Sensors", "SCD40, SCD41, SCD42 and SCD43 CO2 sensors (I2C)."),
     "USE_SEN5X": ("Sensors", "SEN50, SEN54 and SEN55 particulate, VOC and NOx sensors (I2C)."),
+    "USE_SEN6X": (
+        "Sensors",
+        "SEN62, SEN63C, SEN65, SEN66, SEN68 and SEN69C particulate, gas and climate sensors (I2C).",
+    ),
     "USE_LM75AD": ("Sensors", "LM75AD temperature sensor (I2C)."),
     "USE_DHT": ("Sensors", "DHT temperature and humidity sensor."),
     # Display and UI

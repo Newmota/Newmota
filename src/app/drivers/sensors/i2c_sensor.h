@@ -53,6 +53,7 @@ enum class Read : std::uint8_t {
 struct Field {
     const char* name;
     SensorQuantity quantity;
+    std::uint8_t decimals{}; ///< SensorReading::decimals (VEML6070 UvIndex: two).
 };
 
 struct Model {
@@ -76,6 +77,14 @@ struct Driver {
     /** @brief Takes one reading on the one-second poll. */
     Read (*read)(Slot& dev, std::uint32_t now);
     bool always_suffix; ///< Names carry -XX even for a single device (TC74).
+    /** @brief Consecutive addresses from each candidate that one device answers on; the frame
+     * claims and releases them together (VEML6070: 0x38 and 0x39).
+     */
+    std::uint8_t span{1};
+    /** @brief Optional preformatted JSON members written after field @p field, as Tasmota's text
+     * next to a value (VEML6070 UvIndexText); nullptr for none. Must outlive the visit.
+     */
+    const char* (*members)(const Slot& dev, std::size_t field){};
 };
 
 /** @brief Checks a driver slot type: header first, then one value per field. */
@@ -119,8 +128,10 @@ template <const Driver& D> [[nodiscard]] constexpr SensorDriverHooks hooks() {
 [[nodiscard]] bool write_register(const Slot& dev, std::uint8_t reg, std::uint8_t value);
 /** @brief Sends one big-endian 16-bit Sensirion command. */
 [[nodiscard]] bool sensirion_command(const Slot& dev, std::uint16_t command);
+/** @brief Most words one Sensirion read returns here (SEN69C). */
+inline constexpr std::size_t kMaxSensirionWords = 10;
 /** @brief Waits @p wait_ms inline (at most 50 ms), then reads @p count CRC-checked words (at most
- * eight). False on a bus error or any CRC mismatch.
+ * kMaxSensirionWords). False on a bus error or any CRC mismatch.
  */
 [[nodiscard]] bool sensirion_read_words(
     const Slot& dev, std::uint16_t* words, std::size_t count, std::uint32_t wait_ms = 0);
@@ -129,6 +140,28 @@ template <const Driver& D> [[nodiscard]] constexpr SensorDriverHooks hooks() {
  */
 [[nodiscard]] bool sensirion_words(
     const std::uint8_t* data, std::uint16_t* words, std::size_t count);
+
+/** @brief One word of a Sensirion sensor node's measured values (SEN5x, SEN6x). */
+struct NodeWord {
+    std::uint8_t field;  ///< Driver field the word fills.
+    bool is_signed;      ///< int16 with 0x7FFF unknown; otherwise uint16 with 0xFFFF unknown.
+    std::uint16_t scale; ///< Milli-units per raw step.
+};
+
+/** @brief Starts a sensor node's continuous measurement (50 ms) and requests the first values
+ * with @p read_command.
+ */
+[[nodiscard]] bool sensirion_node_start(const Slot& dev, std::uint16_t read_command);
+/** @brief Reads a sensor node's values requested one poll earlier and requests the next ones, so
+ * no poll waits for the 20 ms response time.
+ * @param value The driver slot's value array.
+ * @param fields Fields of the device's model; unknown values are left out.
+ * @param dew_point Field of the dew point; temperature and humidity are the two fields before it,
+ *        and it is left out unless both are valid.
+ * @return Partial with the fields read, wait when none is known yet, or fail.
+ */
+[[nodiscard]] Read sensirion_node_read(Slot& dev, std::int32_t* value, std::uint16_t read_command,
+    const NodeWord* words, std::size_t count, std::uint16_t fields, unsigned dew_point);
 /** @brief Sensirion CRC-8: polynomial 0x31, initial value 0xFF; HTU21 and Si70xx start at 0. */
 [[nodiscard]] std::uint8_t crc8_sensirion(
     const std::uint8_t* data, std::size_t size, std::uint8_t init = 0xff);
