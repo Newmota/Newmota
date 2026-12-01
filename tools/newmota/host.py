@@ -734,6 +734,22 @@ def ensure_sdk_source(key: str, dry_run: bool) -> SdkVersion:
     return sdk
 
 
+def ensure_sdk_files(sdk: SdkVersion) -> Path:
+    """The pinned SDK's source tree for reading; extracts a missing release archive.
+
+    Sources only, never toolchains: catalog checks, tests and device tools call this where
+    they read SDK files, so no command depends on an earlier platform setup. A .sdk/
+    checkout is used as it is.
+    """
+    if sdk.mode == "archive":
+        install_sdk_archive(sdk, dry_run=False)
+    elif not (sdk.checkout / ".git").exists():
+        raise SetupUnavailable(
+            f"{display_path(sdk.checkout)} is not checked out; run make sdk-checkout SDK={sdk.key}"
+        )
+    return sdk.source
+
+
 def sdk_checkout(key: str, dry_run: bool) -> SdkVersion:
     """Clone the pinned SDK commit into .sdk/<source> for patch work; an existing one is kept."""
     sdk = load_sdk_version(key)
@@ -812,7 +828,10 @@ def install_sdk_archive(sdk: SdkVersion, dry_run: bool) -> Path:
     if (destination / SDK_ARCHIVE_STAMP).is_file():
         return destination
     if destination.exists():
-        raise SetupUnavailable(f"incomplete SDK directory exists: {destination}")
+        raise SetupUnavailable(
+            f"incomplete SDK directory exists: {destination}; remove it with "
+            f"chmod -R u+w {destination} && rm -rf {destination}"
+        )
     archive = sdk_download_root() / Path(urllib.parse.urlparse(sdk.archive).path).name
     print(f"SDK archive:       {sdk.archive}")
     print(f"SDK destination:   {destination}")
@@ -826,7 +845,8 @@ def install_sdk_archive(sdk: SdkVersion, dry_run: bool) -> Path:
     _require_lzma()
     if not archive.is_file() or _file_sha256(archive) != sdk.archive_sha256:
         archive.parent.mkdir(parents=True, exist_ok=True)
-        partial = archive.with_name(archive.name + ".part")
+        # One partial file per process: parallel make targets may fetch the same archive.
+        partial = archive.with_name(f"{archive.name}.{os.getpid()}.part")
         _download(sdk.archive, partial)
         actual_hash = _file_sha256(partial)
         if actual_hash != sdk.archive_sha256:
@@ -850,7 +870,12 @@ def install_sdk_archive(sdk: SdkVersion, dry_run: bool) -> Path:
         )
         # A read-only directory cannot be renamed (macOS), so the root follows the rename.
         _make_read_only(root, include_root=False)
-        root.rename(destination)
+        try:
+            root.rename(destination)
+        except OSError:
+            if not (destination / SDK_ARCHIVE_STAMP).is_file():
+                raise
+            return destination  # a parallel process extracted the same archive first
     destination.chmod(destination.stat().st_mode & ~0o222)
     return destination
 
@@ -1026,7 +1051,8 @@ def install_archive_bundle(url: str, sha256: str, destination: Path, dry_run: bo
         return destination
 
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="newmota-setup-") as temporary:
+    # Beside the destination, so the final rename is atomic and an interruption leaves none.
+    with tempfile.TemporaryDirectory(prefix=".newmota-setup-", dir=destination.parent) as temporary:
         temporary_path = Path(temporary)
         archive = temporary_path / Path(url).name
         extracted = temporary_path / "extracted"
@@ -1036,7 +1062,11 @@ def install_archive_bundle(url: str, sha256: str, destination: Path, dry_run: bo
         if actual_hash != sha256:
             raise SetupUnavailable(f"tool checksum mismatch: expected {sha256}, got {actual_hash}")
         _extract_archive(archive, extracted)
-        shutil.move(str(extracted), destination)
+        try:
+            extracted.rename(destination)
+        except OSError:
+            if not destination.is_dir():
+                raise  # else a parallel process installed it first
     return destination
 
 
@@ -1065,7 +1095,8 @@ def install_archive_toolchain(
         return compiler
 
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="newmota-setup-") as temporary:
+    # Beside the destination, so the final rename is atomic and an interruption leaves none.
+    with tempfile.TemporaryDirectory(prefix=".newmota-setup-", dir=destination.parent) as temporary:
         temporary_path = Path(temporary)
         archive = temporary_path / Path(url).name
         extracted = temporary_path / "extracted"
@@ -1080,7 +1111,11 @@ def install_archive_toolchain(
         contents = list(extracted.iterdir())
         if len(contents) != 1 or not contents[0].is_dir():
             raise SetupUnavailable("toolchain archive has an unexpected directory layout")
-        shutil.move(str(contents[0]), destination)
+        try:
+            contents[0].rename(destination)
+        except OSError:
+            if not compiler.is_file():
+                raise  # else a parallel process installed it first
     verify_toolchain(compiler_root, prefix)
     return compiler
 

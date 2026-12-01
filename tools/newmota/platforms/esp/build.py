@@ -20,6 +20,7 @@ from newmota.host import (
     command_succeeds,
     cross_build_environment,
     display_path,
+    ensure_sdk_files,
     ensure_sdk_source,
     find_ccache,
     host_key,
@@ -1178,8 +1179,8 @@ def native_requirements(
 
 
 def native_target_issue(board: BoardDefinition) -> str | None:
-    """Read-only check that the pinned SDK contains the selected target."""
-    sdk = load_sdk_version(board.chip.sdk_key).source
+    """Check that the pinned SDK contains the selected target."""
+    sdk = ensure_sdk_files(load_sdk_version(board.chip.sdk_key))
     target = board.chip.sdk_target
     expected = sdk / "components" / "soc" / target
     return None if expected.is_dir() else f"missing ESP-IDF target {display_path(expected)}"
@@ -1212,7 +1213,7 @@ def _wifi_crypto(environment: Environment, values: Mapping[str, bool]) -> tuple[
 
 def _sdk_is_fork(environment: Environment) -> bool:
     """The Newmota ESP-IDF fork: mbedTLS optional, supplicant crypto from the application."""
-    sdk = load_sdk_version(esp_sdk_key(environment.idf_version)).source
+    sdk = ensure_sdk_files(load_sdk_version(esp_sdk_key(environment.idf_version)))
     return _has_kconfig_symbol(
         sdk / "components" / "esp_wifi" / "Kconfig", "ESP_WIFI_EXTERNAL_CRYPTO"
     )
@@ -1237,7 +1238,7 @@ def _has_kconfig_symbol(path: Path, symbol: str) -> bool:
 
 
 def board_issues(board: BoardDefinition) -> list[str]:
-    sdk = load_sdk_version(board.chip.sdk_key).source
+    sdk = ensure_sdk_files(load_sdk_version(board.chip.sdk_key))
     target = board.chip.sdk_target
     issues: list[str] = []
     flash_kconfig = sdk / "components" / "spi_flash" / target / "Kconfig.flash_freq"

@@ -21,6 +21,7 @@ from newmota.host import (
     copy_tree,
     cross_build_environment,
     display_path,
+    ensure_sdk_files,
     ensure_sdk_source,
     install_arm_none_eabi_toolchain,
     load_sdk_version,
@@ -681,9 +682,9 @@ def native_requirements(
 
 
 def native_target_issue(board: BoardDefinition) -> str | None:
-    """Read-only check that the pinned SDK contains the selected target."""
+    """Check that the pinned SDK contains the selected target."""
     target = board.chip.sdk_target
-    sdk = load_sdk_version("beken").source
+    sdk = ensure_sdk_files(load_sdk_version("beken"))
     bdk_root = sdk / "beken378"
     config_target = TARGET_SPECS[target].config_target
     config = bdk_root / "app" / "config" / f"sys_config_{config_target}.h"

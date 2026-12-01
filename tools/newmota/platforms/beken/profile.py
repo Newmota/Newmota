@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from newmota.host import SdkVersion
+from newmota.host import SdkVersion, ensure_sdk_files
 from newmota.model import BuildError, Environment
 
 
@@ -227,6 +227,7 @@ def resolve_target_profile(environment: Environment, sdk: SdkVersion) -> BekenTa
     """Resolve an exact target profile from the SDK tree without chip aliases."""
 
     spec = _target_spec(environment)
+    ensure_sdk_files(sdk)
     profile = _bdk_profile(sdk, spec)
     if profile is not None:
         return profile

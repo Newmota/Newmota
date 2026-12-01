@@ -15,7 +15,7 @@ from typing import Any
 
 from newmota.device import DeviceAdapter, DeviceError, ProbeResult, common_monitor
 from newmota.factory_package import BEKEN_NET_RESET, BEKEN_RF_CHECK, FactoryPackage
-from newmota.host import check_sdk_version, load_sdk_version, sha256
+from newmota.host import load_sdk_version, sha256
 from newmota.model import ROOT, WORK_DIR, ApplicationUpdate, Environment
 from newmota.package import FirmwarePackage, PackageError
 from newmota.platforms.beken.codec import (
@@ -171,7 +171,7 @@ def _probe_directory(environment: Environment, flash_bytes: int) -> Path:
 
 
 def _layout_for(environment: Environment):
-    sdk = check_sdk_version("beken")
+    sdk = load_sdk_version("beken")
     return resolve_layout(environment, sdk, WORK_DIR / environment.name / "flash-layout")
 
 

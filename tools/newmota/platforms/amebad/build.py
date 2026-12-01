@@ -29,6 +29,7 @@ from newmota.host import (
     copy_tree,
     cross_build_environment,
     display_path,
+    ensure_sdk_files,
     ensure_sdk_source,
     find_ccache,
     host_key,
@@ -1226,8 +1227,8 @@ def native_requirements(
 
 
 def native_target_issue(board: BoardDefinition) -> str | None:
-    """Read-only check that the pinned SDK contains the selected target."""
-    sdk = load_sdk_version("amebad").source
+    """Check that the pinned SDK contains the selected target."""
+    sdk = ensure_sdk_files(load_sdk_version("amebad"))
     target = board.chip.sdk_target
     project = sdk / "project" / str(board.sdk_board)
     if not project.is_dir():

@@ -32,7 +32,7 @@ from newmota.configurator import (
     platforms,
     user_files,
 )
-from newmota.model import ROOT
+from newmota.model import ROOT, SetupUnavailable
 
 TABS = ("Target", "Features", "Summary", "Help")
 PLATFORM_NAMES = {
@@ -685,7 +685,7 @@ def main() -> int:
         if not (sys.stdin.isatty() and sys.stdout.isatty()):
             raise CatalogError("make config needs a terminal; use --print or --write to script it")
         run_curses(Configurator(session))
-    except (CatalogError, OSError, ValueError) as error:
+    except (CatalogError, OSError, SetupUnavailable, ValueError) as error:
         print(f"configuration error: {error}", file=sys.stderr)
         return 2
     return 0

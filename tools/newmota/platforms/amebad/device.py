@@ -8,7 +8,7 @@ from pathlib import Path
 
 from newmota.device import DeviceAdapter, DeviceError, ProbeResult
 from newmota.factory_package import FactoryPackage
-from newmota.host import check_sdk_version
+from newmota.host import check_sdk_version, ensure_sdk_files, load_sdk_version
 from newmota.model import ROOT, WORK_DIR, ApplicationUpdate, Environment
 from newmota.package import FirmwarePackage, PackageError
 from newmota.platforms.amebad.images import (
@@ -193,8 +193,8 @@ class AmebadFlasher(DeviceAdapter):
 
         factory.steps((), "AmebaD")
         # The flashloader comes from the pinned SDK, as for update(); the package carries none.
-        sdk = check_sdk_version("amebad")
-        loader = sdk.source / "tools" / "AmebaD" / "Image_Tool" / "imgtool_flashloader_amebad.bin"
+        sdk = ensure_sdk_files(load_sdk_version("amebad"))
+        loader = sdk / "tools" / "AmebaD" / "Image_Tool" / "imgtool_flashloader_amebad.bin"
         if not loader.is_file():
             raise DeviceError(f"AmebaD flashloader is missing: {loader}")
         images = factory.write_images(WORK_DIR / environment.name / "flash" / "factory-package")

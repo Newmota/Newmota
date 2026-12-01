@@ -22,6 +22,7 @@ from newmota.host import (
     copy_if_changed,
     cross_build_environment,
     display_path,
+    ensure_sdk_files,
     ensure_sdk_source,
     host_key,
     install_archive_bundle,
@@ -632,8 +633,8 @@ def native_requirements(
 
 
 def native_target_issue(board: BoardDefinition) -> str | None:
-    """Read-only check that the pinned SDK contains the selected target."""
-    sdk = load_sdk_version("bouffalo").source
+    """Check that the pinned SDK contains the selected target."""
+    sdk = ensure_sdk_files(load_sdk_version("bouffalo"))
     target = board.chip.sdk_target
     target_dir = sdk / "drivers" / "soc" / target
     if not target_dir.is_dir():

@@ -162,8 +162,8 @@ class FamilyFactoryFlashTest(unittest.TestCase):
         with (
             mock.patch.object(
                 amebad_device,
-                "check_sdk_version",
-                lambda name: SimpleNamespace(source=self.root / "sdk"),
+                "ensure_sdk_files",
+                lambda sdk: self.root / "sdk",
             ),
             mock.patch.object(
                 amebad_device, "upload", lambda *arguments, **options: calls.append(arguments)

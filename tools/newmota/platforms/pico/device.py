@@ -15,7 +15,7 @@ from pathlib import Path
 
 from newmota.device import DeviceAdapter, DeviceError, ProbeResult, discover_ports
 from newmota.factory_package import FactoryPackage
-from newmota.host import SdkVersionError, check_sdk_version, load_sdk_version, run, tools_root
+from newmota.host import SdkVersionError, load_sdk_version, run, tools_root
 from newmota.model import ROOT, WORK_DIR, ApplicationUpdate, Environment
 from newmota.package import FirmwarePackage, LayoutFacts, PackageError
 from newmota.platforms.pico.images import (
@@ -153,7 +153,7 @@ class _PicoMiniterm:
 def _programmer() -> list[str]:
     """Return the pinned picotool invocation for this host."""
 
-    sdk = check_sdk_version("pico-sdk")
+    sdk = load_sdk_version("pico-sdk")
     if sdk.programmer != "picotool" or sdk.programmer_status == "unselected":
         raise PicoProgrammerError(f"Pico programmer is not picotool: {sdk.programmer}")
     if sdk.programmer_version != PROGRAMMER_VERSION:
@@ -163,7 +163,9 @@ def _programmer() -> list[str]:
     root = tools_root() / "pico-sdk" / f"picotool-{sdk.programmer_version}" / "picotool"
     executable = root.with_name("picotool.exe") if os.name == "nt" else root / "picotool"
     if not executable.is_file():
-        raise PicoProgrammerError(f"Pico programmer is missing: {executable}")
+        from newmota.platforms.pico.build import _install_picotool
+
+        _install_picotool(sdk, dry_run=False)  # probe, backup and flash-only need no build
     return [str(executable)]
 
 

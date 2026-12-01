@@ -261,7 +261,7 @@ help:
 	@echo "  make sdk-checkout SDK=bouffalo     # git checkout in .sdk/ for SDK patch work"
 	@echo "  make list                          # list supported and personal environments"
 	@echo "  make config                        # browse checked-in chips, boards, and environments"
-	@echo "  make validate-catalog              # validate supported and personal config"
+	@echo "  make validate-catalog              # validate config (fetches missing SDK sources)"
 	@echo "  make <environment-or-board>        # lazily set up and build one target"
 	@echo "  make build ENV=<environment>       # equivalent explicit form"
 	@echo "  make build ENV=bw16-2m VERBOSE=1  # show native SDK build commands"

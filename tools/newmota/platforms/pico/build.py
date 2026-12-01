@@ -20,6 +20,7 @@ from newmota.host import (
     cmake_status,
     cross_build_environment,
     display_path,
+    ensure_sdk_files,
     ensure_sdk_source,
     find_ccache,
     host_key,
@@ -550,8 +551,8 @@ def native_requirements(
 
 
 def native_target_issue(board: BoardDefinition) -> str | None:
-    """Read-only check that the pinned SDK contains the selected target."""
-    sdk = load_sdk_version("pico-sdk").source
+    """Check that the pinned SDK contains the selected target."""
+    sdk = ensure_sdk_files(load_sdk_version("pico-sdk"))
     target = board.chip.sdk_target
     platform_name = "rp2350" if target.startswith("rp2350-") else target
     platform_dir = sdk / "src" / platform_name

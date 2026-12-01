@@ -292,10 +292,10 @@ def _derive_capabilities(
 ) -> dict[str, bool | None]:
     capabilities: dict[str, bool | None] = {name: None for name in CAPABILITIES}
     if platform_directory == "esp-idf":
-        from newmota.host import load_sdk_version
+        from newmota.host import ensure_sdk_files, load_sdk_version
 
         header = (
-            load_sdk_version(sdk_key).source
+            ensure_sdk_files(load_sdk_version(sdk_key))
             / "components"
             / "soc"
             / sdk_target
@@ -306,9 +306,7 @@ def _derive_capabilities(
         if not header.is_file():
             from newmota.host import display_path
 
-            raise CatalogError(
-                f"ESP-IDF capability data is missing ({display_path(header)}); run make setup"
-            )
+            raise CatalogError(f"ESP-IDF capability data is missing ({display_path(header)})")
         content = header.read_text(encoding="utf-8", errors="replace")
         defined = set(re.findall(r"^#define\s+(SOC_[A-Z0-9_]+)\b", content, re.MULTILINE))
         capabilities.update(
@@ -1181,15 +1179,20 @@ class CatalogValidation:
 
 
 def validate_catalog() -> CatalogValidation:
-    """Validate every entry without installing tools or compiling firmware."""
+    """Validate every entry against all pinned SDK sources, without toolchains or builds."""
 
     from newmota.hardware import load_gpio_registry, load_hardware_modules
+    from newmota.host import SDK_NAMES, ensure_sdk_files, load_sdk_version
     from newmota.topology import (
         load_architecture_topologies,
         resolve_pin_topology,
         validate_module_slots,
     )
 
+    # Chip data, target checks and topology sources read every SDK: fetch the missing
+    # source archives once, up front, so an offline machine gets one error, not one per board.
+    for key in SDK_NAMES:
+        ensure_sdk_files(load_sdk_version(key))
     chips = load_chips()
     boards = load_boards()
     environments = load_environments()
