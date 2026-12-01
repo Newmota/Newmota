@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 import subprocess
 import sys
@@ -15,12 +14,13 @@ from pathlib import Path
 
 from newmota.device import DeviceAdapter, DeviceError, ProbeResult, discover_ports
 from newmota.factory_package import FactoryPackage
-from newmota.host import SdkVersionError, load_sdk_version, run, tools_root
+from newmota.host import SdkVersionError, load_sdk_version, run
 from newmota.model import ROOT, WORK_DIR, ApplicationUpdate, Environment
 from newmota.package import FirmwarePackage, LayoutFacts, PackageError
 from newmota.platforms.pico.images import (
     RP2040_LAYOUT_IDENTITY_PREFIX,
     PicoLayoutError,
+    picotool_executable,
     resolve_layout,
 )
 from newmota.progress import WAIT_SECONDS, notice
@@ -160,8 +160,7 @@ def _programmer() -> list[str]:
         raise PicoProgrammerError(
             f"Pico programmer is {sdk.programmer_version}, expected {PROGRAMMER_VERSION}"
         )
-    root = tools_root() / "pico-sdk" / f"picotool-{sdk.programmer_version}" / "picotool"
-    executable = root.with_name("picotool.exe") if os.name == "nt" else root / "picotool"
+    executable = picotool_executable(sdk.programmer_version)
     if not executable.is_file():
         from newmota.platforms.pico.build import _install_picotool
 
@@ -457,6 +456,9 @@ class PicoFlasher(DeviceAdapter):
         Returns the device-only `picotool info` text.
         """
 
+        # Before the countdown: the first use may install picotool, which must not eat the
+        # user's BOOTSEL window. probe, backup, flash, flash-only and update all start here.
+        _programmer()
         notice("Pico: looking for the board (a running Newmota image switches to BOOTSEL) ...")
         deadline = time.monotonic() + WAIT_SECONDS
         while True:

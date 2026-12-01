@@ -704,14 +704,22 @@ def checked_out_revision(sdk: SdkVersion) -> str:
         ) from error
 
 
-def check_sdk_version(key: str) -> SdkVersion:
-    sdk = load_sdk_version(key)
+# .sdk/ checkouts ensure_sdk_files() found at their pin; catalog loads read SDK files
+# thousands of times, and git runs once per checkout and revision.
+_PINNED_CHECKOUTS: set[tuple[Path, str]] = set()
+
+
+def _check_revision(sdk: SdkVersion) -> SdkVersion:
     actual = checked_out_revision(sdk)
     if actual != sdk.revision:
         raise SdkVersionError(
             f"{display_path(sdk.source)} revision mismatch: expected {sdk.revision}, got {actual}"
         )
     return sdk
+
+
+def check_sdk_version(key: str) -> SdkVersion:
+    return _check_revision(load_sdk_version(key))
 
 
 def check_sdk_versions(keys: tuple[str, ...] = SDK_NAMES) -> list[SdkVersion]:
@@ -739,7 +747,7 @@ def ensure_sdk_files(sdk: SdkVersion) -> Path:
 
     Sources only, never toolchains: catalog checks, tests and device tools call this where
     they read SDK files, so no command depends on an earlier platform setup. A .sdk/
-    checkout is used as it is.
+    checkout must be at the pinned revision, as for builds.
     """
     if sdk.mode == "archive":
         install_sdk_archive(sdk, dry_run=False)
@@ -747,6 +755,9 @@ def ensure_sdk_files(sdk: SdkVersion) -> Path:
         raise SetupUnavailable(
             f"{display_path(sdk.checkout)} is not checked out; run make sdk-checkout SDK={sdk.key}"
         )
+    elif (sdk.checkout, sdk.revision) not in _PINNED_CHECKOUTS:
+        _check_revision(sdk)
+        _PINNED_CHECKOUTS.add((sdk.checkout, sdk.revision))
     return sdk.source
 
 
@@ -825,21 +836,25 @@ def install_sdk_archive(sdk: SdkVersion, dry_run: bool) -> Path:
     assert sdk.archive is not None and sdk.archive_sha256 is not None
     destination = sdk.archive_dir
     assert destination is not None
-    if (destination / SDK_ARCHIVE_STAMP).is_file():
-        return destination
+    # The stamp is read after exists(): a parallel install renames its stamped tree in at once.
     if destination.exists():
+        if (destination / SDK_ARCHIVE_STAMP).is_file():
+            return destination
+        quoted = shlex.quote(str(destination))
         raise SetupUnavailable(
             f"incomplete SDK directory exists: {destination}; remove it with "
-            f"chmod -R u+w {destination} && rm -rf {destination}"
+            f"chmod -R u+w {quoted} && rm -rf {quoted}"
         )
     archive = sdk_download_root() / Path(urllib.parse.urlparse(sdk.archive).path).name
-    print(f"SDK archive:       {sdk.archive}")
-    print(f"SDK destination:   {destination}")
+    # Progress goes to stderr: lazy installs run inside commands whose stdout is data
+    # (tools/menuconfig.py --print).
+    print(f"SDK archive:       {sdk.archive}", file=sys.stderr)
+    print(f"SDK destination:   {destination}", file=sys.stderr)
     if dry_run:
         if not archive.is_file():
-            print(f"$ download {sdk.archive} -> {archive}")
-        print(f"$ verify sha256 {sdk.archive_sha256}")
-        print(f"$ extract -> {destination}")
+            print(f"$ download {sdk.archive} -> {archive}", file=sys.stderr)
+        print(f"$ verify sha256 {sdk.archive_sha256}", file=sys.stderr)
+        print(f"$ extract -> {destination}", file=sys.stderr)
         return destination
 
     _require_lzma()
@@ -847,14 +862,18 @@ def install_sdk_archive(sdk: SdkVersion, dry_run: bool) -> Path:
         archive.parent.mkdir(parents=True, exist_ok=True)
         # One partial file per process: parallel make targets may fetch the same archive.
         partial = archive.with_name(f"{archive.name}.{os.getpid()}.part")
-        _download(sdk.archive, partial)
-        actual_hash = _file_sha256(partial)
-        if actual_hash != sdk.archive_sha256:
-            partial.unlink()
-            raise SetupUnavailable(
-                f"SDK archive checksum mismatch: expected {sdk.archive_sha256}, got {actual_hash}"
-            )
-        partial.replace(archive)
+        try:
+            _download(sdk.archive, partial)
+            actual_hash = _file_sha256(partial)
+            if actual_hash != sdk.archive_sha256:
+                raise SetupUnavailable(
+                    f"SDK archive checksum mismatch: expected {sdk.archive_sha256}, "
+                    f"got {actual_hash}"
+                )
+            partial.replace(archive)
+        except BaseException:
+            partial.unlink(missing_ok=True)
+            raise
 
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".newmota-sdk-", dir=destination.parent) as temporary:
@@ -1022,7 +1041,7 @@ def _extract_archive(archive: Path, destination: Path) -> None:
 
 
 def _download(url: str, destination: Path) -> None:
-    print(f"Downloading {url}")
+    print(f"Downloading {url}", file=sys.stderr, flush=True)
     with urllib.request.urlopen(url) as response, destination.open("wb") as output:
         shutil.copyfileobj(response, output)
 
@@ -1038,9 +1057,10 @@ def _file_sha256(path: Path) -> str:
 def install_archive_bundle(url: str, sha256: str, destination: Path, dry_run: bool) -> Path:
     """Install a checksummed archive while preserving its root contents."""
 
-    if destination.is_dir() and not dry_run:
-        return destination
+    # is_dir() is read after exists(): a parallel install renames its tree in at once.
     if destination.exists() and not dry_run:
+        if destination.is_dir():
+            return destination
         raise SetupUnavailable(f"incomplete tool directory exists: {destination}")
 
     print(f"Tool destination: {destination}")
@@ -1080,12 +1100,13 @@ def install_archive_toolchain(
 ) -> Path:
     compiler_root = destination / compiler_subdir
     compiler = compiler_path(compiler_root, prefix)
-    if compiler.is_file() and not dry_run:
+    # The compiler is looked up after exists(): a parallel install renames its tree in at once.
+    if destination.exists() and not dry_run:
+        if not compiler.is_file():
+            raise SetupUnavailable(f"incomplete toolchain directory exists: {destination}")
         verify_toolchain(compiler_root, prefix)
         print(f"Toolchain already installed: {destination}")
         return compiler
-    if destination.exists() and not dry_run:
-        raise SetupUnavailable(f"incomplete toolchain directory exists: {destination}")
 
     print(f"Toolchain destination: {destination}")
     if dry_run:

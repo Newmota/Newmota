@@ -30,7 +30,6 @@ from newmota.host import (
     no_status,
     run,
     run_build,
-    tools_root,
     verbose_build_enabled,
     verify_toolchain,
 )
@@ -54,6 +53,8 @@ from newmota.package import LayoutFacts
 from newmota.platforms.pico.images import (
     PicoLayoutError,
     package_pico,
+    picotool_executable,
+    picotool_root,
     resolve_layout,
     validate_pico_safeboot,
 )
@@ -83,17 +84,8 @@ PICOTOOL_PACKAGES = {
 }
 
 
-def _picotool_root(version: str) -> Path:
-    return tools_root() / "pico-sdk" / f"picotool-{version}"
-
-
-def _picotool_executable(version: str) -> Path:
-    suffix = ".exe" if os.name == "nt" else ""
-    return _picotool_root(version) / "picotool" / f"picotool{suffix}"
-
-
 def _verify_picotool(version: str) -> None:
-    executable = _picotool_executable(version)
+    executable = picotool_executable(version)
     if not executable.is_file():
         raise SetupUnavailable(f"picotool executable is missing: {executable}")
     subprocess.run(
@@ -118,11 +110,11 @@ def _install_picotool(sdk: SdkVersion, dry_run: bool) -> Path:
         "https://github.com/raspberrypi/pico-sdk-tools/releases/download/"
         f"v{version}-0/{archive_name}",
         sha256,
-        _picotool_root(version),
+        picotool_root(version),
         dry_run,
     )
     if not dry_run:
-        executable = _picotool_executable(version)
+        executable = picotool_executable(version)
         if os.name != "nt" and executable.is_file():
             executable.chmod(executable.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         _verify_picotool(version)
@@ -243,7 +235,7 @@ class PicoSdkAdapter(PlatformAdapter):
         self.environment["PICO_SDK_PATH"] = str(sdk.source)
         self.environment["PICO_TOOLCHAIN_PATH"] = str(arm_none_eabi_toolchain())
         self.environment["PICOTOOL_FETCH_FROM_GIT_PATH"] = str(
-            _picotool_root(sdk.programmer_version)
+            picotool_root(sdk.programmer_version)
         )
         layout = self.context.layout
         if layout is None:

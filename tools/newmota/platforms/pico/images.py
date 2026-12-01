@@ -491,12 +491,22 @@ def _check_pico_partition_absent(image: Path, owner: str) -> None:
         raise PackageError(f"Pico {owner} image unexpectedly embeds a partition table")
 
 
+def picotool_root(version: str) -> Path:
+    return tools_root() / "pico-sdk" / f"picotool-{version}"
+
+
+def picotool_executable(version: str) -> Path:
+    """The managed picotool, as the release archive unpacks it under picotool_root()."""
+
+    suffix = ".exe" if os.name == "nt" else ""
+    return picotool_root(version) / "picotool" / f"picotool{suffix}"
+
+
 def _pico_picotool(context: BuildContext) -> Path:
     sdk = context.sdk
     if sdk.programmer != "picotool" or sdk.programmer_status == "unselected":
         raise PackageError("Pico packaging requires a selected picotool pin")
-    root = tools_root() / "pico-sdk" / f"picotool-{sdk.programmer_version}" / "picotool"
-    executable = root.with_name("picotool.exe") if os.name == "nt" else root / "picotool"
+    executable = picotool_executable(sdk.programmer_version)
     if not executable.is_file():
         raise PackageError(f"Pico picotool executable is missing: {executable}")
     return executable
