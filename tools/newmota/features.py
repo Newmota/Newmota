@@ -1112,10 +1112,11 @@ OPTIONAL_FEATURES = {
     "USE_RX8030": FeatureSpec((), dependencies=("USE_RX8130",)),
     # I2C sensors claim addresses in Tasmota's xsns order (HTU 08, BMP 09, BH1750 10, VEML6070 11,
     # SHT3X 14, SGP30 21, CCS811 31, SCD30 42, HIH6 55, DHT12 58, AHT1X 63, IAQ 66, SCD40 92,
-    # SEN5X 103, SEN6X 119) except that chips the drivers identify come before drivers that only see
-    # an ACK or a register value, so an identified chip is never taken: INA219 13 after SHT3X (both
-    # use 0x44/0x45), and LM75AD 26 last but one, before TC74, which would accept an LM75. CCS811
-    # (hardware ID) claims 0x5A before IAQ (plausible read) in Tasmota's order already.
+    # SEN5X 103, SGP4X 109, SEN6X 119) except that chips the drivers identify come before drivers
+    # that only see an ACK or a register value, so an identified chip is never taken: INA219 13
+    # after SHT3X (both use 0x44/0x45), and LM75AD 26 last but one, before TC74, which would accept
+    # an LM75. CCS811 (hardware ID) claims 0x5A before IAQ (plausible read) in Tasmota's order
+    # already. One driver takes 0x59 for SGP40 and SGP41 and tells them apart by feature set.
     # One driver for HTU21, Si7013, Si7020 and Si7021, as Tasmota's xsns_08_htu21.
     "USE_HTU": FeatureSpec(
         ("app/drivers/sensors/htu21.cpp", *I2C_SENSOR_FRAME),
@@ -1299,6 +1300,26 @@ OPTIONAL_FEATURES = {
         dependencies=("USE_I2C",),
         profiles=STANDARD_PROFILES,
     ),
+    # SGP40 and SGP41, as Tasmota's xsns_109_sgp4x, with Sensirion's gas index algorithm.
+    "USE_SGP4X": FeatureSpec(
+        (
+            "app/drivers/sensors/sgp4x.cpp",
+            "app/drivers/sensors/gas_index.cpp",
+            *I2C_SENSOR_FRAME,
+        ),
+        sensor=SensorSpec(
+            23,
+            "sgp4x_driver",
+            "SGP4X",
+            "VOC_Raw,NOX_Raw,TVOC,NOx",
+            output_fields=("VOC_Raw", "NOX_Raw", "TVOC", "NOx"),
+        ),
+        dependencies=("USE_I2C",),
+        profiles=STANDARD_PROFILES,
+    ),
+    # Tasmota's xsns_98_sgp40 (Adafruit library, older fix16 VOC algorithm) is not ported: the
+    # SGP4X driver covers the SGP40, so this name selects it.
+    "USE_SGP40": FeatureSpec((), dependencies=("USE_SGP4X",), profiles=STANDARD_PROFILES),
     # SEN62, SEN63C, SEN65, SEN66, SEN68 and SEN69C, as Tasmota's xsns_119_sen6x.
     "USE_SEN6X": FeatureSpec(
         ("app/drivers/sensors/sen6x.cpp", *I2C_SENSOR_FRAME),

@@ -185,6 +185,8 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
     "USE_IAQ": ("Sensors", "iAQ-Core eCO2 and TVOC air quality sensor (I2C)."),
     "USE_SCD40": ("Sensors", "SCD40, SCD41, SCD42 and SCD43 CO2 sensors (I2C)."),
     "USE_SEN5X": ("Sensors", "SEN50, SEN54 and SEN55 particulate, VOC and NOx sensors (I2C)."),
+    "USE_SGP4X": ("Sensors", "SGP40 and SGP41 VOC and NOx index sensors (I2C)."),
+    "USE_SGP40": ("Sensors", "Upstream SGP40 selection; selects USE_SGP4X."),
     "USE_SEN6X": (
         "Sensors",
         "SEN62, SEN63C, SEN65, SEN66, SEN68 and SEN69C particulate, gas and climate sensors (I2C).",
@@ -400,6 +402,7 @@ DEPENDENCY_REASONS: dict[str | tuple[str, str], str] = {
     "USE_RTC_CHIPS": "uses the shared RTC owner",
     "USE_RX8130": "another name for the same chip",
     "USE_SERIAL": "talks to its device over a UART",
+    "USE_SGP4X": "the SGP4X driver covers the SGP40",
     "USE_TIME": "needs the clock",
     "USE_TUYA_MCU": "reads the data points the TuyaMCU driver receives",
     "USE_UDP": "NTP runs over UDP",

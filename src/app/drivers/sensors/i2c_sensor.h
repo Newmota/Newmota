@@ -54,6 +54,7 @@ struct Field {
     const char* name;
     SensorQuantity quantity;
     std::uint8_t decimals{}; ///< SensorReading::decimals (VEML6070 UvIndex: two).
+    bool own_unit{};         ///< SensorReading::own_unit (SGP4x TVOC, an index).
 };
 
 struct Model {

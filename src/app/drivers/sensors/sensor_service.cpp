@@ -445,10 +445,12 @@ bool write_field(void* opaque, const SensorReading& reading) {
                      reading.quantity == SensorQuantity::dew_point;
     c.pressure |= reading.quantity == SensorQuantity::pressure;
     // The dashboard needs a self-named unit; StatusSNS and MQTT carry the plain value. Its unit
-    // table gives TVOC in µg/m³ (BLE), so a TVOC in ppb names its unit too.
+    // table gives TVOC in µg/m³ (BLE), so a TVOC in ppb names its unit too, as does a reading
+    // that asks for it (the SGP4x VOC index, which Tasmota names TVOC).
     const bool own_unit =
-        c.dashboard && (reading.quantity == SensorQuantity::other ||
-                           reading.quantity == SensorQuantity::volatile_organic_parts);
+        c.dashboard &&
+        (reading.quantity == SensorQuantity::other ||
+            reading.quantity == SensorQuantity::volatile_organic_parts || reading.own_unit);
     return c.output.json_string(reading.field) && c.output.write(own_unit ? ":{\"v\":" : ":") &&
            number(c.output, value, precision) &&
            (!own_unit || (c.output.write(",\"u\":") &&

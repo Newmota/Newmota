@@ -21,11 +21,11 @@
  * clears it) and fails, no data ready waits, data ready reads eCO2 and TVOC. Every poll without
  * data counts (no data ready, an error, boot mode after a power loss, a bus error); 30 in a row
  * restart the chip, as Tasmota's reset count does after about 30 s, so a chip stuck in boot mode
- * or erroring costs the restart (up to 0.2 s) once per 30 polls, not every poll. Tasmota reads every 5 s;
- * here every poll, as the chip measures every second. No environment data: Newmota has a global
- * temperature but no global humidity, and Tasmota writes both or neither. No commands (Tasmota's
- * Sensor31 HW, FWApp and Baseline). The chip stretches the clock for up to 100 ms, so it uses its
- * own transfers with a 150 ms deadline instead of the frame helpers' 25 ms.
+ * or erroring costs the restart (up to 0.2 s) once per 30 polls, not every poll. Tasmota reads
+ * every 5 s; here every poll, as the chip measures every second. No environment data: Newmota has a
+ * global temperature but no global humidity, and Tasmota writes both or neither. No commands
+ * (Tasmota's Sensor31 HW, FWApp and Baseline). The chip stretches the clock for up to 100 ms, so it
+ * uses its own transfers with a 150 ms deadline instead of the frame helpers' 25 ms.
  */
 #include "drivers/sensors/i2c_sensor.h"
 #include "newmota/log.h"
@@ -57,8 +57,7 @@ constexpr std::uint8_t kRestartPolls = 30;
 
 // Registers.
 constexpr std::uint8_t kStatus = 0x00, kMeasMode = 0x01, kResult = 0x02, kHardwareId = 0x20,
-                       kHardwareVersion = 0x21, kErrorId = 0xe0, kAppStart = 0xf4,
-                       kReset = 0xff;
+                       kHardwareVersion = 0x21, kErrorId = 0xe0, kAppStart = 0xf4, kReset = 0xff;
 // Status bits.
 constexpr std::uint8_t kError = 0x01, kDataReady = 0x08, kAppValid = 0x10, kAppMode = 0x80;
 
@@ -93,8 +92,8 @@ bool start(const Slot& dev) {
 
 bool attach(Slot& dev) {
     std::uint8_t id{}, version{};
-    return get(dev, kHardwareId, &id, 1) && id == 0x81 &&
-           get(dev, kHardwareVersion, &version, 1) && (version & 0xf0U) == 0x10U && start(dev);
+    return get(dev, kHardwareId, &id, 1) && id == 0x81 && get(dev, kHardwareVersion, &version, 1) &&
+           (version & 0xf0U) == 0x10U && start(dev);
 }
 
 Read read(Slot& dev, std::uint32_t) {
@@ -105,8 +104,8 @@ Read read(Slot& dev, std::uint32_t) {
         if (status & kError) {
             std::uint8_t error{};
             if (get(dev, kErrorId, &error, 1)) // Reading ERROR_ID clears the error.
-                AddLog(LogLevel::debug, "SNS: CCS811 at 0x%02x error 0x%02x",
-                    unsigned(dev.address), unsigned(error));
+                AddLog(LogLevel::debug, "SNS: CCS811 at 0x%02x error 0x%02x", unsigned(dev.address),
+                    unsigned(error));
         } else if (!(status & kDataReady)) {
             result = Read::wait;
         } else if (std::uint8_t data[4]; get(dev, kResult, data, sizeof data)) {

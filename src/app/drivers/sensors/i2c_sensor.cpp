@@ -152,6 +152,7 @@ bool visit(const Driver& driver, const SensorReadingVisitor visitor, void* const
             SensorReading reading{
                 sensor, driver.fields[f].name, driver.fields[f].quantity, value[f]};
             reading.decimals = driver.fields[f].decimals;
+            reading.own_unit = driver.fields[f].own_unit;
             if (driver.members)
                 reading.members = driver.members(dev, f);
             if (!visitor(context, reading))

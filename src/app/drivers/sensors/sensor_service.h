@@ -89,6 +89,9 @@ struct SensorReading {
     // for the UV index, decimals other than its default one.
     const char* unit{};
     std::uint8_t decimals{};
+    // The dashboard gets this reading's unit (empty for an index) instead of its unit table's
+    // entry for the field name, which means something else (SGP4x TVOC, a VOC index).
+    bool own_unit{};
 };
 
 struct SensorPresentation {
