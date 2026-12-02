@@ -225,6 +225,35 @@ limit; `x` and `y` shift the window from the centre, and the sensor clamps and a
 It also has `max_width` and `max_height`, the full array, and takes `set("session", n)`
 before `start` so it can choose its still mode.
 
+### Example: Matter camera on an ESP32-P4 before revision 3
+
+For a board with silicon before revision 3.0, inherit `esp32p4`; revision 3 boards use
+`esp32p4r3` or `esp32p4x`. This [personal build](../../../../user_config/README.md) uses an OV5647
+sensor, with its driver built in and its ISP tuning written into the factory filesystem:
+
+```yaml
+name: p4-matter-cam
+inherit: esp32p4
+features:
+  USE_MATTER_CAMERA: true    # selects USE_MATTER_TCP, USE_CSI_WEBCAM and USE_AUDIO_OPUS
+  USE_WIFI: true             # through the ESP-Hosted companion
+solidify:
+  - berry/drivers/camera/ov5647.be
+filesystem:
+  - source: berry/drivers/camera/isp/ov5647.json
+    target: /isp.json        # the firmware reads the tuning only under this name
+```
+
+The build renames `ov5647.json` to `/isp.json` as it writes the filesystem image. Only a factory
+flash writes that image; on a device updated over the air, upload the file as `/isp.json` yourself.
+
+The sensor must be on an I2C bus configured in the template. `autoexec.be` then only needs
+`cam.register(OV5647())`. Matter's WebRTC sessions need `WcSession 3`; see
+[Matter](../../services/matter/README.md#tcp-and-the-camera). Matter snapshots are not available
+while video streams, because this silicon has no JPEG outside the MJPEG session (see the table
+above), so the example leaves out `USE_CSI_STILL`. The Matter camera has not yet been tested
+against a controller.
+
 ### Pan and tilt
 
 Pan and tilt move the window within the sensor; they do not scale. They work where the
