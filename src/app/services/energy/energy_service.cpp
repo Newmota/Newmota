@@ -113,7 +113,6 @@ const Driver* Service::driver(std::uint16_t id) const {
 void Service::initialize(std::uint32_t now) {
 #if USE_CSE7766
     primary_invalid_initialized_ = false;
-    primary_invalid_retry_at_ = now;
 #endif
     now_ = now;
     const auto fault = [this] {
@@ -485,10 +484,8 @@ bool Service::configure(const Configuration& config, bool apply_driver_defaults)
         if (resolved.identity.driver && !current.device) {
             current.device = descriptor->create(current.configuration);
 #if USE_CSE7766
-            if (current.device) {
+            if (current.device)
                 primary_invalid_initialized_ = false;
-                primary_invalid_retry_at_ = now_;
-            }
 #endif
 #if USE_ENERGY_COUNTER_FILTER
             if (current.device)
@@ -591,7 +588,6 @@ bool Service::configure(const Configuration& config, bool apply_driver_defaults)
     if (save()) {
 #if USE_CSE7766
         primary_invalid_initialized_ = false;
-        primary_invalid_retry_at_ = now_;
 #endif
         if (resolved.modbus_profile.empty())
             modbus_profile_.reset();
@@ -604,28 +600,24 @@ bool Service::configure(const Configuration& config, bool apply_driver_defaults)
 
 #if USE_CSE7766
 /** @brief Keeps the primary CSE threshold in the existing SetOption settings authority.
- * Startup zero becomes128 before decoding; a failed durable normalization is retried,
- * with128 applied meanwhile. Runtime zero after initialization is never normalized.
+ * Startup zero becomes 128 before decoding and is saved once; after a failed save 128 stays
+ * applied until a nonzero value is set. Runtime zero after initialization is never normalized.
  */
 void Service::apply_primary_invalid_power() {
     auto& primary = provider_;
     if (!primary.device || primary.configuration.identity.driver != 2 || !primary_invalid_read_)
         return;
     auto value = primary_invalid_read_(primary_invalid_context_);
-    if (!primary_invalid_initialized_) {
-        if (!value) {
-            value = 128;
-            if (primary_invalid_write_ &&
-                static_cast<std::int32_t>(now_ - primary_invalid_retry_at_) >= 0) {
-                if (primary_invalid_write_(primary_invalid_context_, value))
-                    primary_invalid_initialized_ = true;
-                else {
-                    AddLog(LogLevel::error, "NRG: SetOption39 default save failed; retry in60s");
-                    primary_invalid_retry_at_ = now_ + 60000;
-                }
-            }
-        } else
-            primary_invalid_initialized_ = true;
+    if (value)
+        primary_invalid_initialized_ = true;
+    else if (!primary_invalid_initialized_) {
+        value = 128;
+        if (primary_invalid_write_ && !primary_invalid_save_tried_) {
+            primary_invalid_save_tried_ = true;
+            primary_invalid_initialized_ = primary_invalid_write_(primary_invalid_context_, value);
+            if (!primary_invalid_initialized_)
+                AddLog(LogLevel::error, "NRG: SetOption39 default save failed");
+        }
     }
     primary.device->set_primary_invalid_power(value);
 }
@@ -1023,6 +1015,9 @@ bool Service::set_options(const Options& options) {
     const auto previous = instance.configuration.options;
     if (!instance.device || !instance.device->set_options(options))
         return false;
+    if (options.flags == previous.flags &&
+        options.invalid_power_frames == previous.invalid_power_frames)
+        return true;
     std::array<std::uint8_t, 32> baselines{};
     const auto reset = instance.device->options_counter_fields(previous, options);
     for (std::size_t c = 0; c < instance.configuration.channels; ++c) {
@@ -1269,6 +1264,8 @@ bool Service::script_totals(
         !snapshot(channel, current) || current.generation != generation || !current.writable)
         return false;
     auto& account = provider_.channels[channel - 1].account;
+    if (account.imported == imported && account.exported == exported)
+        return true;
     const auto old_import = account.imported, old_export = account.exported;
     const auto old_dirty = dirty_;
     account.imported = imported;

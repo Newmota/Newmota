@@ -93,7 +93,8 @@ print(energy.totals(1))  # whole Wh strings plus integer micro-Wh remainders
 energy.seed(1, '1500', 250000, '20', 0)
 ```
 
-Account seeds are durable changes, not consumption. Coefficients, totals and exact
+Account seeds are durable changes, not consumption. Seeds, total writes and options save at
+once; setting the current value again succeeds without a flash write. Coefficients, totals and exact
 fractional carry survive ordinary restart through the energy sidecar. Invalid storage
 blocks writes. Replacing the physical identity is not an implicit reset operation.
 

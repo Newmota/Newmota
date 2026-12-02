@@ -140,9 +140,9 @@ record format is not read, and energy starts empty. A build without the stored d
 its data. Safeboot does not read or write this file.
 
 There are no periodic flash writes. Changed values are saved at local midnight, after the day has
-moved to Yesterday, and before a restart or deep sleep; commands and calibration learned from a
-CSE7766 save at once. Without a valid clock there is no midnight save. A power cut or crash can
-lose the energy counted since the last save.
+moved to Yesterday, and before a restart or deep sleep; commands, totals and options changed from
+Berry, and calibration learned from a CSE7766 save at once. Without a valid clock there is no
+midnight save. A power cut or crash can lose the energy counted since the last save.
 
 ## Limits and validation
 

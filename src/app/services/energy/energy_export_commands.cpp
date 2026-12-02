@@ -50,6 +50,9 @@ bool Service::seed_export(std::size_t channel, std::string_view payload, std::ui
         return false;
     const auto previous = account.export_adjustment;
     const auto previous_time = instance.total_time;
+    if (adjustment.magnitude == previous.magnitude && adjustment.negative == previous.negative &&
+        (comma == std::string_view::npos || timestamp == previous_time))
+        return true;
     account.export_adjustment = adjustment;
     if (comma != std::string_view::npos)
         instance.total_time = timestamp;

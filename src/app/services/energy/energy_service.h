@@ -1239,7 +1239,7 @@ class Service {
     bool (*primary_invalid_write_)(void*, std::uint8_t){};
     void* primary_invalid_context_{};
     bool primary_invalid_initialized_{};
-    std::uint32_t primary_invalid_retry_at_{};
+    bool primary_invalid_save_tried_{};
 #endif
 #if USE_ENERGY_COUNTER_FILTER
     /** @brief Checks an opted-in primary import update without mutating physical accounting.
