@@ -84,6 +84,7 @@ struct Adapter final {
     std::atomic<Phase> phase{Phase::idle};
     std::atomic<bool> cancelled{false};
     std::atomic<bool> core_work_queued{false};
+    std::atomic<bool> poll_work_queued{false}; // written by the core only
     std::atomic<bool> dns_pending{false};
     std::atomic<bool> remote_closed{false};
     std::atomic<std::uint32_t> generation{0U};
@@ -476,12 +477,35 @@ template <unsigned Slot> struct Implementation {
         adapter.phase.store(Phase::failed);
     }
 
-    /** @brief Enforces the connection deadline without blocking the core. */
+#if !defined(PICO_ON_DEVICE)
+    /** @brief Runs the maintenance requested by poll_on_core after lwIP's timer has returned. */
+    static void maintain_after_poll(void*) {
+        maintain_on_core();
+        adapter.poll_work_queued.store(false);
+    }
+#endif
+
+    /**
+     * @brief Enforces the connection deadline without blocking the core.
+     *
+     * Maintenance can abort the PCB. Inside this callback that restarts the timer's list walk,
+     * and lwIP 2.0 (Beken, AmebaD) can then lose other PCBs, so it runs as a separate message.
+     */
     static err_t poll_on_core(void*, tcp_pcb* pcb) {
         if (pcb != adapter.pcb)
             return ERR_ABRT;
-        maintain_on_core();
+#if defined(PICO_ON_DEVICE)
+        maintain_on_core(); // lwIP 2.2 handles the abort
         return adapter.pcb == nullptr ? ERR_ABRT : ERR_OK;
+#else
+        if (!adapter.poll_work_queued.load()) {
+            adapter.poll_work_queued.store(true);
+            // Without a free message the next poll tries again.
+            if (tcpip_callback_with_block(maintain_after_poll, nullptr, 0) != ERR_OK)
+                adapter.poll_work_queued.store(false);
+        }
+        return ERR_OK;
+#endif
     }
 
     /** @brief Creates and starts one raw TCP PCB. */
@@ -586,7 +610,7 @@ template <unsigned Slot> struct Implementation {
         if (secure)
             return TcpStreamOpenResult::unavailable;
         if (adapter.phase.load() != Phase::idle || adapter.dns_pending.load() ||
-            adapter.core_work_queued.load()) {
+            adapter.core_work_queued.load() || adapter.poll_work_queued.load()) {
             return TcpStreamOpenResult::busy;
         }
         if (host.empty() || host.size() >= adapter.host.size() || port == 0U ||

@@ -59,6 +59,7 @@ struct Server {
         platform::tcp_listener_close(listener);
         platform::tcp_socket_close(next);
     }
+
     [[nodiscard]] bool fetch() {
         if (next == nullptr)
             next = platform::tcp_listener_accept(listener);

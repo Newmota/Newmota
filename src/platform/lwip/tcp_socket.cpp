@@ -192,7 +192,7 @@ void resume_receive(const TcpSocket& socket) {
     // lwIP sends an update on its own only above a threshold that can exceed this window.
     if (socket.size == 0U ||
         static_cast<std::int32_t>(pcb->rcv_nxt + pcb->rcv_ann_wnd - pcb->rcv_ann_right_edge) >=
-        static_cast<std::int32_t>(TCP_MSS)) {
+            static_cast<std::int32_t>(TCP_MSS)) {
         tcp_ack_now(pcb);
         (void)tcp_output(pcb);
     }
