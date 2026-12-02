@@ -126,6 +126,7 @@ Standard and Large applications take the `tasmota32` defaults that Newmota imple
 | Feature | Default | Notes |
 | --- | --- | --- |
 | `USE_I2C`, `USE_BH1750`, `USE_BME280`, `USE_MCP23008`, `USE_DHT` | On for Standard and Large | Off for Compact; other sensors such as `USE_TC74` are off. [I2C](../src/app/drivers/i2c/README.md), [sensors](../src/app/README.md) |
+| `USE_COUNTER` | On for Standard and Large | Tasmota's pulse counters on up to four pins, with the Berry `gpio.counter_*` functions; selects `USE_EDGE_CAPTURE`. [Pulse counters](../src/app/drivers/gpio/README.md#pulse-counters) |
 | RTC chips (`USE_DS3231`, `USE_DS1307`, `USE_BM8563`, `USE_PCF85063`, `USE_PCF85363`, `USE_RV3028`, `USE_RX8010`, `USE_RX8025`, `USE_RX8130`) | Off | Each selects the generic `USE_RTC_CHIPS` owner, Time, and I2C; application-only on all families. Select one physical model per address. [RTC behavior](../src/app/drivers/rtc/README.md) |
 | `USE_GPS` | Off | UBX setup, time and navigation through configured GPS RX/TX and shared UART; excludes BL616/BL618DG. [GPS behavior](../src/app/drivers/gps/README.md) |
 | `USE_HA_DISCOVERY` | On for Standard and Large | Home Assistant MQTT discovery; selects `USE_MQTT`. The Compact `make test` environments (`esp32c2-2m`, `cb2s-2m`, `bl602-2m`, `bw16-2m`) turn it on while it is measured. [Discovery](../src/app/core/command/README.md#home-assistant-discovery) |

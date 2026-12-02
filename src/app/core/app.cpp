@@ -197,6 +197,9 @@
 #if USE_SENSORS
 #include "drivers/sensors/sensor_history.h"
 #include "drivers/sensors/sensor_service.h"
+#if USE_COUNTER
+#include "drivers/sensors/counter.h"
+#endif
 #endif
 
 #if USE_EDGE_CAPTURE
@@ -247,7 +250,7 @@ void ApplyWifiPowerSave(const Settings& settings) {
 }
 #endif
 
-#if USE_BERRY || USE_ENERGY || USE_SDCARD
+#if USE_BERRY || USE_ENERGY || USE_COUNTER || USE_SDCARD
 /** @brief Flushes application-owned persisted values before a controlled restart. */
 void save_application_state_before_restart(void* const context) {
 #if USE_BERRY
@@ -261,6 +264,9 @@ void save_application_state_before_restart(void* const context) {
 #if USE_ENERGY
     if (!energy::service().prepare_restart())
         AddLog(LogLevel::error, "NRG: restart checkpoint failed");
+#endif
+#if USE_COUNTER
+    counter::save();
 #endif
 #if USE_SDCARD
     filesystem::unmount_sd(); // Last: Berry may still have written to the card above.
@@ -1347,7 +1353,8 @@ bool EnsureMqttRuntime() {
         },
         nullptr);
 #endif
-#if USE_ENERGY_PERIOD_COMPAT || (USE_GLOBAL_TEMPERATURE_COMMANDS && (USE_SENSORS || USE_ENERGY))
+#if USE_ENERGY_PERIOD_COMPAT || USE_COUNTER ||                                                     \
+    (USE_GLOBAL_TEMPERATURE_COMMANDS && (USE_SENSORS || USE_ENERGY))
     (void)mqtt_runtime->service.bind_sensor_document(
         {[](void* context, char* output, std::size_t capacity, std::size_t& size,
              std::uint32_t& token) {
@@ -1365,11 +1372,13 @@ bool EnsureMqttRuntime() {
              return telemetry::serialize_measurements(output, capacity, size);
 #endif
          },
-            [](void*, std::uint32_t token) {
+            [](void*, [[maybe_unused]] std::uint32_t token, [[maybe_unused]] bool periodic) {
 #if USE_ENERGY_PERIOD_COMPAT
                 energy::service().accept_period(token);
-#else
-                (void)token;
+#endif
+#if USE_COUNTER
+                if (periodic)
+                    counter::telemetry_accepted();
 #endif
             },
             &settings});
@@ -1583,7 +1592,7 @@ void SynchronizeMqttConfiguration() {
 
     const auto request = settings.telemetry_request();
     if (mqtt_runtime_enabled && request != runtime.applied_telemetry_request) {
-        runtime.service.request_telemetry();
+        runtime.service.request_tele_period();
         runtime.applied_telemetry_request = request;
     }
 }
@@ -1904,6 +1913,9 @@ void SynchronizeMqttConfiguration() {
     // sensor scan, so a scanning sensor driver never takes a configured device.
     (void)initialize_display_from_filesystem(hardware_runtime.hardware());
 #endif
+#if USE_COUNTER
+    counter::bind(settings, time_service);
+#endif
 #if USE_SENSORS
     sensor_service().initialize(platform::monotonic_milliseconds(), settings.sensor_settings(),
         &hardware_runtime.hardware());
@@ -2065,7 +2077,7 @@ void SynchronizeMqttConfiguration() {
     autoexec.initialize(autoexec_disabled != 0U);
 #endif
 
-#if (USE_ENERGY || USE_SDCARD) && !USE_BERRY
+#if (USE_ENERGY || USE_COUNTER || USE_SDCARD) && !USE_BERRY
     restart.set_before_restart_callback(save_application_state_before_restart, nullptr);
 #endif
 

@@ -113,6 +113,13 @@ implementation and qualification work is complete:
   SO73 Action messages. SO1/SO40 hold modifiers, extended SO13 escape, reset and six-press
   Wi-Fi actions remain open. The native 2 ms AC pulse detector selected by values ending in 9 remains open; those values
   are explicitly rejected. Cooperative probes can be delayed by blocking application work.
+- Pulse counters (`USE_COUNTER`) keep Tasmota's commands, `COUNTER` fields and Berry functions.
+  As in Tasmota, changed values are saved at local midnight and before a restart or deep sleep.
+  Tasmota also keeps the live count in RTC memory across a crash; Newmota does not, so a crash, like
+  a power cut on both, loses the pulses since the last save. `SetOption79` takes effect once MQTT
+  has accepted the TelePeriod SENSOR message and subtracts the published value instead of writing
+  zero, so no pulse is lost. Out-of-range values are command errors. Beken, BL602 and BL702 reject
+  `CounterDebounceLow` and `CounterDebounceHigh`, as they have no both-edge interrupt. The AC dimmer on counter 4 (`SetOption99`) is not implemented.
 - GPIO switches support `SwitchMode 0..16`, `SwitchDebounce`, `SetOption114` Actions,
   `SwitchTopic`, `SwitchRetain`, `SwitchText` and switch states in SENSOR and Status 8. AC
   detection remains open (`SwitchDebounce` values ending in 9 are rejected). An out-of-range

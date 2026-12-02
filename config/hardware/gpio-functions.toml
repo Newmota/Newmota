@@ -1672,6 +1672,24 @@ canonical = "status-led"
 modifiers = ["inverted"]
 
 [[function]]
+symbol = "GPIO_CNTR1"
+display = "Counter"
+instances = 4
+owner = "USE_COUNTER"
+requires = ["input", "pull-up", "interrupt"]
+canonical = "counter"
+modifiers = []
+
+[[function]]
+symbol = "GPIO_CNTR1_NP"
+display = "Counter_n"
+instances = 4
+owner = "USE_COUNTER"
+requires = ["input", "interrupt"]
+canonical = "counter"
+modifiers = ["no-pull"]
+
+[[function]]
 symbol = "GPIO_PWM1"
 display = "PWM"
 instances = 16

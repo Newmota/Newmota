@@ -39,7 +39,9 @@ void interrupt(std::uint8_t pin) {
     const auto now = bflb_mtimer_get_time_us();
     for (auto& state : slots.states)
         if (state.active && state.configuration.pin.value() == pin)
-            detail::record(state, now);
+            detail::record(state, now,
+                state.configuration.level_filter &&
+                    bflb_gpio_read(bflb_device_get_by_name("gpio"), pin));
 }
 } // namespace
 

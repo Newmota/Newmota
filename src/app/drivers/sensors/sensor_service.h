@@ -70,6 +70,8 @@ enum class SensorQuantity : std::uint8_t {
     particulate_tenths,
     air_quality_index,
     irradiance,
+    pulses,       ///< The value is an unsigned 32-bit pulse count, not milli-units.
+    pulse_period, ///< The value is unsigned 32-bit microseconds, shown as seconds.
     other
 };
 
@@ -80,7 +82,7 @@ struct SensorReading {
     const char* sensor;
     const char* field;
     SensorQuantity quantity;
-    std::int32_t value;    // Signed milli-units, never converted by drivers.
+    std::int32_t value;    // Signed milli-units (see pulses), never converted by drivers.
     bool dashboard_only{}; // Browser readings only; never StatusSNS or MQTT SENSOR fields.
     // Preformatted JSON members after this field in StatusSNS and MQTT SENSOR; lives for the call.
     const char* members{};

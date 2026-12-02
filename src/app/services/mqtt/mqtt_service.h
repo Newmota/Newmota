@@ -256,12 +256,13 @@ class MqttService final {
     /** @brief Optional SENSOR publication preparation/acceptance contract.
      * prepare writes one complete document and returns an opaque stable token. It must not
      * reenter this service. accepted is called only after synchronous transport acceptance,
-     * never after preparation failure or failed send. Neither callback implies broker ACK.
+     * never after preparation failure or failed send; periodic marks the TelePeriod message, as
+     * opposed to one for a reconnect or an event. Neither callback implies broker ACK.
      */
     struct SensorDocumentProvider {
         bool (*prepare)(void* context, char* output, std::size_t capacity, std::size_t& size,
             std::uint32_t& token){};
-        void (*accepted)(void* context, std::uint32_t token){};
+        void (*accepted)(void* context, std::uint32_t token, bool periodic){};
         void* context{};
     };
 
@@ -291,6 +292,12 @@ class MqttService final {
     void request_telemetry() {
         publish_requested_ = true;
         sensor_requested_ = true;
+    }
+
+    /** @brief Publishes the TelePeriod messages now, as Tasmota's TelePeriod command does. */
+    void request_tele_period() {
+        publish_requested_ = true;
+        sensor_period_requested_ = true;
     }
 
     /** @brief Polls one bounded publication attempt without blocking. */
@@ -433,7 +440,7 @@ class MqttService final {
     std::uint8_t response_consumer_{MessageRouter::kInvalidConsumer};
     std::uint32_t published_revision_{};
     std::uint32_t last_published_at_{};
-    std::uint32_t sensor_last_published_at_{};
+    std::uint32_t sensor_period_at_{}; ///< Last TelePeriod SENSOR message; 0 before the first.
     std::uint16_t tele_period_seconds_{TelemetrySettings::kDefaultPeriodSeconds};
     MqttServiceStats stats_{};
     bool has_published_{};
@@ -443,6 +450,7 @@ class MqttService final {
     bool was_connected_{};
     bool publish_requested_{};
     bool sensor_requested_{};
+    bool sensor_period_requested_{};
 };
 
 } // namespace newmota

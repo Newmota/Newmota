@@ -54,7 +54,7 @@ void interrupt() {
             // A coalesced pair cannot be reconstructed as two timestamped edges.
             if (pending == (GPIO_IRQ_EDGE_RISE | GPIO_IRQ_EDGE_FALL))
                 state.captured.overflow = true;
-            detail::record(state, now);
+            detail::record(state, now, gpio_get(pin));
         }
     }
 }

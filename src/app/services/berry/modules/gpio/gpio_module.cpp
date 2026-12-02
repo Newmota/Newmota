@@ -14,6 +14,9 @@
 #include "gpio_ids.h"
 #include "newmota/platform/gpio.h"
 #include "newmota/platform/pwm.h"
+#if USE_COUNTER
+#include "drivers/sensors/counter.h"
+#endif
 
 extern "C" {
 #include "berry.h"
@@ -318,6 +321,42 @@ int SetPwmFreq(bvm* vm) {
     start_pwm(vm, claim);
     be_return_nil(vm);
 }
+
+/** @brief Tasmota's `gpio.counter_read(counter)`: zero-based; nil for an unused counter. */
+int CounterRead(bvm* vm) {
+    arguments(vm, 1, 1);
+#if USE_COUNTER
+    std::uint32_t value{};
+    const bint index = be_toint(vm, 1);
+    if (index >= 0 && newmota::counter::read(static_cast<std::size_t>(index), value)) {
+        be_pushint(vm, static_cast<std::int32_t>(value));
+        be_return(vm);
+    }
+#endif
+    be_return_nil(vm);
+}
+
+/** @brief Sets or adds to a counter and returns its new value; nil for an unused counter. */
+int counter_write(bvm* vm, [[maybe_unused]] bool add) {
+    arguments(vm, 2, 2);
+#if USE_COUNTER
+    auto value = static_cast<std::uint32_t>(be_toint(vm, 2));
+    const bint index = be_toint(vm, 1);
+    if (index >= 0 && newmota::counter::write(static_cast<std::size_t>(index), add, value)) {
+        be_pushint(vm, static_cast<std::int32_t>(value));
+        be_return(vm);
+    }
+#endif
+    be_return_nil(vm);
+}
+
+int CounterSet(bvm* vm) {
+    return counter_write(vm, false);
+}
+
+int CounterAdd(bvm* vm) {
+    return counter_write(vm, true);
+}
 } // namespace
 
 namespace newmota {
@@ -337,7 +376,10 @@ be_native_module_attr_table(gpio){be_native_module_function("pin_used", PinUsed)
     be_native_module_function("pin", Pin), be_native_module_function("digital_read", DigitalRead),
     be_native_module_function("digital_write", DigitalWrite),
     be_native_module_function("pin_mode", PinMode), be_native_module_function("set_pwm", SetPwm),
-    be_native_module_function("set_pwm_freq", SetPwmFreq), be_native_module_int("LOW", 0),
+    be_native_module_function("set_pwm_freq", SetPwmFreq),
+    be_native_module_function("counter_read", CounterRead),
+    be_native_module_function("counter_set", CounterSet),
+    be_native_module_function("counter_add", CounterAdd), be_native_module_int("LOW", 0),
     be_native_module_int("HIGH", 1), be_native_module_int("INPUT", 1),
     be_native_module_int("OUTPUT", 2), be_native_module_int("PULLUP", 4),
     be_native_module_int("INPUT_PULLUP", 5), be_native_module_int("PULLDOWN", 8),

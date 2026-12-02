@@ -48,6 +48,7 @@ Unless otherwise stated, boolean defaults are `0`.
 | 72 | 0 | Enable the primary hardware-total reference policy when `USE_ENERGY_HARDWARE_TOTAL` is enabled. |
 | 73 | 0 | Decouple button actions from their local Power outputs. |
 | 75 | 0 | Use simple MQTT group topics. |
+| 79 | 0 | Restart the pulse counters from zero after each periodic (TelePeriod) MQTT SENSOR message (`USE_COUNTER`). |
 | 90 | 0 | Publish only JSON Power results over MQTT; enabling it also disables Power retain. |
 | 104 | 0 | Disable retained MQTT publications. |
 | 105 | 0 | White blend on PWM RGBW and RGBCW Lights: while white is off, the common part of RGB moves to the white channels at the `RGBWWTable` white level; RGBCW splits it by CT. A fifth `RGBWWTable` value of 0 sets this option at the next restart, as in Tasmota. Applies with the next Light change. |
@@ -59,6 +60,7 @@ Unless otherwise stated, boolean defaults are `0`.
 | 139 | 0 | With slot 24 enabled, select `1` for inHg instead of `0` for mmHg. |
 | 150 | 0 | Force phase presentation of common voltage and frequency in energy output. |
 | 153 | 0 | Disable Berry `autoexec.be` on the next startup. Takes effect after restart. |
+| 159 | 0 | Count rising as well as falling edges on the pulse counters (`USE_COUNTER`). Needs a `CounterDebounceLow` or `CounterDebounceHigh` above 0, as in Tasmota. |
 | 162 | 0 | Exclude newly accounted export from compatible signed energy projections when enabled. The change is prospective. |
 | 177 | 0 | Keep 5-minute sensor history averages instead of hourly averages, using more memory. |
 

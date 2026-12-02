@@ -91,6 +91,7 @@ CANONICAL_ROLES = {
     "energy-option": 31,
     "switch": 32,
     "buzzer": 33,
+    "counter": 34,
 }
 MODIFIER_BITS = {
     "inverted": 1 << 0,

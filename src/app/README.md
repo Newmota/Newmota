@@ -84,8 +84,10 @@ Supported modes are `INPUT`, `OUTPUT` (initially LOW), `PULLUP`/`INPUT_PULLUP`, 
 `PULLDOWN`/`INPUT_PULLDOWN`, subject to native pin capabilities. Open-drain and DAC
 modes raise an error. Native mutation failures retain a faulted script pad until restart;
 VM teardown retains pin configuration and output levels. GPIO constants identify functions
-and do not imply driver support. Mutations of other configured pads, DAC voltage, `read_pwm`, and counters are not yet provided
-by this module. [`examples/audio/rtttl.be`](../../examples/audio/rtttl.be) plays RTTTL songs on a
+and do not imply driver support. `counter_read(i)`, `counter_set(i, value)` and `counter_add(i, value)` access the
+[pulse counters](drivers/gpio/README.md#pulse-counters).
+Mutations of other configured pads, DAC voltage and `read_pwm` are not yet provided by this
+module. [`examples/audio/rtttl.be`](../../examples/audio/rtttl.be) plays RTTTL songs on a
 buzzer, or on I2S through the `USE_BERRY_AUDIO` tone generator, with the command `Rtttl <song>`.
 Berry's `import persist` stores dynamic attributes as JSON in `/_persist.json`. It provides
 `has`/`contains`, `find`, `remove`, `zero`, `load`, `dirty`, and `save`; `save(true)` forces a
@@ -387,7 +389,7 @@ on all five platform families when assigned to a pin with digital input and outp
 Use the matching `GPIO_DHT11`, `GPIO_DHT22`, or `GPIO_SI7021` assignment. The DHT driver
 supports one assignment of each model. As in Tasmota's `tasmota32` build, HTU, BH1750, BME280,
 VEML6070, INA219, SHT3X, SGP30, CCS811_V2, SCD30, HIH6, DHT12, IAQ, SCD40, SEN5X, SGP40, SGP4X,
-SEN6X, LM75AD and DHT are on by default in Standard and Large builds and off in Compact; TC74 and AHT1X are off in every profile. Selected drivers form a
+SEN6X, LM75AD, DHT and [COUNTER](drivers/gpio/README.md#pulse-counters) are on by default in Standard and Large builds and off in Compact; TC74 and AHT1X are off in every profile. Selected drivers form a
 generated constant registry; `USE_SENSORS` is derived from feature metadata.
 
 The sensor service keeps canonical samples in Celsius, percent relative humidity, and hPa,
@@ -596,7 +598,7 @@ measurement fields, output routes, and enabled state; for example, `SensorDriver
 `SensorDriver AHT1X`, `SensorDriver SGP30`, `SensorDriver CCS811`, `SensorDriver SCD30`,
 `SensorDriver IAQ`, `SensorDriver SCD40`,
 `SensorDriver SEN5X`, `SensorDriver SGP4X`, `SensorDriver SEN6X`, `SensorDriver HIH`, `SensorDriver DHT12`,
-`SensorDriver VEML6070`, `SensorDriver INA219`, `SensorDriver LM75AD`, `SensorDriver DHT`, or `SensorDriver ENERGY`, which
+`SensorDriver VEML6070`, `SensorDriver INA219`, `SensorDriver LM75AD`, `SensorDriver DHT`, `SensorDriver COUNTER`, or `SensorDriver ENERGY`, which
 is the energy meter's Home card. Append `0` to disable a
 driver or `1` to enable and probe again. Changes are saved before they take effect.
 Disabled drivers clear current samples and perform no probing or polling, including after

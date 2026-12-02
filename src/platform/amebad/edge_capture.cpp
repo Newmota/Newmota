@@ -46,7 +46,8 @@ std::uint64_t time_locked() {
 
 void interrupt(void* argument, std::uint32_t) {
     Guard guard;
-    detail::record(*static_cast<detail::State*>(argument), time_locked());
+    auto& state = *static_cast<detail::State*>(argument);
+    detail::record(state, time_locked(), GPIO_ReadDataBit(state.configuration.pin.value()) != 0U);
 }
 } // namespace
 

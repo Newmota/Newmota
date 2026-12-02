@@ -35,6 +35,9 @@
 #if USE_SENSORS || USE_ENERGY
 #include "drivers/sensors/sensor_service.h"
 #endif
+#if USE_COUNTER
+#include "drivers/sensors/counter.h"
+#endif
 #include "support/text.h"
 
 #include <array>
@@ -368,6 +371,16 @@ void sensor_classes(const Entity& entity, const char*& device_class, const char*
     case SensorQuantity::irradiance:
         device_class = "irradiance";
         break;
+    case SensorQuantity::pulses:
+#if USE_COUNTER
+        // With SetOption79 the value restarts at every TelePeriod, which is no running total.
+        if (!counter::restarts_after_telemetry())
+            state_class = "total_increasing";
+#endif
+        break;
+    case SensorQuantity::pulse_period:
+        device_class = "duration";
+        break;
     case SensorQuantity::impedance:
     case SensorQuantity::particulate:
     case SensorQuantity::particulate_tenths:
@@ -547,6 +560,9 @@ struct Identity final {
             fnv(hash, entity.unit);
 #endif
     }
+#if USE_COUNTER
+    fnv(hash, counter::restarts_after_telemetry() ? "1" : "0"); // Selects the state class
+#endif
     fnv(hash, power.endpoint_count() == 1U ? "single" : "many");
     fnv(hash, settings.mqtt_settings().power_index ? "1" : "0"); // SetOption26 renames the key
     return hash;

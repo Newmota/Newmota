@@ -35,6 +35,7 @@ static_assert(
 static_assert(static_cast<std::uint8_t>(PinRole::button) == generated::gpio::kRoleButton);
 static_assert(static_cast<std::uint8_t>(PinRole::switch_input) == generated::gpio::kRoleSwitch);
 static_assert(static_cast<std::uint8_t>(PinRole::buzzer) == generated::gpio::kRoleBuzzer);
+static_assert(static_cast<std::uint8_t>(PinRole::counter) == generated::gpio::kRoleCounter);
 static_assert(static_cast<std::uint8_t>(PinRole::relay) == generated::gpio::kRoleRelay);
 static_assert(static_cast<std::uint8_t>(PinRole::status_led) == generated::gpio::kRoleStatusLed);
 static_assert(static_cast<std::uint8_t>(PinRole::link_led) == generated::gpio::kRoleLinkLed);

@@ -40,6 +40,9 @@
 #if USE_BLE_SENSORS
 #include "drivers/sensors/ble_sensors.h"
 #endif
+#if USE_COUNTER
+#include "drivers/sensors/counter.h"
+#endif
 #if USE_PING
 #include "services/network/ping_service.h"
 #endif
@@ -1011,6 +1014,11 @@ CommandStatus CommandProcessor::dispatch(const CommandRequest& request, CommandO
             return update_status;
         }
     }
+#endif
+#if USE_COUNTER
+    const auto counter_status = counter::command(request, output);
+    if (counter_status != CommandStatus::unknown)
+        return counter_status;
 #endif
 #if USE_DEEPSLEEP
     const auto deep_sleep_status = deep_sleep::command(request, settings_, output);

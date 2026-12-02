@@ -197,6 +197,7 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
     ),
     "USE_LM75AD": ("Sensors", "LM75AD temperature sensor (I2C)."),
     "USE_DHT": ("Sensors", "DHT temperature and humidity sensor."),
+    "USE_COUNTER": ("Sensors", "Pulse counters for meters and flow sensors."),
     # Display and UI
     "USE_DISPLAY": ("Display and UI", "Descriptor-driven display service and Berry module."),
     "USE_UNIVERSAL_TOUCH": ("Display and UI", "Descriptor-driven I2C touch input."),

@@ -30,6 +30,7 @@ inline constexpr std::uint8_t kRoleSi7021 = 12U;
 inline constexpr std::uint8_t kRoleLinkLed = 18U;
 inline constexpr std::uint8_t kRoleSwitch = 32U;
 inline constexpr std::uint8_t kRoleBuzzer = 33U;
+inline constexpr std::uint8_t kRoleCounter = 34U;
 inline constexpr std::uint8_t kModifierInverted = 0x01U;
 inline constexpr std::uint8_t kModifierNoPull = 0x02U;
 inline constexpr std::uint8_t kModifierPullDown = 0x04U;

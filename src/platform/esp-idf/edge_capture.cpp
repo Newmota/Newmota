@@ -20,6 +20,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/portmacro.h"
+#include "hal/gpio_ll.h"
 #include <array>
 #include <limits>
 
@@ -37,7 +38,10 @@ void IRAM_ATTR interrupt(void* argument) {
     auto& state = *static_cast<State*>(argument);
     const auto now = static_cast<std::uint64_t>(esp_timer_get_time());
     portENTER_CRITICAL_ISR(&capture_lock);
-    detail::record(state, now);
+    // The LL read is inline: this handler also runs while the flash cache is off.
+    const bool high = state.configuration.level_filter &&
+                      gpio_ll_get_level(GPIO_LL_GET_HW(0), state.configuration.pin.value()) != 0;
+    detail::record(state, now, high);
     portEXIT_CRITICAL_ISR(&capture_lock);
 }
 
@@ -60,7 +64,8 @@ Result open(const Configuration& configuration, Handle& handle) {
     if (!configuration.pin.valid() || unsigned(configuration.edge) > unsigned(Edge::both) ||
         unsigned(configuration.pull) > unsigned(GpioPull::down) ||
         (configuration.maximum_interval_us &&
-            configuration.maximum_interval_us < configuration.minimum_interval_us))
+            configuration.maximum_interval_us < configuration.minimum_interval_us) ||
+        (configuration.level_filter && configuration.edge != Edge::both))
         return Result::invalid_argument;
     const auto requirements =
         capability_mask(PinCapability::input) | capability_mask(PinCapability::interrupt);

@@ -1138,6 +1138,22 @@ OPTIONAL_FEATURES = {
     "USE_RX8130": FeatureSpec(("app/drivers/rtc/epson.cpp",), dependencies=("USE_RTC_CHIPS",)),
     # Upstream spells RX8130CE as RX8030; both names select one physical model.
     "USE_RX8030": FeatureSpec((), dependencies=("USE_RX8130",)),
+    # Tasmota's xsns_01_counter: pulse counters on up to four pins.
+    "USE_COUNTER": FeatureSpec(
+        (
+            "app/drivers/sensors/counter.cpp",
+            "app/core/storage/driver_settings_file.cpp",
+        ),
+        sensor=SensorSpec(
+            24,
+            "counter_driver",
+            "COUNTER",
+            "C1,C2,C3,C4",
+            output_fields=("C1", "C2", "C3", "C4"),
+        ),
+        dependencies=("USE_EDGE_CAPTURE", "USE_TIME"),
+        profiles=STANDARD_PROFILES,
+    ),
     # I2C sensors claim addresses in Tasmota's xsns order (HTU 08, BMP 09, BH1750 10, VEML6070 11,
     # SHT3X 14, SGP30 21, CCS811 31, SCD30 42, HIH6 55, DHT12 58, AHT1X 63, IAQ 66, SCD40 92,
     # SEN5X 103, SGP4X 109, SEN6X 119) except that chips the drivers identify come before drivers

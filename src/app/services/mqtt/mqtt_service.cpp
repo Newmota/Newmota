@@ -880,10 +880,13 @@ bool MqttService::publish_sensor(const CanonicalMessage& snapshot, const std::ui
     }
     const auto period_milliseconds = static_cast<std::uint32_t>(tele_period_seconds_) * 1000U;
     const bool connection_start = !was_connected_;
-    const bool periodic_due =
-        tele_period_seconds_ != 0U &&
-        (!sensor_has_published_ || now - sensor_last_published_at_ >= period_milliseconds);
-    if (!connection_start && sensor_has_published_ && !periodic_due && !sensor_requested_)
+    // As in Tasmota, the first message after a restart is a TelePeriod message, and messages for a
+    // reconnect or an event do not move the period.
+    const bool periodic =
+        sensor_period_requested_ ||
+        (tele_period_seconds_ != 0U &&
+            (sensor_period_at_ == 0U || now - sensor_period_at_ >= period_milliseconds));
+    if (!connection_start && sensor_has_published_ && !periodic && !sensor_requested_)
         return false;
     if ((!parity_configured_ && !build_sensor_topic()) || sensor_topic_size_ == 0U) {
         ++stats_.invalid;
@@ -906,8 +909,11 @@ bool MqttService::publish_sensor(const CanonicalMessage& snapshot, const std::ui
         return true;
     }
     if (provider.accepted)
-        provider.accepted(provider.context, token);
-    sensor_last_published_at_ = now;
+        provider.accepted(provider.context, token, periodic);
+    if (periodic) {
+        sensor_period_at_ = now;
+        sensor_period_requested_ = false;
+    }
     sensor_has_published_ = true;
     sensor_requested_ = false;
     was_connected_ = true;

@@ -58,6 +58,8 @@ constexpr std::int32_t kStep[] = {
     100,  // particulates: 0.1 µg/m³
     1000, // VOC or NOx index
     1,    // irradiance: 0.001 W/m², up to 32 W/m² (UV)
+    0,    // pulses: a growing total
+    0,    // time between pulses
     0,    // other: a unit of the reading's own
 };
 static_assert(sizeof(kStep) / sizeof(kStep[0]) == std::size_t(SensorQuantity::other) + 1);

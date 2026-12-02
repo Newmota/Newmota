@@ -61,6 +61,7 @@ enum class PinRole : std::uint8_t {
     energy_option,
     switch_input,
     buzzer, ///< Driven by Berry: gpio.set_pwm() or digital output on the template pin.
+    counter,
 };
 
 enum class PinModifier : std::uint8_t {

@@ -32,6 +32,12 @@ struct Configuration {
     /** @brief Zero accepts any 32-bit period; longer gaps establish a new baseline without a
      * period. */
     std::uint32_t maximum_interval_us{};
+    /** @brief Follows the level of a both-edge capture: a level must have lasted its minimum time
+     * before its end is accepted, and only falling edges count unless count_rising is set. */
+    bool level_filter{};
+    bool count_rising{};
+    std::uint32_t minimum_low_us{};
+    std::uint32_t minimum_high_us{};
 };
 
 /** @brief Generation-safe native capture slot identifier. */

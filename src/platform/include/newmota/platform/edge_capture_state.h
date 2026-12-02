@@ -26,6 +26,8 @@ struct State {
     std::uint32_t generation{};
     bool active{}, faulted{};
     Window window{};
+    bool level{true}; ///< Last accepted level of a level-filtered capture; inputs idle high.
+    std::uint64_t level_since_us{};
 };
 
 /** @brief Fixed native slots; no protocol or per-driver allocation occurs in the ISR. */
@@ -54,7 +56,9 @@ class Slots {
         handle = {};
         if (!config.pin.valid() || unsigned(config.edge) > unsigned(Edge::both) ||
             unsigned(config.pull) > unsigned(GpioPull::down) ||
-            (config.maximum_interval_us && config.maximum_interval_us < config.minimum_interval_us))
+            (config.maximum_interval_us &&
+                config.maximum_interval_us < config.minimum_interval_us) ||
+            (config.level_filter && config.edge != Edge::both))
             return Result::invalid_argument;
         const auto requirements =
             capability_mask(PinCapability::input) | capability_mask(PinCapability::interrupt);
@@ -82,14 +86,28 @@ class Slots {
 /** @brief Updates one integer-only capture inside the adapter's interrupt exclusion guard.
  * @param state Active retained capture state protected by the native interrupt guard.
  * @param now Current monotonic microsecond timestamp.
+ * @param high Pin level after the edge; used only by a level-filtered capture.
  */
 #if defined(__GNUC__)
 __attribute__((always_inline))
 #endif
-inline void record(State& state, std::uint64_t now) {
+inline void record(State& state, std::uint64_t now, bool high = false) {
     auto& sample = state.captured;
-    if (!state.active || state.faulted ||
-        (sample.seen && now - sample.last_edge_us < state.configuration.minimum_interval_us))
+    if (!state.active || state.faulted)
+        return;
+    const auto& config = state.configuration;
+    if (config.level_filter) {
+        // The same level again follows an edge that came too early.
+        if (high == state.level ||
+            now - state.level_since_us <
+                (state.level ? config.minimum_high_us : config.minimum_low_us))
+            return;
+        state.level = high;
+        state.level_since_us = now;
+        if (high && !config.count_rising)
+            return;
+    }
+    if (sample.seen && now - sample.last_edge_us < config.minimum_interval_us)
         return;
     ++sample.count;
     if (sample.seen) {

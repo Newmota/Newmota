@@ -176,6 +176,7 @@ BasicIoInitializationResult BasicIoDriver::initialize(const Hardware& hardware) 
             break;
         case PinRole::i2c_scl:
         case PinRole::buzzer:
+        case PinRole::counter:
         case PinRole::gps_rx:
         case PinRole::gps_tx:
         case PinRole::energy_rx:

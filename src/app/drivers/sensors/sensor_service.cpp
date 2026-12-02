@@ -248,10 +248,13 @@ const char* unit(SensorQuantity quantity, const SensorPresentation& settings) {
         return "µg/m³";
     case SensorQuantity::irradiance:
         return "W/m²";
+    case SensorQuantity::pulse_period:
+        return "s";
     case SensorQuantity::power_factor:
     case SensorQuantity::other:
     case SensorQuantity::state:
     case SensorQuantity::count:
+    case SensorQuantity::pulses:
     case SensorQuantity::uv_index:
     case SensorQuantity::air_quality_index:
         break;
@@ -268,6 +271,9 @@ const char* reading_unit(const SensorReading& reading, const SensorPresentation&
 std::int64_t rounded_divide(std::int64_t value, std::int64_t divisor) {
     return value < 0 ? -((-value + divisor / 2) / divisor) : (value + divisor / 2) / divisor;
 }
+
+/** @brief Precision of a value in millionths instead of thousandths. */
+constexpr unsigned kMicroPrecision = 6;
 
 bool project_reading(const SensorReading& reading, const SensorPresentation& settings,
     const std::int32_t ambient_temperature, const std::int32_t ambient_humidity,
@@ -355,6 +361,13 @@ bool project_reading(const SensorReading& reading, const SensorPresentation& set
     case SensorQuantity::particulate_tenths:
         precision = 1;
         break;
+    case SensorQuantity::pulses:
+        value = std::int64_t(static_cast<std::uint32_t>(reading.value)) * 1000;
+        break;
+    case SensorQuantity::pulse_period:
+        value = static_cast<std::uint32_t>(reading.value);
+        precision = kMicroPrecision;
+        break;
     default:
         break;
     }
@@ -362,6 +375,10 @@ bool project_reading(const SensorReading& reading, const SensorPresentation& set
 }
 
 bool number(CommandOutput& output, std::int64_t value, unsigned precision) {
+    if (precision == kMicroPrecision) // Only pulse_period, which is never negative.
+        return output.format("%s.%06u",
+            newmota::support::decimal(std::uint64_t(value) / 1000000U).text,
+            static_cast<unsigned>(std::uint64_t(value) % 1000000U));
     precision = std::min(precision, 3U);
     constexpr std::int64_t divisors[]{1000, 100, 10, 1};
     constexpr unsigned scales[]{1, 10, 100, 1000};
