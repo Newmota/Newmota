@@ -104,6 +104,12 @@ if(CHIP STREQUAL "bl616" AND NEWMOTA_USE_BLE)
   sdk_add_compile_definitions(LWIP_HEAP_SIZE=32768)
 endif()
 
+# Berry TCP scripts use up to six connections. The Wi-Fi6 lwIP port keeps lwIP's default of five
+# PCBs for all services; BL602 already has ten.
+if(NEWMOTA_USE_BERRY_TCP AND (CHIP STREQUAL "bl616" OR CHIP STREQUAL "bl618dg"))
+  sdk_add_compile_definitions(MEMP_NUM_TCP_PCB=10)
+endif()
+
 # The BL602 SDK linker script omits C++ constructor arrays. Newmota has global
 # service objects with references initialized by C++ constructors, so retain
 # those entries in XIP and invoke them from entry.cpp.

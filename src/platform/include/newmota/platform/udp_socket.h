@@ -30,9 +30,6 @@ struct UdpSocketPeer {
     std::uint16_t port{};
 };
 
-/** @brief Enables socket creation after the native network stack has initialized. */
-void udp_socket_enable();
-
 /** @brief Binds a socket, using a wildcard for an empty host and an ephemeral port for zero. */
 [[nodiscard]] bool udp_socket_begin(
     UdpSocket*& socket, const char* host, std::uint16_t port, bool multicast);

@@ -1236,10 +1236,14 @@ def stage_project_sources(
             destination.with_suffix(".d").unlink(missing_ok=True)
     for header in sorted((ROOT / "src/app").rglob("*.h")):
         sources[header] = include_dir / header.relative_to(ROOT / "src/app")
-    if context.features.enabled("USE_PING"):
-        # Raw Ping is flattened with application sources on Beken and AmebaD.
-        # Keep its private quoted include available in the staged include path.
-        sources[ROOT / "src/platform/lwip/ping_packet.h"] = include_dir / "ping_packet.h"
+    # The lwIP sources are flattened with application sources on Beken and AmebaD.
+    # Keep their private quoted includes available in the staged include path.
+    for features, name in (
+        (("USE_PING",), "ping_packet.h"),
+        (("USE_BERRY_UDP", "USE_BERRY_TCP"), "socket_core.h"),
+    ):
+        if any(context.features.enabled(feature) for feature in features):
+            sources[ROOT / "src/platform/lwip" / name] = include_dir / name
     coremqtt_root = ROOT / "src/third_party/coremqtt/v2.3.1"
     if context.features.enabled("USE_CRYPTO"):
         from newmota.crypto import BEARSSL_SOURCE_ROOT

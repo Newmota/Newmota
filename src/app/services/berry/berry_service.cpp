@@ -33,6 +33,9 @@
 #if USE_BERRY_UDP
 #include "services/berry/modules/udp/udp_module.h"
 #endif
+#if USE_BERRY_TCP
+#include "services/berry/modules/tcp/tcp_module.h"
+#endif
 #if USE_BERRY_WEBCLIENT
 #include "services/berry/modules/webclient/webclient_module.h"
 #endif
@@ -307,6 +310,10 @@ bool BerryService::initialize(CommandProcessor& commands, LightService* const li
 #if USE_BERRY_UDP
     if (modules_ready)
         install_udp_module(vm_);
+#endif
+#if USE_BERRY_TCP
+    if (modules_ready)
+        install_tcp_module(vm_);
 #endif
 #if USE_BERRY_WEBCLIENT
     if (modules_ready)

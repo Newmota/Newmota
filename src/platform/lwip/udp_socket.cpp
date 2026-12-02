@@ -13,25 +13,16 @@
  * @brief Owns UDP PCBs and bridges the application task to the lwIP core.
  */
 #include "newmota/platform/udp_socket.h"
-
-#include "newmota/platform/platform.h"
+#include "socket_core.h"
 
 extern "C" {
 #include "lwip/err.h"
-#include "lwip/dns.h"
 #include "lwip/igmp.h"
 #include "lwip/mld6.h"
 #include "lwip/netif.h"
 #include "lwip/pbuf.h"
 #include "lwip/udp.h"
-#if !defined(PICO_ON_DEVICE)
-#include "lwip/priv/tcpip_priv.h"
-#include "lwip/tcpip.h"
-#endif
 }
-#if defined(PICO_ON_DEVICE)
-#include "pico/cyw43_arch.h"
-#endif
 
 #include <array>
 #include <atomic>
@@ -50,106 +41,9 @@ struct UdpSocket {
     // The core writes the slot and the application consumes it. A nonzero size owns the slot.
     std::atomic<std::uint16_t> received_size{};
     std::array<std::uint8_t, kUdpSocketPayloadSize> received_data;
-#if !defined(PICO_ON_DEVICE) && !LWIP_TCPIP_CORE_LOCKING
-    sys_sem_t core_done{};
-#endif
 };
 
 namespace {
-
-bool enabled{};
-
-#if !defined(PICO_ON_DEVICE) && !LWIP_TCPIP_CORE_LOCKING
-struct CoreWork {
-    sys_sem_t& done;
-    void (*function)(void*);
-    void* argument;
-};
-
-void run_core_work(void* const argument) {
-    const auto& work = *static_cast<const CoreWork*>(argument);
-    work.function(work.argument);
-    sys_sem_signal(&work.done);
-}
-#endif
-
-/** @brief Runs a short operation with the core's ownership, without waiting for network I/O. */
-void on_core(UdpSocket& socket, void (*function)(void*), void* const argument) {
-#if defined(PICO_ON_DEVICE)
-    (void)socket;
-    cyw43_arch_lwip_begin();
-    function(argument);
-    cyw43_arch_lwip_end();
-#elif LWIP_TCPIP_CORE_LOCKING
-    (void)socket;
-    LOCK_TCPIP_CORE();
-    function(argument);
-    UNLOCK_TCPIP_CORE();
-#else
-    // The SDK ports use stack-backed messages. Reserve the semaphore when the socket is
-    // created so closing it needs no further allocation.
-    static_assert(!LWIP_MPU_COMPATIBLE);
-    CoreWork work{socket.core_done, function, argument};
-    (void)tcpip_send_msg_wait_sem(run_core_work, &work, &socket.core_done);
-#endif
-}
-
-/** @brief Allocates the receive slot and completion semaphore on first use. */
-UdpSocket* create_socket() {
-    auto* const socket = new (std::nothrow) UdpSocket;
-    if (socket == nullptr)
-        return nullptr;
-#if !defined(PICO_ON_DEVICE) && !LWIP_TCPIP_CORE_LOCKING
-    if (sys_sem_new(&socket->core_done, 0) != ERR_OK) {
-        delete socket;
-        return nullptr;
-    }
-#endif
-    return socket;
-}
-
-enum class DnsState : std::uint8_t { failed, pending, resolved };
-
-// DNS cannot be cancelled. A late reply only touches these slots, even after a VM is destroyed.
-// Each lookup has a core-owned generation, so a reply to an abandoned lookup is ignored.
-std::atomic<DnsState> dns_state{};
-std::uintptr_t dns_generation{};
-ip_addr_t dns_address{};
-
-void dns_found(const char*, const ip_addr_t* const address, void* const generation) {
-    if (reinterpret_cast<std::uintptr_t>(generation) != dns_generation)
-        return;
-    if (address != nullptr)
-        dns_address = *address;
-    dns_state.store(address != nullptr ? DnsState::resolved : DnsState::failed);
-}
-
-void start_dns(void* const argument) {
-    const auto* const host = static_cast<const char*>(argument);
-    ++dns_generation;
-    const auto result =
-        dns_gethostbyname(host, &dns_address, dns_found, reinterpret_cast<void*>(dns_generation));
-    dns_state.store(result == ERR_OK           ? DnsState::resolved
-                    : result == ERR_INPROGRESS ? DnsState::pending
-                                               : DnsState::failed);
-}
-
-/** @brief Resolves numeric hosts immediately and bounds a hostname lookup to one second. */
-bool resolve(UdpSocket& socket, const char* host, ip_addr_t& address) {
-    if (ipaddr_aton(host, &address))
-        return true;
-    on_core(socket, start_dns, const_cast<char*>(host));
-    const auto started = monotonic_milliseconds();
-    auto state = dns_state.load();
-    while (state == DnsState::pending && monotonic_milliseconds() - started < 1000U) {
-        sleep_for_milliseconds(10U);
-        state = dns_state.load();
-    }
-    if (state != DnsState::resolved)
-        return false;
-    address = dns_address;
-    return true;
-}
 
 /** @brief Walks the configured interfaces without relying on lwIP 2.1's NETIF_FOREACH. */
 template <typename Predicate> netif* find_link(Predicate accept) {
@@ -337,22 +231,18 @@ void send_on_core(void* const argument) {
 
 } // namespace
 
-void udp_socket_enable() {
-    enabled = true;
-}
-
 bool udp_socket_begin(
     UdpSocket*& socket, const char* const host, const std::uint16_t port, const bool multicast) {
-    if (!enabled || (multicast && (host[0] == '\0' || port == 0U)))
+    if (!sockets_ready() || (multicast && (host[0] == '\0' || port == 0U)))
         return false;
     if (socket == nullptr)
-        socket = create_socket();
+        socket = new (std::nothrow) UdpSocket;
     if (socket == nullptr)
         return false;
     Bind bind{*socket, *IP_ANY_TYPE, port, multicast};
-    if ((host[0] == '\0' || resolve(*socket, host, bind.address)) &&
+    if ((host[0] == '\0' || resolve_host(host, bind.address)) &&
         (!multicast || ip_addr_ismulticast(&bind.address))) {
-        on_core(*socket, bind_on_core, &bind);
+        on_core(bind_on_core, &bind);
         if (bind.bound)
             return true;
     }
@@ -363,18 +253,18 @@ bool udp_socket_begin(
 
 bool udp_socket_send(UdpSocket*& socket, const char* const host, const std::uint16_t port,
     const void* const data, const std::size_t size) {
-    if (!enabled || data == nullptr || size == 0U || size > kUdpSocketPayloadSize)
+    if (!sockets_ready() || data == nullptr || size == 0U || size > kUdpSocketPayloadSize)
         return false;
     const bool multicast = host == nullptr;
     if (multicast ? socket == nullptr : host[0] == '\0' || port == 0U)
         return false;
     if (socket == nullptr)
-        socket = create_socket();
+        socket = new (std::nothrow) UdpSocket;
     if (socket == nullptr)
         return false;
     Send send{*socket, {}, data, static_cast<std::uint16_t>(size), port, multicast};
-    if (multicast || resolve(*socket, host, send.address))
-        on_core(*socket, send_on_core, &send);
+    if (multicast || resolve_host(host, send.address))
+        on_core(send_on_core, &send);
     if (socket->pcb == nullptr)
         udp_socket_close(socket);
     return send.sent;
@@ -398,10 +288,7 @@ bool udp_socket_read(
 void udp_socket_close(UdpSocket*& socket) {
     if (socket == nullptr)
         return;
-    on_core(*socket, close_on_core, socket);
-#if !defined(PICO_ON_DEVICE) && !LWIP_TCPIP_CORE_LOCKING
-    sys_sem_free(&socket->core_done);
-#endif
+    on_core(close_on_core, socket);
     delete socket;
     socket = nullptr;
 }

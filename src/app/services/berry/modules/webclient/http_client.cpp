@@ -869,8 +869,7 @@ int Client::next_body(std::string_view& bytes) {
     return static_cast<int>(amount);
 }
 
-int Client::read_memory(
-    const std::size_t limit, const BodyStorage storage, void* const context) {
+int Client::read_memory(const std::size_t limit, const BodyStorage storage, void* const context) {
     body_.reset();
     if (body_state_ < 0)
         return body_state_;

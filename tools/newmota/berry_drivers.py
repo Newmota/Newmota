@@ -32,6 +32,8 @@ FIRMWARE_GLOBALS = (
     "pixmat",
     "serial",
     "tasmota",
+    "tcpclientasync",
+    "tcpserver",
     "udp",
     "webclient",
     "wire1",

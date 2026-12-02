@@ -142,6 +142,7 @@ FEATURE_SOURCES = {
     "USE_BERRY_PIXMAT": ("app/services/berry/modules/pixmat/pixmat_module.cpp",),
     "USE_BERRY_UDP": (
         "app/services/berry/modules/udp/udp_module.cpp",
+        "platform/lwip/socket_core.cpp",
         "platform/lwip/udp_socket.cpp",
     ),
     "USE_BERRY_WEBCLIENT": (
@@ -302,6 +303,15 @@ I2C_SENSOR_FRAME = (
 # Optional modules, off unless their profiles name the environment's profile. Extend this
 # registry when a module is added; native adapters translate the resolved requirements only.
 OPTIONAL_FEATURES = {
+    "USE_BERRY_TCP": FeatureSpec(
+        (
+            "app/services/berry/modules/tcp/tcp_module.cpp",
+            "platform/lwip/socket_core.cpp",
+            "platform/lwip/tcp_socket.cpp",
+        ),
+        dependencies=("USE_BERRY", "USE_WIFI"),
+        profiles=STANDARD_PROFILES,
+    ),
     "USE_BERRY_WEBCLIENT_TLS": FeatureSpec(
         ("platform/webclient_tls.cpp",),
         dependencies=("USE_BERRY_WEBCLIENT",),
@@ -1885,7 +1895,7 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
             name: environment.profile in spec.profiles
             and environment.role in spec.roles
             and environment.platform in spec.platforms
-            and (name != "USE_WEB_HTTPS" or use_wifi)
+            and (use_wifi or name not in ("USE_WEB_HTTPS", "USE_BERRY_TCP"))
             for name, spec in OPTIONAL_FEATURES.items()
         }
     )

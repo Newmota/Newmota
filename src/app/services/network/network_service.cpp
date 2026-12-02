@@ -16,8 +16,8 @@
 #include "newmota/platform/network.h"
 #include "newmota_features.h"
 #include "services/settings/settings.h"
-#if USE_BERRY_UDP
-#include "newmota/platform/udp_socket.h"
+#if USE_BERRY_UDP || USE_BERRY_TCP
+#include "newmota/platform/sockets.h"
 #endif
 
 #include <algorithm>
@@ -70,8 +70,8 @@ void NetworkService::initialize(const std::uint32_t now) {
         AddLog(LogLevel::error, "WIF: native hostname rejected");
     }
     enabled_ = true;
-#if USE_BERRY_UDP
-    platform::udp_socket_enable();
+#if USE_BERRY_UDP || USE_BERRY_TCP
+    platform::sockets_enable();
 #endif
     const auto capabilities = platform::wifi_capabilities();
     station_access_point_supported_ = capabilities.station_access_point;

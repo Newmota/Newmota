@@ -36,6 +36,7 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
     "USE_BERRY_GPIO": ("Core services", "Berry gpio module."),
     "USE_BERRY_PIXMAT": ("Core services", "Berry pixmat class for pixel matrices."),
     "USE_BERRY_UDP": ("Core services", "Berry udp class for unicast and multicast datagrams."),
+    "USE_BERRY_TCP": ("Core services", "Berry tcpclientasync and tcpserver classes."),
     "USE_BERRY_WEBCLIENT": ("Core services", "Berry webclient class for outbound HTTP requests."),
     "USE_BERRY_WEBCLIENT_TLS": ("Core services", "Certificate-pinned HTTPS for Berry webclient."),
     "USE_BERRY_IMAGE": (
