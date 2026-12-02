@@ -13,9 +13,10 @@
 */
 
 /** @file energy_calibration_learning.cpp
- * @brief Checkpoints already-applied common calibration without recursive driver transactions.
+ * @brief Saves already-applied common calibration without recursive driver transactions.
  */
 #include "services/energy/energy_service.h"
+#include "newmota/log.h"
 
 namespace newmota::energy {
 void Service::capture_calibration(Provider& instance) {
@@ -30,11 +31,14 @@ void Service::capture_calibration(Provider& instance) {
         return;
     /** The device already applies this exact snapshot. Capturing it never recalibrates,
      * emits measured energy, clears CF/counter baselines or changes existing account totals.
-     * The normal dirty checkpoint/save-error path owns durability; failure retains live state.
+     * The comparison above limits this to one save per learned value; a failed save is not
+     * retried here and the value goes into the next regular save.
      */
     previous = value;
     for (std::size_t c = 0; c < instance.configuration.channels; ++c)
         instance.channels[c].calibration = value;
     dirty_ = true;
+    if (!save())
+        AddLog(LogLevel::error, "NRG: learned calibration save failed");
 }
 } // namespace newmota::energy

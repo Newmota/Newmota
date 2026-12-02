@@ -137,7 +137,12 @@ Tasmota, a template that names another meter keeps the stored totals, calendar, 
 limit settings; calibration and options return to the new driver's defaults. The same driver
 on other pins keeps everything. A file in another
 record format is not read, and energy starts empty. A build without the stored driver keeps
-its data. Safeboot does not read or write this file. Controlled restarts checkpoint energy.
+its data. Safeboot does not read or write this file.
+
+There are no periodic flash writes. Changed values are saved at local midnight, after the day has
+moved to Yesterday, and before a restart or deep sleep; commands and calibration learned from a
+CSE7766 save at once. Without a valid clock there is no midnight save. A power cut or crash can
+lose the energy counted since the last save.
 
 ## Limits and validation
 

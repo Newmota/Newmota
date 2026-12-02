@@ -169,7 +169,7 @@ void Service::observe_live_daily(
         instance.live_daily_midnight = day;
         instance.live_daily_midnight_seen = true;
     }
-    /** Existing checkpoint cadence persists value, carry, fault and discriminator together. */
+    /** Every save holds value, carry, fault and discriminator together. */
     if (changed_state)
         dirty_ = true;
 }

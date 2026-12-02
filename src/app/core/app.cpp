@@ -1825,8 +1825,6 @@ void SynchronizeMqttConfiguration() {
             return value != 0;
         },
         &settings);
-#endif
-#if USE_ENERGY_CALENDAR
     energy::service().bind_calendar_clock(
         [](void* context, std::uint32_t now, std::uint32_t& local, bool& daylight) {
             const auto snapshot = static_cast<TimeService*>(context)->snapshot(now);

@@ -337,8 +337,8 @@ class Cse7766 final : public Device {
             return;
         }
         /** Latch each unresolved coefficient from this valid triplet, not every future frame.
-         * Header AA uses the source factory fallback. Service retains this effective snapshot
-         * through its ordinary identity-keyed checkpoint without reentering calibration.
+         * Header AA uses the source factory fallback. Service saves this effective snapshot
+         * once, without reentering calibration.
          */
         calibration_.voltage = voltage_coefficient / 100;
         calibration_.power = power_coefficient / 1000;

@@ -115,7 +115,7 @@ void Service::initialize(std::uint32_t now) {
     primary_invalid_initialized_ = false;
     primary_invalid_retry_at_ = now;
 #endif
-    now_ = checkpoint_ = now;
+    now_ = now;
     const auto fault = [this] {
         storage_fault_ = true;
         AddLog(LogLevel::error, "NRG: invalid or unreadable energy storage; writes blocked");
@@ -646,9 +646,9 @@ void Service::poll(std::uint32_t now) {
 #if USE_ENERGY_PERIOD_COMPAT
     synchronize_period();
 #endif
-#if USE_ENERGY_CALENDAR
     calendar_valid_ = calendar_clock_ &&
                       calendar_clock_(calendar_context_, now, calendar_local_, calendar_daylight_);
+#if USE_ENERGY_CALENDAR
     {
         auto& instance = provider_;
         if (instance.configuration.identity.driver && calendar_valid_ && !instance.total_time) {
@@ -995,10 +995,14 @@ void Service::poll(std::uint32_t now) {
 #if USE_ENERGY_POWER_DELTA
     poll_power_delta(now);
 #endif
-    if (now - checkpoint_ >= 60000) {
-        checkpoint_ = now;
-        if (!save())
-            AddLog(LogLevel::error, "NRG: energy checkpoint failed");
+    /** As in Tasmota, consumption alone causes a save only at local midnight, to spare the flash.
+     * The daily accounts above have already rolled over, so the record holds the new Yesterday.
+     */
+    if (calendar_valid_) {
+        const auto today = calendar_local_ / 86400;
+        if (save_day_ && today != save_day_ && !save())
+            AddLog(LogLevel::error, "NRG: midnight save failed");
+        save_day_ = today;
     }
 }
 

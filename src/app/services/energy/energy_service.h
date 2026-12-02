@@ -666,7 +666,7 @@ class Service {
      * Another meter or other pins keep the retained totals and energy settings, as in Tasmota.
      */
     void select_hardware(const Hardware& hardware, const Settings& settings);
-    /** @brief Polls every configured owner, expires samples, and checkpoints dirty totals. */
+    /** @brief Polls the meter, expires samples, and saves changed state at local midnight. */
     void poll(std::uint32_t now);
     /** @brief Atomically checkpoints explicit wire-format records, retaining the previous copy. */
     bool save();
@@ -1229,7 +1229,7 @@ class Service {
         Provider& instance, const DirectionalEnergy* deltas, const std::uint8_t* groups);
 #endif
 #if USE_ENERGY_CALIBRATION_LEARNING
-    /** @brief Retains already-applied common device calibration through ordinary checkpoints. */
+    /** @brief Saves common calibration once, when the device has learned it. */
     void capture_calibration(Provider& instance);
 #endif
 #if USE_CSE7766
@@ -1314,7 +1314,8 @@ class Service {
     /** @brief Copies at most one bounded page; rejected pages retain latest pending state. */
     void flush_power_delta();
 #endif
-    std::uint32_t now_{}, checkpoint_{}, generation_{};
+    std::uint32_t now_{}, generation_{};
+    std::uint32_t save_day_{}; /**< Local day of the last poll with a valid clock, 0 before one. */
     /** @brief The energy slot holding the loaded record, and that record's generation. */
     std::uint8_t record_slot_{kNoRecordSlot};
     std::uint32_t record_generation_{};

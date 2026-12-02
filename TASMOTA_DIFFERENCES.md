@@ -92,7 +92,9 @@ Energy monitoring follows the Module/Template/GPIO setup path, including driver-
 meter functions and BL0942 RX variants. One active driver owns its native channels.
 Beken uses its own architecture pin map; a template must match the actual product wiring.
 `EnergyConfig` keeps Tasmota's driver-specific meanings. Energy data lives in its own file
-rather than in Settings. Each meter keeps its own calibration and starts from that driver's
+rather than in Settings. It is saved at local midnight, before a restart or deep sleep and by
+commands. Tasmota also keeps live energy in RTC memory across a crash; Newmota does not, so a crash,
+like a power cut on both, can lose the energy since the last save. Each meter keeps its own calibration and starts from that driver's
 defaults. Tasmota shares one set of coefficients that defaults to HLW8012 values, and other
 drivers replace a coefficient that still equals one of those values. Newmota keeps every
 entered coefficient as it is, and it does not rescale old BL0940 current coefficients.
