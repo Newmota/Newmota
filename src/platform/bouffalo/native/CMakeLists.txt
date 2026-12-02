@@ -137,19 +137,23 @@ if(CHIP STREQUAL "bl602")
     "${NEWMOTA_BOUFFALO_INIT_ARRAY_SECTIONS}\n${NEWMOTA_BOUFFALO_LINKER_MARKER}"
     NEWMOTA_BOUFFALO_LINKER_SCRIPT "${NEWMOTA_BOUFFALO_LINKER_SCRIPT}"
   )
-  if(NEWMOTA_USE_BLE)
-    # The SDK's fixed 1 MiB XIP region is unrelated to the selected Newmota slot.
-    # Include the native 4 KiB image header in the catalog's complete image budget.
+  # The SDK's fixed 1 MiB XIP region is unrelated to the selected Newmota slot.
+  # Include the native 4 KiB image header in the catalog's complete image budget.
+  if(NEWMOTA_IMAGE_ROLE STREQUAL "safeboot")
+    math(EXPR NEWMOTA_BOUFFALO_XIP_SIZE "${NEWMOTA_SAFEBOOT_SIZE} - 4096")
+  else()
     math(EXPR NEWMOTA_BOUFFALO_XIP_SIZE "${NEWMOTA_APPLICATION_SIZE} - 4096")
-    set(NEWMOTA_BOUFFALO_XIP_MARKER
-      "xip_memory  (rx)  : ORIGIN = 0x23000000, LENGTH = 1024K")
-    string(FIND "${NEWMOTA_BOUFFALO_LINKER_SCRIPT}" "${NEWMOTA_BOUFFALO_XIP_MARKER}" xip_marker)
-    if(xip_marker EQUAL -1)
-      message(FATAL_ERROR "BL602 SDK XIP layout changed; review BLE slot bounds")
-    endif()
-    string(REPLACE "${NEWMOTA_BOUFFALO_XIP_MARKER}"
-      "xip_memory  (rx)  : ORIGIN = 0x23000000, LENGTH = ${NEWMOTA_BOUFFALO_XIP_SIZE}"
-      NEWMOTA_BOUFFALO_LINKER_SCRIPT "${NEWMOTA_BOUFFALO_LINKER_SCRIPT}")
+  endif()
+  set(NEWMOTA_BOUFFALO_XIP_MARKER
+    "xip_memory  (rx)  : ORIGIN = 0x23000000, LENGTH = 1024K")
+  string(FIND "${NEWMOTA_BOUFFALO_LINKER_SCRIPT}" "${NEWMOTA_BOUFFALO_XIP_MARKER}" xip_marker)
+  if(xip_marker EQUAL -1)
+    message(FATAL_ERROR "BL602 SDK XIP layout changed; review the slot bounds")
+  endif()
+  string(REPLACE "${NEWMOTA_BOUFFALO_XIP_MARKER}"
+    "xip_memory  (rx)  : ORIGIN = 0x23000000, LENGTH = ${NEWMOTA_BOUFFALO_XIP_SIZE}"
+    NEWMOTA_BOUFFALO_LINKER_SCRIPT "${NEWMOTA_BOUFFALO_LINKER_SCRIPT}")
+  if(NEWMOTA_USE_BLE)
     # BLE owns the final 8 KiB of exchange RAM. lwIP memp pools contain CPU
     # protocol objects, not MAC DMA descriptors: keep those in normal zeroed RAM.
     # Preserve the SDK placement of the Wi-Fi descriptors and lwIP packet heap.
