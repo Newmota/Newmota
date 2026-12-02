@@ -45,14 +45,15 @@ CommandStatus Service::max_power_command(const CommandRequest& request, CommandO
         if (value == 1)
             value = defaults[field];
         std::array<std::uint16_t, kMaximumChannels> previous{};
+        bool changed = false;
         for (std::size_t c = 0; c < count; ++c) {
             previous[c] = primary.channels[c].max_power[field];
             if (!index || index == c + 1)
                 primary.channels[c].max_power[field] = value;
+            changed |= primary.channels[c].max_power[field] != previous[c];
         }
         const auto was_dirty = dirty_;
-        dirty_ = true;
-        if (!save()) {
+        if (!save_if_changed(changed)) {
             for (std::size_t c = 0; c < count; ++c)
                 primary.channels[c].max_power[field] = previous[c];
             dirty_ = was_dirty;

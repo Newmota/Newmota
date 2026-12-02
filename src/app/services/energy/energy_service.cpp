@@ -957,8 +957,7 @@ void Service::poll(std::uint32_t now) {
             if (changed.valid() && changed == expected) {
                 const bool was_dirty = dirty_;
                 instance.configuration.identity = changed;
-                dirty_ = true;
-                committed = save();
+                committed = save_if_changed(changed.address != old.address);
                 if (!committed) {
                     instance.configuration.identity = old;
                     dirty_ = was_dirty;
@@ -1306,8 +1305,7 @@ bool Service::configure_registers(std::string_view payload) {
         if (!instance.device->apply_profile(updated))
             return false;
         instance.configuration.modbus_profile = updated;
-        dirty_ = true;
-        if (!save()) {
+        if (!save_if_changed(updated != previous)) {
             instance.configuration.modbus_profile = previous;
             if (!instance.device->apply_profile(previous))
                 instance.device.reset();

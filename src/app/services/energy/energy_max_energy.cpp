@@ -71,14 +71,15 @@ CommandStatus Service::max_energy_command(const CommandRequest& request, Command
     if (!request.is_query() &&
         support::parse_unsigned_decimal(request.payload, start ? 23 : 6000, value)) {
         std::array<std::uint16_t, kMaximumChannels> previous{};
+        bool changed = false;
         for (std::size_t c = 0; c < count; ++c) {
             previous[c] = primary.channels[c].max_energy[field];
             if (!index || index == c + 1)
                 primary.channels[c].max_energy[field] = value;
+            changed |= primary.channels[c].max_energy[field] != previous[c];
         }
         const auto was_dirty = dirty_;
-        dirty_ = true;
-        if (!save()) {
+        if (!save_if_changed(changed)) {
             for (std::size_t c = 0; c < count; ++c)
                 primary.channels[c].max_energy[field] = previous[c];
             dirty_ = was_dirty;

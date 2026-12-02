@@ -41,14 +41,15 @@ CommandStatus Service::margin_command(const CommandRequest& request, CommandOutp
         if (!request.is_query() &&
             support::parse_unsigned_decimal(request.payload, maximum, value)) {
             std::array<std::uint16_t, kMaximumChannels> previous{};
+            bool changed = false;
             for (std::size_t c = 0; c < count; ++c) {
                 previous[c] = primary.channels[c].margins[field];
                 if (!index || c + 1 == index)
                     primary.channels[c].margins[field] = value;
+                changed |= primary.channels[c].margins[field] != previous[c];
             }
             const auto was_dirty = dirty_;
-            dirty_ = true;
-            if (!save()) {
+            if (!save_if_changed(changed)) {
                 for (std::size_t c = 0; c < count; ++c)
                     primary.channels[c].margins[field] = previous[c];
                 dirty_ = was_dirty;

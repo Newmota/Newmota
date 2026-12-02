@@ -111,8 +111,7 @@ bool Service::seed_tariff_usage(bool exporting, std::string_view payload) {
     const auto previous = target;
     for (unsigned i = 0; i < count; ++i)
         target[i] = values[i];
-    dirty_ = true;
-    if (save())
+    if (save_if_changed(target != previous))
         return true;
     target = previous;
     dirty_ = true;

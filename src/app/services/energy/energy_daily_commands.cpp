@@ -85,23 +85,30 @@ bool Service::seed_daily(std::size_t channel, bool yesterday, std::string_view p
             !base.magnitude.micro_wh)
             instance.total_time = calendar_local_;
     }
+    bool changed =
+        target.account.total_adjustment != old_adjustment || instance.total_time != old_time;
     if (yesterday) {
+        changed |= !previous_yesterday_present || previous_yesterday != seed;
         target.yesterday = seed;
         target.yesterday_present = true;
     } else {
+        changed |= previous_live.value != seed || previous_live.offset != seed ||
+                   previous_live.carry != SignedEnergy{} || previous_live.fault ||
+                   previous_live.incomplete;
         target.live_daily = {};
         target.live_daily.value = seed;
         target.live_daily.offset = seed;
         target.live_daily.present = true;
     }
     if (selected) {
+        changed |= selected->compatibility != seed || !selected->seeded ||
+                   selected->seed_time != timestamp;
         selected->compatibility = seed;
         selected->offset_nonzero = magnitude != 0;
         selected->seeded = true;
         selected->seed_time = timestamp;
     }
-    dirty_ = true;
-    if (save()) {
+    if (save_if_changed(changed)) {
 #if USE_ENERGY_PERIOD_COMPAT
         if (!yesterday)
             reset_period(channel - 1);

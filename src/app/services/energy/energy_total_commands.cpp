@@ -66,8 +66,8 @@ bool Service::seed_total(std::size_t channel, std::string_view payload) {
                           : (today.offset.magnitude.wh || today.offset.magnitude.micro_wh)
                               ? calendar_local_ / 86400 * 86400
                               : calendar_local_;
-    dirty_ = true;
-    if (save())
+    if (save_if_changed(
+            desired != previous || previous_fault || instance.total_time != previous_time))
         return true;
     target.account.total_adjustment = previous;
     target.account.total_fault = previous_fault;

@@ -59,6 +59,13 @@ struct DirectionalEnergy {
 struct SignedEnergy {
     EnergyValue magnitude{};
     bool negative{};
+
+    bool operator==(const SignedEnergy& other) const {
+        return magnitude == other.magnitude && negative == other.negative;
+    }
+
+    bool operator!=(const SignedEnergy& other) const { return !(*this == other); }
+
     /** @brief Adds one signed amount atomically and normalizes negative zero.
      * @param delta Nonnegative normalized magnitude.
      * @param subtract Whether delta is negative.
@@ -256,6 +263,11 @@ enum class CalibrationField : std::uint8_t { power, voltage, current, frequency 
  */
 struct Calibration {
     std::uint32_t power{}, voltage{}, current{}, frequency{};
+
+    bool operator!=(const Calibration& other) const {
+        return power != other.power || voltage != other.voltage || current != other.current ||
+               frequency != other.frequency;
+    }
 };
 
 /** @brief Operating choices which do not replace the physical accounting identity. */

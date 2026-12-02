@@ -41,14 +41,15 @@ CommandStatus Service::power_delta_command(const CommandRequest& request, Comman
     std::uint32_t value{};
     if (!request.is_query() && support::parse_unsigned_decimal(request.payload, 32000, value)) {
         std::array<std::uint16_t, kMaximumChannels> previous{};
+        bool changed = false;
         for (std::size_t c = 0; c < count; ++c) {
             previous[c] = instance.channels[c].power_delta;
             if (!index || c + 1 == index)
                 instance.channels[c].power_delta = value;
+            changed |= instance.channels[c].power_delta != previous[c];
         }
         const auto was_dirty = dirty_;
-        dirty_ = true;
-        if (!save()) {
+        if (!save_if_changed(changed)) {
             for (std::size_t c = 0; c < count; ++c)
                 instance.channels[c].power_delta = previous[c];
             dirty_ = was_dirty;

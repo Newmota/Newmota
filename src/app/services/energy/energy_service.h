@@ -1168,6 +1168,18 @@ class Service {
     void* calendar_context_{};
     std::uint32_t calendar_local_{};
     bool calendar_valid_{}, calendar_daylight_{};
+
+    /** @brief Saves a command's result at once, without a flash write for an unchanged state.
+     * @param changed Whether the command changed any saved field.
+     * @return false with faulted storage or after a failed save.
+     */
+    bool save_if_changed(bool changed) {
+        if (!changed)
+            return !storage_fault_;
+        dirty_ = true;
+        return save();
+    }
+
     /** @brief Applies a complete channel coefficient vector atomically with storage rollback. */
     bool apply_channel_calibrations(const Calibration* values, std::size_t count);
 
