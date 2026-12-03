@@ -219,4 +219,6 @@ when a session or subscription changes and when that range runs short.
 Berry sources in `berry/embedded/` compile into flash at build time. They use no heap until a
 script names their class. To add one, list it in `SOLIDIFIED_SOURCES` in `tools/newmota/berry.py`,
 mark each class with `#@ solidify:<class>,weak`, include `solidified_<stem>.h` in
-`berry/matter_classes.c`, and add the class to `MATTER_CLASSES` in `berry/matter_module.cpp`.
+`berry/matter_classes.c`, and add the class to `MATTER_CLASSES` in `berry/matter_module.cpp`. A class
+behind a feature goes into `MATTER_OPTIONAL_CLASSES` with that feature instead. In a build without the
+feature `matter.<class>` is `nil`, so code outside the feature checks before it uses the class.

@@ -76,50 +76,28 @@ extern "C" {
     X(Endpoint)                                                                                    \
     X(Device)
 
-#if USE_MATTER_BRIDGE
-#define MATTER_BRIDGE_CLASSES(X)                                                                   \
-    X(Remote)                                                                                      \
-    X(RemoteOutput)                                                                                \
-    X(RemoteLamp)                                                                                  \
-    X(BridgedInfo)                                                                                 \
-    X(Bridge)
-#else
-#define MATTER_BRIDGE_CLASSES(X)
-#endif
-
-#if USE_MATTER_ENERGY
-#define MATTER_ENERGY_CLASSES(X)                                                                   \
-    X(PowerTopology)                                                                               \
-    X(ElectricalPower)                                                                             \
-    X(ElectricalEnergy)
-#else
-#define MATTER_ENERGY_CLASSES(X)
-#endif
-
-#if USE_MATTER_TCP
-#define MATTER_CLIENT_CLASSES(X)                                                                   \
-    X(CaseInitiator)                                                                               \
-    X(Client)
-#else
-#define MATTER_CLIENT_CLASSES(X)
-#endif
-
-#if USE_MATTER_CAMERA
-#define MATTER_CAMERA_CLASSES(X)                                                                   \
-    X(CameraStreams)                                                                               \
-    X(CameraPTZ)                                                                                   \
-    X(WebRTCProvider)
-#else
-#define MATTER_CAMERA_CLASSES(X)
-#endif
+// Classes with the feature that builds them. Without it, the name stays known and gives nil.
+#define MATTER_OPTIONAL_CLASSES(X)                                                                 \
+    X(Remote, USE_MATTER_BRIDGE)                                                                   \
+    X(RemoteOutput, USE_MATTER_BRIDGE)                                                             \
+    X(RemoteLamp, USE_MATTER_BRIDGE)                                                               \
+    X(BridgedInfo, USE_MATTER_BRIDGE)                                                              \
+    X(Bridge, USE_MATTER_BRIDGE)                                                                   \
+    X(PowerTopology, USE_MATTER_ENERGY)                                                            \
+    X(ElectricalPower, USE_MATTER_ENERGY)                                                          \
+    X(ElectricalEnergy, USE_MATTER_ENERGY)                                                         \
+    X(CaseInitiator, USE_MATTER_TCP)                                                               \
+    X(Client, USE_MATTER_TCP)                                                                      \
+    X(CameraStreams, USE_MATTER_CAMERA)                                                            \
+    X(CameraPTZ, USE_MATTER_CAMERA)                                                                \
+    X(WebRTCProvider, USE_MATTER_CAMERA)
 
 extern "C" {
 #define DECLARE_CLASS(name) extern const bclass be_class_Matter_##name;
+#define DECLARE_OPTIONAL(name, feature) DECLARE_CLASS(name)
 MATTER_CLASSES(DECLARE_CLASS)
-MATTER_BRIDGE_CLASSES(DECLARE_CLASS)
-MATTER_ENERGY_CLASSES(DECLARE_CLASS)
-MATTER_CLIENT_CLASSES(DECLARE_CLASS)
-MATTER_CAMERA_CLASSES(DECLARE_CLASS)
+MATTER_OPTIONAL_CLASSES(DECLARE_OPTIONAL)
+#undef DECLARE_OPTIONAL
 #undef DECLARE_CLASS
 }
 
@@ -154,27 +132,30 @@ std::uint64_t systime() {
 
 struct NamedClass {
     const char* name;
-    const bclass* value;
+    const bclass* value; // Null for a class this build leaves out.
 };
 
 #define CLASS_ENTRY(name) {#name, &be_class_Matter_##name},
-constexpr NamedClass kClasses[] = {MATTER_CLASSES(CLASS_ENTRY) MATTER_BRIDGE_CLASSES(CLASS_ENTRY)
-        MATTER_ENERGY_CLASSES(CLASS_ENTRY) MATTER_CLIENT_CLASSES(CLASS_ENTRY)
-            MATTER_CAMERA_CLASSES(CLASS_ENTRY)};
+#define OPTIONAL_ENTRY(name, feature) {#name, feature ? &be_class_Matter_##name : nullptr},
+constexpr NamedClass kClasses[] = {
+    MATTER_CLASSES(CLASS_ENTRY) MATTER_OPTIONAL_CLASSES(OPTIONAL_ENTRY)};
+#undef OPTIONAL_ENTRY
 #undef CLASS_ENTRY
 
-/** @brief Resolves the solidified classes; they use no heap until a script names them. */
+/**
+ * @brief Resolves the solidified classes; they use no heap until a script names them. An optional
+ * class the build leaves out gives nil, so the stack goes without; an unknown name raises.
+ */
 int Member(bvm* vm) {
     const char* const name = be_tostring(vm, 1);
     for (const NamedClass& entry : kClasses) {
         if (std::strcmp(name, entry.name) == 0) {
+            if (entry.value == nullptr)
+                be_return_nil(vm);
             be_pushntvclass(vm, entry.value);
             be_return(vm);
         }
     }
-    // An optional class: nil tells the stack to go without, where undefined would raise.
-    if (std::strcmp(name, "Bridge") == 0)
-        be_return_nil(vm);
     be_getmodule(vm, "undefined");
     be_return(vm);
 }
