@@ -12,6 +12,7 @@
 #include "services/matter/matter_cert.h"
 
 #include "services/matter/matter_wire.h"
+#include "support/der_writer.h"
 #include "support/number.h"
 
 #include <algorithm>
@@ -61,57 +62,7 @@ constexpr std::uint8_t kOidEcPublicKey[] = {0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 
 constexpr std::uint8_t kOidPrime256v1[] = {0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07};
 constexpr std::uint8_t kOidMatterBase[] = {0x2B, 0x06, 0x01, 0x04, 0x01, 0x82, 0xA2, 0x7C, 0x01};
 
-/** @brief Writes DER from the end of a buffer, so lengths are known when they are written. */
-class Der {
-  public:
-    Der(std::uint8_t* const output, const std::size_t capacity)
-        : start_{output}, position_{output + capacity} {}
-
-    [[nodiscard]] bool ok() const { return ok_; }
-
-    [[nodiscard]] const std::uint8_t* data() const { return position_; }
-
-    [[nodiscard]] std::size_t mark() const { return static_cast<std::size_t>(position_ - start_); }
-
-    void bytes(const std::uint8_t* const data, const std::size_t size) {
-        if (!ok_ || static_cast<std::size_t>(position_ - start_) < size) {
-            ok_ = false;
-            return;
-        }
-        position_ -= size;
-        if (size != 0U)
-            std::memcpy(position_, data, size);
-    }
-
-    void byte(const std::uint8_t value) { bytes(&value, 1); }
-
-    /** @brief Closes an element whose content was written since mark. */
-    void wrap(const std::uint8_t tag, const std::size_t mark) {
-        const std::size_t length = mark - this->mark();
-        if (length < 0x80U) {
-            byte(static_cast<std::uint8_t>(length));
-        } else if (length < 0x100U) {
-            byte(static_cast<std::uint8_t>(length));
-            byte(0x81);
-        } else {
-            byte(static_cast<std::uint8_t>(length));
-            byte(static_cast<std::uint8_t>(length >> 8U));
-            byte(0x82);
-        }
-        byte(tag);
-    }
-
-    void element(const std::uint8_t tag, const std::uint8_t* const data, const std::size_t size) {
-        const std::size_t end = mark();
-        bytes(data, size);
-        wrap(tag, end);
-    }
-
-  private:
-    std::uint8_t* start_;
-    std::uint8_t* position_;
-    bool ok_{true};
-};
+using Der = support::DerWriter;
 
 /** @brief Fields of a certificate, borrowed from its TLV. */
 struct Fields {

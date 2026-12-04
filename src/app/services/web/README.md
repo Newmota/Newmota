@@ -20,7 +20,8 @@ firmware uploads until its asynchronous download finishes. Existing browser uplo
 - The HTTP listener uses port 80 and the HTTPS listener uses port 443. It starts after station
   networking is ready or the recovery AP has a local address.
 - An HTTPS build creates a device-unique P-256 key and self-signed certificate on first start
-  and persists them at `/.newmota/web-identity.bin`. The private key is protected from browser
+  and persists them at `/.newmota/web-identity.bin`. ESP, Beken and Bouffalo create them with
+  BearSSL, AmebaD and Pico with the SDK's mbedTLS. The private key is protected from browser
   reads and mutations. Browsers warn because the certificate is not issued by a trusted CA.
   A damaged identity is regenerated and atomically replaced. Storage, generation, or TLS
   startup failures leave the listener unavailable; they do not fall back to HTTP.

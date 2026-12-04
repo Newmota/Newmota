@@ -11,6 +11,7 @@
 
 #include "newmota_features.h"
 #include "newmota/platform/web.h"
+#include "newmota/platform/web_tls_identity_der.h"
 #include "esp_http_server.h"
 #include "esp_httpd_priv.h"
 #if USE_WEB_HTTPS
@@ -212,7 +213,7 @@ bool web_start(const WebTlsIdentity* identity) {
     if (server != nullptr)
         return true;
 #if USE_WEB_HTTPS
-    if (identity == nullptr || identity->certificate_size == 0U || identity->private_key_size == 0U)
+    if (identity == nullptr || identity->certificate_size == 0U)
         return false;
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
@@ -228,10 +229,10 @@ bool web_start(const WebTlsIdentity* identity) {
     config.httpd.send_wait_timeout = 1;
     config.httpd.uri_match_fn = httpd_uri_match_wildcard;
     config.tls_handshake_timeout_ms = 10000;
-    config.servercert = reinterpret_cast<const std::uint8_t*>(identity->certificate_pem.data());
-    config.servercert_len = identity->certificate_size + 1U;
-    config.prvtkey_pem = reinterpret_cast<const std::uint8_t*>(identity->private_key_pem.data());
-    config.prvtkey_len = identity->private_key_size + 1U;
+    config.servercert = identity->certificate.data();
+    config.servercert_len = identity->certificate_size;
+    config.prvtkey_pem = identity->private_key.data(); // DER is accepted too.
+    config.prvtkey_len = identity->private_key.size();
     if (httpd_ssl_start(&server, &config) != ESP_OK)
         return false;
 #else

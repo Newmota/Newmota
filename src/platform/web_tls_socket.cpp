@@ -27,6 +27,7 @@ extern "C" {
 #include "mbedtls/x509_crt.h"
 
 #include "newmota/platform/network.h"
+#include "newmota/platform/web_tls_identity_der.h"
 
 #include <array>
 #include <cstdint>
@@ -85,9 +86,7 @@ void clear_server() {
 bool start_server(const WebTlsIdentity& identity) {
     if (server_ready)
         return true;
-    if (identity.certificate_size == 0U || identity.private_key_size == 0U ||
-        identity.certificate_size >= identity.certificate_pem.size() ||
-        identity.private_key_size >= identity.private_key_pem.size())
+    if (identity.certificate_size == 0U)
         return false;
 
     mbedtls_ctr_drbg_init(&random_context);
@@ -97,27 +96,23 @@ bool start_server(const WebTlsIdentity& identity) {
     static constexpr unsigned char personalization[] = "Newmota web TLS server";
     bool success = mbedtls_ctr_drbg_seed(&random_context, entropy, nullptr, personalization,
                        sizeof(personalization) - 1U) == 0 &&
-                   mbedtls_x509_crt_parse(&server_certificate,
-                       reinterpret_cast<const unsigned char*>(identity.certificate_pem.data()),
-                       identity.certificate_size + 1U) == 0;
+                   mbedtls_x509_crt_parse(&server_certificate, identity.certificate.data(),
+                       identity.certificate_size) == 0;
 #if MBEDTLS_VERSION_MAJOR >= 4
     if (success) {
-        success = mbedtls_pk_parse_key(&server_key,
-                      reinterpret_cast<const unsigned char*>(identity.private_key_pem.data()),
-                      identity.private_key_size + 1U, nullptr, 0U) == 0;
+        success = mbedtls_pk_parse_key(&server_key, identity.private_key.data(),
+                      identity.private_key.size(), nullptr, 0U) == 0;
     }
 #elif MBEDTLS_VERSION_MAJOR >= 3
     if (success) {
-        success = mbedtls_pk_parse_key(&server_key,
-                      reinterpret_cast<const unsigned char*>(identity.private_key_pem.data()),
-                      identity.private_key_size + 1U, nullptr, 0U, mbedtls_ctr_drbg_random,
+        success = mbedtls_pk_parse_key(&server_key, identity.private_key.data(),
+                      identity.private_key.size(), nullptr, 0U, mbedtls_ctr_drbg_random,
                       &random_context) == 0;
     }
 #else
     if (success) {
-        success = mbedtls_pk_parse_key(&server_key,
-                      reinterpret_cast<const unsigned char*>(identity.private_key_pem.data()),
-                      identity.private_key_size + 1U, nullptr, 0U) == 0;
+        success = mbedtls_pk_parse_key(&server_key, identity.private_key.data(),
+                      identity.private_key.size(), nullptr, 0U) == 0;
     }
 #endif
     success = success && mbedtls_ssl_config_defaults(&server_config, MBEDTLS_SSL_IS_SERVER,

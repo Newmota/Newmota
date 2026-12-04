@@ -622,15 +622,6 @@ def native_requirements(
     )
     if values.get("USE_WEB_HTTPS", False):
         sources.append("platform/web_tls_socket.cpp")
-        native_settings.update(
-            {
-                "CONFIG_MBEDTLS": "y",
-                "CONFIG_MBEDTLS_PEM_CERTIFICATE_FORMAT": "y",
-                "CONFIG_MBEDTLS_PK_WRITE_C": "y",
-                "CONFIG_MBEDTLS_X509_CSR_WRITE_C": "y",
-                "CONFIG_MBEDTLS_X509_CRT_WRITE_C": "y",
-            }
-        )
     return tuple(sources), tuple(sdk_requirements), native_settings
 
 

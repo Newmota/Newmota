@@ -1086,15 +1086,6 @@ def native_requirements(
             "esp_https_server" if values.get("USE_WEB_HTTPS", False) else "esp_http_server"
         )
         native_settings.update({"CONFIG_HTTPD_WS_SUPPORT": "n", "CONFIG_HTTPD_MAX_URI_LEN": "96"})
-        if values.get("USE_WEB_HTTPS", False) and environment.idf_version == "6.1":
-            native_settings.update(
-                {
-                    "CONFIG_MBEDTLS_PK_WRITE_C": "y",
-                    "CONFIG_MBEDTLS_X509_CREATE_C": "y",
-                    "CONFIG_MBEDTLS_X509_CRT_WRITE_C": "y",
-                    "CONFIG_MBEDTLS_PEM_WRITE_C": "y",
-                }
-            )
     if environment.role == "safeboot":
         sources.append("platform/esp-idf/recovery_update_writer.cpp")
     # WPA3-SAE on BearSSL: the ESP-IDF fork's external crypto backend, with the

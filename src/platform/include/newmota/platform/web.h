@@ -104,13 +104,8 @@ struct WebExchange final {
     WebResponse response{};
 };
 
-/** @brief Bounded persistent server identity supplied to an HTTPS adapter. */
-struct WebTlsIdentity final {
-    std::array<char, 2048> certificate_pem{};
-    std::array<char, 1024> private_key_pem{};
-    std::size_t certificate_size{};
-    std::size_t private_key_size{};
-};
+/** @brief Persistent server identity; each HTTPS adapter includes the header of its format. */
+struct WebTlsIdentity;
 
 /** @brief Starts the selected backend after Wi-Fi initialization; retries are safe. */
 [[nodiscard]] bool web_start(const WebTlsIdentity* identity = nullptr);

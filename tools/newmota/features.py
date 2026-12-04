@@ -271,6 +271,9 @@ class FeatureSpec:
     settings: tuple[FeatureSetting, ...] = ()
 
 
+# Platforms that create the HTTPS key and certificate with BearSSL. AmebaD and Pico keep the
+# SDK's mbedTLS for it, as for their TLS server.
+WEB_TLS_BEARSSL_PLATFORMS = ("esp", "beken", "bouffalo")
 # ESP targets whose vector units esp-dsp's assembly kernels drive for Newmota.
 ESP_DSP_TARGETS = ("esp32s3", "esp32p4")
 # Cortex-M33 SDK targets whose spectrum FFT runs on CMSIS-DSP.
@@ -828,7 +831,7 @@ OPTIONAL_FEATURES = {
         (), dependencies=("USE_DISPLAY",), platforms=("esp", "bouffalo", "pico")
     ),
     "USE_WEB_HTTPS": FeatureSpec(
-        ("app/services/web/web_tls_identity.cpp",),
+        (),
         dependencies=("USE_WEB",),
         profiles=("Large",),
         platforms=("esp", "beken", "bouffalo", "amebad", "pico"),
@@ -1579,6 +1582,12 @@ def crypto_selection(
 
         if not links_sdk_mbedtls(environment, values):
             primitives.add("SHA224_SHA256")
+    if (
+        environment.platform in WEB_TLS_BEARSSL_PLATFORMS
+        and values is not None
+        and values.get("USE_WEB_HTTPS", False)
+    ):
+        primitives.add("ECDSA_SIGN")
     # The prebuilt Beken supplicant and the Bouffalo Wi-Fi 6 supplicant built with
     # CONFIG_WIFI6_EXTERNAL_CRYPTO take HMAC, PBKDF2-SHA1 and SHA-384/512 from their backend
     # (src/platform/crypto/hostap_hash_bearssl.c); ESP-IDF compiles hostap's own.
@@ -1738,6 +1747,15 @@ def _requirements(
         sources.append(f"platform/{platform}/network.cpp")
     if values["USE_WEB"] or values["USE_RECOVERY_WEB"]:
         sources.append("platform/web_response.cpp")
+    if values["USE_WEB_HTTPS"]:
+        sources.extend(
+            (
+                "app/services/web/web_tls_certificate.cpp",
+                "app/services/web/web_tls_identity.cpp",
+            )
+            if environment.platform in WEB_TLS_BEARSSL_PLATFORMS
+            else ("app/services/web/web_tls_identity_mbedtls.cpp",)
+        )
     if values["USE_WEB"] and values["USE_PWM"]:
         sources.append("app/services/web/light_web.cpp")
     if values["USE_WEB"] and values["USE_BERRY"]:

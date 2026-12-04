@@ -11,6 +11,7 @@
 
 #include "newmota_features.h"
 #include "newmota/platform/web.h"
+#include "newmota/platform/web_tls_identity_pem.h"
 
 extern "C" {
 #include "FreeRTOS.h"
