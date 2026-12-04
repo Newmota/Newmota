@@ -1660,9 +1660,8 @@ def _requirements(
     # already provides non-throwing static guards.
     if environment.platform in {"bouffalo", "amebad", "pico"}:
         sources.append("platform/cxx_runtime.cpp")
-    # The nothrow operator new of these toolchains, nano libstdc++ included, aborts on failure.
-    if environment.platform in {"beken", "bouffalo", "amebad", "pico"}:
-        sources.append("platform/cxx_nothrow_new.cpp")
+    # Without exceptions, libstdc++'s nothrow operator new aborts on failure.
+    sources.append("platform/cxx_nothrow_new.cpp")
     if environment.platform in {"bouffalo", "amebad"}:
         sources.append("platform/cxx_guard.cpp")
     for feature, owned in {
