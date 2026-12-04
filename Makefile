@@ -171,7 +171,7 @@ build/host/hostap/%.o: src/platform/crypto/%.c force-crypto-host
 	@mkdir -p $(dir $@)
 	@$(HOST_CC) $(HOSTAP_DEFS) -Wall -Wextra -Wconversion -Werror -isystem tools/tests/crypto/hostap \
 		$(addprefix -isystem ,$(HOSTAP_SDK_INC)) -I$(BEARSSL_ROOT)/src -I$(BEARSSL_ROOT)/extensions \
-		-c $< -o $@
+		-Isrc/platform/include -c $< -o $@
 
 build/host/hostap-sae-test: tools/tests/crypto/hostap_sae_test.c $(HOSTAP_BACKEND_OBJ) $(BEARSSL_OBJ) force-crypto-host
 	@$(HOST_CC) $(HOSTAP_CFLAGS) -w $(HOSTAP_SRC) $< $(HOSTAP_BACKEND_OBJ) $(BEARSSL_OBJ) -o $@
