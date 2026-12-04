@@ -1624,7 +1624,7 @@ def crypto_selection(
             else ("src/platform/bouffalo/crypto_random.cpp",)
             if environment.platform == "bouffalo"
             and values is not None
-            and values.get("USE_BERRY_WEBCLIENT_TLS", False)
+            and values.get("USE_WIFI", False)
             else ("src/platform/crypto_random_unavailable.cpp",)
         )
     return flags, tuple(sorted(set(sources)))

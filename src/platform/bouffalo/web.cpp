@@ -24,11 +24,11 @@ extern "C" {
 #include "lwip/inet.h"
 #include "lwip/sockets.h"
 #include "bflb_mtimer.h"
-#include "bflb_sec_trng.h"
 #include "FreeRTOS.h"
 #include "task.h"
 }
 
+#include "newmota/platform/crypto_random.h"
 #include "newmota/platform/network.h"
 
 #include <atomic>
@@ -439,16 +439,8 @@ void web_complete() {
 
 /** @brief Uses Bouffalo's hardware TRNG independently of station association. */
 bool web_random(void* destination, const std::size_t size) {
-    if (destination == nullptr || size > static_cast<std::size_t>(INT32_MAX) ||
-        wifi_snapshot().mode == WifiMode::off)
-        return false;
-    auto* bytes = static_cast<unsigned char*>(destination);
-    for (std::size_t offset = 0; offset < size;) {
-        const auto word = static_cast<std::uint32_t>(random());
-        for (unsigned int shift = 0; shift < 32U && offset < size; shift += 8U)
-            bytes[offset++] = static_cast<unsigned char>(word >> shift);
-    }
-    return true;
+    return destination != nullptr && wifi_snapshot().mode != WifiMode::off &&
+           crypto_random(destination, size) == CryptoRandomResult::success;
 }
 
 } // namespace newmota::platform

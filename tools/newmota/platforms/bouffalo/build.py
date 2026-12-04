@@ -592,7 +592,8 @@ def native_requirements(
     ):
         sources.append("platform/lwip/tcp_stream.cpp")
     if values.get("USE_WEB", False) or values.get("USE_RECOVERY_WEB", False):
-        sources.append("platform/bouffalo/web.cpp")
+        # web_random() reads the TRNG through crypto_random().
+        sources.extend(("platform/bouffalo/web.cpp", "platform/bouffalo/crypto_random.cpp"))
     if values.get("USE_WIFI_WPA3_BEARSSL", False):
         if environment.sdk_target == "bl602":
             # The fork's CONFIG_WIFI4_EXTERNAL_HASH takes the supplicant's MD5, SHA-1 and
