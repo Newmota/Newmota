@@ -25,11 +25,12 @@ firmware uploads until its asynchronous download finishes. Existing browser uplo
   reads and mutations. Browsers warn because the certificate is not issued by a trusted CA.
   A damaged identity is regenerated and atomically replaced. Storage, generation, or TLS
   startup failures leave the listener unavailable; they do not fall back to HTTP.
-- On Beken and Bouffalo the HTTPS server runs on BearSSL. It accepts TLS 1.2 with ECDHE on
+- On ESP, Beken and Bouffalo the HTTPS server runs on BearSSL. It accepts TLS 1.2 with ECDHE on
   P-256, ECDSA and AES-128-GCM (`TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256`), which current browsers
-  offer, and refuses everything else. It serves one client at a time and uses about 22 KiB of heap
-  while a client is connected. A client that does not finish the handshake in about 12 seconds is
-  disconnected.
+  offer, and refuses everything else. Each connection uses about 22 KiB of heap, on ESP in PSRAM if
+  the board has it. ESP keeps up to two connections and closes the one that was idle longest for a
+  new one; Beken and Bouffalo serve one client at a time. A client that does not finish the
+  handshake in about 12 seconds is disconnected.
 - Select HTTPS on another profile, or disable it on Large, in a personal build:
 
   ```yaml
@@ -255,8 +256,8 @@ The generic page is not filtered yet and still contains these panels.
 
 ## Platform handoff
 
-ESP-IDF uses its HTTP or HTTPS server, AmebaD uses the native HTTPD library, Beken and Bouffalo
-use their lwIP socket APIs, with BearSSL for HTTPS, and Pico uses raw lwIP or its altcp TLS layer
+ESP-IDF uses its HTTP server and Beken and Bouffalo use their lwIP socket APIs, all three with
+BearSSL for HTTPS. AmebaD uses the native HTTPD library, and Pico uses raw lwIP or its altcp TLS layer
 with the CYW43 lwIP lock. Native callbacks only perform bounded request handoff; settings, filesystem, relay, and command
 work runs in the application loop.
 

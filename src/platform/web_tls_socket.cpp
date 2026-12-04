@@ -1,5 +1,5 @@
 /*
-  web_tls_socket.cpp - single-client BearSSL server for Beken and Bouffalo
+  web_tls_socket.cpp - BearSSL server for the native web adapters
 
   Copyright (C) 2026 Christian Baars and Newmota contributors
 
@@ -10,7 +10,9 @@
 */
 
 /** @file web_tls_socket.cpp
- * @brief TLS 1.2 server for one client at a time on a blocking lwIP socket with timeouts.
+ * @brief TLS 1.2 server on blocking lwIP sockets with timeouts (ESP, Beken, Bouffalo).
+ *
+ * Every connection has its own session. One task may serve several of them, one call at a time.
  */
 #include "newmota/platform/web_tls_socket.h"
 
@@ -29,7 +31,6 @@ extern "C" {
 #include <array>
 #include <cstdint>
 #include <cstring>
-#include <memory>
 #include <new>
 #include <utility>
 
@@ -48,7 +49,9 @@ constexpr std::uint32_t kStepMilliseconds = 500U;
 constexpr std::uint8_t kPrivateKeyHeader[] = {0x30U, 0x77U, 0x02U, 0x01U, 0x01U, 0x04U, 0x20U};
 constexpr std::size_t kScalarSize = 32U;
 
-/** @brief One client connection. The TLS state is large, so it exists only while connected. */
+} // namespace
+
+// The TLS state is large, so it is allocated per connection.
 struct Session {
     br_ssl_server_context server;
     int socket;
@@ -57,11 +60,12 @@ struct Session {
     std::array<unsigned char, kOutputPayload + kOutputOverhead> output;
 };
 
+namespace {
+
 // Both point into the persistent identity, which outlives the server.
 br_x509_certificate server_certificate{};
 br_ec_private_key server_key{};
 bool server_ready{};
-std::unique_ptr<Session> session{};
 
 // Results of advance() besides retry_read and retry_write.
 constexpr int kReady = 1;
@@ -74,11 +78,11 @@ int socket_error(const int retry) {
 }
 
 /** @brief Sends pending record bytes; the socket may take only some of them. */
-int send_records() {
-    auto& engine = session->server.eng;
+int send_records(Session& session) {
+    auto& engine = session.server.eng;
     std::size_t size{};
     const auto* const data = br_ssl_engine_sendrec_buf(&engine, &size);
-    const auto sent = ::send(session->socket, data, size, 0);
+    const auto sent = ::send(session.socket, data, size, 0);
     if (sent <= 0)
         return socket_error(retry_write);
     br_ssl_engine_sendrec_ack(&engine, static_cast<std::size_t>(sent));
@@ -86,11 +90,11 @@ int send_records() {
 }
 
 /** @brief Receives bytes of the current record, never more than it still needs. */
-int receive_record() {
-    auto& engine = session->server.eng;
+int receive_record(Session& session) {
+    auto& engine = session.server.eng;
     std::size_t size{};
     auto* const data = br_ssl_engine_recvrec_buf(&engine, &size);
-    const auto received = ::recv(session->socket, data, size, 0);
+    const auto received = ::recv(session.socket, data, size, 0);
     if (received == 0)
         return kFailed; // The connection ended without close-notify.
     if (received < 0)
@@ -100,8 +104,8 @@ int receive_record() {
 }
 
 /** @brief Moves record bytes until the engine is in the wanted state and has nothing to send. */
-int advance(const unsigned wanted) {
-    auto& engine = session->server.eng;
+int advance(Session& session, const unsigned wanted) {
+    auto& engine = session.server.eng;
     const auto started = monotonic_milliseconds();
     for (;;) {
         const unsigned state = br_ssl_engine_current_state(&engine);
@@ -114,7 +118,7 @@ int advance(const unsigned wanted) {
             return kFailed;
         if (monotonic_milliseconds() - started >= kStepMilliseconds)
             return sending ? retry_write : retry_read;
-        const int result = sending ? send_records() : receive_record();
+        const int result = sending ? send_records(session) : receive_record(session);
         if (result != kReady)
             return result;
     }
@@ -124,8 +128,8 @@ int advance(const unsigned wanted) {
  * @brief Prepares the engine for TLS 1.2 with ECDHE_ECDSA on P-256 and AES-128-GCM.
  * Current browsers offer this suite. Everything that depends on the TLS version is set here.
  */
-bool start_session(const std::uint8_t* const seed, const std::size_t seed_size) {
-    auto& server = session->server;
+bool start_session(Session& session, const std::uint8_t* const seed, const std::size_t seed_size) {
+    auto& server = session.server;
     auto& engine = server.eng;
     constexpr std::uint16_t kSuites[] = {BR_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256};
     br_ssl_server_zero(&server);
@@ -141,15 +145,15 @@ bool start_session(const std::uint8_t* const seed, const std::size_t seed_size) 
     br_ssl_server_set_single_ec(&server, &server_certificate, 1U, &server_key, BR_KEYTYPE_SIGN, 0U,
         &br_ec_p256_m15, br_ecdsa_i15_sign_asn1);
     br_ssl_engine_inject_entropy(&engine, seed, seed_size);
-    br_ssl_engine_set_buffers_bidi(&engine, session->input.data(), session->input.size(),
-        session->output.data(), session->output.size());
+    br_ssl_engine_set_buffers_bidi(&engine, session.input.data(), session.input.size(),
+        session.output.data(), session.output.size());
     return br_ssl_server_reset(&server) != 0;
 }
 
 /** @brief Clears keys and plaintext and frees the session. */
-void release_session() {
-    nm_crypto_zero(session.get(), sizeof(Session));
-    session.reset();
+void release_session(Session* const session) {
+    nm_crypto_zero(session, sizeof(Session));
+    delete session;
 }
 
 } // namespace
@@ -176,43 +180,44 @@ bool start_server(const WebTlsIdentity& identity) {
     return true;
 }
 
-bool accept_client(const int socket) {
-    if (!server_ready || session || socket < 0)
-        return false;
+Session* accept_client(const int socket) {
+    if (!server_ready || socket < 0)
+        return nullptr;
     std::array<std::uint8_t, 32> seed{};
     if (!web_random(seed.data(), seed.size()))
-        return false;
-    session.reset(new (std::nothrow) Session);
+        return nullptr;
+    auto* const session = new (std::nothrow) Session;
     bool connected = false;
-    if (session) {
+    if (session != nullptr) {
         session->socket = socket;
         session->unsent = 0U;
-        connected = start_session(seed.data(), seed.size());
+        connected = start_session(*session, seed.data(), seed.size());
     }
     nm_crypto_zero(seed.data(), seed.size());
     if (connected) {
         // Socket calls return after their timeout. Continue then, but do not let a stalled client
-        // hold the one-client web task.
+        // hold the web task.
         const auto started = monotonic_milliseconds();
         int result{};
         do {
-            result = advance(BR_SSL_SENDAPP);
+            result = advance(*session, BR_SSL_SENDAPP);
         } while ((result == retry_read || result == retry_write) &&
                  monotonic_milliseconds() - started < kHandshakeMilliseconds);
         connected = result == kReady;
     }
-    if (!connected && session)
-        release_session();
-    return connected;
+    if (connected || session == nullptr)
+        return session;
+    release_session(session);
+    return nullptr;
 }
 
-int read_tls(void* const destination, const std::size_t size) {
-    if (!session || destination == nullptr || size == 0U)
+int read_tls(Session& session, void* const destination, const std::size_t size) {
+    if (destination == nullptr || size == 0U)
         return kFailed;
-    const int result = advance(BR_SSL_RECVAPP);
+    const int result = advance(session, BR_SSL_RECVAPP);
     if (result != kReady)
         return result;
-    auto& engine = session->server.eng;
+    auto& engine = session.server.eng;
     std::size_t available{};
     const auto* const source = br_ssl_engine_recvapp_buf(&engine, &available);
     const auto count = std::min(size, available);
@@ -221,43 +226,50 @@ int read_tls(void* const destination, const std::size_t size) {
     return static_cast<int>(count);
 }
 
-int write_tls(const void* const source, const std::size_t size) {
-    if (!session || source == nullptr || size == 0U)
+std::size_t pending_tls(const Session& session) {
+    std::size_t available{};
+    (void)br_ssl_engine_recvapp_buf(&session.server.eng, &available);
+    return available;
+}
+
+int write_tls(Session& session, const void* const source, const std::size_t size) {
+    if (source == nullptr || size == 0U)
         return kFailed;
-    auto& engine = session->server.eng;
-    int result = advance(BR_SSL_SENDAPP);
-    if (result == kReady && session->unsent == 0U) {
+    auto& engine = session.server.eng;
+    int result = advance(session, BR_SSL_SENDAPP);
+    if (result == kReady && session.unsent == 0U) {
         std::size_t capacity{};
         auto* const record = br_ssl_engine_sendapp_buf(&engine, &capacity);
-        session->unsent = std::min(size, capacity);
-        std::memcpy(record, source, session->unsent);
-        br_ssl_engine_sendapp_ack(&engine, session->unsent);
+        session.unsent = std::min(size, capacity);
+        std::memcpy(record, source, session.unsent);
+        br_ssl_engine_sendapp_ack(&engine, session.unsent);
         br_ssl_engine_flush(&engine, 0);
-        result = advance(BR_SSL_SENDAPP);
+        result = advance(session, BR_SSL_SENDAPP);
     }
     if (result != kReady)
         return result == kClosed ? kFailed : result;
-    return static_cast<int>(std::exchange(session->unsent, 0U));
+    return static_cast<int>(std::exchange(session.unsent, 0U));
 }
 
-void wait_retry(const int result) {
+void wait_retry(const Session& session, const int result) {
     fd_set sockets;
     FD_ZERO(&sockets);
-    FD_SET(session->socket, &sockets);
+    FD_SET(session.socket, &sockets);
     timeval timeout{0, 100000};
-    (void)select(session->socket + 1, result == retry_read ? &sockets : nullptr,
+    (void)select(session.socket + 1, result == retry_read ? &sockets : nullptr,
         result == retry_write ? &sockets : nullptr, nullptr, &timeout);
 }
 
-void close_tls() {
-    if (!session)
+void close_tls(Session* const session) {
+    if (session == nullptr)
         return;
     auto& engine = session->server.eng;
     const auto started = monotonic_milliseconds();
     br_ssl_engine_close(&engine);
     while ((br_ssl_engine_current_state(&engine) & BR_SSL_SENDREC) != 0U &&
-           monotonic_milliseconds() - started < kStepMilliseconds && send_records() == kReady) {}
-    release_session();
+           monotonic_milliseconds() - started < kStepMilliseconds &&
+           send_records(*session) == kReady) {}
+    release_session(session);
 }
 
 } // namespace newmota::platform::web_tls_socket

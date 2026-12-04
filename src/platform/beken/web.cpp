@@ -36,6 +36,7 @@ int BkRandomNumberRead(void* inBuffer, int inByteCount);
 #include <cstdio>
 #include <cstring>
 #include <string_view>
+#include <utility>
 
 namespace newmota::platform {
 namespace {
@@ -64,6 +65,9 @@ WebExchange exchange;
 std::array<char, kReceiveCapacity> receive_buffer{};
 std::size_t receive_size{};
 bool request_close{true};
+#if USE_WEB_HTTPS
+web_tls_socket::Session* session{}; // Of the connected client.
+#endif
 
 /** @brief Tests a wrapping millisecond deadline. */
 [[nodiscard]] bool deadline_reached(const std::uint32_t now, const std::uint32_t deadline) {
@@ -93,13 +97,13 @@ bool send_all(const int client, const void* data, const std::size_t size) {
         if (deadline_reached(rtos_get_time(), deadline))
             return false;
 #if USE_WEB_HTTPS
-        const auto sent = web_tls_socket::write_tls(bytes + offset, size - offset);
+        const auto sent = web_tls_socket::write_tls(*session, bytes + offset, size - offset);
 #else
         const auto sent = send(client, bytes + offset, size - offset, 0);
 #endif
 #if USE_WEB_HTTPS
         if (sent == web_tls_socket::retry_read || sent == web_tls_socket::retry_write) {
-            web_tls_socket::wait_retry(sent);
+            web_tls_socket::wait_retry(*session, sent);
             continue;
         }
 #endif
@@ -195,9 +199,9 @@ bool receive_request(const int client, unsigned int& rejection_status) {
         }
 #if USE_WEB_HTTPS
         const auto received = web_tls_socket::read_tls(
-            receive_buffer.data() + receive_size, receive_buffer.size() - receive_size);
+            *session, receive_buffer.data() + receive_size, receive_buffer.size() - receive_size);
         if (received == web_tls_socket::retry_read || received == web_tls_socket::retry_write) {
-            web_tls_socket::wait_retry(received);
+            web_tls_socket::wait_retry(*session, received);
             continue;
         }
 #else
@@ -227,7 +231,8 @@ void handle_client(const int client) {
     (void)setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
     (void)setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
 #if USE_WEB_HTTPS
-    if (!web_tls_socket::accept_client(client))
+    session = web_tls_socket::accept_client(client);
+    if (session == nullptr)
         return;
 #endif
     // Requests wait in short steps so receive_request() applies its own deadlines.
@@ -305,7 +310,7 @@ void server_task(void*) {
             continue;
         handle_client(client);
 #if USE_WEB_HTTPS
-        web_tls_socket::close_tls();
+        web_tls_socket::close_tls(std::exchange(session, nullptr));
 #endif
         (void)close(client);
     }

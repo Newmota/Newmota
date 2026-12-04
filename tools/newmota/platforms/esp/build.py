@@ -1082,9 +1082,9 @@ def native_requirements(
         sources.append("platform/lwip/tcp_stream.cpp")
     if values.get("USE_WEB", False) or values.get("USE_RECOVERY_WEB", False):
         sources.append("platform/esp-idf/web.cpp")
-        sdk_requirements.append(
-            "esp_https_server" if values.get("USE_WEB_HTTPS", False) else "esp_http_server"
-        )
+        sdk_requirements.append("esp_http_server")
+        if values.get("USE_WEB_HTTPS", False):
+            sources.append("platform/web_tls_socket.cpp")
         native_settings.update({"CONFIG_HTTPD_WS_SUPPORT": "n", "CONFIG_HTTPD_MAX_URI_LEN": "96"})
     if environment.role == "safeboot":
         sources.append("platform/esp-idf/recovery_update_writer.cpp")
@@ -1104,13 +1104,13 @@ def native_requirements(
                 "CONFIG_ESP_WIFI_EXTERNAL_CRYPTO": "y",
             }
         )
-    if values["USE_WIFI"] and not wifi_internal_crypto and not sae_bearssl:
+    if values["USE_WIFI"] and not wifi_internal_crypto:
         # The supplicant's mbedTLS backend. The ESP-IDF fork no longer requires mbedtls
         # from wpa_supplicant, bootloader_support, nvs_flash or esp_http_server, so a
-        # build without this requirement (and without HTTPS) links no mbedTLS at all.
+        # build without this requirement links no mbedTLS at all.
         sdk_requirements.append("mbedtls")
     if wifi_internal_crypto:
-        # Without WPA3, Enterprise and TLS the supplicant's built-in WPA2 crypto
+        # Without WPA3 and Enterprise the supplicant's built-in WPA2 crypto
         # suffices and is smaller than the MbedTLS/PSA crypto that its MbedTLS
         # backend pulls in through the cipher and md tables. Keep SHA-1 on that
         # internal path as well; otherwise wpa_supplicant's sha1_vector hook is
@@ -1194,13 +1194,11 @@ def _wifi_crypto(environment: Environment, values: Mapping[str, bool]) -> tuple[
             "whose companion runs the supplicant"
         )
     if sae_bearssl and wpa3_removed:
-        # The option would only add dead SAE code, and with HTTPS its symmetric
-        # primitives would collide with the supplicant's mbedTLS adapter.
+        # The option would only add dead SAE code.
         raise BuildError(
             f"USE_WIFI_WPA3_BEARSSL: {environment.name} builds without WPA3 (flash below 4 MB)"
         )
-    internal = (wpa3_removed or sae_bearssl) and not values.get("USE_WEB_HTTPS", False)
-    return sae_bearssl, internal
+    return sae_bearssl, wpa3_removed or sae_bearssl
 
 
 def _sdk_is_fork(environment: Environment) -> bool:
@@ -1213,13 +1211,13 @@ def _sdk_is_fork(environment: Environment) -> bool:
 
 def links_sdk_mbedtls(environment: Environment, values: Mapping[str, bool]) -> bool:
     """Whether the image links the SDK's mbedTLS. A stock ESP-IDF always does
-    (bootloader_support, nvs_flash and wpa_supplicant require it). On the fork only HTTPS
-    and the supplicant's mbedTLS backend select it; without it the application supplies
-    the SDK's image hash (src/platform/esp-idf/sdk_image_sha256.c)."""
-    if not _sdk_is_fork(environment) or values.get("USE_WEB_HTTPS", False):
+    (bootloader_support, nvs_flash and wpa_supplicant require it). On the fork only the
+    supplicant's mbedTLS backend selects it; without it the application supplies the SDK's
+    image hash (src/platform/esp-idf/sdk_image_sha256.c)."""
+    if not _sdk_is_fork(environment):
         return True
-    sae_bearssl, internal = _wifi_crypto(environment, values)
-    return values.get("USE_WIFI", False) and not (internal or sae_bearssl)
+    _, internal = _wifi_crypto(environment, values)
+    return values.get("USE_WIFI", False) and not internal
 
 
 def _has_kconfig_symbol(path: Path, symbol: str) -> bool:

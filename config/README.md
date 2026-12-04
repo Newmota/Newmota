@@ -194,9 +194,9 @@ with no runtime software fallback; unselected providers use BearSSL software. ES
 run WPA3 on BearSSL (see below) turn on `USE_CRYPTO_HW_SHA1`, `USE_CRYPTO_HW_SHA256` and
 `USE_CRYPTO_HW_P256` where the target has them, and Bouffalo Wi-Fi builds turn on
 `USE_CRYPTO_HW_SHA1` where the target has it; the other options are off by default and need
-device qualification before deployment. On Bouffalo the HTTPS server runs on
-BearSSL and uses the selected SHA-256 and AES providers. The options do not select the HTTPS
-implementation.
+device qualification before deployment. The HTTPS server of ESP and Bouffalo runs on
+BearSSL and uses the selected SHA-256, AES and, on ESP, P-256 providers. The options do not
+select the HTTPS implementation.
 
 | Target | SHA-1, SHA-224/256 | SHA-384/512 | AES-128/192/256 |
 | --- | --- | --- | --- |
@@ -257,8 +257,8 @@ WPA3-Personal on BearSSL instead of mbedTLS: SAE group 19 with hunting-and-pecki
 hash-to-element, as station and SoftAP, plus SAE-PK (access point keys on P-256 only) and
 OWE as station. The point arithmetic, ECDSA verify and ECDH use BearSSL's P-256 provider,
 so `USE_CRYPTO_HW_P256` also serves them. With the
-fork, an image links the SDK's mbedTLS only when a feature needs it (HTTPS, or WPA3 without
-this option); Compact images link none. Builds against an ESP-IDF without the fork, and
+fork, an image links the SDK's mbedTLS only for WPA3 without this option and for ESP-Hosted
+chips; HTTPS does not need it. Builds against an ESP-IDF without the fork, and
 environments built without WPA3 (below 4 MB flash) and ESP-Hosted
 chips (P4), whose companion runs the supplicant, reject the option.
 

@@ -44,13 +44,13 @@ constexpr std::int64_t kTimeScale = 8;
 bool random_works = true;
 
 /** @brief Reads the whole size; otherwise returns the result that ended the connection. */
-int read_all(std::uint8_t* const data, const std::size_t size) {
+int read_all(tls::Session& session, std::uint8_t* const data, const std::size_t size) {
     constexpr std::size_t kChunk = 1000; // Less than a record, so decrypted bytes stay behind.
     std::size_t offset = 0;
     while (offset < size) {
-        const int count = tls::read_tls(data + offset, std::min(kChunk, size - offset));
+        const int count = tls::read_tls(session, data + offset, std::min(kChunk, size - offset));
         if (count == tls::retry_read || count == tls::retry_write)
-            tls::wait_retry(count);
+            tls::wait_retry(session, count);
         else if (count <= 0)
             return count;
         else
@@ -59,12 +59,12 @@ int read_all(std::uint8_t* const data, const std::size_t size) {
     return 1;
 }
 
-int write_all(const std::uint8_t* const data, const std::size_t size) {
+int write_all(tls::Session& session, const std::uint8_t* const data, const std::size_t size) {
     std::size_t offset = 0;
     while (offset < size) {
-        const int count = tls::write_tls(data + offset, size - offset);
+        const int count = tls::write_tls(session, data + offset, size - offset);
         if (count == tls::retry_read || count == tls::retry_write)
-            tls::wait_retry(count);
+            tls::wait_retry(session, count);
         else if (count <= 0)
             return count;
         else
@@ -74,10 +74,10 @@ int write_all(const std::uint8_t* const data, const std::size_t size) {
 }
 
 /** @brief Answers requests until the connection ends; returns the last result. */
-int serve() {
+int serve(tls::Session& session) {
     for (;;) {
         std::uint8_t header[4];
-        int result = read_all(header, sizeof(header));
+        int result = read_all(session, header, sizeof(header));
         if (result <= 0)
             return result;
         const std::uint32_t size = static_cast<std::uint32_t>(header[0]) << 24U |
@@ -86,9 +86,9 @@ int serve() {
         if (size == kCloseRequest)
             return 1;
         std::vector<std::uint8_t> body(size);
-        result = read_all(body.data(), body.size());
+        result = read_all(session, body.data(), body.size());
         if (result > 0)
-            result = write_all(body.data(), body.size());
+            result = write_all(session, body.data(), body.size());
         if (result <= 0)
             return result;
     }
@@ -152,7 +152,7 @@ int main() {
                 getsockname(listener, reinterpret_cast<sockaddr*>(&address), &length) == 0,
         "listener");
     random_works = false;
-    require(!tls::accept_client(listener), "no session without random values");
+    require(tls::accept_client(listener) == nullptr, "no session without random values");
     random_works = true;
     std::printf("port %u\n", static_cast<unsigned>(ntohs(address.sin_port)));
 
@@ -164,11 +164,12 @@ int main() {
             client, SOL_SOCKET, SO_SNDBUF, &kSmallSendBuffer, sizeof(kSmallSendBuffer));
         set_timeout(client, SO_RCVTIMEO, 50);
         set_timeout(client, SO_SNDTIMEO, 50);
-        if (tls::accept_client(client))
-            std::printf("ended %d\n", serve());
+        auto* const session = tls::accept_client(client);
+        if (session != nullptr)
+            std::printf("ended %d\n", serve(*session));
         else
             std::printf("refused\n");
-        tls::close_tls();
+        tls::close_tls(session);
         (void)close(client);
     }
 }

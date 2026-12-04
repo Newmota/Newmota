@@ -11,14 +11,13 @@
 
 #include "newmota_features.h"
 #include "newmota/platform/web.h"
-#include "newmota/platform/web_tls_identity_der.h"
 #include "esp_http_server.h"
 #include "esp_httpd_priv.h"
 #if USE_WEB_HTTPS
-#include "esp_https_server.h"
+#include "newmota/platform/platform.h"
+#include "newmota/platform/web_tls_socket.h"
 #endif
 #include "esp_random.h"
-#include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -27,6 +26,9 @@
 #include <cstring>
 #include <string_view>
 #include <strings.h>
+#if USE_WEB_HTTPS
+#include <unistd.h>
+#endif
 
 namespace newmota::platform {
 namespace {
@@ -36,6 +38,84 @@ std::atomic<Phase> phase{Phase::idle};
 std::atomic<bool> cancelled{false};
 WebExchange exchange;
 httpd_handle_t server{};
+
+#if USE_WEB_HTTPS
+// The caller repeats a receive that timed out, as with the plain socket's recv_wait_timeout.
+constexpr std::uint32_t kReceiveMilliseconds = 1000U;
+// httpd never repeats a send. This gives a lost Wi-Fi segment time to be sent again.
+constexpr std::uint32_t kSendMilliseconds = 5000U;
+
+/** @brief Repeats a TLS read or write within its time and returns what httpd expects. */
+template <typename Transfer>
+int transfer_tls(const Transfer& transfer, const std::uint32_t milliseconds) {
+    const auto started = monotonic_milliseconds();
+    for (;;) {
+        const int result = transfer();
+        if (result >= 0)
+            return result;
+        if (result != web_tls_socket::retry_read && result != web_tls_socket::retry_write)
+            return HTTPD_SOCK_ERR_FAIL;
+        if (monotonic_milliseconds() - started >= milliseconds)
+            return HTTPD_SOCK_ERR_TIMEOUT;
+    }
+}
+
+web_tls_socket::Session& session_of(const httpd_handle_t handle, const int socket) {
+    return *static_cast<web_tls_socket::Session*>(httpd_sess_get_transport_ctx(handle, socket));
+}
+
+int receive_tls(
+    const httpd_handle_t handle, const int socket, char* const data, const std::size_t size, int) {
+    auto& session = session_of(handle, socket);
+    return transfer_tls(
+        [&] { return web_tls_socket::read_tls(session, data, size); }, kReceiveMilliseconds);
+}
+
+int send_tls(const httpd_handle_t handle, const int socket, const char* const data,
+    const std::size_t size, int) {
+    auto& session = session_of(handle, socket);
+    return transfer_tls(
+        [&] { return web_tls_socket::write_tls(session, data, size); }, kSendMilliseconds);
+}
+
+int pending_tls(const httpd_handle_t handle, const int socket) {
+    return static_cast<int>(web_tls_socket::pending_tls(session_of(handle, socket)));
+}
+
+/** @brief Runs the TLS handshake on httpd's task and attaches the session to its socket. */
+esp_err_t open_tls(const httpd_handle_t handle, const int socket) {
+    auto* const session = web_tls_socket::accept_client(socket);
+    if (session == nullptr)
+        return ESP_FAIL;
+    httpd_sess_set_transport_ctx(handle, socket, session, [](void* const context) {
+        web_tls_socket::close_tls(static_cast<web_tls_socket::Session*>(context));
+    });
+    (void)httpd_sess_set_recv_override(handle, socket, receive_tls);
+    (void)httpd_sess_set_send_override(handle, socket, send_tls);
+    (void)httpd_sess_set_pending_override(handle, socket, pending_tls);
+    return ESP_OK;
+}
+
+/** @brief Ends the TLS session while its socket is still open, then closes the socket. */
+void close_tls(const httpd_handle_t handle, const int socket) {
+    // httpd calls this after a failed open_tls() too, and then closes the socket itself.
+    if (httpd_sess_get_transport_ctx(handle, socket) == nullptr)
+        return;
+    httpd_sess_set_transport_ctx(handle, socket, nullptr, nullptr); // Frees the session.
+    (void)close(socket);
+}
+
+/**
+ * @brief Makes httpd look for a next request that is already received and decrypted.
+ * It waits in select(), where only new bytes on a socket count, and asks for pending bytes
+ * after that. Any control message ends the wait.
+ */
+void announce_pending(httpd_req_t* const request) {
+    auto* const data = static_cast<httpd_data*>(request->handle);
+    if (httpd_sess_pending(data, static_cast<httpd_req_aux*>(request->aux)->sd))
+        (void)httpd_queue_work(request->handle, [](void*) {}, nullptr);
+}
+#endif
 
 /** @brief Copies a complete selected header, rejecting truncation. */
 template <std::size_t N>
@@ -202,6 +282,9 @@ esp_err_t handle(httpd_req_t* request) {
             static_cast<ssize_t>(output.size));
     input.body.fill(0);
     phase.store(Phase::idle);
+#if USE_WEB_HTTPS
+    announce_pending(request);
+#endif
     // Returning failure after the complete response asks HTTPD to retire the session.
     return close && result == ESP_OK ? ESP_FAIL : result;
 }
@@ -213,32 +296,21 @@ bool web_start(const WebTlsIdentity* identity) {
     if (server != nullptr)
         return true;
 #if USE_WEB_HTTPS
-    if (identity == nullptr || identity->certificate_size == 0U)
-        return false;
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
-    httpd_ssl_config_t config = HTTPD_SSL_CONFIG_DEFAULT();
-#pragma GCC diagnostic pop
-    config.use_secure_element = false;
-    config.httpd.max_open_sockets = 2;
-    config.httpd.max_uri_handlers = 2;
-    config.httpd.max_resp_headers = 10;
-    config.httpd.max_req_hdr_len = 2048;
-    config.httpd.lru_purge_enable = true;
-    config.httpd.recv_wait_timeout = 1;
-    config.httpd.send_wait_timeout = 1;
-    config.httpd.uri_match_fn = httpd_uri_match_wildcard;
-    config.tls_handshake_timeout_ms = 10000;
-    config.servercert = identity->certificate.data();
-    config.servercert_len = identity->certificate_size;
-    config.prvtkey_pem = identity->private_key.data(); // DER is accepted too.
-    config.prvtkey_len = identity->private_key.size();
-    if (httpd_ssl_start(&server, &config) != ESP_OK)
+    if (identity == nullptr || !web_tls_socket::start_server(*identity))
         return false;
 #else
     (void)identity;
+#endif
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
+#if USE_WEB_HTTPS
+    config.server_port = 443;
+    config.stack_size = 10240;   // BearSSL signs on the stack.
+    config.max_open_sockets = 2; // Each one holds a TLS session.
+    config.open_fn = open_tls;
+    config.close_fn = close_tls;
+#else
     config.max_open_sockets = 4;
+#endif
     config.max_uri_handlers = 2;
     config.max_resp_headers = 10;
     config.max_req_hdr_len = 2048;
@@ -248,7 +320,6 @@ bool web_start(const WebTlsIdentity* identity) {
     config.uri_match_fn = httpd_uri_match_wildcard;
     if (httpd_start(&server, &config) != ESP_OK)
         return false;
-#endif
     httpd_uri_t route{};
     route.uri = "/*";
     route.handler = handle;

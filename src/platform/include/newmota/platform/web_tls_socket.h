@@ -17,34 +17,41 @@
 
 namespace newmota::platform::web_tls_socket {
 
+/** @brief One TLS connection, which exists from a successful handshake until close_tls(). */
+struct Session;
+
 /**
- * @brief Prepares the single-client TLS server around a persistent identity.
+ * @brief Prepares the TLS server around a persistent identity.
  * @param identity Must stay valid and unchanged; the server reads it in every handshake.
  * @return False for an unusable identity or without a random source; nothing may listen then.
  */
 [[nodiscard]] bool start_server(const WebTlsIdentity& identity);
 /**
  * @brief Runs a TLS handshake on the accepted socket within a bounded time.
- * @param socket A blocking socket with receive and send timeouts. The caller closes it.
+ * @param socket A blocking socket with receive and send timeouts. The caller closes it, after
+ *               close_tls() if there is a session.
+ * @return The session, or nullptr if the handshake failed or there is not enough memory.
  */
-[[nodiscard]] bool accept_client(int socket);
+[[nodiscard]] Session* accept_client(int socket);
 constexpr int retry_read = -2;
 constexpr int retry_write = -3;
 /** @brief Waits briefly for the socket readiness requested by a retry result. */
-void wait_retry(int result);
+void wait_retry(const Session& session, int result);
 /**
- * @brief Reads decrypted bytes from the active TLS socket.
+ * @brief Reads decrypted bytes.
  * @return The number of bytes, 0 after the client's close-notify, a retry value, or -1.
  *         No decrypted bytes are left after retry_read, so waiting for the socket is safe.
  */
-[[nodiscard]] int read_tls(void* destination, std::size_t size);
+[[nodiscard]] int read_tls(Session& session, void* destination, std::size_t size);
+/** @brief Returns the decrypted bytes that read_tls() gives without touching the socket. */
+[[nodiscard]] std::size_t pending_tls(const Session& session);
 /**
  * @brief Writes one encrypted record, which may take only a part of the data.
  * @return The number of bytes after the socket took the whole record, a retry value, or -1.
  *         After a retry value, call again with the same data.
  */
-[[nodiscard]] int write_tls(const void* source, std::size_t size);
-/** @brief Sends close-notify when possible and releases the session before its socket is closed. */
-void close_tls();
+[[nodiscard]] int write_tls(Session& session, const void* source, std::size_t size);
+/** @brief Sends close-notify when possible and frees the session; nullptr is ignored. */
+void close_tls(Session* session);
 
 } // namespace newmota::platform::web_tls_socket

@@ -152,6 +152,13 @@ test-crypto:
 	elif [ "$(HOSTAP_MODE)" = archive ]; then \
 		echo "hostap SAE test: $(HOSTAP) is missing from the ESP-IDF archive" >&2; exit 1; \
 	else echo "hostap SAE test: skipped (no $(HOSTAP))"; fi
+	@set -- $(WEB_ESP_SDKS); for version in 5.5 6.1; do \
+		if [ -f $$1/esp_http_server/src/httpd_main.c ]; then \
+			$(MAKE) --no-print-directory build/host/web-esp-server-$$version || exit 1; \
+		else \
+			rm -f build/host/web-esp-server-$$version; \
+			echo "ESP web server test: skipped (no $$1)"; \
+		fi; shift; done
 	@PYTHONPATH=tools $(PYTHON) -m unittest discover -s tools/tests/crypto -p 'test_*.py'
 
 # Rebuild this small host baseline each invocation so headers, compiler flags,
@@ -202,6 +209,26 @@ build/host/web-tls-server: $(BEARSSL_OBJ) $(WEB_TLS_SRC) force-crypto-host
 	@$(HOST_CXX) $(HOST_TEST_FLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer \
 		-Itools/tests/crypto/web_tls $(HOST_APP_INC) -I$(BEARSSL_ROOT)/src \
 		-I$(BEARSSL_ROOT)/extensions $(WEB_TLS_SRC) $(BEARSSL_OBJ) -o $@
+
+# The ESP web adapter on the real esp_http_server of ESP-IDF 5.5 and 6.1, for the same test.
+WEB_ESP_SRC := src/platform/esp-idf/web.cpp src/platform/web_tls_socket.cpp src/platform/web_response.cpp \
+	src/app/services/web/web_tls_certificate.cpp tools/tests/crypto/web_esp_server.cpp
+WEB_ESP_SDKS = $(eval WEB_ESP_SDKS := $(shell PYTHONPATH=tools $(PYTHON) -c 'from newmota.host import load_sdk_version; print(*(load_sdk_version(k).source / "components" for k in ("esp-idf", "esp-idf-v6.1")))'))$(WEB_ESP_SDKS)
+WEB_ESP_FLAGS = -fsanitize=address,undefined -fno-omit-frame-pointer -I$(CURDIR)/tools/tests/crypto/esp_httpd \
+	$(addprefix -isystem $(WEB_ESP_IDF)/,esp_http_server/include esp_http_server/src esp_http_server/src/util \
+	esp_http_server/src/port/esp32 http_parser esp_common/include esp_event/include)
+
+build/host/web-esp-server-5.5: WEB_ESP_IDF = $(word 1,$(WEB_ESP_SDKS))
+build/host/web-esp-server-6.1: WEB_ESP_IDF = $(word 2,$(WEB_ESP_SDKS))
+build/host/web-esp-server-%: $(BEARSSL_OBJ) $(WEB_ESP_SRC) force-crypto-host
+	@mkdir -p $@.objects
+	@cd $@.objects && $(HOST_CC) -std=gnu11 -w $(WEB_ESP_FLAGS) \
+		-Dbind=test_bind -Dsendto=test_sendto -c \
+		$(addprefix $(WEB_ESP_IDF)/,$(addprefix esp_http_server/src/,httpd_main.c httpd_parse.c httpd_sess.c \
+		httpd_txrx.c httpd_uri.c util/ctrl_sock.c) http_parser/http_parser.c)
+	@$(HOST_CXX) $(HOST_TEST_FLAGS) $(WEB_ESP_FLAGS) -Itools/tests/crypto/web_tls $(HOST_APP_INC) \
+		-I$(BEARSSL_ROOT)/src -I$(BEARSSL_ROOT)/extensions $(WEB_ESP_SRC) $(BEARSSL_OBJ) \
+		$@.objects/*.o -o $@
 
 all:
 	@$(NEWMOTA) build --all $(if $(JOBS),--jobs $(JOBS),)
