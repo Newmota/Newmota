@@ -192,7 +192,8 @@ They also include the corresponding BearSSL primitives. Unsupported targets reje
 selection at build time. Each selected provider uses hardware for every block operation,
 with no runtime software fallback; unselected providers use BearSSL software. ESP builds that
 run WPA3 on BearSSL (see below) turn on `USE_CRYPTO_HW_SHA1`, `USE_CRYPTO_HW_SHA256` and
-`USE_CRYPTO_HW_P256` where the target has them, and Bouffalo Wi-Fi builds turn on
+`USE_CRYPTO_HW_P256` where the target has them. ESP32-P4 applications turn on the same three, for
+HTTPS and Berry crypto. Bouffalo Wi-Fi builds turn on
 `USE_CRYPTO_HW_SHA1` where the target has it; the other options are off by default and need
 device qualification before deployment. The HTTPS server of ESP and Bouffalo runs on
 BearSSL and uses the selected SHA-256, AES and, on ESP, P-256 providers. The options do not

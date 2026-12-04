@@ -1944,15 +1944,20 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
     # ESP Wi-Fi builds (ESP-IDF 5.5 and 6.1) that keep WPA3 run it on BearSSL, with the hardware
     # SHA-1, SHA-256 and P-256 providers the target has. Beken and Bouffalo Wi-Fi builds run the
     # SDK's supplicant on the same backend. Off elsewhere; each can be turned off per build.
-    if (
+    esp_wpa3_bearssl = (
         use_wifi
         and not use_hosted  # the supplicant runs on the ESP-Hosted companion
         and environment.platform == "esp"
         and esp_keeps_wpa3(environment, bearssl=True)
+    )
+    if esp_wpa3_bearssl:
+        values["USE_WIFI_WPA3_BEARSSL"] = True
+    # ESP32-P4 applications use the same providers for HTTPS and Berry crypto.
+    if esp_wpa3_bearssl or (
+        environment.sdk_target == "esp32p4" and environment.role == "application"
     ):
         from newmota.crypto import HARDWARE_CRYPTO_TARGETS
 
-        values["USE_WIFI_WPA3_BEARSSL"] = True
         for name in ("USE_CRYPTO_HW_SHA1", "USE_CRYPTO_HW_SHA256", "USE_CRYPTO_HW_P256"):
             values[name] = environment.sdk_target in HARDWARE_CRYPTO_TARGETS[name]
     if use_wifi and environment.platform == "beken":
