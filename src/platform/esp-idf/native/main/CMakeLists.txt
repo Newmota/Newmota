@@ -132,13 +132,24 @@ if(NEWMOTA_USE_ETHERNET AND NOT EXISTS "$ENV{IDF_PATH}/components/esp_eth/src/sp
   )
 endif()
 
-# The ESP-IDF fork builds without mbedtls when no requirement selects it. bootloader_support
-# then leaves its application-side image hash to the application, which uses BearSSL.
-idf_build_get_property(newmota_build_components BUILD_COMPONENTS)
-if(NOT mbedtls IN_LIST newmota_build_components)
-  if(NOT NEWMOTA_USE_CRYPTO_SHA224_SHA256)
-    # links_sdk_mbedtls() in tools/newmota/platforms/esp/build.py predicted mbedTLS.
-    message(FATAL_ERROR "The build links no mbedTLS, but BearSSL SHA-256 for the SDK's image hash was not selected")
+# links_sdk_mbedtls() in tools/newmota/platforms/esp/build.py decides whether the image links the
+# SDK's mbedTLS. Without it the ESP-IDF fork's bootloader_support leaves its application-side
+# image hash to the application, which uses BearSSL.
+if(mbedtls IN_LIST NEWMOTA_SDK_REQUIREMENTS)
+  # The ESP32 hardware AES provider then shares the SDK driver's private engine lock.
+  target_compile_definitions(${COMPONENT_LIB} PRIVATE NEWMOTA_SDK_MBEDTLS=1)
+else()
+  idf_build_get_property(newmota_build_components BUILD_COMPONENTS)
+  if(mbedtls IN_LIST newmota_build_components)
+    set(newmota_mbedtls_users "")
+    foreach(component IN LISTS newmota_build_components)
+      idf_component_get_property(requires ${component} REQUIRES)
+      idf_component_get_property(priv_requires ${component} PRIV_REQUIRES)
+      if(mbedtls IN_LIST requires OR mbedtls IN_LIST priv_requires)
+        list(APPEND newmota_mbedtls_users ${component})
+      endif()
+    endforeach()
+    message(FATAL_ERROR "This build must not contain mbedtls, but these components require it: ${newmota_mbedtls_users}")
   endif()
   idf_component_get_property(newmota_bootloader_support_dir bootloader_support COMPONENT_DIR)
   set(newmota_sdk_image_sha256 "${NEWMOTA_ROOT}/src/platform/esp-idf/sdk_image_sha256.c")
@@ -167,10 +178,6 @@ if(NEWMOTA_USE_WIFI_WPA3_BEARSSL)
     # sha1-pbkdf2.c for every supplicant caller.
     target_link_options(${COMPONENT_LIB} INTERFACE "LINKER:--wrap=pbkdf2_sha1")
   endif()
-endif()
-if(mbedtls IN_LIST newmota_build_components)
-  # The ESP32 hardware AES provider then shares the SDK driver's private engine lock.
-  target_compile_definitions(${COMPONENT_LIB} PRIVATE NEWMOTA_SDK_MBEDTLS=1)
 endif()
 target_compile_options(${COMPONENT_LIB} PRIVATE
   $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>

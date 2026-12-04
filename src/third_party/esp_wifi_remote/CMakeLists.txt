@@ -9,10 +9,11 @@ else()
     set(wifi_remote_sources esp_wifi_remote_net2.c)
 endif()
 
+# Newmota: esp-tls is left out. No source here uses it, and it brings mbedtls into the build.
 idf_component_register(INCLUDE_DIRS include
                     SRCS ${wifi_remote_sources}
                     REQUIRES esp_event esp_netif
-                    PRIV_REQUIRES esp_wifi esp-tls vfs)
+                    PRIV_REQUIRES esp_wifi vfs)
 
 set(IDF_VER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/idf_v${IDF_VERSION_MAJOR}.${IDF_VERSION_MINOR}")
 

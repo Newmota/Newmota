@@ -1104,11 +1104,18 @@ def native_requirements(
                 "CONFIG_ESP_WIFI_EXTERNAL_CRYPTO": "y",
             }
         )
-    if values["USE_WIFI"] and not wifi_internal_crypto:
-        # The supplicant's mbedTLS backend. The ESP-IDF fork no longer requires mbedtls
-        # from wpa_supplicant, bootloader_support, nvs_flash or esp_http_server, so a
-        # build without this requirement links no mbedTLS at all.
+    if links_sdk_mbedtls(environment, values):
+        # Without this requirement the component is not part of the build at all;
+        # native/main/CMakeLists.txt stops the build if another component requires it.
         sdk_requirements.append("mbedtls")
+    elif (
+        values.get("USE_BLE", False)
+        and not values["USE_WIFI"]
+        and environment.capabilities.get("wifi") is True
+    ):
+        # On a chip with Wi-Fi, bt brings in esp_wifi and its supplicant, though nothing calls
+        # them. The supplicant then needs no crypto, but its mbedTLS backend is the default.
+        native_settings["CONFIG_ESP_WIFI_EXTERNAL_CRYPTO"] = "y"
     if wifi_internal_crypto:
         # Without WPA3 and Enterprise the supplicant's built-in WPA2 crypto
         # suffices and is smaller than the MbedTLS/PSA crypto that its MbedTLS
@@ -1212,12 +1219,15 @@ def _sdk_is_fork(environment: Environment) -> bool:
 def links_sdk_mbedtls(environment: Environment, values: Mapping[str, bool]) -> bool:
     """Whether the image links the SDK's mbedTLS. A stock ESP-IDF always does
     (bootloader_support, nvs_flash and wpa_supplicant require it). On the fork only the
-    supplicant's mbedTLS backend selects it; without it the application supplies the SDK's
-    image hash (src/platform/esp-idf/sdk_image_sha256.c)."""
+    supplicant's mbedTLS backend needs it, so never an ESP-Hosted build, whose companion runs
+    the supplicant. Without it the application supplies the SDK's image hash
+    (src/platform/esp-idf/sdk_image_sha256.c)."""
     if not _sdk_is_fork(environment):
         return True
     _, internal = _wifi_crypto(environment, values)
-    return values.get("USE_WIFI", False) and not internal
+    return (
+        values.get("USE_WIFI", False) and not values.get("USE_ESP_HOSTED", False) and not internal
+    )
 
 
 def _has_kconfig_symbol(path: Path, symbol: str) -> bool:

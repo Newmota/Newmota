@@ -141,8 +141,10 @@ endif()
 ### to support ESP-Hosted events, make esp_event a public requirement
 list(APPEND driver_requires esp_event)
 
+# Newmota: esp_http_client and openthread are left out. No source here uses them, and both
+# bring mbedtls into the build.
 idf_component_register(SRCS ${srcs}
-	PRIV_REQUIRES soc esp_netif esp_timer driver esp_wifi bt esp_http_client console wpa_supplicant openthread
+	PRIV_REQUIRES soc esp_netif esp_timer driver esp_wifi bt console wpa_supplicant
 	REQUIRES ${driver_requires}
 	INCLUDE_DIRS ${pub_include}
 	PRIV_INCLUDE_DIRS ${priv_include})

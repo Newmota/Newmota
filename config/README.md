@@ -258,12 +258,13 @@ WPA3-Personal on BearSSL instead of mbedTLS: SAE group 19 with hunting-and-pecki
 hash-to-element, as station and SoftAP, plus SAE-PK (access point keys on P-256 only) and
 OWE as station. The point arithmetic, ECDSA verify and ECDH use BearSSL's P-256 provider,
 so `USE_CRYPTO_HW_P256` also serves them. With the
-fork, an image links the SDK's mbedTLS only for WPA3 without this option and for ESP-Hosted
-chips; HTTPS does not need it. Builds against an ESP-IDF without the fork, and
+fork, an image links the SDK's mbedTLS only for WPA3 without this option; HTTPS, Bluetooth and
+ESP-Hosted do not need it. In every other build the component is left out, and the build stops if an
+SDK component requires it. Builds against an ESP-IDF without the fork, and
 environments built without WPA3 (below 4 MB flash) and ESP-Hosted
 chips (P4), whose companion runs the supplicant, reject the option.
 
-It is on by default, application and Safeboot, in every ESP environment on ESP-IDF 5.5 that
+It is on by default, application and Safeboot, in every ESP environment that
 keeps WPA3 and has its own Wi-Fi radio. The C5, C6 and C61 Safeboot images keep WPA3 only
 with this option: with the mbedTLS supplicant they do not fit the 832 KiB recovery slot.
 C3, C5 and C6 Safeboot leave out SAE-PK, OWE and WPA3 SoftAP. Set `USE_WIFI_WPA3_BEARSSL: false` in `features` to
