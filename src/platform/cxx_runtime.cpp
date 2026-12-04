@@ -20,7 +20,6 @@
 
 #include <bits/functexcept.h>
 #include <cstdlib>
-#include <new>
 
 namespace std {
 void __throw_bad_exception() {
@@ -90,14 +89,3 @@ void __verbose_terminate_handler() {
     std::abort();
 }
 } // namespace __gnu_cxx
-
-// libstdc++ implements the nothrow forms as a try/catch around the throwing form,
-// which needs the personality routine and turns allocation failure into an abort
-// once the helpers above no longer throw. Allocate directly instead.
-void* operator new(const std::size_t size, const std::nothrow_t&) noexcept {
-    return std::malloc(size ? size : 1U);
-}
-
-void* operator new[](const std::size_t size, const std::nothrow_t&) noexcept {
-    return std::malloc(size ? size : 1U);
-}
