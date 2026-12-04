@@ -168,12 +168,14 @@ void close_card(void* const context) {
 }
 
 #if SOC_SDMMC_HOST_SUPPORTED
+#if defined(SDMMC_SLOT0_IOMUX_PIN_NUM_CLK) || defined(SDMMC_SLOT1_IOMUX_PIN_NUM_CLK)
 /** @brief Reports whether the pins equal one slot's dedicated IOMUX pins. */
 [[nodiscard]] bool iomux_pins(const SdCardConfig& config, const bool four_bit, const int clock,
     const int command, const int d0, const int d1, const int d2, const int d3) {
     return config.clock == clock && config.command == command && config.d0 == d0 &&
            (!four_bit || (config.d1 == d1 && config.d2 == d2 && config.d3 == d3));
 }
+#endif
 
 #if CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE
 /** @brief ESP-Hosted's Wi-Fi companion owns this slot; ESP-IDF would re-initialize it. */
