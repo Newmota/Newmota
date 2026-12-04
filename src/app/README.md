@@ -20,8 +20,8 @@ Builds without a configured PSRAM bus mode omit it.
 | `include/` | Public application headers and the command/core type declarations |
 
 The current normal application path includes Wi-Fi onboarding and recovery AP behavior,
-HTTP+Gzip browser UI on Compact and Safeboot builds, HTTPS+Brotli by default on Standard/Large
-application profiles across all platform families, configurable plain MQTT with LWT/group/fallback routing and
+HTTP+Gzip browser UI by default on Compact, Standard and Safeboot builds, HTTPS+Brotli by default on
+Large application profiles across all platform families, configurable plain MQTT with LWT/group/fallback routing and
 retained publications. Application MQTT working buffers are allocated only while persisted
 settings enable the broker. When Berry and MQTT are both selected, scripts can `import mqtt`
 to publish strings or bytes and subscribe with topic callbacks; filters are restored after

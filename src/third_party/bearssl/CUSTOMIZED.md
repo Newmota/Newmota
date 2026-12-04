@@ -77,7 +77,7 @@ come back, and every include follows. Second, the ESP8266 and Arduino-only parts
 are removed rather than carried as dead code, and the remaining Tasmota branding becomes
 Newmota branding.
 
-`HEADER_RENAMES`, `REMOVED_SOURCES`, and `EDITED_SOURCES` in
+`HEADER_RENAMES`, `REMOVED_SOURCES`, `ADDED_SOURCES`, and `EDITED_SOURCES` in
 [`tools/newmota/crypto.py`](../../../../tools/newmota/crypto.py) declare this. For a file
 that is not listed in `EDITED_SOURCES`, the include line is the entire diff.
 
@@ -114,6 +114,12 @@ Edited files:
 | `src/ec/ec_prime_i15.c`, `src/ec/ec_secp521r1.c`, `src/ec/ecdsa_i15_sign_raw.c`, `src/ec/ecdsa_i15_vrfy_raw.c` | P-521 is compiled, advertised, and accepted only when `BR_MAX_EC_SIZE` is at least 521, as upstream Tasmota did later (`479e99612`); with the configured 384, `br_ec_prime_i15` no longer offers a curve its i15 buffers cannot hold |
 | `src/ec/_ec_p256_m15.c`, `src/ec/_ec_c25519_m15.c`, `src/hash/_sha_hal_idf5x.c` | dropped the `!defined(ESP8266)` guard and comment, which were inert on every target that compiles them |
 
+Added file:
+
+| File | Reason |
+| --- | --- |
+| `src/ssl/ssl_server.c` | initializes and resets a TLS server context. The pinned tree has the server's handshake code but not this file. It comes unmodified from `bearssl-esp8266` commit `634592a1e6fb10f48eb857a903c1543bf518428c`, which the pinned tree is based on; its content is the one of BearSSL's first public import |
+
 Every other edit is inert for the targets that compile the file: Newmota never defines `ESP8266`,
 and `BR_LOMUL=1` already selects the only implementation set the tree ships. The P-521 guard
 is the one behavioural edit: it removes a curve the configured `BR_MAX_EC_SIZE` cannot hold,
@@ -128,6 +134,9 @@ shims, source selection, and portable wrappers live outside this directory.
 # From the NewmotaNG root, with a Tasmota clone in TASMOTA_ROOT.
 git -C "$TASMOTA_ROOT" archive --format=tar 48da93dca8728c4c246b33a2d7f23c0ecaa056f0 \
     lib/lib_ssl/bearssl-esp8266 | tar -x -C src/third_party/bearssl --strip-components=3
+# With a bearssl-esp8266 clone in BEARSSL_ROOT.
+git -C "$BEARSSL_ROOT" show 634592a1e6fb10f48eb857a903c1543bf518428c:src/ssl/ssl_server.c \
+    > src/third_party/bearssl/src/ssl/ssl_server.c
 ```
 
 `tools/tests/crypto/test_bearssl_import.py` (run by `make test-crypto`) checks that `IMPORT_BLOBS.txt` still describes the

@@ -48,6 +48,14 @@ REMOVED_SOURCES: dict[str, str] = {
     "src/settings.c": "Arduino configuration table that only listed the removed ESP8266 macro",
 }
 
+# Upstream files that the pinned tree leaves out, with the reason. They come unmodified from the
+# bearssl-esp8266 revision that the pinned tree is based on.
+BEARSSL_UPSTREAM_REPOSITORY = "https://github.com/earlephilhower/bearssl-esp8266"
+BEARSSL_UPSTREAM_COMMIT = "634592a1e6fb10f48eb857a903c1543bf518428c"
+ADDED_SOURCES: dict[str, str] = {
+    "src/ssl/ssl_server.c": "initialization and reset of a TLS server context",
+}
+
 # Files changed beyond the mechanical header rename, with the reason. Everything else that
 # differs from the pinned tree differs only in an include line.
 EDITED_SOURCES: dict[str, str] = {
@@ -217,6 +225,17 @@ PRIMITIVE_SOURCES: dict[str, tuple[str, ...]] = {
         "ssl/ssl_rec_gcm.c",
         "x509/x509_decoder.c",
     ),
+    # TLS 1.2 server with one P-256 certificate, ECDHE_ECDSA and AES-128-GCM.
+    "TLS_SERVER": (
+        "rand/hmac_drbg.c",
+        "rand/sysrng.c",
+        "ssl/ssl_engine.c",
+        "ssl/ssl_hashes.c",
+        "ssl/ssl_hs_server.c",
+        "ssl/ssl_rec_gcm.c",
+        "ssl/ssl_scert_single_ec.c",
+        "ssl/ssl_server.c",
+    ),
     "RSA_SIGN": (
         "rsa/rsa_i15_pkcs1_sign.c",
         "rsa/rsa_pkcs1_sig_pad.c",
@@ -226,23 +245,23 @@ PRIMITIVE_SOURCES: dict[str, tuple[str, ...]] = {
 }
 
 # Imported sources that no portable selection uses, matched by path prefix, with the
-# reason those units are outside the selected portable primitive and client profiles.
+# reason those units are outside the selected portable primitive, client and server profiles.
 UNSELECTED_REASONS: dict[str, str] = {
     "ec/_ec_c25519_m15.c": "ESP32 ROM EC implementation behind USE_SHA_ROM",
     "ec/_ec_p256_m15.c": "ESP32 ROM EC implementation behind USE_SHA_ROM",
     "hash/_sha_hal_idf5x.c": "ESP-IDF SHA HAL implementation behind USE_SHA_ROM",
     "hash/ghash_ctmul64.c": "SSE2-only GHASH, not a portable selection",
     "hash/ghash_pclmul.c": "x86 PCLMULQDQ-only GHASH, not a portable selection",
-    "hash/md5sha1.c": "the client profile uses the TLS 1.2 SHA-256 PRF",
+    "hash/md5sha1.c": "the client and the server use the TLS 1.2 SHA-256 PRF",
     "hash/mgf1.c": "only the RSA key generation path needs it",
     "kdf/shake.c": "SHA-3, deferred",
     "symcipher/chacha20_sse2.c": "SSE2-only ChaCha20, not a portable selection",
     "symcipher/des_": "DES is outside the required primitive surface",
     "codec/pemdec.c": "the client authenticates leaf DER certificates by pin",
-    "codec/pemenc.c": "the client does not emit certificates",
+    "codec/pemenc.c": "the client does not emit certificates; the server sends DER",
     "rsa/": "outside the selected RSA signing and client verification algorithms",
-    "rand/": "outside the client's seeded HMAC-DRBG",
-    "ssl/": "outside the bounded TLS 1.2 ECDHE/GCM client profile",
+    "rand/": "outside the seeded HMAC-DRBG of the TLS client and server",
+    "ssl/": "outside the bounded TLS 1.2 ECDHE/GCM client and server profiles",
     "x509/": "outside leaf certificate decoding and the selected private-key decoder",
     # RFC 6979 signers derive deterministic nonces from the private key and
     # reduced message hash without external entropy. Signing is Phase 1 scope.

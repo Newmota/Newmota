@@ -192,8 +192,11 @@ They also include the corresponding BearSSL primitives. Unsupported targets reje
 selection at build time. Each selected provider uses hardware for every block operation,
 with no runtime software fallback; unselected providers use BearSSL software. ESP builds that
 run WPA3 on BearSSL (see below) turn on `USE_CRYPTO_HW_SHA1`, `USE_CRYPTO_HW_SHA256` and
-`USE_CRYPTO_HW_P256` where the target has them; the other options are off by default and need
-device qualification before deployment. They do not select the SDK's HTTPS implementation.
+`USE_CRYPTO_HW_P256` where the target has them, and Bouffalo Wi-Fi builds turn on
+`USE_CRYPTO_HW_SHA1` where the target has it; the other options are off by default and need
+device qualification before deployment. On Bouffalo the HTTPS server runs on
+BearSSL and uses the selected SHA-256 and AES providers. The options do not select the HTTPS
+implementation.
 
 | Target | SHA-1, SHA-224/256 | SHA-384/512 | AES-128/192/256 |
 | --- | --- | --- | --- |
@@ -268,24 +271,24 @@ build the SDK's mbedTLS supplicant instead.
 On Beken it is on by default in every Wi-Fi build for BK7231N, BK7238 and BK7252N, whose
 prebuilt supplicant was built on mbedTLS; BK7231T and BK7252 archives carry their own wolfSSL
 crypto and reject the option. It replaces the
-BDK's `crypto_mbedtls.c` under the prebuilt supplicant with the same BearSSL backend, plus HMAC, PBKDF2-SHA1 and SHA-384/512; without
-HTTPS the image then links no mbedTLS. SAE uses group 19 only: the mbedTLS backend also
+BDK's `crypto_mbedtls.c` under the prebuilt supplicant with the same BearSSL backend, plus HMAC, PBKDF2-SHA1 and SHA-384/512; the
+image then links no mbedTLS, with or without HTTPS. SAE uses group 19 only: the mbedTLS backend also
 offered group 20 (P-384). The supplicant thread gets an 8 KiB stack for BearSSL's P-256 code
 and its WPA2 PSK thread 2 KiB instead of 1 KiB for PBKDF2.
 Every Beken Wi-Fi build takes the supplicant's random numbers from the hardware TRNG instead
 of the prebuilt `os_get_random()`, which uses unseeded libc `rand()`.
 
-On Bouffalo it is opt-in (off by default) and needs the Newmota BouffaloSDK fork, which
+On Bouffalo it is on by default in every Wi-Fi build and needs the Newmota BouffaloSDK fork, which
 `config/sdk/bouffalo.toml` pins. On BL616 and BL618DG the fork's `CONFIG_WIFI6_EXTERNAL_CRYPTO`
 builds the Wi-Fi 6 supplicant without its mbedTLS adapter, and the same BearSSL backend as on
 Beken provides SAE, the hashes, HMAC, PBKDF2-SHA1, SHA-384/512 and AES. SAE uses group 19
 only; the mbedTLS backend also offered groups 20 and 21. The supplicant task gets 3072 words
 (12 KiB) instead of the prebuilt library's 1408 (`CONFIG_WIFI6_WPA_STACK_DEPTH`). On BL602 the
 fork's `CONFIG_WIFI4_EXTERNAL_HASH` takes only the supplicant's MD5, SHA-1 and SHA-256 from
-BearSSL; SAE and AES stay on the SDK's `blcrypto_suite`. Without HTTPS a Bouffalo image with the
-option links no mbedTLS (`CONFIG_MBEDTLS` off), and Safeboot checks the image SHA-256 with BearSSL.
-Safeboot environments cannot be inherited by a `user_config` file, so a personal build turns it
-on for the application image only.
+BearSSL; SAE and AES stay on the SDK's `blcrypto_suite`. A Bouffalo image with the option links no
+mbedTLS (`CONFIG_MBEDTLS` off), with or without HTTPS, and Safeboot checks the image SHA-256 with BearSSL.
+Safeboot environments cannot be inherited by a `user_config` file, so a personal build can turn
+it off for the application image only.
 
 ## SDK logging
 

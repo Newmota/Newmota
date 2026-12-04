@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from newmota.crypto import (
+    ADDED_SOURCES,
     BEARSSL_METADATA,
     BEARSSL_ROOT,
     BEARSSL_SOURCE_ROOT,
@@ -46,6 +47,7 @@ class BearSSLImportTest(unittest.TestCase):
     def test_declared_import_paths_match_the_tree(self):
         expected = set(recorded_blobs()) - set(REMOVED_SOURCES) - set(HEADER_RENAMES)
         expected.update(HEADER_RENAMES.values())
+        expected.update(ADDED_SOURCES)
         self.assertEqual(present_import_paths(), expected)
         for name in BEARSSL_METADATA:
             self.assertTrue((BEARSSL_ROOT / name).is_file(), name)

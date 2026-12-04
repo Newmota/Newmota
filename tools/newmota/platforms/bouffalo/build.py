@@ -613,13 +613,8 @@ def native_requirements(
                     "CONFIG_WIFI6_WPA_STACK_DEPTH": "3072",
                 }
             )
-    # The supplicants' stock crypto backends and HTTPS link mbedTLS; with the BearSSL
-    # backend and no HTTPS nothing in the image does.
-    native_settings["CONFIG_MBEDTLS"] = (
-        "n"
-        if values.get("USE_WIFI_WPA3_BEARSSL", False) and not values.get("USE_WEB_HTTPS", False)
-        else "y"
-    )
+    # Only the supplicants' stock crypto backends link mbedTLS.
+    native_settings["CONFIG_MBEDTLS"] = "n" if values.get("USE_WIFI_WPA3_BEARSSL", False) else "y"
     if values.get("USE_WEB_HTTPS", False):
         sources.append("platform/web_tls_socket.cpp")
     return tuple(sources), tuple(sdk_requirements), native_settings

@@ -138,7 +138,7 @@ test-host:
 # Opt-in BearSSL checks; run after changing the crypto import or its extensions.
 test-crypto:
 	@mkdir -p build/host
-	@$(MAKE) --no-print-directory build/host/crypto-primitives-test
+	@$(MAKE) --no-print-directory build/host/crypto-primitives-test build/host/web-tls-server
 	@build/host/crypto-primitives-test
 	@$(HOST_CXX) -std=c++17 -Wall -Wextra -Wconversion -Werror \
 		-Isrc/platform/include -Itools/tests/crypto/esp-idf \
@@ -192,6 +192,16 @@ build/host/crypto-primitives-test: $(BEARSSL_OBJ) $(CRYPTO_KAT_SRC) $(CRYPTO_KAT
 		$(CRYPTO_KAT_SRC) \
 		$(BEARSSL_OBJ) \
 		-o $@
+
+# The real HTTPS server code on POSIX sockets; test_web_tls_server.py connects to it.
+WEB_TLS_SRC := src/platform/web_tls_socket.cpp src/app/services/web/web_tls_certificate.cpp \
+	tools/tests/crypto/web_tls_server.cpp
+
+build/host/web-tls-server: $(BEARSSL_OBJ) $(WEB_TLS_SRC) force-crypto-host
+	@mkdir -p $(dir $@)
+	@$(HOST_CXX) $(HOST_TEST_FLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer \
+		-Itools/tests/crypto/web_tls $(HOST_APP_INC) -I$(BEARSSL_ROOT)/src \
+		-I$(BEARSSL_ROOT)/extensions $(WEB_TLS_SRC) $(BEARSSL_OBJ) -o $@
 
 all:
 	@$(NEWMOTA) build --all $(if $(JOBS),--jobs $(JOBS),)

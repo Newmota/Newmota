@@ -274,6 +274,8 @@ class FeatureSpec:
 # Platforms that create the HTTPS key and certificate with BearSSL. AmebaD and Pico keep the
 # SDK's mbedTLS for it, as for their TLS server.
 WEB_TLS_BEARSSL_PLATFORMS = ("esp", "beken", "bouffalo")
+# Platforms whose HTTPS server runs on BearSSL (platform/web_tls_socket.cpp).
+WEB_TLS_SERVER_PLATFORMS = ("beken", "bouffalo")
 # ESP targets whose vector units esp-dsp's assembly kernels drive for Newmota.
 ESP_DSP_TARGETS = ("esp32s3", "esp32p4")
 # Cortex-M33 SDK targets whose spectrum FFT runs on CMSIS-DSP.
@@ -1490,6 +1492,7 @@ CRYPTO_PRIMITIVE_DEPENDENCIES = {
     "EC": ("INT_I15",),
     "TLS12_PRF": ("HMAC", "SHA224_SHA256"),
     "TLS_CLIENT": ("AES", "ECDSA_VERIFY", "GHASH", "MULTIHASH", "SHA384_SHA512", "TLS12_PRF"),
+    "TLS_SERVER": ("AES", "ECDSA_SIGN", "GHASH", "MULTIHASH", "TLS12_PRF"),
     "RSA_SIGN": ("INT_I15", "SHA224_SHA256"),
     "GCM": ("AES", "GHASH"),
     "CCM": ("AES",),
@@ -1515,6 +1518,8 @@ def crypto_selection(
 
     selection = environment.crypto
     all_primitives = set(PRIMITIVE_SOURCES) | set(EXTENSION_SOURCES)
+    if environment.platform not in WEB_TLS_SERVER_PLATFORMS:
+        all_primitives.remove("TLS_SERVER")
     if selection is None:
         berry = {"MD5", "SHA256", "RANDOM"} if environment.role == "application" else set()
         if (
@@ -1588,6 +1593,8 @@ def crypto_selection(
         and values.get("USE_WEB_HTTPS", False)
     ):
         primitives.add("ECDSA_SIGN")
+        if environment.platform in WEB_TLS_SERVER_PLATFORMS:
+            primitives.add("TLS_SERVER")
     # The prebuilt Beken supplicant and the Bouffalo Wi-Fi 6 supplicant built with
     # CONFIG_WIFI6_EXTERNAL_CRYPTO take HMAC, PBKDF2-SHA1 and SHA-384/512 from their backend
     # (src/platform/crypto/hostap_hash_bearssl.c); ESP-IDF compiles hostap's own.
