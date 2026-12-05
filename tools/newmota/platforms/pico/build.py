@@ -475,7 +475,7 @@ def native_requirements(
         # CMSIS-DSP takes its compiler intrinsics from the SDK's CMSIS-Core headers.
         sdk_requirements.append("cmsis_core_headers")
     native_settings: dict[str, str] = {}
-    if values.get("USE_BERRY_WEBCLIENT_TLS", False):
+    if values.get("USE_BERRY_WEBCLIENT_TLS", False) or values.get("USE_MQTT_TLS", False):
         sdk_requirements.append("pico_rand")
     if values.get("USE_BLE", False):
         if environment.sdk_board not in ("pico_w", "pico2_w"):

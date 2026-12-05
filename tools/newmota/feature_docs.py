@@ -109,6 +109,10 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
         "Wi-Fi through an ESP-Hosted companion; Hosted, HostedOta and HostedLoad.",
     ),
     "USE_MQTT": ("Network and time", "MQTT client and commands."),
+    "USE_MQTT_TLS": (
+        "Network and time",
+        "MQTT over TLS with the broker pinned by its public key (MqttFingerprint, SetOption132).",
+    ),
     "USE_HA_DISCOVERY": (
         "Network and time",
         "Home Assistant MQTT discovery: one retained message per entity (SetOption19 1 = off).",

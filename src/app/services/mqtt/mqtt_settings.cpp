@@ -118,6 +118,8 @@ void MqttSettings::reset() {
     offline_lwt = true;
     enabled = false;
     secure = false;
+    tls_use_fingerprint = false;
+    tls_fingerprints = {};
     std::memcpy(topic_storage.data(), kDefaultTopicTemplate.data(), kDefaultTopicTemplate.size());
     topic_length = static_cast<std::uint8_t>(kDefaultTopicTemplate.size());
 }
@@ -309,7 +311,8 @@ bool MqttSettings::operator==(const MqttSettings& other) const {
            username_length == other.username_length && password_length == other.password_length &&
            topic_length == other.topic_length && port == other.port &&
            keep_alive_seconds == other.keep_alive_seconds && enabled == other.enabled &&
-           secure == other.secure && host_storage == other.host_storage &&
+           secure == other.secure && tls_use_fingerprint == other.tls_use_fingerprint &&
+           tls_fingerprints == other.tls_fingerprints && host_storage == other.host_storage &&
            client_id_storage == other.client_id_storage &&
            username_storage == other.username_storage &&
            password_storage == other.password_storage && topic_storage == other.topic_storage &&

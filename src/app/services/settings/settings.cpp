@@ -107,7 +107,10 @@ constexpr std::size_t kMqttSize =
 constexpr std::uint16_t kMqttExtensionTag = 15;
 constexpr std::size_t kMqttExtensionSize =
     1 + 1 + MqttSettings::kFullTopicCapacity + 3 * (1 + MqttSettings::kPrefixCapacity) +
-    MqttSettings::kGroupCount * (1 + MqttSettings::kTopicCapacity) + 4 + 2;
+    MqttSettings::kGroupCount * (1 + MqttSettings::kTopicCapacity) + 4 + 2 +
+    MqttSettings::kFingerprintCount * MqttSettings::kFingerprintSize;
+// Version 2 adds the TLS fingerprints; pre-alpha records of version 1 are not migrated.
+constexpr std::uint8_t kMqttExtensionVersion = 2;
 constexpr std::uint16_t kTelemetryTag = 9;
 constexpr std::uint16_t kTelemetrySize = 2;
 constexpr std::uint16_t kDeviceNameTag = 11;
@@ -618,7 +621,7 @@ class SensorSettingsReader final : public RecordSlotReader {
     write_u16(output.data() + position, kMqttExtensionTag);
     write_u16(output.data() + position + 2, kMqttExtensionSize);
     position += 4;
-    output[position++] = 1U;
+    output[position++] = kMqttExtensionVersion;
     output[position++] = data.mqtt.full_topic_length;
     for (const auto c : data.mqtt.full_topic_storage)
         output[position++] = static_cast<std::uint8_t>(c);
@@ -641,9 +644,13 @@ class SensorSettingsReader final : public RecordSlotReader {
         (data.mqtt.group_topic_mode ? 4U : 0U) | (data.mqtt.only_json ? 8U : 0U) |
         (data.mqtt.no_retain ? 16U : 0U) | (data.mqtt.power_retain ? 32U : 0U) |
         (data.mqtt.info_retain ? 64U : 0U) | (data.mqtt.state_retain ? 128U : 0U) |
-        (data.mqtt.status_retain ? 256U : 0U) | (data.mqtt.power_index ? 512U : 0U);
+        (data.mqtt.status_retain ? 256U : 0U) | (data.mqtt.power_index ? 512U : 0U) |
+        (data.mqtt.tls_use_fingerprint ? 1024U : 0U);
     write_u16(output.data() + position, mqtt_flags);
     position += 2;
+    for (const auto& fingerprint : data.mqtt.tls_fingerprints)
+        for (const auto byte : fingerprint)
+            output[position++] = byte;
 
     write_u16(output.data() + position, kTelemetryTag);
     write_u16(output.data() + position + 2, kTelemetrySize);
@@ -1442,7 +1449,8 @@ void canonicalize_hardware(HardwareConfiguration& configuration) {
             continue;
         }
         if (tag == kMqttExtensionTag) {
-            if (found_mqtt_extension || length != kMqttExtensionSize || input[position++] != 1U)
+            if (found_mqtt_extension || length != kMqttExtensionSize ||
+                input[position++] != kMqttExtensionVersion)
                 return false;
             found_mqtt_extension = true;
             auto& mqtt = decoded.mqtt;
@@ -1465,7 +1473,7 @@ void canonicalize_hardware(HardwareConfiguration& configuration) {
             position += 2;
             const auto flags = read_u16(input + position);
             position += 2;
-            if (flags > 1023U)
+            if (flags > 2047U)
                 return false;
             mqtt.response_topic = flags & 1U;
             mqtt.offline_lwt = flags & 2U;
@@ -1477,6 +1485,10 @@ void canonicalize_hardware(HardwareConfiguration& configuration) {
             mqtt.state_retain = flags & 128U;
             mqtt.status_retain = flags & 256U;
             mqtt.power_index = flags & 512U;
+            mqtt.tls_use_fingerprint = flags & 1024U;
+            for (auto& fingerprint : mqtt.tls_fingerprints)
+                for (auto& byte : fingerprint)
+                    byte = input[position++];
             if (!mqtt.valid())
                 return false;
             continue;
@@ -2244,6 +2256,9 @@ bool Settings::option(const std::uint16_t index, std::uint8_t& value) const {
     case 104U:
         value = data_.mqtt.no_retain;
         return true;
+    case 132U:
+        value = data_.mqtt.tls_use_fingerprint;
+        return true;
     default:
         break;
     }
@@ -2310,6 +2325,9 @@ SettingsUpdateResult Settings::set_option(const std::uint16_t index, const std::
         break;
     case 104U:
         candidate.mqtt.no_retain = value != 0U;
+        break;
+    case 132U:
+        candidate.mqtt.tls_use_fingerprint = value != 0U;
         break;
     default:
         break;

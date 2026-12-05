@@ -321,6 +321,14 @@ OPTIONAL_FEATURES = {
         platforms=("esp", "beken", "bouffalo", "pico"),
         crypto=("TLS_CLIENT",),
     ),
+    # MQTT over TLS on the shared client; broker pinned by its public key (SetOption132 1).
+    # Off by default in every profile; a YAML turns it on. Safeboot stays plain.
+    "USE_MQTT_TLS": FeatureSpec(
+        ("platform/tls_client.cpp", "app/services/mqtt/mqtt_tls_stream.cpp"),
+        dependencies=("USE_MQTT", "USE_WIFI"),
+        platforms=("esp", "beken", "bouffalo", "pico"),
+        crypto=("TLS_CLIENT",),
+    ),
     # Plan 44: Home Assistant MQTT discovery, one retained message per entity.
     "USE_HA_DISCOVERY": FeatureSpec(
         ("app/services/mqtt/ha_discovery.cpp",),
@@ -1625,7 +1633,10 @@ def crypto_selection(
         sources += ("src/app/services/berry/modules/crypto/crypto_module.cpp",)
     if "SPAKE2P_MATTER" in berry:
         sources += ("src/app/services/berry/modules/crypto/crypto_spake2p.c",)
-    if "RANDOM" in berry or (values is not None and values.get("USE_BERRY_WEBCLIENT_TLS", False)):
+    if "RANDOM" in berry or (
+        values is not None
+        and (values.get("USE_BERRY_WEBCLIENT_TLS", False) or values.get("USE_MQTT_TLS", False))
+    ):
         sources += (
             ("src/platform/esp-idf/crypto_random.cpp",)
             if environment.platform == "esp"
@@ -2039,8 +2050,9 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
     # Matter shows the energy meter only where both are built, unless it is set.
     if "USE_MATTER_ENERGY" not in overrides:
         values["USE_MATTER_ENERGY"] = values["USE_MATTER"] and values["USE_ENERGY"]
-    if values["USE_BERRY_WEBCLIENT_TLS"] and not webclient_entropy:
-        raise BuildError("USE_BERRY_WEBCLIENT_TLS requires a supported platform entropy source")
+    for name in ("USE_BERRY_WEBCLIENT_TLS", "USE_MQTT_TLS"):
+        if values[name] and not webclient_entropy:
+            raise BuildError(f"{name} requires a supported platform entropy source")
     # Selected native modules may add C crypto primitives to the profile's own set.
     values.update(crypto_selection(environment, values)[0])
     # These parts have no safe model ID, especially with an invalid calendar.

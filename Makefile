@@ -138,7 +138,8 @@ test-host:
 # Opt-in BearSSL checks; run after changing the crypto import or its extensions.
 test-crypto:
 	@mkdir -p build/host
-	@$(MAKE) --no-print-directory build/host/crypto-primitives-test build/host/web-tls-server
+	@$(MAKE) --no-print-directory build/host/crypto-primitives-test build/host/web-tls-server \
+		build/host/tls-client-test
 	@build/host/crypto-primitives-test
 	@$(HOST_CXX) -std=c++17 -Wall -Wextra -Wconversion -Werror \
 		-Isrc/platform/include -Itools/tests/crypto/esp-idf \
@@ -209,6 +210,14 @@ build/host/web-tls-server: $(BEARSSL_OBJ) $(WEB_TLS_SRC) force-crypto-host
 	@$(HOST_CXX) $(HOST_TEST_FLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer \
 		-Itools/tests/crypto/web_tls $(HOST_APP_INC) -I$(BEARSSL_ROOT)/src \
 		-I$(BEARSSL_ROOT)/extensions $(WEB_TLS_SRC) $(BEARSSL_OBJ) -o $@
+
+# The real TLS client with key pins on POSIX sockets; test_tls_client.py serves it.
+TLS_CLIENT_SRC := src/platform/tls_client.cpp tools/tests/crypto/tls_client_test.cpp
+
+build/host/tls-client-test: $(BEARSSL_OBJ) $(TLS_CLIENT_SRC) force-crypto-host
+	@mkdir -p $(dir $@)
+	@$(HOST_CXX) $(HOST_TEST_FLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer \
+		-Isrc/platform/include -I$(BEARSSL_ROOT)/src $(TLS_CLIENT_SRC) $(BEARSSL_OBJ) -o $@
 
 # The ESP web adapter on the real esp_http_server of ESP-IDF 5.5 and 6.1, for the same test.
 WEB_ESP_SRC := src/platform/esp-idf/web.cpp src/platform/web_tls_socket.cpp src/platform/web_response.cpp \

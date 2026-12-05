@@ -182,6 +182,22 @@ may occupy RAM while MQTT is disabled. The application allocates the MQTT runtim
 the persisted broker is enabled; its application message router remains resident for WebUI
 and power-state consumers.
 
+### TLS MQTT
+
+With `USE_MQTT_TLS`, `MqttTLS 1` runs the broker connection over TLS 1.2 (ECDHE with ECDSA or
+RSA certificates, AES-128-GCM). The setting applies without a restart. `SetOption132 1` pins the
+broker by the SHA-256 of its public key (SubjectPublicKeyInfo): `MqttFingerprint1` and
+`MqttFingerprint2` each take 64 hex digits, with spaces, colons or dashes allowed between them,
+and `0` empties a slot. A match in either slot accepts the broker; no chain, date or host name is
+checked. Each connection logs `MQT: Server fingerprint: ...`, and a refused key logs the same
+value, ready to copy into a slot. The value is what
+`openssl x509 -pubkey -noout -in broker.crt | openssl pkey -pubin -outform der | openssl dgst -sha256`
+prints. `SetOption132 0` (CA mode, the default) is not implemented yet, so the connection fails
+with `MQT: TLS CA mode unavailable`. A TLS failure never falls back to plain TCP. The TLS session
+and its 16 KiB record buffer are allocated for each connection and freed when it ends; without
+memory the attempt fails and retries after `MqttRetry`. Builds without the feature and Safeboot
+report "TLS unavailable" and stay disconnected while `MqttTLS` is on.
+
 Application images also provide 16 persisted Tasmota-style civil timers through `Timers`,
 `Timer1`–`Timer16`, `Latitude`, `Longitude`, and `Sunrise`. A `TimerN` query returns one
 record; `Timers` reports the global enable state. Actions 0–2 use an available Power endpoint.

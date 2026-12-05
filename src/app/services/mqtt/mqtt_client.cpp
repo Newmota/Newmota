@@ -683,9 +683,13 @@ void MqttClient::poll(const std::uint32_t now) {
     }
     if (phase_ == SessionPhase::idle || phase_ == SessionPhase::backoff) {
         ++stats_.connect_attempts;
-        if (stream_.open(stream_.context, config_.host(), config_.port(), config_.secure()) !=
-            platform::TcpStreamOpenResult::accepted) {
-            last_error_ = config_.secure() ? "TLS unavailable" : "transport open failed";
+        const auto opened =
+            stream_.open(stream_.context, config_.host(), config_.port(), config_.secure());
+        if (opened != platform::TcpStreamOpenResult::accepted) {
+            // A TLS stream reports a session it cannot allocate as failed, like TCP.
+            last_error_ = config_.secure() && opened == platform::TcpStreamOpenResult::unavailable
+                              ? "TLS unavailable"
+                              : "transport open failed";
             schedule_retry(now, true);
             return;
         }

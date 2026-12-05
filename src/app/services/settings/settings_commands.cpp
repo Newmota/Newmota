@@ -406,6 +406,51 @@ CommandStatus ap_command(const CommandRequest& request, Settings& settings, Comm
                mqtt.secure ? "ON" : "OFF");
 }
 
+#if USE_MQTT_TLS
+using MqttFingerprint = std::array<std::uint8_t, MqttSettings::kFingerprintSize>;
+
+/** @brief Parses 64 hex digits; spaces, colons and dashes between them are ignored. */
+[[nodiscard]] bool parse_mqtt_fingerprint(const std::string_view text, MqttFingerprint& output) {
+    MqttFingerprint value{};
+    std::size_t digits = 0U;
+    for (const char c : text) {
+        if (c == ' ' || c == ':' || c == '-')
+            continue;
+        unsigned nibble = 0U;
+        if (c >= '0' && c <= '9')
+            nibble = static_cast<unsigned>(c - '0');
+        else if (c >= 'a' && c <= 'f')
+            nibble = static_cast<unsigned>(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F')
+            nibble = static_cast<unsigned>(c - 'A' + 10);
+        else
+            return false;
+        if (digits == value.size() * 2U)
+            return false;
+        auto& byte = value[digits / 2U];
+        byte = static_cast<std::uint8_t>(byte << 4U | nibble);
+        ++digits;
+    }
+    if (digits != value.size() * 2U)
+        return false;
+    output = value;
+    return true;
+}
+
+/** @brief Writes one fingerprint slot as Tasmota does: uppercase hex pairs and spaces. */
+[[nodiscard]] bool write_mqtt_fingerprint(
+    CommandOutput& output, const unsigned index, const MqttFingerprint& value) {
+    constexpr char kHex[] = "0123456789ABCDEF";
+    std::array<char, 3U * MqttSettings::kFingerprintSize> text{};
+    for (std::size_t i = 0U; i < value.size(); ++i) {
+        text[i * 3U] = kHex[value[i] >> 4U];
+        text[i * 3U + 1U] = kHex[value[i] & 0x0fU];
+        text[i * 3U + 2U] = i + 1U < value.size() ? ' ' : '\0';
+    }
+    return output.format("{\"MqttFingerprint%u\":\"%s\"}", index, text.data());
+}
+#endif
+
 /** @brief Handles bounded MQTT broker settings and enablement commands. */
 CommandStatus mqtt_command(
     const CommandRequest& request, Settings& settings, CommandOutput& output) {
@@ -447,6 +492,11 @@ CommandStatus mqtt_command(
     const bool timeout = support::ascii_iequals(name, "mqtttimeout");
     const bool enable = support::ascii_iequals(name, "mqttenable");
     const bool tls = support::ascii_iequals(name, "mqtttls");
+#if USE_MQTT_TLS
+    const bool fingerprint = support::ascii_iequals(name, "mqttfingerprint");
+#else
+    constexpr bool fingerprint = false;
+#endif
     bool* state = nullptr;
     const char* key = nullptr;
     if (support::ascii_iequals(name, "powerretain")) {
@@ -506,12 +556,15 @@ CommandStatus mqtt_command(
     } else if (tls) {
         key = "MqttTLS";
         state = &candidate.secure;
-    } else
+    } else if (fingerprint)
+        key = "MqttFingerprint";
+    else
         return CommandStatus::unknown;
     const auto index = request.has_index ? request.index : 1U;
     if ((prefix && (index < 1U || index > 3U)) ||
         (group && (index < 1U || index > MqttSettings::kGroupCount)) ||
-        (request.has_index && !prefix && !group))
+        (fingerprint && (index < 1U || index > MqttSettings::kFingerprintCount)) ||
+        (request.has_index && !prefix && !group && !fingerprint))
         return CommandStatus::invalid;
     if (!request.is_query()) {
         bool valid = true;
@@ -551,6 +604,15 @@ CommandStatus mqtt_command(
                 candidate.set_group_topic(index - 1U, value == "0"   ? std::string_view{}
                                                       : value == "1" ? std::string_view{"tasmotas"}
                                                                      : value);
+#if USE_MQTT_TLS
+        else if (fingerprint) {
+            auto& slot = candidate.tls_fingerprints[index - 1U];
+            if (value == "0")
+                slot = {};
+            else
+                valid = parse_mqtt_fingerprint(value, slot);
+        }
+#endif
         else if (state != nullptr) {
             const auto parsed = parse_command_state(value);
             valid = parsed == CommandState::off || parsed == CommandState::on;
@@ -609,7 +671,13 @@ CommandStatus mqtt_command(
                   output.json_string(
                       prefix ? candidate.prefix(index - 1U) : candidate.group_topic(index - 1U)) &&
                   output.write("}");
-    } else if (state)
+    }
+#if USE_MQTT_TLS
+    else if (fingerprint)
+        written = write_mqtt_fingerprint(
+            output, static_cast<unsigned>(index), candidate.tls_fingerprints[index - 1U]);
+#endif
+    else if (state)
         written = output.format("{\"%s\":\"%s\"}", key, *state ? "ON" : "OFF");
     else
         written = output.format("{\"%s\":%u}", key,

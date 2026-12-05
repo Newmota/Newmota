@@ -40,6 +40,8 @@ struct MqttSettings final {
     static constexpr std::string_view kDefaultFullTopic = "%prefix%/%topic%/";
     static constexpr std::string_view kDefaultTopicTemplate = "Newmota_%06X";
     static constexpr std::string_view kDefaultClientIdTemplate = "DVES_%06X";
+    static constexpr std::size_t kFingerprintCount = 2;
+    static constexpr std::size_t kFingerprintSize = 32;
 
     std::array<char, kHostCapacity> host_storage{};
     std::array<char, kClientIdCapacity> client_id_storage{};
@@ -79,6 +81,10 @@ struct MqttSettings final {
     std::uint16_t keep_alive_seconds{60U};
     bool enabled{};
     bool secure{};
+    /** @brief SetOption132: authenticate a TLS broker by fingerprint instead of a CA. */
+    bool tls_use_fingerprint{};
+    /** @brief MqttFingerprint1/2: SHA-256 of the broker's SubjectPublicKeyInfo; zero is empty. */
+    std::array<std::array<std::uint8_t, kFingerprintSize>, kFingerprintCount> tls_fingerprints{};
 
     /** @brief Constructs disabled settings with the default base topic. */
     MqttSettings();

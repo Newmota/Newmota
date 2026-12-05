@@ -29,58 +29,169 @@ extern "C" {
 namespace newmota::platform {
 namespace {
 
-/** @brief Verifies the pinned leaf and exposes its decoded key for ECDHE signature verification. */
-struct LeafValidator {
+/**
+ * @brief Finds the SubjectPublicKeyInfo in a leaf certificate's DER as it streams in.
+ *
+ * Certificate and TBSCertificate are entered; in TBSCertificate the optional [0] version
+ * is skipped, then serial number, signature algorithm, issuer, validity and subject. The
+ * sixth field, tag and length included, goes to the digest. DER that does not fit this
+ * shape, or a length above 32 bits, stops the search.
+ */
+class KeyLocator final {
+  public:
+    /** @brief Feeds certificate bytes and hashes those of the SubjectPublicKeyInfo. */
+    void push(const unsigned char* data, std::size_t size, br_sha256_context& digest) {
+        while (size != 0U && phase_ != Phase::found && phase_ != Phase::invalid) {
+            if (phase_ == Phase::header) {
+                header_[header_size_++] = *data++;
+                --size;
+                header_complete(digest);
+                continue;
+            }
+            const auto amount = std::min<std::size_t>(size, remaining_);
+            if (phase_ == Phase::key)
+                br_sha256_update(&digest, data, amount);
+            data += amount;
+            size -= amount;
+            remaining_ -= static_cast<std::uint32_t>(amount);
+            if (remaining_ == 0U)
+                phase_ = phase_ == Phase::key ? Phase::found : Phase::header;
+        }
+    }
+
+    /** @brief Reports whether the whole SubjectPublicKeyInfo went to the digest. */
+    [[nodiscard]] bool found() const { return phase_ == Phase::found; }
+
+  private:
+    enum class Phase : std::uint8_t { header, skip, key, found, invalid };
+
+    /** @brief Acts on one tag and length once all their bytes have arrived. */
+    void header_complete(br_sha256_context& digest) {
+        if (header_size_ == 1U) {
+            if ((header_[0] & 0x1fU) == 0x1fU)
+                phase_ = Phase::invalid; // no multi-byte tags in these fields
+            return;
+        }
+        const unsigned first = header_[1];
+        const std::size_t extra = first < 0x80U ? 0U : first & 0x7fU;
+        if (first == 0x80U || extra > 4U) {
+            phase_ = Phase::invalid;
+            return;
+        }
+        if (header_size_ < 2U + extra)
+            return;
+        std::uint32_t length = first < 0x80U ? first : 0U;
+        for (std::size_t i = 0U; i < extra; ++i)
+            length = length << 8U | header_[2U + i];
+        const unsigned tag = header_[0];
+        const auto header_size = header_size_;
+        header_size_ = 0U;
+        remaining_ = length;
+        if (depth_ < 2U) {
+            // Certificate, then TBSCertificate: both SEQUENCEs whose content follows.
+            phase_ = tag == 0x30U ? Phase::header : Phase::invalid;
+            ++depth_;
+            return;
+        }
+        if (fields_ == 0U && !version_seen_ && tag == 0xa0U) {
+            version_seen_ = true;
+            phase_ = length == 0U ? Phase::header : Phase::skip;
+            return;
+        }
+        if (fields_ == 5U) {
+            if (tag != 0x30U || length == 0U) {
+                phase_ = Phase::invalid;
+                return;
+            }
+            br_sha256_update(&digest, header_.data(), header_size);
+            phase_ = Phase::key;
+            return;
+        }
+        ++fields_;
+        phase_ = length == 0U ? Phase::header : Phase::skip;
+    }
+
+    std::array<unsigned char, 6U> header_{};
+    std::uint32_t remaining_{};
+    std::uint8_t header_size_{};
+    std::uint8_t depth_{};
+    std::uint8_t fields_{};
+    bool version_seen_{};
+    Phase phase_{Phase::header};
+};
+
+/**
+ * @brief Accepts the leaf by a SHA-256 pin and exposes its decoded key for ECDHE signatures.
+ *
+ * A certificate pin hashes the whole leaf DER; a key pin hashes only its SubjectPublicKeyInfo.
+ * Either way the leaf must also decode, because the handshake needs its key.
+ */
+struct PinValidator {
     const br_x509_class* vtable{};
-    TlsCertificatePin expected{};
+    std::array<TlsDigest, 2U> expected{};
+    TlsDigest actual{};
     br_sha256_context digest{};
     br_x509_decoder_context decoder{};
+    KeyLocator locator{};
+    bool key_pins{};
     bool leaf_seen{};
     bool reading_leaf{};
+    bool hashed{};
     bool matched{};
 
     static void start_chain(const br_x509_class** context, const char*) {
-        auto& self = *reinterpret_cast<LeafValidator*>(context);
+        auto& self = *reinterpret_cast<PinValidator*>(context);
         self.leaf_seen = false;
         self.reading_leaf = false;
+        self.hashed = false;
         self.matched = false;
     }
 
     static void start_cert(const br_x509_class** context, std::uint32_t) {
-        auto& self = *reinterpret_cast<LeafValidator*>(context);
+        auto& self = *reinterpret_cast<PinValidator*>(context);
         self.reading_leaf = !self.leaf_seen;
         self.leaf_seen = true;
         if (self.reading_leaf) {
             br_sha256_init(&self.digest);
             br_x509_decoder_init(&self.decoder, nullptr, nullptr, nullptr, nullptr);
+            self.locator = {};
         }
     }
 
     static void append(
         const br_x509_class** context, const unsigned char* data, const std::size_t size) {
-        auto& self = *reinterpret_cast<LeafValidator*>(context);
-        if (self.reading_leaf) {
+        auto& self = *reinterpret_cast<PinValidator*>(context);
+        if (!self.reading_leaf)
+            return;
+        if (self.key_pins)
+            self.locator.push(data, size, self.digest);
+        else
             br_sha256_update(&self.digest, data, size);
-            br_x509_decoder_push(&self.decoder, data, size);
-        }
+        br_x509_decoder_push(&self.decoder, data, size);
     }
 
     static void end_cert(const br_x509_class** context) {
-        auto& self = *reinterpret_cast<LeafValidator*>(context);
+        auto& self = *reinterpret_cast<PinValidator*>(context);
         if (!self.reading_leaf)
             return;
-        TlsCertificatePin actual{};
-        br_sha256_out(&self.digest, actual.data());
-        self.matched = actual == self.expected && br_x509_decoder_last_error(&self.decoder) == 0;
+        self.reading_leaf = false;
+        self.hashed = !self.key_pins || self.locator.found();
+        if (!self.hashed)
+            return;
+        br_sha256_out(&self.digest, self.actual.data());
+        bool match = false;
+        for (const auto& slot : self.expected)
+            match |= slot != TlsDigest{} && slot == self.actual;
+        self.matched = match && br_x509_decoder_last_error(&self.decoder) == 0;
     }
 
     static unsigned end_chain(const br_x509_class** context) {
-        const auto& self = *reinterpret_cast<const LeafValidator*>(context);
+        const auto& self = *reinterpret_cast<const PinValidator*>(context);
         return self.matched ? 0U : BR_ERR_X509_NOT_TRUSTED;
     }
 
     static const br_x509_pkey* get_key(const br_x509_class* const* context, unsigned* usage) {
-        const auto& self = *reinterpret_cast<const LeafValidator*>(context);
+        const auto& self = *reinterpret_cast<const PinValidator*>(context);
         if (!self.matched)
             return nullptr;
         if (usage)
@@ -89,9 +200,9 @@ struct LeafValidator {
     }
 };
 
-constexpr br_x509_class kLeafValidator = {sizeof(LeafValidator), LeafValidator::start_chain,
-    LeafValidator::start_cert, LeafValidator::append, LeafValidator::end_cert,
-    LeafValidator::end_chain, LeafValidator::get_key};
+constexpr br_x509_class kPinValidator = {sizeof(PinValidator), PinValidator::start_chain,
+    PinValidator::start_cert, PinValidator::append, PinValidator::end_cert, PinValidator::end_chain,
+    PinValidator::get_key};
 
 /** @brief Pumps encrypted bytes until the engine can accept or deliver application data. */
 TcpStreamIoState advance(
@@ -168,15 +279,14 @@ bool start_engine(br_ssl_client_context& client, const br_x509_class** validator
 struct TlsClient::Session {
     TcpStream stream{};
     br_ssl_client_context client{};
-    LeafValidator leaf{};
+    PinValidator validator{};
     RecordBuffer record{};
 };
 
 TlsClient::TlsClient() = default;
 TlsClient::~TlsClient() = default;
 
-TlsStartResult TlsClient::start(
-    const TcpStream stream, const char* host, const TlsCertificatePin& pin) {
+TlsStartResult TlsClient::start_session(const TcpStream stream, const char* host) {
     close();
     Seed entropy;
     if (crypto_random(entropy, sizeof(entropy)) != CryptoRandomResult::success)
@@ -186,15 +296,31 @@ TlsStartResult TlsClient::start(
     if (session_) {
         auto& state = *session_;
         state.stream = stream;
-        state.leaf.vtable = &kLeafValidator;
-        state.leaf.expected = pin;
-        if (start_engine(state.client, &state.leaf.vtable, state.record, host, entropy))
+        state.validator.vtable = &kPinValidator;
+        if (start_engine(state.client, &state.validator.vtable, state.record, host, entropy))
             result = TlsStartResult::started;
     }
     for (volatile auto& byte : entropy)
         byte = 0U;
     if (result != TlsStartResult::started)
         close();
+    return result;
+}
+
+TlsStartResult TlsClient::start(
+    const TcpStream stream, const char* host, const TlsCertificatePin& pin) {
+    const auto result = start_session(stream, host);
+    if (result == TlsStartResult::started)
+        session_->validator.expected[0] = pin;
+    return result;
+}
+
+TlsStartResult TlsClient::start(const TcpStream stream, const char* host, const TlsKeyPins& pins) {
+    const auto result = start_session(stream, host);
+    if (result == TlsStartResult::started) {
+        session_->validator.expected = pins.slots;
+        session_->validator.key_pins = true;
+    }
     return result;
 }
 
@@ -232,6 +358,37 @@ TcpStreamIoState TlsClient::flush() {
     auto& engine = session_->client.eng;
     br_ssl_engine_flush(&engine, 0);
     return advance(engine, session_->stream, BR_SSL_SENDAPP | BR_SSL_RECVREC, true);
+}
+
+bool TlsClient::receive_pending() const {
+    // The one record buffer serves both directions: while it holds a partial or a decrypted
+    // incoming record, the engine offers neither an outgoing record nor room for data.
+    const auto state = br_ssl_engine_current_state(&session_->client.eng);
+    return (state & (BR_SSL_CLOSED | BR_SSL_SENDREC | BR_SSL_SENDAPP)) == 0U;
+}
+
+int TlsClient::last_error() const {
+    return br_ssl_engine_last_error(&session_->client.eng);
+}
+
+bool TlsClient::server_key(TlsDigest& digest) const {
+    const auto& validator = session_->validator;
+    if (!validator.key_pins || !validator.hashed)
+        return false;
+    digest = validator.actual;
+    return true;
+}
+
+void TlsClient::close_notify() {
+    auto& engine = session_->client.eng;
+    br_ssl_engine_close(&engine);
+    std::size_t size{};
+    const auto* data = br_ssl_engine_sendrec_buf(&engine, &size);
+    if (data == nullptr)
+        return;
+    const auto result = session_->stream.write(session_->stream.context, data, size);
+    if (result.state == TcpStreamIoState::progressed)
+        br_ssl_engine_sendrec_ack(&engine, result.size);
 }
 
 void TlsClient::close() {

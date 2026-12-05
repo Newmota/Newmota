@@ -149,6 +149,9 @@
 #endif
 #include "services/mqtt/mqtt_commands.h"
 #include "services/mqtt/mqtt_service.h"
+#if USE_MQTT_TLS
+#include "services/mqtt/mqtt_tls_stream.h"
+#endif
 #endif
 #if USE_TIMERS
 #include "services/timers/timer_service.h"
@@ -404,6 +407,10 @@ struct MqttRuntime final {
     MessageRouter owned_messages{};
 #endif
     MessageRouter* messages{};
+#if USE_MQTT_TLS
+    // Wraps the shared stream; holds a TLS session only while a secure connection exists.
+    MqttTlsStream tls{platform::tcp_stream()};
+#endif
     MqttClient client;
     MqttService service;
     MqttCommandService commands;
@@ -424,8 +431,12 @@ struct MqttRuntime final {
 #else
         : messages(&owned_messages),
 #endif
-          client(platform::tcp_stream()), service(*messages, client.transport()),
-          commands(*messages, command_processor, service) {
+#if USE_MQTT_TLS
+          client(tls.stream()),
+#else
+          client(platform::tcp_stream()),
+#endif
+          service(*messages, client.transport()), commands(*messages, command_processor, service) {
     }
 
     ~MqttRuntime() {
@@ -1457,6 +1468,13 @@ void ApplyMqttConfiguration() {
     }
     config.set_keep_alive_seconds(stored.keep_alive_seconds);
     config.set_secure(stored.secure);
+#if USE_MQTT_TLS
+    platform::TlsKeyPins pins{};
+    pins.slots = stored.tls_fingerprints;
+    runtime.tls.configure(
+        stored.tls_use_fingerprint ? MqttTlsMode::key_pin : MqttTlsMode::certificate_authority,
+        pins);
+#endif
     config.set_retry_seconds(stored.retry_seconds);
     config.set_timeout_seconds(stored.timeout_seconds);
     std::string_view runtime_topic = stored.topic();
@@ -1514,7 +1532,11 @@ void ApplyMqttConfiguration() {
     mqtt_inactive_reported = false;
     AddLog(LogLevel::info, "MQT: configured broker=%.*s port=%u%s",
         static_cast<int>(stored.host().size()), stored.host().data(),
-        static_cast<unsigned int>(stored.port), stored.secure ? " (TLS unavailable)" : "");
+        static_cast<unsigned int>(stored.port),
+        !stored.secure ? ""
+        : USE_MQTT_TLS
+            ? (stored.tls_use_fingerprint ? " TLS (fingerprint)" : " TLS (CA unavailable)")
+            : " (TLS unavailable)");
 }
 
 /** @brief Reconfigures MQTT and owns its runtime only while enabled. */
