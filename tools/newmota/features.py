@@ -316,7 +316,7 @@ OPTIONAL_FEATURES = {
         profiles=STANDARD_PROFILES,
     ),
     "USE_BERRY_WEBCLIENT_TLS": FeatureSpec(
-        ("platform/webclient_tls.cpp",),
+        ("platform/tls_client.cpp",),
         dependencies=("USE_BERRY_WEBCLIENT",),
         platforms=("esp", "beken", "bouffalo", "pico"),
         crypto=("TLS_CLIENT",),

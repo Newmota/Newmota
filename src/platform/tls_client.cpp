@@ -1,5 +1,5 @@
 /*
-  webclient_tls.cpp - portable outbound TLS for Berry webclient
+  tls_client.cpp - portable outbound BearSSL TLS client sessions
 
   Copyright (C) 2026 Christian Baars and Newmota contributors
 
@@ -9,10 +9,10 @@
   (at your option) any later version.
 */
 
-/** @file webclient_tls.cpp
- * @brief Adapts the BearSSL engine to the independent nonblocking TCP slot.
+/** @file tls_client.cpp
+ * @brief Adapts the BearSSL client engine to a nonblocking TcpStream.
  */
-#include "newmota/platform/webclient_tls.h"
+#include "newmota/platform/tls_client.h"
 
 #include "newmota/platform/crypto_random.h"
 
@@ -26,13 +26,13 @@ extern "C" {
 #include <new>
 #include <string_view>
 
-namespace newmota::platform::webclient_tls {
+namespace newmota::platform {
 namespace {
 
 /** @brief Verifies the pinned leaf and exposes its decoded key for ECDHE signature verification. */
 struct LeafValidator {
     const br_x509_class* vtable{};
-    CertificatePin expected{};
+    TlsCertificatePin expected{};
     br_sha256_context digest{};
     br_x509_decoder_context decoder{};
     bool leaf_seen{};
@@ -69,7 +69,7 @@ struct LeafValidator {
         auto& self = *reinterpret_cast<LeafValidator*>(context);
         if (!self.reading_leaf)
             return;
-        CertificatePin actual{};
+        TlsCertificatePin actual{};
         br_sha256_out(&self.digest, actual.data());
         self.matched = actual == self.expected && br_x509_decoder_last_error(&self.decoder) == 0;
     }
@@ -93,20 +93,9 @@ constexpr br_x509_class kLeafValidator = {sizeof(LeafValidator), LeafValidator::
     LeafValidator::start_cert, LeafValidator::append, LeafValidator::end_cert,
     LeafValidator::end_chain, LeafValidator::get_key};
 
-struct Session {
-    TcpStream stream{};
-    br_ssl_client_context client{};
-    LeafValidator leaf{};
-    // One full-size record accommodates peers without maximum-fragment negotiation.
-    std::array<unsigned char, BR_SSL_BUFSIZE_MONO> record{};
-};
-
-std::unique_ptr<Session> session{};
-
 /** @brief Pumps encrypted bytes until the engine can accept or deliver application data. */
-TcpStreamIoState advance(unsigned wanted, const bool sending) {
-    auto& engine = session->client.eng;
-    const auto& stream = session->stream;
+TcpStreamIoState advance(
+    br_ssl_engine_context& engine, const TcpStream& stream, unsigned wanted, const bool sending) {
     for (unsigned count = 0U; count < 8U; ++count) {
         const unsigned state = br_ssl_engine_current_state(&engine);
         if (state & BR_SSL_CLOSED)
@@ -138,59 +127,84 @@ TcpStreamIoState advance(unsigned wanted, const bool sending) {
     return TcpStreamIoState::would_block;
 }
 
+// One full-size record accommodates peers without maximum-fragment negotiation.
+using RecordBuffer = std::array<unsigned char, BR_SSL_BUFSIZE_MONO>;
+using Seed = unsigned char[32];
+
+/**
+ * @brief Configures the engine shared by every validator and starts the handshake.
+ * @param validator The owner's validator; it and @p record live as long as @p client.
+ * @return False when the engine refuses to start.
+ */
+bool start_engine(br_ssl_client_context& client, const br_x509_class** validator,
+    RecordBuffer& record, const char* host, const Seed& entropy) {
+    auto& engine = client.eng;
+    constexpr std::uint16_t suites[] = {
+        BR_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, BR_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256};
+    br_ssl_client_zero(&client);
+    br_ssl_engine_set_versions(&engine, BR_TLS12, BR_TLS12);
+    br_ssl_engine_set_suites(&engine, suites, sizeof(suites) / sizeof(suites[0]));
+    br_ssl_engine_set_x509(&engine, validator);
+    br_ssl_engine_set_ec(&engine, &br_ec_all_m15);
+    br_ssl_engine_set_ecdsa(&engine, br_ecdsa_i15_vrfy_asn1);
+    br_ssl_engine_set_rsavrfy(&engine, br_rsa_i15_pkcs1_vrfy);
+    br_ssl_engine_set_hash(&engine, br_sha256_ID, &br_sha256_vtable);
+    br_ssl_engine_set_hash(&engine, br_sha384_ID, &br_sha384_vtable);
+    br_ssl_engine_set_hash(&engine, br_sha512_ID, &br_sha512_vtable);
+    br_ssl_engine_set_prf_sha256(&engine, br_tls12_sha256_prf);
+    br_ssl_engine_set_aes_ctr(&engine, &br_aes_ct_ctr_vtable);
+    br_ssl_engine_set_ghash(&engine, br_ghash_ctmul32);
+    br_ssl_engine_set_gcm(&engine, &br_sslrec_in_gcm_vtable, &br_sslrec_out_gcm_vtable);
+    br_ssl_engine_add_flags(&engine, BR_OPT_NO_RENEGOTIATION);
+    br_ssl_engine_set_buffer(&engine, record.data(), record.size(), 0);
+    br_ssl_engine_inject_entropy(&engine, entropy, sizeof(entropy));
+    const bool numeric =
+        std::string_view(host).find_first_not_of("0123456789.") == std::string_view::npos;
+    return br_ssl_client_reset(&client, numeric ? nullptr : host, 0) != 0;
+}
+
 } // namespace
 
-StartResult start(TcpStream stream, const char* host, const CertificatePin& pin) {
+struct TlsClient::Session {
+    TcpStream stream{};
+    br_ssl_client_context client{};
+    LeafValidator leaf{};
+    RecordBuffer record{};
+};
+
+TlsClient::TlsClient() = default;
+TlsClient::~TlsClient() = default;
+
+TlsStartResult TlsClient::start(
+    const TcpStream stream, const char* host, const TlsCertificatePin& pin) {
     close();
-    unsigned char entropy[32];
+    Seed entropy;
     if (crypto_random(entropy, sizeof(entropy)) != CryptoRandomResult::success)
-        return StartResult::failed;
-    session.reset(new (std::nothrow) Session);
-    auto result = session ? StartResult::failed : StartResult::no_memory;
-    if (session) {
-        auto& state = *session;
-        auto& engine = state.client.eng;
+        return TlsStartResult::failed;
+    session_.reset(new (std::nothrow) Session);
+    auto result = session_ ? TlsStartResult::failed : TlsStartResult::no_memory;
+    if (session_) {
+        auto& state = *session_;
         state.stream = stream;
         state.leaf.vtable = &kLeafValidator;
         state.leaf.expected = pin;
-        constexpr std::uint16_t suites[] = {
-            BR_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, BR_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256};
-        br_ssl_client_zero(&state.client);
-        br_ssl_engine_set_versions(&engine, BR_TLS12, BR_TLS12);
-        br_ssl_engine_set_suites(&engine, suites, sizeof(suites) / sizeof(suites[0]));
-        br_ssl_engine_set_x509(&engine, &state.leaf.vtable);
-        br_ssl_engine_set_ec(&engine, &br_ec_all_m15);
-        br_ssl_engine_set_ecdsa(&engine, br_ecdsa_i15_vrfy_asn1);
-        br_ssl_engine_set_rsavrfy(&engine, br_rsa_i15_pkcs1_vrfy);
-        br_ssl_engine_set_hash(&engine, br_sha256_ID, &br_sha256_vtable);
-        br_ssl_engine_set_hash(&engine, br_sha384_ID, &br_sha384_vtable);
-        br_ssl_engine_set_hash(&engine, br_sha512_ID, &br_sha512_vtable);
-        br_ssl_engine_set_prf_sha256(&engine, br_tls12_sha256_prf);
-        br_ssl_engine_set_aes_ctr(&engine, &br_aes_ct_ctr_vtable);
-        br_ssl_engine_set_ghash(&engine, br_ghash_ctmul32);
-        br_ssl_engine_set_gcm(&engine, &br_sslrec_in_gcm_vtable, &br_sslrec_out_gcm_vtable);
-        br_ssl_engine_add_flags(&engine, BR_OPT_NO_RENEGOTIATION);
-        br_ssl_engine_set_buffer(&engine, state.record.data(), state.record.size(), 0);
-        br_ssl_engine_inject_entropy(&engine, entropy, sizeof(entropy));
-        const bool numeric =
-            std::string_view(host).find_first_not_of("0123456789.") == std::string_view::npos;
-        if (br_ssl_client_reset(&state.client, numeric ? nullptr : host, 0) != 0)
-            result = StartResult::started;
+        if (start_engine(state.client, &state.leaf.vtable, state.record, host, entropy))
+            result = TlsStartResult::started;
     }
     for (volatile auto& byte : entropy)
         byte = 0U;
-    if (result != StartResult::started)
+    if (result != TlsStartResult::started)
         close();
     return result;
 }
 
-TcpStreamIoState handshake() {
-    return advance(BR_SSL_SENDAPP, false);
+TcpStreamIoState TlsClient::handshake() {
+    return advance(session_->client.eng, session_->stream, BR_SSL_SENDAPP, false);
 }
 
-TcpStreamIoResult read(std::uint8_t* output, const std::size_t capacity) {
-    auto& engine = session->client.eng;
-    const auto state = advance(BR_SSL_RECVAPP, false);
+TcpStreamIoResult TlsClient::read(std::uint8_t* output, const std::size_t capacity) {
+    auto& engine = session_->client.eng;
+    const auto state = advance(engine, session_->stream, BR_SSL_RECVAPP, false);
     if (state != TcpStreamIoState::progressed)
         return {state, 0U};
     std::size_t size{};
@@ -201,9 +215,9 @@ TcpStreamIoResult read(std::uint8_t* output, const std::size_t capacity) {
     return {TcpStreamIoState::progressed, size};
 }
 
-TcpStreamIoResult write(const std::uint8_t* input, const std::size_t size) {
-    auto& engine = session->client.eng;
-    const auto state = advance(BR_SSL_SENDAPP, true);
+TcpStreamIoResult TlsClient::write(const std::uint8_t* input, const std::size_t size) {
+    auto& engine = session_->client.eng;
+    const auto state = advance(engine, session_->stream, BR_SSL_SENDAPP, true);
     if (state != TcpStreamIoState::progressed)
         return {state, 0U};
     std::size_t capacity{};
@@ -214,14 +228,14 @@ TcpStreamIoResult write(const std::uint8_t* input, const std::size_t size) {
     return {TcpStreamIoState::progressed, amount};
 }
 
-TcpStreamIoState flush() {
-    auto& engine = session->client.eng;
+TcpStreamIoState TlsClient::flush() {
+    auto& engine = session_->client.eng;
     br_ssl_engine_flush(&engine, 0);
-    return advance(BR_SSL_SENDAPP | BR_SSL_RECVREC, true);
+    return advance(engine, session_->stream, BR_SSL_SENDAPP | BR_SSL_RECVREC, true);
 }
 
-void close() {
-    session.reset();
+void TlsClient::close() {
+    session_.reset();
 }
 
-} // namespace newmota::platform::webclient_tls
+} // namespace newmota::platform

@@ -22,7 +22,7 @@
 #include "support/text.h"
 
 #if USE_BERRY_WEBCLIENT_TLS
-#include "newmota/platform/webclient_tls.h"
+#include "newmota/platform/tls_client.h"
 #endif
 
 #include <algorithm>
@@ -291,6 +291,9 @@ struct Client::Exchange {
     bool chunk_delimiter{};
     bool eof{};
     bool secure{};
+#if USE_BERRY_WEBCLIENT_TLS
+    platform::TlsClient tls{};
+#endif
 };
 
 bool Text::set(const std::string_view text) {
@@ -343,7 +346,8 @@ ConfigResult Client::begin(const std::string_view text) {
 void Client::close_transport() {
     if (active == this) {
 #if USE_BERRY_WEBCLIENT_TLS
-        platform::webclient_tls::close();
+        if (exchange_)
+            exchange_->tls.close();
 #endif
         const auto stream = platform::webclient_tcp_stream();
         stream.close(stream.context);
@@ -478,7 +482,7 @@ ConfigResult Client::pin_certificate(const std::string_view hex) {
         certificate_.reset();
         return ConfigResult::ok;
     }
-    platform::webclient_tls::CertificatePin pin{};
+    platform::TlsCertificatePin pin{};
     std::size_t offset = 0U;
     for (std::size_t i = 0; i < pin.size(); ++i) {
         if (i && hex.size() == pin.size() * 3U - 1U && hex[offset++] != ':')
@@ -494,7 +498,7 @@ ConfigResult Client::pin_certificate(const std::string_view hex) {
     if (offset != hex.size())
         return ConfigResult::invalid;
     if (!certificate_)
-        certificate_.reset(new (std::nothrow) platform::webclient_tls::CertificatePin);
+        certificate_.reset(new (std::nothrow) platform::TlsCertificatePin);
     if (!certificate_)
         return ConfigResult::no_memory;
     *certificate_ = pin;
@@ -541,16 +545,17 @@ int Client::open(const Url& url) {
     }
 #if USE_BERRY_WEBCLIENT_TLS
     if (url.secure) {
-        using platform::webclient_tls::StartResult;
-        const auto started = platform::webclient_tls::start(stream, url.host.data(), *certificate_);
-        if (started != StartResult::started)
-            return started == StartResult::no_memory ? kNoMemory : kTlsError;
-        auto state = platform::webclient_tls::handshake();
+        using platform::TlsStartResult;
+        auto& tls = exchange_->tls;
+        const auto started = tls.start(stream, url.host.data(), *certificate_);
+        if (started != TlsStartResult::started)
+            return started == TlsStartResult::no_memory ? kNoMemory : kTlsError;
+        auto state = tls.handshake();
         while (state == TcpStreamIoState::would_block) {
             if (berry_execution_deadline_reached() || elapsed(start, connect_timeout))
                 return kTimeout;
             wait_for_network();
-            state = platform::webclient_tls::handshake();
+            state = tls.handshake();
         }
         if (state != TcpStreamIoState::progressed)
             return kTlsError;
@@ -566,7 +571,7 @@ bool Client::send(std::string_view text) {
     while (!text.empty() && !expired()) {
         const auto* data = reinterpret_cast<const std::uint8_t*>(text.data());
 #if USE_BERRY_WEBCLIENT_TLS
-        const auto result = exchange_->secure ? platform::webclient_tls::write(data, text.size())
+        const auto result = exchange_->secure ? exchange_->tls.write(data, text.size())
                                               : stream.write(stream.context, data, text.size());
 #else
         const auto result = stream.write(stream.context, data, text.size());
@@ -624,7 +629,7 @@ bool Client::send_request(const Url& url, const std::string_view method,
 #if USE_BERRY_WEBCLIENT_TLS
     if (url.secure) {
         while (!expired()) {
-            const auto state = platform::webclient_tls::flush();
+            const auto state = exchange_->tls.flush();
             if (state == TcpStreamIoState::progressed)
                 return true;
             if (state != TcpStreamIoState::would_block)
@@ -647,7 +652,7 @@ bool Client::fill() {
 #if USE_BERRY_WEBCLIENT_TLS
         const auto result =
             exchange.secure
-                ? platform::webclient_tls::read(exchange.bytes.data(), exchange.bytes.size())
+                ? exchange.tls.read(exchange.bytes.data(), exchange.bytes.size())
                 : stream.read(stream.context, exchange.bytes.data(), exchange.bytes.size());
 #else
         const auto result =
