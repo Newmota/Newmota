@@ -58,6 +58,9 @@ enum class SettingsLoadResult : std::uint8_t {
     corrupt,
     unavailable,
     failed,
+    /** No memory to read the settings files: defaults are loaded, files are kept and writes
+     * stay closed; the application restarts to read them again. */
+    no_memory,
 };
 
 enum class SettingsUpdateResult : std::uint8_t {
@@ -233,6 +236,36 @@ class Settings final {
         SensorSettings sensors{};
 #endif
         HardwareConfiguration hardware{};
+    };
+
+    /**
+     * @brief Owns the workspace of one settings update: its candidate record and the buffer
+     * that encodes it or reads a settings slot.
+     *
+     * The application allocates the workspace from the heap when the update begins and frees
+     * it with the transaction; Safeboot keeps one static workspace. Saves and reloads nested
+     * in an update use the same workspace.
+     */
+    class Transaction final {
+      public:
+        struct Workspace;
+
+        Transaction() = default;
+        ~Transaction();
+        Transaction(const Transaction&) = delete;
+        Transaction& operator=(const Transaction&) = delete;
+
+      private:
+        friend class Settings;
+
+        /** @brief Acquires the workspace once; false when no memory is available. */
+        [[nodiscard]] bool acquire();
+
+        [[nodiscard]] bool acquired() const { return workspace_ != nullptr; }
+
+        [[nodiscard]] Data& candidate();
+
+        Workspace* workspace_{};
     };
 
     /** @brief Constructs settings with target-specific hardware defaults. */
@@ -591,20 +624,20 @@ class Settings final {
     }
 
     /**
-     * @brief Opens a hardware candidate for in-place edits.
+     * @brief Opens a hardware candidate in @p transaction for in-place edits.
      *
-     * The candidate is the live configuration copied into the settings transaction storage,
-     * so no second copy is needed. begin and commit_hardware_configuration() must run back to
-     * back: edit the candidate in between, but run no other settings update, because every
-     * update shares that storage.
+     * The candidate is part of a copy of all live settings, so begin and
+     * commit_hardware_configuration() must run back to back: edit the candidate in between,
+     * but run no other settings update, whose change the commit would overwrite.
+     * @return The candidate, or nullptr when no memory is available for the transaction.
      */
-    [[nodiscard]] HardwareConfiguration& begin_hardware_configuration();
+    [[nodiscard]] HardwareConfiguration* begin_hardware_configuration(Transaction& transaction);
 
     /**
-     * @brief Strictly validates and atomically persists the opened hardware candidate.
+     * @brief Strictly validates and atomically persists the candidate opened in @p transaction.
      * @return The update outcome without changing live state on failure.
      */
-    [[nodiscard]] SettingsUpdateResult commit_hardware_configuration();
+    [[nodiscard]] SettingsUpdateResult commit_hardware_configuration(Transaction& transaction);
 
     /** @brief Returns Tasmota's default standard or daylight transition rule. */
     [[nodiscard]] static constexpr TimeRule default_time_rule(const std::uint8_t index) {
@@ -654,10 +687,17 @@ class Settings final {
     std::uint32_t switch_retain_clear_generation_{};
 #endif
     /**
-     * @brief Writes a candidate settings record into the slot not holding generation_.
+     * @brief Acquires @p transaction and copies the live settings into its candidate.
+     * @return false, with a logged error, when no memory is available.
+     */
+    [[nodiscard]] bool begin_transaction(Transaction& transaction) const;
+    /** @brief Loads the settings with the workspace of @p transaction. */
+    [[nodiscard]] SettingsLoadResult load(Transaction& transaction);
+    /**
+     * @brief Writes the transaction's candidate into the slot not holding generation_.
      * @return true when the candidate became the active record.
      */
-    [[nodiscard]] bool save(const Data& candidate, bool explicit_reset = false);
+    [[nodiscard]] bool save(Transaction& transaction, bool explicit_reset = false);
     /** @brief Writes and verifies the authoritative OTA-critical Wi-Fi record. */
     [[nodiscard]] bool save_critical_wifi(const Data& candidate, bool explicit_reset = false);
     /**
@@ -665,6 +705,8 @@ class Settings final {
      * @return The persistent update outcome.
      */
     [[nodiscard]] SettingsUpdateResult persist_power_state(std::uint32_t current_power);
+    /** @brief Fingerprints the hardware, Wi-Fi and startup options a restart applies. */
+    [[nodiscard]] std::uint64_t runtime_fingerprint() const;
 
     Data data_{};
     std::uint32_t generation_{0};
@@ -676,16 +718,8 @@ class Settings final {
     bool critical_read_only_{false};
     bool suppress_power_save_until_restart_{false};
     std::uint32_t telemetry_request_generation_{};
-    HardwareConfiguration applied_hardware_{};
-    std::array<std::array<char, kSsidCapacity>, kWifiSlotCount> applied_ssids_{};
-    std::array<std::uint8_t, kWifiSlotCount> applied_ssid_lengths_{};
-    std::array<std::array<char, kPasswordCapacity>, kWifiSlotCount> applied_passwords_{};
-    std::array<std::uint8_t, kWifiSlotCount> applied_password_lengths_{};
-    std::uint8_t applied_preferred_wifi_slot_{};
-    std::uint8_t applied_set_option_153_{};
-    std::uint8_t applied_set_option_15_{};
-    std::uint8_t applied_set_option_68_{};
-    std::uint8_t applied_set_option_37_{};
+    /** @brief runtime_fingerprint() when the running image applied the settings. */
+    std::uint64_t applied_fingerprint_{};
     bool light_dirty_{};
     bool pwm_restart_required_{};
     bool runtime_applied_{false};

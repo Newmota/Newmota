@@ -20,8 +20,38 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <new>
+#include <string>
 #include <string_view>
+
+namespace {
+
+/** @brief Makes the next nothrow allocations fail, as a full heap would. */
+bool fail_allocation = false;
+
+} // namespace
+
+// The settings workspace comes from nothrow new; these replacements let a test refuse it.
+void* operator new(const std::size_t size) {
+    void* const memory = std::malloc(size == 0U ? 1U : size);
+    if (memory == nullptr)
+        std::abort();
+    return memory;
+}
+
+void* operator new(const std::size_t size, const std::nothrow_t&) noexcept {
+    return fail_allocation ? nullptr : std::malloc(size == 0U ? 1U : size);
+}
+
+void operator delete(void* const memory) noexcept {
+    std::free(memory);
+}
+
+void operator delete(void* const memory, std::size_t) noexcept {
+    std::free(memory);
+}
 
 namespace {
 
@@ -181,6 +211,31 @@ bool drop_power_tail(FileSlot& file, const std::uint16_t dropped) {
         position += 4U + size;
     }
     return false;
+}
+
+/** @brief Reports whether both settings slots and the critical record still hold @p slots and
+ * @p critical. */
+[[nodiscard]] bool stores_unchanged(const std::array<FileSlot, 2>& slots,
+    const std::array<std::uint8_t, newmota::platform::kCriticalSettingsCapacity>& critical,
+    const std::size_t critical_bytes) {
+    for (std::size_t index = 0U; index < slots.size(); ++index) {
+        if (files[index].present != slots[index].present ||
+            files[index].size != slots[index].size ||
+            std::memcmp(files[index].bytes.data(), slots[index].bytes.data(), slots[index].size) !=
+                0)
+            return false;
+    }
+    return critical_size == critical_bytes &&
+           std::memcmp(critical_record.data(), critical.data(), critical_bytes) == 0;
+}
+
+/** @brief Appends a record with a tag no image writes and seals the file again. */
+void append_unknown_record(FileSlot& file) {
+    write_u16(file.bytes.data() + file.size, 0x7FFFU);
+    write_u16(file.bytes.data() + file.size + 2U, 1U);
+    file.bytes[file.size + 4U] = 0U;
+    file.size += 5U;
+    seal_file(file);
 }
 
 void expect(const bool condition, const char* const message, int& failures) {
@@ -351,6 +406,13 @@ int main() {
     expect(reset.reset_to_defaults(false, false) == SettingsUpdateResult::saved &&
                reset.ssid(0U).empty() && reset.preferred_wifi_slot() == 0U && !critical_present,
         "discarding reset removes only the owned critical record", failures);
+    const std::string default_state_text{reset.state_text(0U)};
+    (void)reset.set_state_text(0U, "AUS");
+    (void)reset.set_global_temperature_source(3U);
+    expect(reset.reset_to_defaults(true, false) == SettingsUpdateResult::saved &&
+               reset.state_text(0U) == default_state_text &&
+               reset.global_temperature_source() == 0U,
+        "a reset restores the state texts and GlobalTemp2 like Tasmota", failures);
 
     clear_state();
     Settings ntp;
@@ -630,9 +692,7 @@ int main() {
             seal_file(resaved);
             Settings invalid_button_mqtt;
             const auto loaded = invalid_button_mqtt.load();
-            expect((corruption == 3U ? loaded == SettingsLoadResult::loaded
-                                     : loaded == SettingsLoadResult::corrupt) &&
-                       invalid_button_mqtt.read_only() &&
+            expect(loaded == SettingsLoadResult::corrupt && invalid_button_mqtt.read_only() &&
                        invalid_button_mqtt.set_time_format(1U) == SettingsUpdateResult::failed,
                 "invalid, short, duplicate or unknown button MQTT records protect unrelated writes",
                 failures);
@@ -733,6 +793,143 @@ int main() {
                generation_of(files[0]) == 2U,
         "generation 1 is newer than UINT32_MAX and the next save replaces the older slot",
         failures);
+
+    clear_state();
+    Settings unknown_source;
+    (void)unknown_source.load();
+    expect(unknown_source.set_ssid(0U, "known") == SettingsUpdateResult::saved &&
+               unknown_source.set_time_format(2U) == SettingsUpdateResult::saved,
+        "unknown-tag fixtures are written", failures);
+    append_unknown_record(only_newest());
+    const auto unknown_slots = files;
+    Settings unknown_tag;
+    expect(unknown_tag.load() == SettingsLoadResult::corrupt && unknown_tag.read_only() &&
+               unknown_tag.time_format() == 0U &&
+               unknown_tag.set_time_format(3U) == SettingsUpdateResult::failed &&
+               stores_unchanged(unknown_slots, critical_record, critical_size),
+        "a settings record with an unknown tag is invalid and locks writes", failures);
+    expect(unknown_tag.reset_to_defaults(true, false) == SettingsUpdateResult::saved &&
+               !unknown_tag.read_only() && unknown_tag.ssid(0U) == "known",
+        "an explicit reset still replaces a record with an unknown tag", failures);
+    write_u16(critical_record.data() + critical_size, 0x7FFFU);
+    write_u16(critical_record.data() + critical_size + 2U, 1U);
+    critical_record[critical_size + 4U] = 0U;
+    critical_size += 5U;
+    write_u16(
+        critical_record.data() + 12U, static_cast<std::uint16_t>(critical_size - kHeaderSize));
+    {
+        auto crc = support::crc32_update(support::kCrc32InitialState, critical_record.data(), 16U);
+        crc = support::crc32_update(
+            crc, critical_record.data() + kHeaderSize, critical_size - kHeaderSize);
+        crc = support::crc32_finalize(crc);
+        for (unsigned byte = 0U; byte < 4U; ++byte)
+            critical_record[16U + byte] = static_cast<std::uint8_t>(crc >> (8U * byte));
+    }
+    Settings unknown_critical;
+    expect(unknown_critical.load() == SettingsLoadResult::corrupt &&
+               unknown_critical.ssid(0U).empty() && unknown_critical.read_only() &&
+               unknown_critical.set_ssid(0U, "other") == SettingsUpdateResult::failed,
+        "a critical record with an unknown tag is invalid and locks credential writes", failures);
+
+    clear_state();
+    Settings applied;
+    (void)applied.load();
+    expect(applied.set_ssid(0U, "applied") == SettingsUpdateResult::saved,
+        "restart fingerprint fixture is written", failures);
+    applied.mark_runtime_applied();
+    expect(!applied.restart_required() &&
+               applied.set_time_format(1U) == SettingsUpdateResult::saved &&
+               !applied.restart_required(),
+        "edits a restart does not apply leave the restart fingerprint unchanged", failures);
+    expect(applied.set_ssid(0U, "changed") == SettingsUpdateResult::saved &&
+               applied.restart_required() &&
+               applied.set_ssid(0U, "applied") == SettingsUpdateResult::saved &&
+               !applied.restart_required(),
+        "a Wi-Fi edit requires a restart until the applied value returns", failures);
+    expect(applied.set_password(1U, "secret") == SettingsUpdateResult::saved &&
+               applied.restart_required() &&
+               applied.set_password(1U, "") == SettingsUpdateResult::saved &&
+               applied.set_preferred_wifi_slot(0U) == SettingsUpdateResult::unchanged &&
+               !applied.restart_required(),
+        "a password edit requires a restart until it is undone", failures);
+    expect(applied.set_preferred_wifi_slot(1U) == SettingsUpdateResult::saved &&
+               applied.restart_required() &&
+               applied.set_preferred_wifi_slot(0U) == SettingsUpdateResult::saved &&
+               !applied.restart_required(),
+        "a preferred-slot edit requires a restart", failures);
+    for (const std::uint16_t option :
+        {std::uint16_t{15U}, std::uint16_t{37U}, std::uint16_t{68U}, std::uint16_t{153U}}) {
+        std::uint8_t before = 0U;
+        (void)applied.option(option, before);
+        const auto toggled = static_cast<std::uint8_t>(before == 0U ? 1U : 0U);
+        expect(applied.set_option(option, toggled) == SettingsUpdateResult::saved &&
+                   applied.restart_required() &&
+                   applied.set_option(option, before) == SettingsUpdateResult::saved &&
+                   !applied.restart_required(),
+            "SetOption15, 37, 68 and 153 require a restart until undone", failures);
+    }
+    {
+        Settings::Transaction transaction;
+        auto* const candidate = applied.begin_hardware_configuration(transaction);
+        expect(
+            candidate != nullptr && candidate->set_user_template_name("Changed") &&
+                applied.commit_hardware_configuration(transaction) == SettingsUpdateResult::saved &&
+                applied.restart_required(),
+            "a hardware edit requires a restart", failures);
+    }
+    applied.mark_runtime_applied();
+    expect(!applied.restart_required(), "marking the runtime applied clears the restart need",
+        failures);
+
+    clear_state();
+    Settings no_memory_command;
+    (void)no_memory_command.load();
+    expect(no_memory_command.set_ssid(0U, "kept") == SettingsUpdateResult::saved &&
+               no_memory_command.set_time_format(2U) == SettingsUpdateResult::saved,
+        "allocation-failure fixture is written", failures);
+    const auto command_slots = files;
+    const auto command_critical = critical_record;
+    const auto command_critical_size = critical_size;
+    const auto command_generation = no_memory_command.generation();
+    fail_allocation = true;
+    Settings::Transaction refused;
+    expect(no_memory_command.set_time_format(3U) == SettingsUpdateResult::failed &&
+               no_memory_command.set_ssid(0U, "refused") == SettingsUpdateResult::failed &&
+               no_memory_command.begin_hardware_configuration(refused) == nullptr &&
+               no_memory_command.commit_hardware_configuration(refused) ==
+                   SettingsUpdateResult::failed &&
+               no_memory_command.reset_to_defaults(false, true) == SettingsUpdateResult::failed,
+        "updates fail plainly without memory for their workspace", failures);
+    fail_allocation = false;
+    expect(no_memory_command.time_format() == 2U && no_memory_command.ssid(0U) == "kept" &&
+               no_memory_command.generation() == command_generation &&
+               !no_memory_command.read_only() &&
+               stores_unchanged(command_slots, command_critical, command_critical_size),
+        "a refused update leaves live settings and both stores untouched", failures);
+    expect(no_memory_command.set_time_format(3U) == SettingsUpdateResult::saved,
+        "the next update with memory saves", failures);
+
+    const auto boot_slots = files;
+    const auto boot_critical = critical_record;
+    const auto boot_critical_size = critical_size;
+    fail_allocation = true;
+    Settings no_memory_boot;
+    const auto boot_result = no_memory_boot.load();
+    fail_allocation = false;
+    expect(boot_result == SettingsLoadResult::no_memory && no_memory_boot.read_only() &&
+               no_memory_boot.time_format() == 0U && no_memory_boot.generation() == 0U &&
+               no_memory_boot.ssid(0U) == "kept",
+        "a boot without workspace memory runs defaults with the critical credentials", failures);
+    expect(no_memory_boot.set_time_format(1U) == SettingsUpdateResult::failed &&
+               no_memory_boot.set_ssid(0U, "other") == SettingsUpdateResult::failed &&
+               no_memory_boot.flush_power_state(1U) == SettingsUpdateResult::failed &&
+               stores_unchanged(boot_slots, boot_critical, boot_critical_size),
+        "writes stay closed after a boot without workspace memory, even with memory back",
+        failures);
+    Settings after_no_memory;
+    expect(after_no_memory.load() == SettingsLoadResult::loaded && !after_no_memory.read_only() &&
+               after_no_memory.time_format() == 3U && after_no_memory.ssid(0U) == "kept",
+        "the next load with memory reads the preserved settings", failures);
 
     expect(newest_edits[0] != 0U && newest_edits[1] != 0U,
         "fixture edits and reloads ran with the newest record in slot A and in slot B", failures);

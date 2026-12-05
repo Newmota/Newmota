@@ -363,10 +363,13 @@ struct GpioDocument final {
             return CommandStatus::invalid;
         }
         if (settings.hardware_configuration().module != number) {
-            auto& candidate = settings.begin_hardware_configuration();
-            candidate.module = static_cast<std::uint8_t>(number);
-            candidate.override_count = 0U;
-            const auto result = settings.commit_hardware_configuration();
+            Settings::Transaction transaction;
+            auto* const candidate = settings.begin_hardware_configuration(transaction);
+            if (candidate == nullptr)
+                return CommandStatus::failed;
+            candidate->module = static_cast<std::uint8_t>(number);
+            candidate->override_count = 0U;
+            const auto result = settings.commit_hardware_configuration(transaction);
             const auto status = update_status(result);
             if (status != CommandStatus::handled) {
                 return status;
@@ -471,7 +474,11 @@ struct GpioDocument final {
 /** @brief Applies a complete or partial bulk GPIO array in one settings write. */
 [[nodiscard]] CommandStatus apply_gpio_document(
     const GpioDocument& document, Settings& settings, RestartController&, CommandOutput& output) {
-    auto& candidate = settings.begin_hardware_configuration();
+    Settings::Transaction transaction;
+    auto* const opened = settings.begin_hardware_configuration(transaction);
+    if (opened == nullptr)
+        return CommandStatus::failed;
+    auto& candidate = *opened;
     std::array<std::uint16_t, kMaximumTemplateSlots> assignments{};
     if (!base_template(candidate, assignments)) {
         return CommandStatus::invalid;
@@ -493,7 +500,7 @@ struct GpioDocument final {
     if (value_index != document.count) {
         return CommandStatus::invalid;
     }
-    const auto result = settings.commit_hardware_configuration();
+    const auto result = settings.commit_hardware_configuration(transaction);
     const auto status = update_status(result);
     if (status != CommandStatus::handled) {
         return status;
@@ -514,11 +521,14 @@ struct GpioDocument final {
                     request.payload, std::numeric_limits<std::uint16_t>::max(), function)) {
                 return CommandStatus::invalid;
             }
-            auto& candidate = settings.begin_hardware_configuration();
-            if (!set_override(candidate, pin, static_cast<std::uint16_t>(function))) {
+            Settings::Transaction transaction;
+            auto* const candidate = settings.begin_hardware_configuration(transaction);
+            if (candidate == nullptr)
+                return CommandStatus::failed;
+            if (!set_override(*candidate, pin, static_cast<std::uint16_t>(function))) {
                 return CommandStatus::invalid;
             }
-            const auto result = settings.commit_hardware_configuration();
+            const auto result = settings.commit_hardware_configuration(transaction);
             const auto status = update_status(result);
             if (status != CommandStatus::handled) {
                 return status;
@@ -661,42 +671,38 @@ struct GpioDocument final {
     if (request.has_index) {
         return CommandStatus::invalid;
     }
-    if (!request.is_query()) {
-        auto& candidate = settings.begin_hardware_configuration();
-        bool mutation = false;
-        if (!request.payload.empty() && request.payload.front() == '{') {
+    const bool json = !request.payload.empty() && request.payload.front() == '{';
+    std::uint32_t selection = 0;
+    if (!request.is_query() && !json &&
+        !support::parse_unsigned_decimal(request.payload, 255U, selection)) {
+        return CommandStatus::invalid;
+    }
+    // Template 0 on the user Template changes nothing and needs no workspace.
+    if (!request.is_query() &&
+        (json || selection != 0U || settings.hardware_configuration().module != 0U)) {
+        Settings::Transaction transaction;
+        auto* const opened = settings.begin_hardware_configuration(transaction);
+        if (opened == nullptr)
+            return CommandStatus::failed;
+        auto& candidate = *opened;
+        if (json) {
             if (!parse_template(request.payload, candidate)) {
                 return CommandStatus::invalid;
             }
-            mutation = true;
-        } else {
-            std::uint32_t selection = 0;
-            if (!support::parse_unsigned_decimal(request.payload, 255U, selection)) {
+        } else if (selection == 0U) {
+            if (!copy_module_template(candidate.module, candidate)) {
                 return CommandStatus::invalid;
             }
-            if (selection == 0U) {
-                if (candidate.module != 0U && !copy_module_template(candidate.module, candidate)) {
-                    return CommandStatus::invalid;
-                }
-                mutation = candidate.module != 0U;
-            } else if (selection == 255U) {
-                if (!merge_current_template(candidate)) {
-                    return CommandStatus::invalid;
-                }
-                mutation = true;
-            } else {
-                if (!copy_module_template(static_cast<std::uint8_t>(selection), candidate)) {
-                    return CommandStatus::invalid;
-                }
-                mutation = true;
+        } else if (selection == 255U) {
+            if (!merge_current_template(candidate)) {
+                return CommandStatus::invalid;
             }
+        } else if (!copy_module_template(static_cast<std::uint8_t>(selection), candidate)) {
+            return CommandStatus::invalid;
         }
-        if (mutation) {
-            const auto result = settings.commit_hardware_configuration();
-            const auto status = update_status(result);
-            if (status != CommandStatus::handled) {
-                return status;
-            }
+        const auto status = update_status(settings.commit_hardware_configuration(transaction));
+        if (status != CommandStatus::handled) {
+            return status;
         }
     }
     return write_template(output, settings.hardware_configuration()) ? CommandStatus::handled

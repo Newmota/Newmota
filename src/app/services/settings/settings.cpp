@@ -34,6 +34,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <new>
 #include <string_view>
 
 namespace newmota {
@@ -148,7 +149,6 @@ constexpr std::size_t kEncodedSize =
     kLedCurrentSize + 4 + kSwitchSize + 4 + kSwitchMqttSize + 4 + kSwitchTextSize + 4 + kTuyaSize;
 constexpr std::size_t kEncodedSizeWithoutWifi =
     kEncodedSize - 4 - kWifiSize - 4 - kWifiPreferenceSize;
-constexpr std::size_t kReadCapacity = 4096;
 constexpr std::size_t kMaximumSettingsFileSize = 4096;
 constexpr std::array<std::uint8_t, 4> kCriticalMagic{'N', 'M', 'C', 'R'};
 constexpr std::uint16_t kCriticalFormatVersion = 1;
@@ -161,27 +161,16 @@ constexpr std::size_t kCriticalEncodedSize =
     kHeaderSize + 4 + kWifiSize + 4 + kCriticalWifiPreferenceSize + 4 + kCriticalWebPasswordSize;
 
 static_assert(generated::hardware::kTemplateSlotCount <= kMaximumTemplateSlots);
-static_assert(kEncodedSize <= kReadCapacity);
+// Slot reads use a kEncodedSize buffer: decode() rejects unknown and repeated tags, so a
+// larger slot cannot hold a valid record of this image.
+static_assert(kEncodedSize <= kMaximumSettingsFileSize);
 static_assert(kEncodedSizeWithoutWifi < kEncodedSize);
-static_assert(kReadCapacity <= kMaximumSettingsFileSize);
 static_assert(kCriticalEncodedSize <= platform::kCriticalSettingsCapacity);
 
-// Settings operations run on small vendor main-task stacks. Keep their fixed
-// transaction and I/O scratch in BSS rather than nesting it with LittleFS's
-// own working buffers. Settings work is serialized on the application task;
-// calls using shared scratch must not overlap or re-enter one another.
-Settings::Data transaction_candidate;
-// load() reads the slots into this buffer and save() encodes its record in it; save() does
-// not read the record back, so the two uses never overlap.
-std::array<std::uint8_t, kReadCapacity> record_scratch;
+// Settings work is serialized on the application task. Each update owns its candidate and
+// record buffer through a Settings::Transaction.
 std::array<std::uint8_t, kCriticalEncodedSize> critical_encoded_scratch;
 std::array<std::uint8_t, platform::kCriticalSettingsCapacity> critical_read_scratch;
-
-/** @brief Copies live settings into the single non-stack transaction buffer. */
-[[nodiscard]] Settings::Data& begin_transaction(const Settings::Data& current) {
-    transaction_candidate = current;
-    return transaction_candidate;
-}
 
 /** @brief Writes target-specific settings defaults directly into existing storage. */
 void initialize_default_data(Settings::Data& data) {
@@ -201,6 +190,9 @@ void initialize_default_data(Settings::Data& data) {
     for (auto& text : data.switch_texts)
         text.fill('\0');
     data.tuya = {};
+    // Tasmota's SettingsDefaultSet2() restores the state texts and clears GlobalTemp2.
+    data.state_text = {};
+    data.global_temperature_source = 0U;
     for (auto& ssid : data.ssids) {
         ssid.fill('\0');
     }
@@ -479,9 +471,8 @@ class SensorSettingsReader final : public RecordSlotReader {
  * @brief Serializes a settings record into the versioned tagged format.
  */
 [[nodiscard]] std::size_t encode(const Settings::Data& data, const std::uint32_t generation,
-    const bool include_wifi, std::array<std::uint8_t, kReadCapacity>& output) {
-    // Zero only the bytes a record can use; the rest of the shared buffer is never written.
-    std::fill_n(output.begin(), kEncodedSize, std::uint8_t{0});
+    const bool include_wifi, std::array<std::uint8_t, kEncodedSize>& output) {
+    output.fill(std::uint8_t{0});
     for (std::size_t index = 0; index < kMagic.size(); ++index) {
         output[index] = kMagic[index];
     }
@@ -955,8 +946,7 @@ void encode_critical_wifi(const Settings::Data& data, const std::uint32_t genera
 
 /** @brief Validates and decodes one common OTA-critical settings record. */
 [[nodiscard]] bool decode_critical_wifi(const std::uint8_t* const input, const std::size_t size,
-    WifiFields& wifi, std::uint32_t& generation, bool& writable) {
-    writable = false;
+    WifiFields& wifi, std::uint32_t& generation) {
     wifi = {};
     if (size < kHeaderSize || input[0] != kCriticalMagic[0] || input[1] != kCriticalMagic[1] ||
         input[2] != kCriticalMagic[2] || input[3] != kCriticalMagic[3] ||
@@ -969,7 +959,6 @@ void encode_critical_wifi(const Settings::Data& data, const std::uint32_t genera
     bool found_wifi = false;
     bool found_wifi_preference = false;
     bool found_web_password = false;
-    bool unknown_record = false;
     std::size_t position = kHeaderSize;
     while (position < size) {
         if (size - position < 4U) {
@@ -1015,9 +1004,8 @@ void encode_critical_wifi(const Settings::Data& data, const std::uint32_t genera
             continue;
         }
         if (tag != kCriticalWifiTag) {
-            unknown_record = true;
-            position += length;
-            continue;
+            // A tag this image does not know makes the record invalid.
+            return false;
         }
         if (found_wifi || length != kWifiSize) {
             return false;
@@ -1046,7 +1034,6 @@ void encode_critical_wifi(const Settings::Data& data, const std::uint32_t genera
         return false;
     }
     generation = read_u32(input + 8);
-    writable = !unknown_record;
     return true;
 }
 
@@ -1197,8 +1184,7 @@ void canonicalize_hardware(HardwareConfiguration& configuration) {
  * @return true when @p data and @p generation were populated.
  */
 [[nodiscard]] bool decode(const std::uint8_t* const input, const std::size_t size,
-    Settings::Data& data, std::uint32_t& generation, bool& writable, bool& wifi_present) {
-    writable = false;
+    Settings::Data& data, std::uint32_t& generation, bool& wifi_present) {
     wifi_present = false;
     if (size < kHeaderSize || input[0] != kMagic[0] || input[1] != kMagic[1] ||
         input[2] != kMagic[2] || input[3] != kMagic[3] || read_u16(input + 4) != kFormatVersion ||
@@ -1240,7 +1226,6 @@ void canonicalize_hardware(HardwareConfiguration& configuration) {
     bool found_tuya = false;
     bool found_hardware = false;
     bool found_power = false;
-    bool unknown_record = false;
     std::size_t position = kHeaderSize;
     while (position < size) {
         if (size - position < 4) {
@@ -1927,8 +1912,8 @@ void canonicalize_hardware(HardwareConfiguration& configuration) {
             }
             continue;
         }
-        unknown_record = true;
-        position += length;
+        // A tag this image does not know makes the record invalid.
+        return false;
     }
     if (!decoded.mqtt.valid())
         return false;
@@ -1936,7 +1921,6 @@ void canonicalize_hardware(HardwareConfiguration& configuration) {
         return false;
     }
     generation = read_u32(input + 8);
-    writable = !unknown_record;
     wifi_present = found_wifi;
     return true;
 }
@@ -1951,7 +1935,8 @@ class SettingsRecordReader final : public RecordSlotReader {
 
     bool check(const std::uint8_t slot, const std::uint8_t* const bytes, const std::size_t size,
         std::uint32_t& generation) override {
-        return decode(bytes, size, candidate_, generation, writable_[slot], wifi_present_[slot]);
+        writable_[slot] = decode(bytes, size, candidate_, generation, wifi_present_[slot]);
+        return writable_[slot];
     }
 
     void keep(const std::uint8_t slot, const std::uint8_t* const, const std::size_t) override {
@@ -1959,7 +1944,7 @@ class SettingsRecordReader final : public RecordSlotReader {
         newest_wifi_present_ = wifi_present_[slot];
     }
 
-    /** @brief Whether a decoded slot holds only fields this image knows. */
+    /** @brief Whether a slot decoded; any other stored slot may hold a newer record. */
     [[nodiscard]] bool writable(const std::uint8_t slot) const { return writable_[slot]; }
 
     /** @brief Whether the kept record carried Wi-Fi fields. */
@@ -1991,17 +1976,87 @@ class SettingsRecordReader final : public RecordSlotReader {
     return true;
 }
 
+/** @brief 64-bit FNV-1a over fixed-size fields, so equal fields always give equal values. */
+class Fingerprint final {
+  public:
+    void add(const void* const data, const std::size_t size) {
+        const auto* const bytes = static_cast<const std::uint8_t*>(data);
+        for (std::size_t index = 0U; index < size; ++index) {
+            value_ = (value_ ^ bytes[index]) * 0x100000001b3ULL;
+        }
+    }
+
+    [[nodiscard]] std::uint64_t value() const { return value_; }
+
+  private:
+    std::uint64_t value_{0xcbf29ce484222325ULL};
+};
+
 } // namespace
+
+/**
+ * @brief One update's candidate record and the buffer that encodes it or reads a slot.
+ *
+ * A save does not read its record back, so encoding and slot reads share the buffer.
+ */
+struct Settings::Transaction::Workspace final {
+    Settings::Data candidate;
+    std::array<std::uint8_t, kEncodedSize> record;
+};
+
+#ifdef NEWMOTA_IMAGE_SAFEBOOT
+namespace {
+// Safeboot keeps its one settings workspace static; the application memory policy does not
+// cover that image. An update overlapping an open one fails instead of sharing it.
+Settings::Transaction::Workspace safeboot_workspace;
+bool safeboot_workspace_open = false;
+} // namespace
+#endif
+
+/** @brief Releases the workspace on every exit of the owning update. */
+Settings::Transaction::~Transaction() {
+#ifdef NEWMOTA_IMAGE_SAFEBOOT
+    if (workspace_ != nullptr)
+        safeboot_workspace_open = false;
+#else
+    delete workspace_;
+#endif
+}
+
+/** @brief Acquires the workspace before the update changes anything. */
+bool Settings::Transaction::acquire() {
+    if (workspace_ != nullptr)
+        return true;
+#ifdef NEWMOTA_IMAGE_SAFEBOOT
+    if (safeboot_workspace_open)
+        return false;
+    safeboot_workspace_open = true;
+    workspace_ = &safeboot_workspace;
+#else
+    workspace_ = new (std::nothrow) Workspace;
+#endif
+    return workspace_ != nullptr;
+}
+
+Settings::Data& Settings::Transaction::candidate() {
+    return workspace_->candidate;
+}
 
 /** @brief Constructs settings with the current target's Generic Template. */
 Settings::Settings() {
     initialize_default_data(data_);
 }
 
+/** @brief Loads the settings with a workspace of its own. */
+SettingsLoadResult Settings::load() {
+    Transaction transaction;
+    return load(transaction);
+}
+
 /**
  * @brief Loads the valid settings slot with the newest generation.
  */
-SettingsLoadResult Settings::load() {
+SettingsLoadResult Settings::load(Transaction& transaction) {
     initialize_default_data(data_);
     telemetry_request_generation_ = 0U;
     light_dirty_ = false;
@@ -2012,18 +2067,24 @@ SettingsLoadResult Settings::load() {
     critical_read_only_ = false;
     suppress_power_save_until_restart_ = false;
 
-    SettingsRecordReader reader(transaction_candidate, data_);
-    const auto stored = kSlots.load(record_scratch.data(), record_scratch.size(), reader);
+    read_only_ = false;
+    RecordSlotsLoad stored{};
+    bool selected_wifi_present = false;
+    const bool workspace = transaction.acquire();
+    if (workspace) {
+        SettingsRecordReader reader(transaction.candidate(), data_);
+        auto& record = transaction.workspace_->record;
+        stored = kSlots.load(record.data(), record.size(), reader);
+        // Never replace an unreadable newer generation with recovered/default data.
+        // Protect both slots: either may hold a record this image cannot read.
+        for (std::uint8_t slot = 0U; slot < stored.states.size(); ++slot) {
+            if (stored.states[slot] != RecordSlotState::absent && !reader.writable(slot))
+                read_only_ = true;
+        }
+        selected_wifi_present = reader.newest_wifi_present();
+    }
     active_slot_ = stored.slot;
     generation_ = stored.generation;
-    // Never replace an unreadable newer generation with recovered/default data.
-    // Protect both slots: either may contain fields introduced by another image.
-    read_only_ = false;
-    for (std::uint8_t slot = 0U; slot < stored.states.size(); ++slot) {
-        if (stored.states[slot] != RecordSlotState::absent && !reader.writable(slot))
-            read_only_ = true;
-    }
-    const bool selected_wifi_present = reader.newest_wifi_present();
 
     SettingsLoadResult result = SettingsLoadResult::defaults;
     if (stored.loaded()) {
@@ -2041,10 +2102,9 @@ SettingsLoadResult Settings::load() {
         auto& encoded = critical_read_scratch;
         std::size_t size = 0;
         switch (platform::read_critical_settings(encoded.data(), encoded.size(), size)) {
-        case platform::CriticalSettingsResult::succeeded: {
-            bool writable = false;
-            if (!decode_critical_wifi(encoded.data(), size, critical_wifi_candidate,
-                    critical_generation_, writable)) {
+        case platform::CriticalSettingsResult::succeeded:
+            if (!decode_critical_wifi(
+                    encoded.data(), size, critical_wifi_candidate, critical_generation_)) {
                 AddLog(LogLevel::error, "CFG: critical credential record failed validation");
                 install_wifi(WifiFields{}, data_);
                 critical_read_only_ = true;
@@ -2052,12 +2112,7 @@ SettingsLoadResult Settings::load() {
                 break;
             }
             install_wifi(critical_wifi_candidate, data_);
-            critical_read_only_ = !writable;
-            if (!writable) {
-                AddLog(LogLevel::error, "CFG: critical credential record has unsupported fields");
-            }
             break;
-        }
         case platform::CriticalSettingsResult::not_found:
             if (selected_wifi_present && !save_critical_wifi(data_, true)) {
                 result = SettingsLoadResult::failed;
@@ -2087,22 +2142,20 @@ SettingsLoadResult Settings::load() {
     }
 #endif
 
+    if (!workspace) {
+        // The settings slots were not read, so a write could replace newer settings: keep
+        // both stores closed. The application restarts to read them again.
+        read_only_ = true;
+        critical_read_only_ = true;
+        result = SettingsLoadResult::no_memory;
+    }
     save_data_counter_ = data_.power.save_data_seconds;
     return result;
 }
 
 /** @brief Captures the hardware and startup inputs used by the running image. */
 void Settings::mark_runtime_applied() {
-    applied_hardware_ = data_.hardware;
-    applied_ssids_ = data_.ssids;
-    applied_ssid_lengths_ = data_.ssid_lengths;
-    applied_passwords_ = data_.passwords;
-    applied_password_lengths_ = data_.password_lengths;
-    applied_preferred_wifi_slot_ = data_.preferred_wifi_slot;
-    (void)option(153U, applied_set_option_153_);
-    (void)option(15U, applied_set_option_15_);
-    (void)option(68U, applied_set_option_68_);
-    (void)option(37U, applied_set_option_37_);
+    applied_fingerprint_ = runtime_fingerprint();
     runtime_applied_ = true;
     pwm_restart_required_ = false;
 }
@@ -2114,21 +2167,45 @@ bool Settings::restart_required() const {
     }
     if (pwm_restart_required_)
         return true;
-    if (!equal_hardware_configuration(data_.hardware, applied_hardware_) ||
-        data_.ssids != applied_ssids_ || data_.ssid_lengths != applied_ssid_lengths_ ||
-        data_.passwords != applied_passwords_ ||
-        data_.password_lengths != applied_password_lengths_ ||
-        data_.preferred_wifi_slot != applied_preferred_wifi_slot_) {
-        return true;
+    return runtime_fingerprint() != applied_fingerprint_;
+}
+
+/**
+ * @brief Fingerprints the fields equal_hardware_configuration() compares, both Wi-Fi slots,
+ * the preferred slot and SetOption15, 37, 68 and 153.
+ */
+std::uint64_t Settings::runtime_fingerprint() const {
+    Fingerprint fingerprint;
+    const auto& hardware = data_.hardware;
+    fingerprint.add(hardware.architecture_storage.data(), hardware.architecture_storage.size());
+    fingerprint.add(
+        hardware.user_template_name_storage.data(), hardware.user_template_name_storage.size());
+    for (const auto slot : hardware.user_template)
+        fingerprint.add(&slot, sizeof(slot));
+    fingerprint.add(&hardware.user_template_flag, sizeof(hardware.user_template_flag));
+    const std::array<std::uint8_t, 6> counts{hardware.module, hardware.architecture_length,
+        hardware.user_template_name_length, hardware.user_template_base,
+        hardware.user_template_size, hardware.override_count};
+    fingerprint.add(counts.data(), counts.size());
+    for (const auto& entry : hardware.overrides) {
+        const auto pin = entry.pin.value();
+        fingerprint.add(&pin, sizeof(pin));
+        fingerprint.add(&entry.function, sizeof(entry.function));
     }
-    std::uint8_t current = 0U;
-    if (option(15U, current) && current != applied_set_option_15_)
-        return true;
-    if (option(68U, current) && current != applied_set_option_68_)
-        return true;
-    if (option(37U, current) && current != applied_set_option_37_)
-        return true;
-    return option(153U, current) && current != applied_set_option_153_;
+    for (std::size_t slot = 0U; slot < kWifiSlotCount; ++slot) {
+        fingerprint.add(data_.ssids[slot].data(), data_.ssids[slot].size());
+        fingerprint.add(data_.passwords[slot].data(), data_.passwords[slot].size());
+    }
+    fingerprint.add(data_.ssid_lengths.data(), data_.ssid_lengths.size());
+    fingerprint.add(data_.password_lengths.data(), data_.password_lengths.size());
+    fingerprint.add(&data_.preferred_wifi_slot, sizeof(data_.preferred_wifi_slot));
+    static constexpr std::array<std::uint16_t, 4> kRestartOptions{15U, 37U, 68U, 153U};
+    for (const auto index : kRestartOptions) {
+        std::uint8_t value = 0U;
+        (void)option(index, value);
+        fingerprint.add(&value, sizeof(value));
+    }
+    return fingerprint.value();
 }
 
 /**
@@ -2181,6 +2258,16 @@ bool Settings::option(const std::uint16_t index, std::uint8_t& value) const {
     return true;
 }
 
+/** @brief Acquires an update's workspace and copies the live settings into it. */
+bool Settings::begin_transaction(Transaction& transaction) const {
+    if (!transaction.acquire()) {
+        AddLog(LogLevel::error, "CFG: no memory for a settings update");
+        return false;
+    }
+    transaction.candidate() = data_;
+    return true;
+}
+
 /**
  * @brief Validates and transactionally persists one SetOption value.
  */
@@ -2196,7 +2283,10 @@ SettingsUpdateResult Settings::set_option(const std::uint16_t index, const std::
         return SettingsUpdateResult::unchanged;
     }
 
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     switch (index) {
     case 3U:
         candidate.mqtt.enabled = value != 0U;
@@ -2238,7 +2328,7 @@ SettingsUpdateResult Settings::set_option(const std::uint16_t index, const std::
         }
     }
 
-    if (!save(candidate)) {
+    if (!save(transaction)) {
         return SettingsUpdateResult::failed;
     }
     data_ = candidate;
@@ -2278,7 +2368,10 @@ SettingsUpdateResult Settings::set_ssid(
         return SettingsUpdateResult::unchanged;
     }
 
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.ssids[slot] = {};
     for (std::size_t index = 0; index < value.size(); ++index) {
         candidate.ssids[slot][index] = value[index];
@@ -2288,7 +2381,7 @@ SettingsUpdateResult Settings::set_ssid(
         candidate.preferred_wifi_slot = slot;
     }
     if (platform::critical_settings_store_enabled() ? !save_critical_wifi(candidate)
-                                                    : !save(candidate)) {
+                                                    : !save(transaction)) {
         return SettingsUpdateResult::failed;
     }
     data_ = candidate;
@@ -2308,7 +2401,10 @@ SettingsUpdateResult Settings::set_password(
         return SettingsUpdateResult::unchanged;
     }
 
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.passwords[slot] = {};
     for (std::size_t index = 0; index < value.size(); ++index) {
         candidate.passwords[slot][index] = value[index];
@@ -2318,7 +2414,7 @@ SettingsUpdateResult Settings::set_password(
         candidate.preferred_wifi_slot = slot;
     }
     if (platform::critical_settings_store_enabled() ? !save_critical_wifi(candidate)
-                                                    : !save(candidate)) {
+                                                    : !save(transaction)) {
         return SettingsUpdateResult::failed;
     }
     data_ = candidate;
@@ -2345,7 +2441,10 @@ SettingsUpdateResult Settings::set_wifi_configuration(const std::uint8_t slot,
         return SettingsUpdateResult::unchanged;
     }
 
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.ssids[slot] = {};
     for (std::size_t index = 0; index < ssid_value.size(); ++index) {
         candidate.ssids[slot][index] = ssid_value[index];
@@ -2375,12 +2474,12 @@ SettingsUpdateResult Settings::set_wifi_configuration(const std::uint8_t slot,
                                     : "CFG: critical credential write or verification failed");
         return SettingsUpdateResult::failed;
     }
-    if (!save(candidate)) {
+    if (!save(transaction)) {
         AddLog(LogLevel::error, read_only()
                                     ? "CFG: credential save blocked; settings writes locked"
                                     : "CFG: credential save failed in LittleFS settings store");
         if (platform::critical_settings_store_enabled()) {
-            (void)load();
+            (void)load(transaction);
         }
         return SettingsUpdateResult::failed;
     }
@@ -2417,7 +2516,10 @@ SettingsUpdateResult Settings::set_wifi_credentials(
         return SettingsUpdateResult::unchanged;
     }
 
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     for (std::size_t slot = 0; slot < kWifiSlotCount; ++slot) {
         candidate.ssids[slot] = {};
         candidate.ssid_lengths[slot] = static_cast<std::uint8_t>(ssid_values[slot].size());
@@ -2440,9 +2542,9 @@ SettingsUpdateResult Settings::set_wifi_credentials(
     if (platform::critical_settings_store_enabled() && !save_critical_wifi(candidate)) {
         return SettingsUpdateResult::failed;
     }
-    if (!save(candidate)) {
+    if (!save(transaction)) {
         if (platform::critical_settings_store_enabled()) {
-            (void)load();
+            (void)load(transaction);
         }
         return SettingsUpdateResult::failed;
     }
@@ -2459,10 +2561,13 @@ SettingsUpdateResult Settings::set_preferred_wifi_slot(const std::uint8_t slot) 
         return SettingsUpdateResult::unchanged;
     }
 
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.preferred_wifi_slot = slot;
     if (platform::critical_settings_store_enabled() ? !save_critical_wifi(candidate)
-                                                    : !save(candidate)) {
+                                                    : !save(transaction)) {
         return SettingsUpdateResult::failed;
     }
     data_ = candidate;
@@ -2499,13 +2604,16 @@ SettingsUpdateResult Settings::set_device_name(const std::string_view value) {
         return SettingsUpdateResult::unchanged;
     }
 
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.device_name.fill('\0');
     for (std::size_t index = 0U; index < value.size(); ++index) {
         candidate.device_name[index] = value[index];
     }
     candidate.device_name_length = static_cast<std::uint8_t>(value.size());
-    if (!save(candidate)) {
+    if (!save(transaction)) {
         return SettingsUpdateResult::failed;
     }
     data_ = candidate;
@@ -2527,13 +2635,16 @@ SettingsUpdateResult Settings::set_hostname(const std::string_view value) {
         return SettingsUpdateResult::unchanged;
     }
 
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.hostname.fill('\0');
     for (std::size_t index = 0U; index < value.size(); ++index) {
         candidate.hostname[index] = value[index];
     }
     candidate.hostname_length = static_cast<std::uint8_t>(value.size());
-    if (!save(candidate)) {
+    if (!save(transaction)) {
         return SettingsUpdateResult::failed;
     }
     data_ = candidate;
@@ -2560,13 +2671,16 @@ SettingsUpdateResult Settings::set_ota_url(const std::string_view value) {
         return SettingsUpdateResult::unchanged;
     }
 
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.ota_url.fill('\0');
     for (std::size_t index = 0U; index < value.size(); ++index) {
         candidate.ota_url[index] = value[index];
     }
     candidate.ota_url_length = static_cast<std::uint8_t>(value.size());
-    if (!save(candidate)) {
+    if (!save(transaction)) {
         return SettingsUpdateResult::failed;
     }
     data_ = candidate;
@@ -2578,9 +2692,12 @@ SettingsUpdateResult Settings::set_ota_update_pending(const bool pending) {
     if (data_.ota_update_pending == pending) {
         return SettingsUpdateResult::unchanged;
     }
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.ota_update_pending = pending;
-    if (!save(candidate)) {
+    if (!save(transaction)) {
         return SettingsUpdateResult::failed;
     }
     data_ = candidate;
@@ -2594,9 +2711,12 @@ SettingsUpdateResult Settings::set_timer_settings(const TimerSettings& value) {
         return SettingsUpdateResult::invalid;
     if (data_.timers == value)
         return SettingsUpdateResult::unchanged;
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.timers = value;
-    if (!save(candidate))
+    if (!save(transaction))
         return SettingsUpdateResult::failed;
     data_ = candidate;
     return SettingsUpdateResult::saved;
@@ -2614,9 +2734,12 @@ SettingsUpdateResult Settings::set_time_format(const std::uint8_t format) {
         return SettingsUpdateResult::unchanged;
     }
 
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.time_format = format;
-    if (!save(candidate)) {
+    if (!save(transaction)) {
         return SettingsUpdateResult::failed;
     }
     data_ = candidate;
@@ -2637,11 +2760,14 @@ SettingsUpdateResult Settings::set_ntp_server(
         return SettingsUpdateResult::invalid;
     if (ntp_server(slot) == value)
         return SettingsUpdateResult::unchanged;
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.ntp_servers[slot].fill('\0');
     std::copy(value.begin(), value.end(), candidate.ntp_servers[slot].begin());
     candidate.ntp_server_lengths[slot] = static_cast<std::uint8_t>(value.size());
-    if (!save(candidate))
+    if (!save(transaction))
         return SettingsUpdateResult::failed;
     data_ = candidate;
     return SettingsUpdateResult::saved;
@@ -2659,10 +2785,13 @@ SettingsUpdateResult Settings::set_timezone(
         return SettingsUpdateResult::unchanged;
     }
 
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.timezone_offset_minutes = offset_minutes;
     candidate.timezone_automatic = automatic;
-    if (!save(candidate)) {
+    if (!save(transaction)) {
         return SettingsUpdateResult::failed;
     }
     data_ = candidate;
@@ -2678,9 +2807,12 @@ SettingsUpdateResult Settings::set_serial_log_level(const std::uint8_t level) {
         return SettingsUpdateResult::unchanged;
     }
 
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.serial_log_level = level;
-    if (!save(candidate)) {
+    if (!save(transaction)) {
         return SettingsUpdateResult::failed;
     }
     data_ = candidate;
@@ -2696,9 +2828,12 @@ SettingsUpdateResult Settings::set_web_log_level(const std::uint8_t level) {
         return SettingsUpdateResult::unchanged;
     }
 
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.web_log_level = level;
-    if (!save(candidate)) {
+    if (!save(transaction)) {
         return SettingsUpdateResult::failed;
     }
     data_ = candidate;
@@ -2718,7 +2853,10 @@ SettingsUpdateResult Settings::set_mqtt_configuration(
     if (data_.mqtt == settings && data_.tele_period_seconds == tele_period)
         return SettingsUpdateResult::unchanged;
 
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.mqtt = settings;
     candidate.tele_period_seconds = tele_period;
     const std::uint16_t indexes[]{3U, 4U, 10U, 26U, 75U, 90U, 104U};
@@ -2730,7 +2868,7 @@ SettingsUpdateResult Settings::set_mqtt_configuration(
         auto& flags = candidate.flags[compact / 32U];
         flags = values[i] ? flags | mask : flags & ~mask;
     }
-    if (!save(candidate))
+    if (!save(transaction))
         return SettingsUpdateResult::failed;
     data_ = candidate;
     return SettingsUpdateResult::saved;
@@ -2825,9 +2963,12 @@ SettingsUpdateResult Settings::set_state_text(unsigned index, std::string_view v
     }
     if (alias == data_.state_text[index])
         return SettingsUpdateResult::unchanged;
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.state_text[index] = alias;
-    if (!save(candidate))
+    if (!save(transaction))
         return SettingsUpdateResult::failed;
     data_ = candidate;
     return SettingsUpdateResult::saved;
@@ -2838,9 +2979,12 @@ SettingsUpdateResult Settings::set_sleep(const std::uint8_t milliseconds) {
         return SettingsUpdateResult::invalid;
     if (data_.sleep == milliseconds)
         return SettingsUpdateResult::unchanged;
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.sleep = milliseconds;
-    if (!save(candidate))
+    if (!save(transaction))
         return SettingsUpdateResult::failed;
     data_ = candidate;
     return SettingsUpdateResult::saved;
@@ -2852,9 +2996,12 @@ SettingsUpdateResult Settings::set_button_debounce(const std::uint16_t milliseco
         return SettingsUpdateResult::invalid;
     if (data_.button_debounce == milliseconds)
         return SettingsUpdateResult::unchanged;
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.button_debounce = milliseconds;
-    if (!save(candidate))
+    if (!save(transaction))
         return SettingsUpdateResult::failed;
     data_ = candidate;
     return SettingsUpdateResult::saved;
@@ -2866,9 +3013,12 @@ SettingsUpdateResult Settings::set_switch_debounce(const std::uint16_t milliseco
         return SettingsUpdateResult::invalid;
     if (data_.switch_debounce == milliseconds)
         return SettingsUpdateResult::unchanged;
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.switch_debounce = milliseconds;
-    if (!save(candidate))
+    if (!save(transaction))
         return SettingsUpdateResult::failed;
     data_ = candidate;
     return SettingsUpdateResult::saved;
@@ -2884,9 +3034,12 @@ SettingsUpdateResult Settings::set_switch_mode(const std::size_t index, const st
         modes[index - 1U] = mode;
     if (modes == data_.switch_modes)
         return SettingsUpdateResult::unchanged;
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.switch_modes = modes;
-    if (!save(candidate))
+    if (!save(transaction))
         return SettingsUpdateResult::failed;
     data_ = candidate;
     return SettingsUpdateResult::saved;
@@ -2911,9 +3064,12 @@ SettingsUpdateResult Settings::set_switch_text(const std::size_t index, std::str
     }
     if (text == data_.switch_texts[index - 1U])
         return SettingsUpdateResult::unchanged;
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.switch_texts[index - 1U] = text;
-    if (!save(candidate))
+    if (!save(transaction))
         return SettingsUpdateResult::failed;
     data_ = candidate;
     return SettingsUpdateResult::saved;
@@ -2922,9 +3078,12 @@ SettingsUpdateResult Settings::set_switch_text(const std::size_t index, std::str
 SettingsUpdateResult Settings::set_tuya_settings(const TuyaSettings& value) {
     if (value == data_.tuya)
         return SettingsUpdateResult::unchanged;
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.tuya = value;
-    if (!save(candidate))
+    if (!save(transaction))
         return SettingsUpdateResult::failed;
     data_ = candidate;
     return SettingsUpdateResult::saved;
@@ -2933,9 +3092,12 @@ SettingsUpdateResult Settings::set_tuya_settings(const TuyaSettings& value) {
 SettingsUpdateResult Settings::set_wifi_power(const std::uint8_t tenths_dbm) {
     if (data_.wifi_power == tenths_dbm)
         return SettingsUpdateResult::unchanged;
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.wifi_power = tenths_dbm;
-    if (!save(candidate))
+    if (!save(transaction))
         return SettingsUpdateResult::failed;
     data_ = candidate;
     return SettingsUpdateResult::saved;
@@ -2946,9 +3108,12 @@ SettingsUpdateResult Settings::set_global_temperature_source(std::uint8_t source
         return SettingsUpdateResult::invalid;
     if (data_.global_temperature_source == source)
         return SettingsUpdateResult::unchanged;
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.global_temperature_source = source;
-    if (!save(candidate))
+    if (!save(transaction))
         return SettingsUpdateResult::failed;
     data_ = candidate;
     return SettingsUpdateResult::saved;
@@ -2960,9 +3125,12 @@ SettingsUpdateResult Settings::set_energy_output_settings(const energy::OutputSe
         return SettingsUpdateResult::invalid;
     if (data_.energy_output.decimals == settings.decimals)
         return SettingsUpdateResult::unchanged;
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.energy_output = settings;
-    if (!save(candidate))
+    if (!save(transaction))
         return SettingsUpdateResult::failed;
     data_ = candidate;
     return SettingsUpdateResult::saved;
@@ -2977,9 +3145,12 @@ SettingsUpdateResult Settings::set_tele_period_seconds(const std::uint16_t secon
         return SettingsUpdateResult::unchanged;
     }
 
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.tele_period_seconds = seconds;
-    if (!save(candidate))
+    if (!save(transaction))
         return SettingsUpdateResult::failed;
     data_ = candidate;
     return SettingsUpdateResult::saved;
@@ -2996,9 +3167,12 @@ SettingsUpdateResult Settings::set_time_rule(const std::uint8_t index, const Tim
         return SettingsUpdateResult::unchanged;
     }
 
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.time_rules[index] = rule;
-    if (!save(candidate)) {
+    if (!save(transaction)) {
         return SettingsUpdateResult::failed;
     }
     data_ = candidate;
@@ -3019,10 +3193,13 @@ SettingsUpdateResult Settings::set_save_data(
         return SettingsUpdateResult::unchanged;
     }
 
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.power.save_data_seconds = seconds;
     candidate.power.saved_state = saved_power;
-    if (!save(candidate)) {
+    if (!save(transaction)) {
         return SettingsUpdateResult::failed;
     }
     data_ = candidate;
@@ -3039,9 +3216,12 @@ SettingsUpdateResult Settings::set_power_on_state(const std::uint8_t value) {
         return SettingsUpdateResult::unchanged;
     }
 
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.power.power_on_state = value;
-    if (!save(candidate)) {
+    if (!save(transaction)) {
         return SettingsUpdateResult::failed;
     }
     data_ = candidate;
@@ -3057,9 +3237,12 @@ SettingsUpdateResult Settings::set_pulse_time(const std::uint8_t index, const st
         return SettingsUpdateResult::unchanged;
     }
 
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.power.pulse_times[index] = value;
-    if (!save(candidate)) {
+    if (!save(transaction)) {
         return SettingsUpdateResult::failed;
     }
     data_ = candidate;
@@ -3074,9 +3257,12 @@ SettingsUpdateResult Settings::set_led_state(const std::uint8_t value) {
     if (data_.power.led_state == value) {
         return SettingsUpdateResult::unchanged;
     }
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.power.led_state = value;
-    if (!save(candidate)) {
+    if (!save(transaction)) {
         return SettingsUpdateResult::failed;
     }
     data_ = candidate;
@@ -3087,9 +3273,12 @@ SettingsUpdateResult Settings::set_led_mask(const std::uint16_t value) {
     if (data_.power.led_mask == value) {
         return SettingsUpdateResult::unchanged;
     }
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.power.led_mask = value;
-    if (!save(candidate)) {
+    if (!save(transaction)) {
         return SettingsUpdateResult::failed;
     }
     data_ = candidate;
@@ -3105,11 +3294,14 @@ SettingsUpdateResult Settings::set_led_pwm(
         data_.power.led_pwm_off == off_level) {
         return SettingsUpdateResult::unchanged;
     }
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.power.led_pwm_mask = mask;
     candidate.power.led_pwm_on = on_level;
     candidate.power.led_pwm_off = off_level;
-    if (!save(candidate)) {
+    if (!save(transaction)) {
         return SettingsUpdateResult::failed;
     }
     data_ = candidate;
@@ -3124,9 +3316,12 @@ SettingsUpdateResult Settings::set_blink_time(const std::uint16_t value) {
         return SettingsUpdateResult::unchanged;
     }
 
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.power.blink_time = value;
-    if (!save(candidate)) {
+    if (!save(transaction)) {
         return SettingsUpdateResult::failed;
     }
     data_ = candidate;
@@ -3142,9 +3337,12 @@ SettingsUpdateResult Settings::set_blink_count(const std::uint16_t value) {
         return SettingsUpdateResult::unchanged;
     }
 
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.power.blink_count = value;
-    if (!save(candidate)) {
+    if (!save(transaction)) {
         return SettingsUpdateResult::failed;
     }
     data_ = candidate;
@@ -3161,10 +3359,13 @@ SettingsUpdateResult Settings::set_interlock(
         return SettingsUpdateResult::unchanged;
     }
 
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.power.interlock_enabled = enabled;
     candidate.power.interlock_groups = groups;
-    if (!save(candidate)) {
+    if (!save(transaction)) {
         return SettingsUpdateResult::failed;
     }
     data_ = candidate;
@@ -3201,9 +3402,12 @@ SettingsUpdateResult Settings::persist_power_state(const std::uint32_t current_p
         return SettingsUpdateResult::unchanged;
     }
 
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.power.saved_state = saved_power;
-    if (!save(candidate)) {
+    if (!save(transaction)) {
         return SettingsUpdateResult::failed;
     }
     data_ = candidate;
@@ -3211,14 +3415,17 @@ SettingsUpdateResult Settings::persist_power_state(const std::uint32_t current_p
 }
 
 /** @brief Starts a hardware transaction whose candidate the caller edits in place. */
-HardwareConfiguration& Settings::begin_hardware_configuration() {
-    return begin_transaction(data_).hardware;
+HardwareConfiguration* Settings::begin_hardware_configuration(Transaction& transaction) {
+    if (!begin_transaction(transaction))
+        return nullptr;
+    return &transaction.candidate().hardware;
 }
 
-/** @brief Strictly validates and persists the hardware transaction opened last. */
-SettingsUpdateResult Settings::commit_hardware_configuration() {
-    auto& candidate = transaction_candidate;
-    auto& canonical = candidate.hardware;
+/** @brief Strictly validates and persists the hardware candidate opened in a transaction. */
+SettingsUpdateResult Settings::commit_hardware_configuration(Transaction& transaction) {
+    if (!transaction.acquired())
+        return SettingsUpdateResult::failed;
+    auto& canonical = transaction.candidate().hardware;
     if (!valid_hardware_candidate(canonical)) {
         return SettingsUpdateResult::invalid;
     }
@@ -3227,10 +3434,10 @@ SettingsUpdateResult Settings::commit_hardware_configuration() {
         return SettingsUpdateResult::unchanged;
     }
 
-    if (!save(candidate)) {
+    if (!save(transaction)) {
         return SettingsUpdateResult::failed;
     }
-    data_ = candidate;
+    data_ = transaction.candidate();
     return SettingsUpdateResult::saved;
 }
 
@@ -3238,7 +3445,12 @@ SettingsUpdateResult Settings::commit_hardware_configuration() {
  * @brief Replaces settings with defaults and optionally preserves Wi-Fi.
  */
 SettingsUpdateResult Settings::reset_to_defaults(const bool preserve_wifi, const bool erase_first) {
-    auto& candidate = transaction_candidate;
+    Transaction transaction;
+    if (!transaction.acquire()) {
+        AddLog(LogLevel::error, "CFG: no memory for a settings update");
+        return SettingsUpdateResult::failed;
+    }
+    auto& candidate = transaction.candidate();
     initialize_default_data(candidate);
     if (preserve_wifi) {
         candidate.ssids = data_.ssids;
@@ -3251,14 +3463,14 @@ SettingsUpdateResult Settings::reset_to_defaults(const bool preserve_wifi, const
     if (platform::critical_settings_store_enabled()) {
         if (preserve_wifi) {
             if (!save_critical_wifi(candidate, true)) {
-                (void)load();
+                (void)load(transaction);
                 return SettingsUpdateResult::failed;
             }
         } else {
             const auto removed = platform::remove_critical_settings();
             if (removed != platform::CriticalSettingsResult::succeeded &&
                 removed != platform::CriticalSettingsResult::not_found) {
-                (void)load();
+                (void)load(transaction);
                 return SettingsUpdateResult::failed;
             }
             critical_generation_ = 0U;
@@ -3269,14 +3481,14 @@ SettingsUpdateResult Settings::reset_to_defaults(const bool preserve_wifi, const
     if (erase_first) {
         // The older slot goes first, so a power cut in between keeps the newest record.
         if (kSlots.remove_both(active_slot_) != filesystem::MutationResult::succeeded) {
-            (void)load();
+            (void)load(transaction);
             return SettingsUpdateResult::failed;
         }
         active_slot_ = kNoRecordSlot;
         generation_ = 0;
     }
 
-    if (!save(candidate, true)) {
+    if (!save(transaction, true)) {
         if (erase_first) {
             data_ = candidate;
             generation_ = 0;
@@ -3306,7 +3518,7 @@ SettingsUpdateResult Settings::reset_to_defaults(const bool preserve_wifi, const
  * one is complete, and neither a temporary file nor a read-back is needed.
  * @return true when the candidate became active.
  */
-bool Settings::save(const Data& candidate, const bool explicit_reset) {
+bool Settings::save(Transaction& transaction, const bool explicit_reset) {
     if (read_only() && !explicit_reset)
         return false;
     if (filesystem::ensure_directory(kSettingsDirectory) != filesystem::MutationResult::succeeded) {
@@ -3314,7 +3526,8 @@ bool Settings::save(const Data& candidate, const bool explicit_reset) {
     }
 
     const std::uint32_t generation = next_generation(generation_);
-    auto& encoded = record_scratch;
+    const auto& candidate = transaction.candidate();
+    auto& encoded = transaction.workspace_->record;
     const auto encoded_size =
         encode(candidate, generation, !platform::critical_settings_store_enabled(), encoded);
     const auto expected_size =
@@ -3395,9 +3608,12 @@ SettingsUpdateResult Settings::set_light_settings(
         light_dirty_ = true;
         return SettingsUpdateResult::pending;
     }
-    auto& candidate = begin_transaction(data_);
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
     candidate.light = value;
-    if (!save(candidate))
+    if (!save(transaction))
         return SettingsUpdateResult::failed;
     data_ = candidate;
     return SettingsUpdateResult::saved;

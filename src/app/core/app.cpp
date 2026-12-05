@@ -1713,6 +1713,12 @@ void SynchronizeMqttConfiguration() {
     case SettingsLoadResult::failed:
         AddLog(LogLevel::error, "CFG: settings read failed (%d)", filesystem::last_error());
         break;
+    case SettingsLoadResult::no_memory:
+        // Never run on defaults over unread settings: they hold the Wi-Fi and the WebPassword.
+        // Repeated failures reach the boot-loop fallback to Safeboot.
+        AddLog(LogLevel::error, "CFG: no memory to read settings; restarting");
+        platform::restart();
+        break;
     }
 
 #if USE_STATE_TEXT
