@@ -433,21 +433,23 @@ def _build_environment(sdk: SdkVersion) -> tuple[dict[str, str], Path]:
 # one outbound and one accepted, and pauses scanning while either exists; NimBLE
 # refuses connectable advertising once both are taken. Server values reach
 # 255 bytes, which a peer at the minimum MTU writes in 15 prepared entries.
+# Received ACL data takes the transport pool, and twelve buffers leave ample room
+# for two links.
 BLE_SETTINGS = {
     "CONFIG_BT_ENABLED": "y",
     "CONFIG_BT_NIMBLE_ENABLED": "y",
     "CONFIG_BT_NIMBLE_EXT_ADV": "n",
     "CONFIG_BT_NIMBLE_MAX_CONNECTIONS": "2",
     "CONFIG_BT_NIMBLE_ATT_MAX_PREP_ENTRIES": "16",
+    "CONFIG_BT_NIMBLE_TRANSPORT_ACL_FROM_LL_COUNT": "12",
 }
 # On ESP32, C3 and S3 the host reaches the controller over VHCI and owns its buffers.
-# Received ACL data takes the transport pool, and MSYS_2 serves only allocations larger
-# than an MSYS_1 block, so twelve of each leave ample room. On the other chips the
-# controller shares the MSYS pools, which therefore keep the SDK sizes.
+# MSYS_2 serves only allocations larger than an MSYS_1 block, so twelve leave ample
+# room. On the other chips the controller's link layer shares the MSYS pools, which
+# therefore keep the SDK sizes.
 VHCI_BLE_TARGETS = frozenset({"esp32", "esp32c3", "esp32s3"})
 VHCI_BLE_SETTINGS = {
     "CONFIG_BT_NIMBLE_MSYS_2_BLOCK_COUNT": "12",
-    "CONFIG_BT_NIMBLE_TRANSPORT_ACL_FROM_LL_COUNT": "12",
 }
 # The C3 and S3 controller reserves 828 bytes per activity. Four hold two links,
 # a scan and an advertisement.
