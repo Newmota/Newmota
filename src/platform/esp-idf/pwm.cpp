@@ -15,7 +15,11 @@
 #include "driver/ledc.h"
 #include "esp_clk_tree.h"
 #include "esp_idf_version.h"
+// The SDK's register unions leave reserved bit fields uninitialised.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
 #include "hal/ledc_hal.h"
+#pragma GCC diagnostic pop
 #include "soc/ledc_struct.h"
 #include "soc/soc_caps.h"
 

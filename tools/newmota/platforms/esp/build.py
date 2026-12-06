@@ -1023,8 +1023,8 @@ def native_requirements(
             native_settings.update(ESP32_BLE_SETTINGS)
     if values.get("USE_MATTER", False):
         native_settings.update(MATTER_SETTINGS)
-    else:
-        # Matter is the only IPv6 user, as on Beken.
+    elif values["USE_WIFI"] or values.get("USE_ETHERNET", False):
+        # Matter is the only IPv6 user, as on Beken. Builds without a network leave out lwIP.
         native_settings["CONFIG_LWIP_IPV6"] = "n"
     if values.get("USE_PWM", False) or values.get("USE_WS2812", False):
         sources.append("platform/esp-idf/pwm.cpp")

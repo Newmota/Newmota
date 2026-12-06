@@ -21,7 +21,11 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/portmacro.h"
+// The SDK's register unions leave reserved bit fields uninitialised.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
 #include "hal/gpio_ll.h"
+#pragma GCC diagnostic pop
 #include <array>
 #include <limits>
 #include <memory>

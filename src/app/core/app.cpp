@@ -621,6 +621,7 @@ bool WriteSwitchFields(CommandOutput& output) {
     return true;
 }
 
+#if USE_MQTT
 /** @brief Returns the highest configured switch, the range of retained SwitchTopic keys. */
 std::uint8_t HighestSwitch() {
     // Configured switches, so an MCU switch that has not reported yet is still cleared.
@@ -631,6 +632,7 @@ std::uint8_t HighestSwitch() {
             highest = instance;
     return highest;
 }
+#endif
 
 /** @brief Routes switch SendKey events, SetOption114 Actions and SwitchMode 15/16 reports, as
  * Tasmota's SendKey and SwitchHandler do. A connected SwitchTopic consumes the key.
