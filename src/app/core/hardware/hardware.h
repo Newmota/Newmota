@@ -13,6 +13,12 @@
 
 #include "newmota/core/hardware/pin.h"
 
+#if defined(ESP_PLATFORM)
+#include "soc/soc_caps.h"
+#else
+#include "pin_topology.h"
+#endif
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -20,7 +26,17 @@
 
 namespace newmota {
 
-inline constexpr std::size_t kMaximumHardwarePins = 64;
+/**
+ * @brief Physical GPIOs of the target chip; it sizes the per-pin tables.
+ *
+ * Pin numbers run from 0 to this count minus one: the generated topology lists exactly these
+ * pins, and every pin a table holds has passed a topology lookup.
+ */
+#if defined(ESP_PLATFORM)
+inline constexpr std::size_t kMaximumHardwarePins = SOC_GPIO_PIN_COUNT;
+#else
+inline constexpr std::size_t kMaximumHardwarePins = generated::hardware::kPinCount;
+#endif
 inline constexpr std::size_t kMaximumTemplateSlots = 64;
 inline constexpr std::size_t kMaximumGpioOverrides = 64;
 inline constexpr std::size_t kHardwareArchitectureCapacity = 16;

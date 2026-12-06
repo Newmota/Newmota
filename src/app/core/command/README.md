@@ -333,7 +333,9 @@ Power1 ON; Defer 2000 Power1 OFF; Defer 4000 Power1 ON
   scheduled. Timing follows the loop, so a line can be late by up to the `Sleep` period.
 - `Defer` and `Defer ?` answer `{"Defer":{"Pending":<n>}}`. `Defer Cancel` cancels every
   waiting line and answers `{"Defer":{"Cancelled":<n>}}`.
-- Waiting lines live in RAM. A requested restart or deep sleep drops them, and while one is
+- Waiting lines live in RAM, allocated with the first waiting line and freed after the last
+  one ran or was cancelled; when that memory is not free, `Defer` answers
+  `{"Defer":"Out of memory"}`. A requested restart or deep sleep drops them, and while one is
   pending `Defer` answers `{"Defer":"Restarting"}`. Nothing is kept across a restart. For
   outputs that must switch off even after a restart or power loss, use `PulseTime`.
 

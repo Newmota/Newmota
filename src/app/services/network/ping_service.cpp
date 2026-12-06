@@ -19,6 +19,8 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <new>
+#include <utility>
 
 namespace newmota {
 namespace {
@@ -85,7 +87,7 @@ CommandStatus PingService::command(const CommandRequest& request, CommandOutput&
         return CommandStatus::invalid;
     if (request.is_query()) {
         return output.format("{\"Ping\":{\"State\":\"%s\",\"Destination\":", state_name()) &&
-                       output.json_string(host_.data()) &&
+                       output.json_string(host_ ? host_.get() : "") &&
                        output.format(",\"Sent\":%u,\"Success\":%u,\"Timeout\":%u,\"Error\":", sent_,
                            success_, timeout_) &&
                        output.json_string(error_) && output.write("}}")
@@ -98,15 +100,21 @@ CommandStatus PingService::command(const CommandRequest& request, CommandOutput&
         (void)output.write("{\"Ping\":\"Busy\"}");
         return CommandStatus::failed;
     }
+    std::unique_ptr<Workspace> workspace{new (std::nothrow) Workspace{}};
+    std::unique_ptr<char[]> host{new (std::nothrow) char[request.payload.size() + 1U]()};
+    if (!workspace || !host) {
+        (void)output.write("{\"Ping\":\"Out of memory\"}");
+        return CommandStatus::failed;
+    }
     const auto started = platform::ping_start(request.payload);
     if (started != platform::NetworkResult::success) {
         (void)output.write(started == platform::NetworkResult::busy ? "{\"Ping\":\"Busy\"}"
                                                                     : "{\"Ping\":\"Unavailable\"}");
         return CommandStatus::failed;
     }
-    host_.fill('\0');
-    std::memcpy(host_.data(), request.payload.data(), request.payload.size());
-    address_.fill('\0');
+    std::memcpy(host.get(), request.payload.data(), request.payload.size());
+    host_ = std::move(host);
+    workspace_ = std::move(workspace);
     started_at_ = platform::monotonic_milliseconds();
     // A changing campaign token also distinguishes replies across sequence reuse and clock wrap.
     token_ += 0x9e3779b9U;
@@ -122,10 +130,10 @@ CommandStatus PingService::command(const CommandRequest& request, CommandOutput&
 }
 
 bool PingService::serialize_result(CommandOutput& output) const {
-    return output.write("{\"Ping\":{") && output.json_string(host_.data()) &&
+    return output.write("{\"Ping\":{") && output.json_string(host_.get()) &&
            output.format(":{\"Reachable\":%s,\"IP\":\"%s\",\"Success\":%u,\"Timeout\":%u,"
                          "\"MinTime\":%lu,\"MaxTime\":%lu,\"AvgTime\":%lu,\"Error\":",
-               success_ ? "true" : "false", address_.data(), success_, timeout_,
+               success_ ? "true" : "false", workspace_->address.data(), success_, timeout_,
                static_cast<unsigned long>(minimum_), static_cast<unsigned long>(maximum_),
                static_cast<unsigned long>(success_ ? total_ / success_ : 0)) &&
            output.json_string(error_) && output.write("}}}");
@@ -139,9 +147,10 @@ void PingService::finish(const char* error) {
     CommandOutput output{
         [](void* context, std::string_view fragment) {
             auto& self = *static_cast<PingService*>(context);
-            if (fragment.size() > self.result_.size() - self.result_size_ - 2U)
+            auto& result = self.workspace_->result;
+            if (fragment.size() > result.size() - self.result_size_ - 2U)
                 return false;
-            std::memcpy(self.result_.data() + self.result_size_, fragment.data(), fragment.size());
+            std::memcpy(result.data() + self.result_size_, fragment.data(), fragment.size());
             self.result_size_ += fragment.size();
             return true;
         },
@@ -157,15 +166,15 @@ void PingService::finish(const char* error) {
 #endif
         for (std::size_t offset = 0; offset < result_size_;) {
             const auto size = std::min(line.size() - stamp, result_size_ - offset);
-            std::memcpy(line.data() + stamp, result_.data() + offset, size);
+            std::memcpy(line.data() + stamp, workspace_->result.data() + offset, size);
             console_history::record_web_output(
                 {line.data(), stamp + size}, console_history::OutputKind::command_result);
             offset += size;
             stamp = 0U;
         }
 #endif
-        result_[result_size_++] = '\r';
-        result_[result_size_++] = '\n';
+        workspace_->result[result_size_++] = '\r';
+        workspace_->result[result_size_++] = '\n';
         console_pending_ = message_pending_ = has_result_ = true;
     }
 }
@@ -184,7 +193,7 @@ void PingService::poll(std::uint32_t now, bool network_ready, bool restart_pendi
         return;
     }
     if (native.address[0] != '\0')
-        std::memcpy(address_.data(), native.address, address_.size());
+        std::memcpy(workspace_->address.data(), native.address, workspace_->address.size());
     if (native.state == platform::PingState::failed) {
         finish(state_ == State::resolving ? "Resolution or ICMP setup failed" : "ICMP send failed");
         return;
@@ -237,15 +246,18 @@ void PingService::poll(std::uint32_t now, bool network_ready, bool restart_pendi
 
 void PingService::deliver(CommandOutput::Writer console, void* console_context,
     CommandOutput::Writer message, void* message_context) {
-    if (!has_result_)
+    if (!has_result_ || !workspace_)
         return;
+    const auto& result = workspace_->result;
     if (console_pending_ && console != nullptr &&
-        console(console_context, {result_.data(), result_size_}))
+        console(console_context, {result.data(), result_size_}))
         console_pending_ = false;
     if (message_pending_ && message != nullptr &&
-        message(message_context, {result_.data(), result_size_ - 2U}))
+        message(message_context, {result.data(), result_size_ - 2U}))
         message_pending_ = false;
-    if (state_ == State::delivering && !console_pending_ && !message_pending_)
+    if (state_ == State::delivering && !console_pending_ && !message_pending_) {
         state_ = State::idle;
+        workspace_.reset();
+    }
 }
 } // namespace newmota

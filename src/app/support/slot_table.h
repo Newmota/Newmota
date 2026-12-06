@@ -57,11 +57,15 @@ template <class T, std::size_t N> class SlotTable final {
 
     /** @brief Returns one slot; @p index must be below size(). */
     [[nodiscard]] T& operator[](std::size_t index) { return (*slots_)[index]; }
+
     [[nodiscard]] const T& operator[](std::size_t index) const { return (*slots_)[index]; }
 
     [[nodiscard]] T* begin() { return slots_ ? slots_->data() : nullptr; }
+
     [[nodiscard]] T* end() { return slots_ ? slots_->data() + N : nullptr; }
+
     [[nodiscard]] const T* begin() const { return slots_ ? slots_->data() : nullptr; }
+
     [[nodiscard]] const T* end() const { return slots_ ? slots_->data() + N : nullptr; }
 
   private:

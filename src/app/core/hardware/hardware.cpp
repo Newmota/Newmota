@@ -27,6 +27,8 @@ using generated::gpio::ModuleDescriptor;
 using generated::hardware::PinTopology;
 
 static_assert(generated::hardware::kPinCount <= kMaximumHardwarePins);
+// Each Template slot yields at most one binding.
+static_assert(generated::hardware::kTemplateSlotCount <= kMaximumHardwarePins);
 static_assert(generated::hardware::kTemplateSlotCount <= kMaximumTemplateSlots);
 static_assert(static_cast<std::uint8_t>(PinRole::none) == generated::gpio::kRoleNone);
 static_assert(static_cast<std::uint8_t>(PinRole::input) == generated::gpio::kRoleInput);

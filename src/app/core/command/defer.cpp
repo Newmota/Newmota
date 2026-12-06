@@ -18,6 +18,7 @@
 #include "core/command/result_timestamp.h"
 #include "newmota/platform/platform.h"
 #include "support/number.h"
+#include "support/slot_table.h"
 #include "support/text.h"
 
 #include <array>
@@ -35,8 +36,13 @@ struct Slot final {
     std::array<char, kLineCapacity> line;
 };
 
-std::array<Slot, kSlotCount> slots{};
+/** Held from the first deferred line until no line waits any more. */
+support::SlotTable<Slot, kSlotCount> slots;
 std::uint32_t next_order{};
+
+void release_unused() {
+    slots.release_unused([](const Slot& slot) { return slot.size != 0U; });
+}
 
 [[nodiscard]] unsigned int pending() {
     unsigned int count = 0U;
@@ -90,6 +96,10 @@ CommandStatus command(
         line.empty() || line.size() > kLineCapacity || !validate_command_line(line)) {
         return CommandStatus::invalid;
     }
+    if (!slots.acquire()) {
+        (void)output.write("{\"Defer\":\"Out of memory\"}");
+        return CommandStatus::failed;
+    }
     Slot* free_slot = nullptr;
     for (auto& slot : slots) {
         if (slot.size == 0U) {
@@ -132,6 +142,7 @@ void poll(CommandProcessor& processor, const std::uint32_t now) {
     const auto source = next->source;
     std::memcpy(line.data(), next->line.data(), size);
     next->size = 0U;
+    release_unused();
 
     // No caller waits any more: answer on the serial console, in the web console history and
     // through the MQTT result mirror, as a serial command does.
@@ -151,6 +162,7 @@ void clear() {
     for (auto& slot : slots) {
         slot.size = 0U;
     }
+    release_unused();
 }
 
 } // namespace newmota::defer
