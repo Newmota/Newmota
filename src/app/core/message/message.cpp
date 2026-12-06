@@ -234,19 +234,23 @@ std::uint8_t MessageRouter::subscribe() {
     return kInvalidConsumer;
 }
 
-/** @brief Releases one ordered consumer cursor and its retained queue space. */
+/** @brief Releases one ordered consumer cursor; the queue itself stays allocated. */
 bool MessageRouter::unsubscribe(const std::uint8_t consumer) {
     if (consumer >= consumers_.size() || !consumers_[consumer].active) {
         return false;
     }
     consumers_[consumer] = {};
     reclaim_ordered();
+    return true;
+}
+
+/** @brief Frees the ordered queue once no consumer holds it. */
+void MessageRouter::release_ordered_queue() {
 #ifndef NEWMOTA_IMAGE_SAFEBOOT
     if (!has_consumer()) {
         ordered_.reset();
     }
 #endif
-    return true;
 }
 
 /** @brief Returns the current non-consuming latest snapshot. */

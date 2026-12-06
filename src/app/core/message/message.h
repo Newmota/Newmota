@@ -160,8 +160,8 @@ struct MessageRouterStats final {
  * message that a slow consumer has not read.
  *
  * Only a consumer reads the ordered queue, so in the application image its
- * storage lives on the heap from the first subscribe() until the last
- * unsubscribe(); Safeboot keeps it static. Without a consumer, ordered
+ * storage lives on the heap from the first subscribe() until
+ * release_ordered_queue(); Safeboot keeps it static. Without a consumer, ordered
  * publications are accepted and dropped.
  */
 class MessageRouter final {
@@ -191,10 +191,12 @@ class MessageRouter final {
     /**
      * @brief Releases a consumer and makes its queue space reusable.
      *
-     * The last consumer frees the ordered queue.
+     * The queue stays allocated, so a reconnecting consumer does not allocate it again.
      * @return false for an invalid or already released handle.
      */
     [[nodiscard]] bool unsubscribe(std::uint8_t consumer);
+    /** @brief Frees the ordered queue when no consumer remains; a no-op in Safeboot. */
+    void release_ordered_queue();
     /**
      * @brief Returns the most recently published snapshot without consuming it.
      * @return A stable pointer until that source's next snapshot publication.

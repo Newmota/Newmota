@@ -278,6 +278,9 @@ void MqttService::set_enabled(const bool enabled) {
         publication_count_ = 0U;
     } else if (enabled && response_consumer_ == MessageRouter::kInvalidConsumer)
         response_consumer_ = messages_.subscribe();
+    // A disconnect only unsubscribes; disabling MQTT frees the queue.
+    if (!enabled)
+        messages_.release_ordered_queue();
 }
 
 bool MqttService::queue_command_result(std::string_view suffix, const std::string_view payload) {

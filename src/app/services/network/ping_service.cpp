@@ -26,6 +26,12 @@ namespace newmota {
 namespace {
 constexpr std::uint32_t kDnsTimeout = 5000, kProbeTimeout = 1000;
 
+/** @brief Time since @p since; zero when the stamp was taken after the loop read @p now. */
+std::uint32_t elapsed(std::uint32_t now, std::uint32_t since) {
+    const auto difference = static_cast<std::int32_t>(now - since);
+    return difference < 0 ? 0U : static_cast<std::uint32_t>(difference);
+}
+
 /** @brief Rejects URL syntax, whitespace, IPv6, and ambiguous numeric IPv4 spellings. */
 bool destination_valid(std::string_view host) {
     if (host.empty() || host.size() > 127)
@@ -199,7 +205,7 @@ void PingService::poll(std::uint32_t now, bool network_ready, bool restart_pendi
         return;
     }
     if (state_ == State::resolving) {
-        if (now - started_at_ >= kDnsTimeout) {
+        if (elapsed(now, started_at_) >= kDnsTimeout) {
             finish("DNS timeout");
             return;
         }
@@ -211,7 +217,7 @@ void PingService::poll(std::uint32_t now, bool network_ready, bool restart_pendi
         if (sending_) {
             if (native.state != platform::PingState::waiting &&
                 native.state != platform::PingState::replied) {
-                if (now - started_at_ >= 15000U)
+                if (elapsed(now, started_at_) >= 15000U)
                     finish("ICMP core timeout");
                 return;
             }
@@ -224,7 +230,7 @@ void PingService::poll(std::uint32_t now, bool network_ready, bool restart_pendi
             total_ += native.elapsed_ms;
             minimum_ = success_ == 1 ? native.elapsed_ms : std::min(minimum_, native.elapsed_ms);
             maximum_ = std::max(maximum_, native.elapsed_ms);
-        } else if (now - sent_at_ < kProbeTimeout) {
+        } else if (elapsed(now, sent_at_) < kProbeTimeout) {
             return;
         } else {
             ++timeout_;
@@ -235,7 +241,7 @@ void PingService::poll(std::uint32_t now, bool network_ready, bool restart_pendi
         }
         state_ = State::interval;
     }
-    if (state_ == State::interval && (sent_ == 0 || now - sent_at_ >= kProbeTimeout)) {
+    if (state_ == State::interval && (sent_ == 0 || elapsed(now, sent_at_) >= kProbeTimeout)) {
         if (platform::ping_send(token_, static_cast<std::uint16_t>(sent_ + 1U)) ==
             platform::NetworkResult::success) {
             state_ = State::probing;
@@ -246,7 +252,8 @@ void PingService::poll(std::uint32_t now, bool network_ready, bool restart_pendi
 
 void PingService::deliver(CommandOutput::Writer console, void* console_context,
     CommandOutput::Writer message, void* message_context) {
-    if (!has_result_ || !workspace_)
+    // Without a result (serialization failed) nothing is pending, so delivering ends at once.
+    if (!workspace_)
         return;
     const auto& result = workspace_->result;
     if (console_pending_ && console != nullptr &&
