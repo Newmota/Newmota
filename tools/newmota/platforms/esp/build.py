@@ -429,12 +429,30 @@ def _build_environment(sdk: SdkVersion) -> tuple[dict[str, str], Path]:
 
 # BLE is never a stripped ESP profile: the NimBLE host keeps every role and
 # the SDK's feature defaults. BLE 4 is the ESP default; extended advertising
-# stays off. Tuning follows measurement of the full stack.
+# stays off. The pools follow what the adapter uses. It holds at most two links,
+# one outbound and one accepted, and pauses scanning while either exists; NimBLE
+# refuses connectable advertising once both are taken. Server values reach
+# 255 bytes, which a peer at the minimum MTU writes in 15 prepared entries.
 BLE_SETTINGS = {
     "CONFIG_BT_ENABLED": "y",
     "CONFIG_BT_NIMBLE_ENABLED": "y",
     "CONFIG_BT_NIMBLE_EXT_ADV": "n",
+    "CONFIG_BT_NIMBLE_MAX_CONNECTIONS": "2",
+    "CONFIG_BT_NIMBLE_ATT_MAX_PREP_ENTRIES": "16",
 }
+# On ESP32, C3 and S3 the host reaches the controller over VHCI and owns its buffers.
+# Received ACL data takes the transport pool, and MSYS_2 serves only allocations larger
+# than an MSYS_1 block, so twelve of each leave ample room. On the other chips the
+# controller shares the MSYS pools, which therefore keep the SDK sizes.
+VHCI_BLE_TARGETS = frozenset({"esp32", "esp32c3", "esp32s3"})
+VHCI_BLE_SETTINGS = {
+    "CONFIG_BT_NIMBLE_MSYS_2_BLOCK_COUNT": "12",
+    "CONFIG_BT_NIMBLE_TRANSPORT_ACL_FROM_LL_COUNT": "12",
+}
+# The C3 and S3 controller reserves 828 bytes per activity. Four hold two links,
+# a scan and an advertisement.
+BLE_ACTIVITY_TARGETS = frozenset({"esp32c3", "esp32s3"})
+BLE_ACTIVITY_SETTINGS = {"CONFIG_BT_CTRL_BLE_MAX_ACT": "4"}
 # Global addresses let controllers on other subnets reach the device; link-local alone is not enough.
 MATTER_SETTINGS = {
     "CONFIG_LWIP_IPV6_AUTOCONFIG": "y",
@@ -460,6 +478,11 @@ APPLICATION_IRAM_SETTINGS = {
 APPLICATION_WIFI_IRAM_SETTINGS = {
     "CONFIG_ESP_WIFI_IRAM_OPT": "n",
     "CONFIG_ESP_WIFI_RX_IRAM_OPT": "n",
+}
+# Eight static RX buffers of about 1.6 KB instead of the SDK's ten, as on Tasmota, on
+# every native chip. They still cover the AMPDU RX window of six.
+APPLICATION_WIFI_BUFFER_SETTINGS = {
+    "CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM": "8",
 }
 
 
@@ -988,6 +1011,10 @@ def native_requirements(
         )
         sdk_requirements.extend(("bt", "esp_ringbuf"))
         native_settings.update(BLE_SETTINGS)
+        if environment.sdk_target in VHCI_BLE_TARGETS:
+            native_settings.update(VHCI_BLE_SETTINGS)
+        if environment.sdk_target in BLE_ACTIVITY_TARGETS:
+            native_settings.update(BLE_ACTIVITY_SETTINGS)
     if values.get("USE_MATTER", False):
         native_settings.update(MATTER_SETTINGS)
     else:
@@ -1047,6 +1074,7 @@ def native_requirements(
             native_settings.update(dict.fromkeys(WPA3_SETTINGS, "n"))
         if environment.role != "safeboot" and environment.capabilities.get("wifi") is True:
             native_settings.update(APPLICATION_WIFI_IRAM_SETTINGS)
+            native_settings.update(APPLICATION_WIFI_BUFFER_SETTINGS)
     if any(
         values.get(name, False)
         for name in ("USE_DISPLAY", "USE_ETHERNET", "USE_WS2812", "USE_SDCARD")
