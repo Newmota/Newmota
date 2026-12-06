@@ -47,6 +47,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
+#include <new>
 #include <strings.h>
 #include <utility>
 
@@ -232,7 +234,8 @@ struct Driver final {
     std::uint32_t receives{};
 };
 
-Driver driver;
+/** Exists only with Tuya Tx and Rx assigned and the MCU port open; kept until restart. */
+std::unique_ptr<Driver> driver;
 
 /** @brief Reports whether a debug line would reach the serial or web log. */
 [[nodiscard]] bool debug_logging() {
@@ -293,7 +296,7 @@ Driver driver;
 }
 
 [[nodiscard]] std::uint8_t dp_of(const std::uint8_t function) {
-    return dp_of(driver.settings->tuya_settings(), function);
+    return dp_of(driver->settings->tuya_settings(), function);
 }
 
 /** @brief Tasmota's TuyaFuncIdValid. */
@@ -333,25 +336,25 @@ void add_function(Settings::TuyaSettings& tuya, const std::uint8_t fn, const std
 
 /** @brief Sends whatever is queued without waiting. */
 void flush_tx() {
-    while (driver.tx_sent < driver.tx_size) {
+    while (driver->tx_sent < driver->tx_size) {
         const auto written = serial::write_some(
-            driver.handle, driver.tx.data() + driver.tx_sent, driver.tx_size - driver.tx_sent);
+            driver->handle, driver->tx.data() + driver->tx_sent, driver->tx_size - driver->tx_sent);
         if (written.result != serial::Result::success || written.count == 0U)
             return;
-        driver.tx_sent += written.count;
+        driver->tx_sent += written.count;
     }
-    driver.tx_size = driver.tx_sent = 0U;
+    driver->tx_size = driver->tx_sent = 0U;
 }
 
 /** @brief Frames and queues one command, as TuyaSendCmd. */
 void send_command(const std::uint8_t cmd, const std::uint8_t* const payload = nullptr,
     const std::uint16_t length = 0U) {
-    if (driver.tx_size + 7U + length > driver.tx.size()) {
+    if (driver->tx_size + 7U + length > driver->tx.size()) {
         AddLog(LogLevel::error, "TYA: Send queue full, cmd %u dropped", unsigned(cmd));
-        ++driver.errors;
+        ++driver->errors;
         return;
     }
-    auto* const frame = driver.tx.data() + driver.tx_size;
+    auto* const frame = driver->tx.data() + driver->tx_size;
     frame[0] = 0x55U;
     frame[1] = 0xAAU;
     frame[2] = 0x00U; // version 00: to the MCU
@@ -364,7 +367,7 @@ void send_command(const std::uint8_t cmd, const std::uint8_t* const payload = nu
         checksum = static_cast<std::uint8_t>(checksum + payload[i]);
     }
     frame[6U + length] = checksum;
-    driver.tx_size += 7U + length;
+    driver->tx_size += 7U + length;
     if (debug_logging()) {
         char hex[2U * (7U + 64U) + 1U]{};
         const std::size_t shown = 7U + (length < 64U ? length : 64U);
@@ -373,7 +376,7 @@ void send_command(const std::uint8_t cmd, const std::uint8_t* const payload = nu
                 hex + 2U * i, 3U, "%02x", unsigned(i < 6U + length ? frame[i] : checksum));
         AddLog(LogLevel::debug, "TYA: T:>%s", hex);
     }
-    ++driver.sends;
+    ++driver->sends;
     flush_tx();
 }
 
@@ -422,8 +425,8 @@ bool post_state(const std::uint8_t id, const std::uint8_t type, const std::uint8
             unsigned(length), unsigned(kMaxStringSize));
         return false;
     }
-    for (std::size_t i = 0U; i < driver.dp_count; ++i) {
-        auto& dp = driver.dps[i];
+    for (std::size_t i = 0U; i < driver->dp_count; ++i) {
+        auto& dp = driver->dps[i];
         if (dp.id != id)
             continue;
         if (dp.type != type) {
@@ -438,14 +441,14 @@ bool post_state(const std::uint8_t id, const std::uint8_t type, const std::uint8
             unsigned(dp.desired[0]), unsigned(length));
         return true;
     }
-    StoredDp* slot = driver.dp_count < kMaxStoredDps ? &driver.dps[driver.dp_count++] : nullptr;
+    StoredDp* slot = driver->dp_count < kMaxStoredDps ? &driver->dps[driver->dp_count++] : nullptr;
     if (slot == nullptr) {
         // Tasmota drops the value once ten data points were seen. Newmota replaces one with
         // nothing to send, preferring data points without a mapped function, so reports of
         // other data points cannot lock out a relay.
-        const auto& tuya = driver.settings->tuya_settings();
+        const auto& tuya = driver->settings->tuya_settings();
         for (std::size_t pass = 0U; pass < 2U && slot == nullptr; ++pass)
-            for (auto& candidate : driver.dps)
+            for (auto& candidate : driver->dps)
                 if (!candidate.to_set && (pass == 1U || function_of(tuya, candidate.id) == 0U)) {
                     slot = &candidate;
                     break;
@@ -454,7 +457,7 @@ bool post_state(const std::uint8_t id, const std::uint8_t type, const std::uint8
     if (slot == nullptr) {
         AddLog(LogLevel::error,
             "TYA: Max Stored DPs exceeded at set of unknown dpid %u ignored - num DP:%u",
-            unsigned(id), unsigned(driver.dp_count));
+            unsigned(id), unsigned(driver->dp_count));
         return false;
     }
     auto& dp = *slot;
@@ -509,9 +512,9 @@ void post_hex(const std::uint8_t id, const std::uint8_t type, const char* const 
 #if USE_TIME
 /** @brief Sends local time, as TuyaSetTime; nothing before the clock is valid. */
 void send_time() {
-    if (driver.time == nullptr)
+    if (driver->time == nullptr)
         return;
-    const auto snapshot = driver.time->snapshot(platform::monotonic_milliseconds());
+    const auto snapshot = driver->time->snapshot(platform::monotonic_milliseconds());
     if (!snapshot.valid)
         return;
     const auto civil = TimeService::civil_time(snapshot.local_seconds);
@@ -528,18 +531,18 @@ void send_time() {
  * shortly after the MCU reported its relay or a dim value, and while its relay is off.
  */
 [[nodiscard]] bool dim_held(const std::uint8_t id) {
-    const auto fn = function_of(driver.settings->tuya_settings(), id);
+    const auto fn = function_of(driver->settings->tuya_settings(), id);
     if (fn < kFnDimmer || fn > kFnWhite)
         return false;
     const std::size_t index = fn == kFnDimmer2 ? 1U : 0U;
-    return driver.dim_delay_ms[index] > 0 || (driver.dim_enable & (1U << index)) == 0U;
+    return driver->dim_delay_ms[index] > 0 || (driver->dim_enable & (1U << index)) == 0U;
 }
 #endif
 
 void wait_for(const int timeout_ms, const Startup timeout_state, const Startup state) {
-    driver.timeout_ms = timeout_ms;
-    driver.timeout_state = timeout_state;
-    driver.startup_state = state;
+    driver->timeout_ms = timeout_ms;
+    driver->timeout_state = timeout_state;
+    driver->startup_state = state;
 }
 
 /** @brief Tasmota's Tuya_statemachine: called every 100 ms with cmd -1, and with each received
@@ -547,15 +550,15 @@ void wait_for(const int timeout_ms, const Startup timeout_state, const Startup s
  */
 void state_machine(const int cmd = -1, const std::size_t length = 0U,
     const std::uint8_t* const payload = nullptr) {
-    driver.in_state_machine = true;
-    const auto state = driver.startup_state;
-    switch (driver.startup_state) {
+    driver->in_state_machine = true;
+    const auto state = driver->startup_state;
+    switch (driver->startup_state) {
     case Startup::init:
         if (cmd >= 0)
             break;
         // Low-power MCUs know no heartbeat: start with the product query, as Tasmota v1.
-        if (driver.low_power_mode) {
-            driver.startup_state = Startup::product;
+        if (driver->low_power_mode) {
+            driver->startup_state = Startup::product;
             break;
         }
         send_command(kCmdHeartbeat);
@@ -574,7 +577,7 @@ void state_machine(const int cmd = -1, const std::size_t length = 0U,
     case Startup::wait_ack_product:
         // The MCU may announce new features within 300 ms of its product answer. A low-power
         // MCU has no configuration, Wi-Fi state or state query step: it reports on its own.
-        if (cmd == kCmdQueryProduct && driver.low_power_mode)
+        if (cmd == kCmdQueryProduct && driver->low_power_mode)
             wait_for(0, Startup::send_cmd, Startup::send_cmd);
         else if (cmd == kCmdQueryProduct)
             wait_for(300, Startup::conf, Startup::wait_optional_new_features);
@@ -620,38 +623,38 @@ void state_machine(const int cmd = -1, const std::size_t length = 0U,
         if (cmd >= 0)
             break;
 #if USE_TIME
-        if ((driver.send_time & 1U) != 0U) {
+        if ((driver->send_time & 1U) != 0U) {
             send_time();
-            driver.send_time &= 0xFEU;
-            driver.expected_response = kCmdSetTime;
+            driver->send_time &= 0xFEU;
+            driver->expected_response = kCmdSetTime;
             wait_for(200, Startup::send_cmd, Startup::wait_ack_cmd);
             break;
         }
 #endif
-        const auto link = static_cast<std::uint8_t>(driver.link);
-        if (driver.wifi_state != link) {
-            driver.wifi_state = link;
+        const auto link = static_cast<std::uint8_t>(driver->link);
+        if (driver->wifi_state != link) {
+            driver->wifi_state = link;
             AddLog(LogLevel::debug, "TYA: Set WiFi LED %u", unsigned(link));
-            driver.expected_response =
-                driver.low_power_mode ? kLowPowerCmdWifiState : kCmdWifiState;
-            send_command(driver.expected_response, &driver.wifi_state, 1U);
+            driver->expected_response =
+                driver->low_power_mode ? kLowPowerCmdWifiState : kCmdWifiState;
+            send_command(driver->expected_response, &driver->wifi_state, 1U);
             wait_for(300, Startup::send_cmd, Startup::wait_ack_cmd);
             break;
         }
-        if (driver.low_power_mode && driver.send_success_next_second) {
+        if (driver->low_power_mode && driver->send_success_next_second) {
             const std::uint8_t success = 1U;
             send_command(kLowPowerCmdState, &success, 1U);
-            driver.expected_response = kLowPowerCmdState;
+            driver->expected_response = kLowPowerCmdState;
             wait_for(300, Startup::send_cmd, Startup::wait_ack_cmd);
-            driver.send_success_next_second = false;
+            driver->send_success_next_second = false;
             break;
         }
         bool sent = false;
         // A mode change goes first, so the colour or white value after it meets the right mode.
         const auto mode_dp = dp_of(kFnModeSet);
         for (std::size_t pass = mode_dp != 0U ? 0U : 1U; pass < 2U && !sent; ++pass)
-            for (std::size_t i = 0U; i < driver.dp_count && !sent; ++i) {
-                auto& dp = driver.dps[i];
+            for (std::size_t i = 0U; i < driver->dp_count && !sent; ++i) {
+                auto& dp = driver->dps[i];
                 if (!dp.to_set || (pass == 0U && dp.id != mode_dp))
                     continue;
                 if (dp.rxed_length != dp.desired_length ||
@@ -662,7 +665,7 @@ void state_machine(const int cmd = -1, const std::size_t length = 0U,
 #endif
                     send_state(dp.id, dp.type, dp.desired.data(), dp.desired_length);
                     dp.to_set = false;
-                    driver.expected_response = kCmdState;
+                    driver->expected_response = kCmdState;
                     wait_for(300, Startup::send_cmd, Startup::wait_ack_cmd);
                     sent = true;
                 } else {
@@ -671,14 +674,14 @@ void state_machine(const int cmd = -1, const std::size_t length = 0U,
                     dp.to_set = false;
                 }
             }
-        if (!sent && driver.send_heartbeat) {
-            driver.send_heartbeat = false;
-            driver.startup_state = Startup::send_heartbeat;
+        if (!sent && driver->send_heartbeat) {
+            driver->send_heartbeat = false;
+            driver->startup_state = Startup::send_heartbeat;
         }
         break;
     }
     case Startup::wait_ack_cmd:
-        if (cmd == driver.expected_response)
+        if (cmd == driver->expected_response)
             wait_for(0, Startup::send_cmd, Startup::send_cmd);
         break;
     case Startup::send_heartbeat:
@@ -695,26 +698,26 @@ void state_machine(const int cmd = -1, const std::size_t length = 0U,
         }
         break;
     }
-    if (state != driver.startup_state)
+    if (state != driver->startup_state)
         AddLog(LogLevel::debug_more, "TYA: %u->%u-%u/%u", unsigned(state),
-            unsigned(driver.startup_state), unsigned(driver.sends), unsigned(driver.receives));
-    driver.in_state_machine = false;
+            unsigned(driver->startup_state), unsigned(driver->sends), unsigned(driver->receives));
+    driver->in_state_machine = false;
 }
 
 /** @brief Keeps the MCU's last value of a data point, as TuyaStoreRxedDP. */
 void store_rxed(const std::uint8_t id, const std::uint8_t type, const std::uint8_t* const data,
     const std::size_t length) {
     StoredDp* dp = nullptr;
-    for (std::size_t i = 0U; i < driver.dp_count; ++i)
-        if (driver.dps[i].id == id)
-            dp = &driver.dps[i];
+    for (std::size_t i = 0U; i < driver->dp_count; ++i)
+        if (driver->dps[i].id == id)
+            dp = &driver->dps[i];
     if (dp == nullptr) {
-        if (driver.dp_count >= kMaxStoredDps) {
+        if (driver->dp_count >= kMaxStoredDps) {
             AddLog(LogLevel::error, "TYA: Max stored DPs exceeded dpId=%u type %u", unsigned(id),
                 unsigned(type));
             return;
         }
-        dp = &driver.dps[driver.dp_count++];
+        dp = &driver->dps[driver->dp_count++];
         *dp = {};
         dp->id = id;
     } else if (dp->type != type) {
@@ -736,8 +739,8 @@ void store_rxed(const std::uint8_t id, const std::uint8_t type, const std::uint8
  * MCU's last report.
  */
 [[nodiscard]] bool value_pending(const std::uint8_t id) {
-    for (std::size_t i = 0U; i < driver.dp_count; ++i) {
-        const auto& dp = driver.dps[i];
+    for (std::size_t i = 0U; i < driver->dp_count; ++i) {
+        const auto& dp = driver->dps[i];
         if (dp.id == id && dp.to_set &&
             (dp.rxed_length != dp.desired_length ||
                 std::memcmp(dp.rxed.data(), dp.desired.data(), dp.desired_length) != 0))
@@ -747,7 +750,7 @@ void store_rxed(const std::uint8_t id, const std::uint8_t type, const std::uint8
 }
 
 [[nodiscard]] bool light_on(const std::size_t endpoint) {
-    return (driver.light->intent().desired_power & (1U << endpoint)) != 0U;
+    return (driver->light->intent().desired_power & (1U << endpoint)) != 0U;
 }
 
 /** @brief Percentage of one independent channel, as Tasmota's current_color in 0..100. */
@@ -763,11 +766,11 @@ void store_rxed(const std::uint8_t id, const std::uint8_t type, const std::uint8
 void process_light_value(const std::uint8_t id, const std::uint8_t fn, const std::uint32_t value) {
     const bool first = fn == kFnDimmer || fn == kFnReport1;
     const bool second = fn == kFnDimmer2 || fn == kFnReport2;
-    if (driver.light == nullptr || (!first && !second && fn != kFnCt && fn != kFnWhite))
+    if (driver->light == nullptr || (!first && !second && fn != kFnCt && fn != kFnWhite))
         return;
-    auto& light = *driver.light;
-    const auto& tuya = driver.settings->tuya_settings();
-    const auto independent = driver.layout.independent;
+    auto& light = *driver->light;
+    const auto& tuya = driver->settings->tuya_settings();
+    const auto independent = driver->layout.independent;
     const std::size_t index = first ? 0U : 1U;
     // As Tasmota, the second level is a CT unless the light has two dimmers.
     const bool ct = fn == kFnCt || (second && !independent);
@@ -776,7 +779,7 @@ void process_light_value(const std::uint8_t id, const std::uint8_t fn, const std
            : change_scale(value, tuya.dimmer_min, tuya.dimmer_max, 0U, 100U));
     AddLog(LogLevel::debug, "TYA: fn%u value %lu level %u", unsigned(fn),
         static_cast<unsigned long>(value), unsigned(level));
-    driver.levels[index] = level;
+    driver->levels[index] = level;
     // As for relays: a newer value waits to be sent, so the Light keeps it. A report function
     // (27, 28) has its own data point; the value waits on the one that controls it.
     const auto control = dp_of(first ? kFnDimmer : ct ? kFnCt : second ? kFnDimmer2 : fn);
@@ -787,8 +790,8 @@ void process_light_value(const std::uint8_t id, const std::uint8_t fn, const std
     }
     std::uint8_t apply_off = 0U;
     std::uint8_t allow_zero = 0U;
-    (void)driver.settings->option(54U, apply_off);
-    (void)driver.settings->option(131U, allow_zero);
+    (void)driver->settings->option(54U, apply_off);
+    (void)driver->settings->option(131U, allow_zero);
     const std::size_t endpoint = independent && second ? 1U : 0U;
     if ((!light_on(endpoint) && apply_off == 0U) || (level == 0U && allow_zero == 0U))
         return;
@@ -811,13 +814,13 @@ void process_light_value(const std::uint8_t id, const std::uint8_t fn, const std
         auto next = current;
         next.dimmer = static_cast<std::uint8_t>(level);
         (void)light.update(next, false);
-    } else if (ct && (driver.layout.channels == 2U || driver.layout.channels == 5U)) {
+    } else if (ct && (driver->layout.channels == 2U || driver->layout.channels == 5U)) {
         if (!differs(current.color_temperature))
             return;
         mutation.set_color_temperature = true;
         mutation.color_temperature = level;
         (void)light_api_set(light, 0U, mutation, snapshot, PowerOperationSource::switch_input);
-    } else if (fn == kFnWhite && driver.layout.channels == 4U) {
+    } else if (fn == kFnWhite && driver->layout.channels == 4U) {
         if (!differs(current.channels[3] != 0U ? current.dimmer : 0U))
             return;
         auto next = current;
@@ -835,26 +838,26 @@ void process_light_value(const std::uint8_t id, const std::uint8_t fn, const std
 /** @brief Applies a reported colour in the TuyaRGB format, as Tasmota runs HsbColor or Color. */
 void process_light_color(
     const std::uint8_t id, const std::uint8_t* const data, const std::size_t length) {
-    if (driver.light == nullptr || driver.layout.channels < 3U || value_pending(id))
+    if (driver->light == nullptr || driver->layout.channels < 3U || value_pending(id))
         return;
     const auto* const text = reinterpret_cast<const char*>(data);
     LightApiMutation mutation{};
-    if (driver.settings->tuya_settings().rgb_type <= 1U && length == 12U) {
+    if (driver->settings->tuya_settings().rgb_type <= 1U && length == 12U) {
         const std::array<std::uint16_t, 3> hsb{static_cast<std::uint16_t>(hex_value(text, 4U)),
             static_cast<std::uint16_t>(hex_value(text + 4, 4U) / 10U),
             static_cast<std::uint16_t>(hex_value(text + 8, 4U) / 10U)};
-        if (hsb == driver.hsb)
+        if (hsb == driver->hsb)
             return;
-        driver.hsb = hsb;
+        driver->hsb = hsb;
         mutation.set_hue = mutation.set_saturation = mutation.set_brightness = true;
         mutation.hue = std::min<std::uint16_t>(hsb[0], 360U);
         mutation.saturation = static_cast<std::uint8_t>(change_scale(hsb[1], 0U, 100U, 0U, 255U));
         mutation.brightness = light_color::brightness_value(
             static_cast<std::uint8_t>(std::min<std::uint16_t>(hsb[2], 100U)));
-    } else if (driver.settings->tuya_settings().rgb_type > 1U && length == 14U) {
-        if (strncasecmp(text, driver.rgb.data(), 6U) == 0)
+    } else if (driver->settings->tuya_settings().rgb_type > 1U && length == 14U) {
+        if (strncasecmp(text, driver->rgb.data(), 6U) == 0)
             return;
-        std::memcpy(driver.rgb.data(), text, 6U);
+        std::memcpy(driver->rgb.data(), text, 6U);
         mutation.set_rgb = true;
         for (std::size_t i = 0U; i < 3U; ++i)
             mutation.rgb[i] = static_cast<std::uint8_t>(hex_value(text + 2U * i, 2U));
@@ -862,13 +865,13 @@ void process_light_color(
         return;
     }
     LightApiSnapshot snapshot{};
-    (void)light_api_set(*driver.light, 0U, mutation, snapshot, PowerOperationSource::switch_input);
+    (void)light_api_set(*driver->light, 0U, mutation, snapshot, PowerOperationSource::switch_input);
 }
 #endif
 
 void publish(const Publication kind, const std::string_view leaf, const std::string_view payload) {
-    if (driver.publisher != nullptr)
-        driver.publisher(driver.publisher_context, kind, leaf, payload);
+    if (driver->publisher != nullptr)
+        driver->publisher(driver->publisher_context, kind, leaf, payload);
     else
         AddLog(LogLevel::debug, "TYA: %.*s", static_cast<int>(payload.size()), payload.data());
 }
@@ -878,10 +881,10 @@ void publish(const Publication kind, const std::string_view leaf, const std::str
  */
 void process_enum(const std::uint8_t fn, const std::uint8_t value) {
     const auto index = static_cast<std::size_t>(fn - kFnEnum1);
-    if (driver.enum_state[index] == value)
+    if (driver->enum_state[index] == value)
         return;
-    driver.enum_state[index] = value;
-    if (value > driver.settings->tuya_settings().enum_max[index])
+    driver->enum_state[index] = value;
+    if (value > driver->settings->tuya_settings().enum_max[index])
         return;
     char leaf[12];
     char payload[24];
@@ -922,11 +925,11 @@ constexpr std::array<SensorField, kSensorCount> kSensorFields{{
 
 /** @brief Decimals of a sensor function, as Tasmota: TempRes, TuyaTempSetRes, HumRes, else 0. */
 [[nodiscard]] unsigned sensor_resolution(const std::uint8_t fn) {
-    const auto& output = driver.settings->sensor_settings().output;
+    const auto& output = driver->settings->sensor_settings().output;
     if (fn == kFnTemp)
         return output.temperature_resolution;
     if (fn == kFnTempSet)
-        return driver.settings->tuya_settings().temp_set_res;
+        return driver->settings->tuya_settings().temp_set_res;
     if (fn == kFnHum || fn == kFnHumSet)
         return output.humidity_resolution;
     return 0U;
@@ -939,7 +942,7 @@ constexpr std::array<SensorField, kSensorCount> kSensorFields{{
     const auto index = static_cast<std::size_t>(fn - kFnTemp);
     const auto& field = kSensorFields[index];
     const auto decimals = sensor_resolution(fn);
-    std::int64_t value = driver.sensors[index];
+    std::int64_t value = driver->sensors[index];
     for (unsigned i = decimals; i < 3U; ++i)
         value *= 10;
     SensorReading reading{"TuyaSNS", field.name, field.quantity, 0};
@@ -948,7 +951,7 @@ constexpr std::array<SensorField, kSensorCount> kSensorFields{{
     if (fn == kFnTemp || fn == kFnTempSet) {
         // As Tasmota's web page: SetOption8 names the unit; the MCU's value stays unconverted.
         std::uint8_t fahrenheit = 0U;
-        (void)driver.settings->option(8U, fahrenheit);
+        (void)driver->settings->option(8U, fahrenheit);
         reading.unit = fahrenheit != 0U ? "°F" : "°C";
     }
     reading.value =
@@ -962,12 +965,12 @@ constexpr std::array<SensorField, kSensorCount> kSensorFields{{
 void process_sensor(const std::uint8_t fn, const std::int32_t value) {
     const auto index = static_cast<std::size_t>(fn - kFnTemp);
     const auto bit = static_cast<std::uint16_t>(1U << index);
-    if ((driver.sensors_reported & bit) != 0U && driver.sensors[index] == value)
+    if ((driver->sensors_reported & bit) != 0U && driver->sensors[index] == value)
         return;
-    driver.sensors[index] = value;
-    driver.sensors_reported |= bit;
+    driver->sensors[index] = value;
+    driver->sensors_reported |= bit;
     std::uint8_t quiet = 0U;
-    (void)driver.settings->option(136U, quiet);
+    (void)driver->settings->option(136U, quiet);
     const bool always = fn > kFnPm25 || fn == kFnTempSet || fn == kFnHumSet;
     if (uptime_seconds() < 8U || (quiet != 0U && !always))
         return;
@@ -984,7 +987,7 @@ void process_sensor(const std::uint8_t fn, const std::int32_t value) {
  */
 void process_energy(const std::uint8_t fn, const std::uint8_t type, const std::uint8_t* const data,
     const std::size_t length) {
-    auto& energy = driver.energy;
+    auto& energy = driver->energy;
     const auto clamp = [](const std::uint64_t value) {
         return static_cast<std::int32_t>(std::min<std::uint64_t>(value, INT32_MAX));
     };
@@ -1024,7 +1027,7 @@ void process_energy(const std::uint8_t fn, const std::uint8_t type, const std::u
  */
 void process_rxed(const std::uint8_t id, const std::uint8_t type, const std::uint8_t* const data,
     const std::size_t length) {
-    const auto fn = function_of(driver.settings->tuya_settings(), id);
+    const auto fn = function_of(driver->settings->tuya_settings(), id);
     if (type == kTypeEnum && length == 1U && fn >= kFnEnum1 && fn <= kFnEnum4) {
         process_enum(fn, data[0]);
         return;
@@ -1043,7 +1046,7 @@ void process_rxed(const std::uint8_t id, const std::uint8_t type, const std::uin
 #endif
 #if USE_PWM
     if (fn >= kFnDimmer && fn <= kFnWhite)
-        driver.dim_delay_ms[fn == kFnDimmer2 ? 1U : 0U] = driver.default_dim_delay_ms;
+        driver->dim_delay_ms[fn == kFnDimmer2 ? 1U : 0U] = driver->default_dim_delay_ms;
     if (type == kTypeValue && length == 4U) {
         process_light_value(id, fn, read32(data));
         return;
@@ -1053,7 +1056,7 @@ void process_rxed(const std::uint8_t id, const std::uint8_t type, const std::uin
         return;
     }
     if (type == kTypeEnum && length == 1U && fn == kFnModeSet) {
-        driver.mode_color = data[0] != 0U;
+        driver->mode_color = data[0] != 0U;
         return;
     }
 #endif
@@ -1074,7 +1077,7 @@ void process_rxed(const std::uint8_t id, const std::uint8_t type, const std::uin
             const auto instance = static_cast<std::uint8_t>(fn - kFnSwitch1 + 1U);
             AddLog(LogLevel::debug, "TYA: fn%u Switch%u --> M%u", unsigned(fn), unsigned(instance),
                 unsigned(value));
-            driver.power->set_external_switch(instance, value);
+            driver->power->set_external_switch(instance, value);
         }
 #endif
         return;
@@ -1082,32 +1085,32 @@ void process_rxed(const std::uint8_t id, const std::uint8_t type, const std::uin
     // Power index of the relay; a light relay switches its Light endpoint.
     std::uint8_t index = relay;
 #if USE_PWM
-    for (std::size_t endpoint = 0U; endpoint < driver.light_relays.size(); ++endpoint) {
-        if (driver.light_relays[endpoint] != relay)
+    for (std::size_t endpoint = 0U; endpoint < driver->light_relays.size(); ++endpoint) {
+        if (driver->light_relays[endpoint] != relay)
             continue;
         // As Tasmota's TuyaStoreRxedDP: dim values wait after a relay report, and only while on.
-        driver.dim_delay_ms[endpoint] = driver.default_dim_delay_ms;
+        driver->dim_delay_ms[endpoint] = driver->default_dim_delay_ms;
         if (on)
-            driver.dim_enable |= static_cast<std::uint8_t>(1U << endpoint);
+            driver->dim_enable |= static_cast<std::uint8_t>(1U << endpoint);
         else
-            driver.dim_enable &= static_cast<std::uint8_t>(~(1U << endpoint));
-        index = driver.light == nullptr ? 0U
-                                        : driver.light->endpoints().index(PowerOwner::light,
-                                              static_cast<std::uint8_t>(endpoint + 1U));
+            driver->dim_enable &= static_cast<std::uint8_t>(~(1U << endpoint));
+        index = driver->light == nullptr ? 0U
+                                         : driver->light->endpoints().index(PowerOwner::light,
+                                               static_cast<std::uint8_t>(endpoint + 1U));
     }
     if (index == 0U)
         return;
 #endif
     bool current = false;
-    (void)driver.power->state(index, current);
+    (void)driver->power->state(index, current);
     AddLog(LogLevel::debug, "TYA: fn%u Relay%u-->M%s T%s", unsigned(fn), unsigned(relay),
         on ? "On" : "Off", current ? "On" : "Off");
     if (on == current)
         return;
     // A different value still waits to be sent, such as the startup state: the MCU gets it
     // next and reports it back, so Power keeps the requested state meanwhile.
-    for (std::size_t i = 0U; i < driver.dp_count; ++i) {
-        const auto& dp = driver.dps[i];
+    for (std::size_t i = 0U; i < driver->dp_count; ++i) {
+        const auto& dp = driver->dps[i];
         if (dp.id == id && dp.to_set &&
             (dp.desired_length != 1U || (dp.desired[0] != 0U) != value)) {
             AddLog(LogLevel::debug, "TYA: Relay%u report kept back, dp%u pending", unsigned(relay),
@@ -1117,45 +1120,45 @@ void process_rxed(const std::uint8_t id, const std::uint8_t type, const std::uin
     }
     // The MCU switched; Power follows without sending that relay back. Other relays the
     // operation changes, such as an interlock partner, still reach the MCU.
-    driver.reported_relay = relay;
-    driver.reported_on = on;
-    (void)driver.power->set(
+    driver->reported_relay = relay;
+    driver->reported_on = on;
+    (void)driver->power->set(
         index, on ? PowerAction::on : PowerAction::off, PowerOperationSource::switch_input);
-    driver.reported_relay = 0U;
+    driver->reported_relay = 0U;
 }
 
 /** @brief Walks the data points of a state report, as TuyaProcessStatePacket. */
 void process_state_packet() {
     std::size_t start = 6U;
-    while (start + 4U < driver.byte_counter) {
-        const auto id = driver.buffer[start];
-        const auto type = driver.buffer[start + 1U];
+    while (start + 4U < driver->byte_counter) {
+        const auto id = driver->buffer[start];
+        const auto type = driver->buffer[start + 1U];
         const auto length =
-            static_cast<std::size_t>(driver.buffer[start + 2U] << 8U | driver.buffer[start + 3U]);
-        if (start + 4U + length > driver.byte_counter)
+            static_cast<std::size_t>(driver->buffer[start + 2U] << 8U | driver->buffer[start + 3U]);
+        if (start + 4U + length > driver->byte_counter)
             break;
-        const auto* const data = driver.buffer.data() + start + 4U;
+        const auto* const data = driver->buffer.data() + start + 4U;
         store_rxed(id, type, data, length);
-        driver.in_report = true;
+        driver->in_report = true;
         process_rxed(id, type, data, length);
-        driver.in_report = false;
+        driver->in_report = false;
         start += length + 4U;
     }
 }
 
 void process_normal_power_packet() {
-    const auto cmd = driver.buffer[3];
+    const auto cmd = driver->buffer[3];
     switch (cmd) {
     case kCmdQueryProduct: {
-        const auto length = static_cast<int>(driver.buffer[4] << 8U | driver.buffer[5]);
+        const auto length = static_cast<int>(driver->buffer[4] << 8U | driver->buffer[5]);
         AddLog(LogLevel::info, "TYA: MCU Product ID: %.*s", length,
-            reinterpret_cast<const char*>(driver.buffer.data() + 6U));
+            reinterpret_cast<const char*>(driver->buffer.data() + 6U));
         break;
     }
     case kCmdHeartbeat:
-        if (driver.buffer[6] == 0U) {
+        if (driver->buffer[6] == 0U) {
             AddLog(LogLevel::debug, "TYA: Detected MCU restart");
-            driver.wifi_state = 0xFEU;
+            driver->wifi_state = 0xFEU;
         }
         break;
     case kCmdState:
@@ -1169,15 +1172,15 @@ void process_normal_power_packet() {
         break;
     case kCmdWifiState:
         AddLog(LogLevel::debug, "TYA: RX WiFi LED set ACK");
-        driver.wifi_state = static_cast<std::uint8_t>(driver.link);
+        driver->wifi_state = static_cast<std::uint8_t>(driver->link);
         break;
     case kCmdMcuConf:
         // Mode 2 (LED and key on the module) would add Led1 and Button1 pins in Tasmota.
-        AddLog(LogLevel::debug, "TYA: RX MCU configuration Mode=%u", unsigned(driver.buffer[5]));
+        AddLog(LogLevel::debug, "TYA: RX MCU configuration Mode=%u", unsigned(driver->buffer[5]));
         break;
 #if USE_TIME
     case kCmdSetTime:
-        driver.send_time = 3U;
+        driver->send_time = 3U;
         break;
 #endif
     default:
@@ -1187,16 +1190,16 @@ void process_normal_power_packet() {
 }
 
 void process_low_power_packet() {
-    switch (driver.buffer[3]) {
+    switch (driver->buffer[3]) {
     case kCmdQueryProduct: {
-        const auto length = static_cast<int>(driver.buffer[4] << 8U | driver.buffer[5]);
+        const auto length = static_cast<int>(driver->buffer[4] << 8U | driver->buffer[5]);
         AddLog(LogLevel::info, "TYA: MCU Product ID: %.*s", length,
-            reinterpret_cast<const char*>(driver.buffer.data() + 6U));
+            reinterpret_cast<const char*>(driver->buffer.data() + 6U));
         break;
     }
     case kLowPowerCmdState:
         process_state_packet();
-        driver.send_success_next_second = true;
+        driver->send_success_next_second = true;
         break;
     default:
         break;
@@ -1278,11 +1281,11 @@ void publish_dp_topics(const std::uint8_t* const buffer, const std::size_t total
 
 /** @brief Handles one complete frame with a good checksum, as TuyaProcessCommand. */
 void process_command(const std::uint32_t now) {
-    const auto* const buffer = driver.buffer.data();
+    const auto* const buffer = driver->buffer.data();
     const auto length = static_cast<std::size_t>(buffer[4] << 8U | buffer[5]);
     const auto total = length + 7U;
     const auto cmd = buffer[3];
-    ++driver.receives;
+    ++driver->receives;
     state_machine(cmd, length, buffer + 6U);
 
     Json json;
@@ -1337,8 +1340,8 @@ void process_command(const std::uint32_t now) {
 
     std::uint8_t received_mqtt = 0U;
     std::uint8_t exclude = 0U;
-    (void)driver.settings->option(66U, received_mqtt);
-    (void)driver.settings->option(137U, exclude);
+    (void)driver->settings->option(66U, received_mqtt);
+    (void)driver->settings->option(137U, exclude);
     const std::string_view payload{json.data.data(), json.overflow ? 0U : json.size};
     if (json.overflow) {
         AddLog(LogLevel::debug, "TYA: TuyaReceived too long, not published");
@@ -1352,11 +1355,11 @@ void process_command(const std::uint32_t now) {
         AddLog(LogLevel::debug, "TYA: %.*s", static_cast<int>(payload.size()), payload.data());
     }
 
-    if (cmd == kCmdState && driver.settings->tuya_settings().stat_topic && !driver.suspend_topic)
+    if (cmd == kCmdState && driver->settings->tuya_settings().stat_topic && !driver->suspend_topic)
         publish_dp_topics(buffer, total);
     (void)now;
 
-    if (driver.low_power_mode)
+    if (driver->low_power_mode)
         process_low_power_packet();
     else
         process_normal_power_packet();
@@ -1366,84 +1369,84 @@ void dump_buffer() {
     if (!debug_logging())
         return;
     char hex[2U * 32U + 1U]{};
-    const auto shown = driver.byte_counter < 32U ? driver.byte_counter : 32U;
+    const auto shown = driver->byte_counter < 32U ? driver->byte_counter : 32U;
     for (std::size_t i = 0U; i < shown; ++i)
-        std::snprintf(hex + 2U * i, 3U, "%02X", unsigned(driver.buffer[i]));
+        std::snprintf(hex + 2U * i, 3U, "%02X", unsigned(driver->buffer[i]));
     AddLog(LogLevel::debug, "TYA: Raw Data %s", hex);
 }
 
 /** @brief Assembles frames byte by byte, as TuyaProcessByte. */
 void process_byte(const std::uint8_t byte, const std::uint32_t now) {
-    if (driver.cmd_status != 0U && now - driver.last_byte_time > kByteTimeoutMs) {
+    if (driver->cmd_status != 0U && now - driver->last_byte_time > kByteTimeoutMs) {
         AddLog(LogLevel::error, "TYA: Reset by char timeout %lu > %lums",
-            static_cast<unsigned long>(now - driver.last_byte_time),
+            static_cast<unsigned long>(now - driver->last_byte_time),
             static_cast<unsigned long>(kByteTimeoutMs));
         dump_buffer();
-        driver.cmd_status = 0U;
-        ++driver.errors;
+        driver->cmd_status = 0U;
+        ++driver->errors;
     }
-    driver.last_byte_time = now;
-    switch (driver.cmd_status) {
+    driver->last_byte_time = now;
+    switch (driver->cmd_status) {
     case 0U:
         if (byte == 0x55U) {
-            driver.cmd_status = 1U;
-            driver.byte_counter = 0U;
-            driver.buffer[driver.byte_counter++] = byte;
+            driver->cmd_status = 1U;
+            driver->byte_counter = 0U;
+            driver->buffer[driver->byte_counter++] = byte;
         } else {
             AddLog(LogLevel::error, "TYA: E55 0x%02X", unsigned(byte));
-            ++driver.errors;
+            ++driver->errors;
         }
         break;
     case 1U:
         if (byte == 0xAAU) {
-            driver.cmd_status = 2U;
-            driver.buffer[driver.byte_counter++] = byte;
-            driver.cmd_checksum = 0xFFU;
+            driver->cmd_status = 2U;
+            driver->buffer[driver->byte_counter++] = byte;
+            driver->cmd_checksum = 0xFFU;
         } else {
             AddLog(LogLevel::error, "TYA: EAA 0x%02X", unsigned(byte));
-            ++driver.errors;
-            driver.cmd_status = 0U;
+            ++driver->errors;
+            driver->cmd_status = 0U;
         }
         break;
     case 2U:
-        if (driver.byte_counter == 5U) {
-            driver.data_length = static_cast<std::uint16_t>(driver.buffer[4] << 8U | byte);
-            driver.cmd_status = driver.data_length == 0U ? 4U : 3U;
+        if (driver->byte_counter == 5U) {
+            driver->data_length = static_cast<std::uint16_t>(driver->buffer[4] << 8U | byte);
+            driver->cmd_status = driver->data_length == 0U ? 4U : 3U;
         }
-        driver.cmd_checksum = static_cast<std::uint8_t>(driver.cmd_checksum + byte);
-        driver.buffer[driver.byte_counter++] = byte;
+        driver->cmd_checksum = static_cast<std::uint8_t>(driver->cmd_checksum + byte);
+        driver->buffer[driver->byte_counter++] = byte;
         break;
     case 3U:
-        driver.buffer[driver.byte_counter++] = byte;
-        driver.cmd_checksum = static_cast<std::uint8_t>(driver.cmd_checksum + byte);
-        if (driver.byte_counter == 6U + driver.data_length)
-            driver.cmd_status = 4U;
-        if (driver.byte_counter > kBufferSize - 3U) {
+        driver->buffer[driver->byte_counter++] = byte;
+        driver->cmd_checksum = static_cast<std::uint8_t>(driver->cmd_checksum + byte);
+        if (driver->byte_counter == 6U + driver->data_length)
+            driver->cmd_status = 4U;
+        if (driver->byte_counter > kBufferSize - 3U) {
             AddLog(LogLevel::error, "TYA: input overflow");
             dump_buffer();
-            driver.cmd_status = 0U;
-            driver.byte_counter = 0U;
+            driver->cmd_status = 0U;
+            driver->byte_counter = 0U;
         }
         break;
     default:
-        driver.buffer[driver.byte_counter++] = byte;
-        if (driver.cmd_checksum == byte) {
+        driver->buffer[driver->byte_counter++] = byte;
+        if (driver->cmd_checksum == byte) {
             process_command(now);
         } else {
             AddLog(LogLevel::error, "TYA: Bad CS 0x%02X != 0x%02X", unsigned(byte),
-                unsigned(driver.cmd_checksum));
+                unsigned(driver->cmd_checksum));
             dump_buffer();
-            ++driver.errors;
+            ++driver->errors;
         }
-        driver.cmd_status = 0U;
-        driver.byte_counter = 0U;
+        driver->cmd_status = 0U;
+        driver->byte_counter = 0U;
         break;
     }
 }
 
 /** @brief Turns a relay change into a data point, unless the MCU itself reported it. */
 bool post_relay(const std::uint8_t instance, const bool on) {
-    if (instance == driver.reported_relay && on == driver.reported_on)
+    if (instance == driver->reported_relay && on == driver->reported_on)
         return true;
     bool inverted = false;
     auto dp = dp_of(static_cast<std::uint8_t>(kFnRelay1 + instance - 1U));
@@ -1461,16 +1464,16 @@ bool post_relay(const std::uint8_t instance, const bool on) {
 }
 
 bool write_relay(void*, const std::uint8_t instance, const bool on) {
-    return driver.active && post_relay(instance, on);
+    return driver && driver->active && post_relay(instance, on);
 }
 
 #if USE_PWM
 /** @brief Drops the value still waiting for the data point of @p fn, if any. */
 void cancel_pending(const std::uint8_t fn) {
     const auto dp = dp_of(fn);
-    for (std::size_t i = 0U; i < driver.dp_count && dp != 0U; ++i)
-        if (driver.dps[i].id == dp)
-            driver.dps[i].to_set = false;
+    for (std::size_t i = 0U; i < driver->dp_count && dp != 0U; ++i)
+        if (driver->dps[i].id == dp)
+            driver->dps[i].to_set = false;
 }
 
 /** @brief Sends a dimmer or CT level scaled by DimmerRange, as Tasmota's LightSerialDuty. */
@@ -1478,14 +1481,14 @@ void send_level(const std::uint8_t fn, const std::size_t index, const std::uint1
     const auto dp = dp_of(fn);
     if (dp == 0U)
         return;
-    if (level == driver.levels[index]) {
+    if (level == driver->levels[index]) {
         // Back at the MCU's level: a value still waiting, such as during TuyaDimDelay, is stale.
         // While a report is applied, a waiting value stays: it is newer than the report.
-        if (!driver.in_report)
+        if (!driver->in_report)
             cancel_pending(fn);
         return;
     }
-    const auto& tuya = driver.settings->tuya_settings();
+    const auto& tuya = driver->settings->tuya_settings();
     auto duty = fn == kFnCt ? change_scale(level, kCtMin, kCtMax, tuya.dimmer_max, 0U)
                             : change_scale(level, 0U, 100U, tuya.dimmer_min, tuya.dimmer_max);
     // Dimmers act oddly below their minimum, so no level goes lower. Tasmota also raises the
@@ -1505,7 +1508,7 @@ void send_color(const LightSettings& value) {
     const auto dp = dp_of(kFnRgb);
     if (dp == 0U)
         return;
-    const auto type = driver.settings->tuya_settings().rgb_type;
+    const auto type = driver->settings->tuya_settings().rgb_type;
     char text[15]{};
     if (type <= 1U) {
         std::uint16_t hue = 0U;
@@ -1516,10 +1519,10 @@ void send_color(const LightSettings& value) {
         // The Light keeps RGB, so a reported hue can come back one off.
         bool same = true;
         for (std::size_t i = 0U; i < hsb.size(); ++i)
-            same = same && std::abs(int(hsb[i]) - int(driver.hsb[i])) <= 1;
+            same = same && std::abs(int(hsb[i]) - int(driver->hsb[i])) <= 1;
         if (same)
             return;
-        driver.hsb = hsb;
+        driver->hsb = hsb;
         std::snprintf(text, sizeof text, type == 0U ? "%04X%04X%04X" : "%04x%04x%04x",
             unsigned(hsb[0]), unsigned(hsb[1]) * 10U, unsigned(hsb[2]) * 10U);
     } else {
@@ -1528,9 +1531,9 @@ void send_color(const LightSettings& value) {
             unsigned(light_color::effective_channel(value.channels[0], value.dimmer)),
             unsigned(light_color::effective_channel(value.channels[1], value.dimmer)),
             unsigned(light_color::effective_channel(value.channels[2], value.dimmer)));
-        if (strncasecmp(rgb.data(), driver.rgb.data(), 6U) == 0)
+        if (strncasecmp(rgb.data(), driver->rgb.data(), 6U) == 0)
             return;
-        driver.rgb = rgb;
+        driver->rgb = rgb;
         std::snprintf(text, sizeof text, type == 2U ? "%sFFFF6464" : "%sffff6464", rgb.data());
     }
     AddLog(LogLevel::debug, "TYA: TX RGB hex %s to dpId %u", text, unsigned(dp));
@@ -1541,9 +1544,9 @@ void send_color(const LightSettings& value) {
 /** @brief Switches the MCU between white (0) and colour (1) before such values (ModeSet). */
 void send_mode(const bool color) {
     const auto dp = dp_of(kFnModeSet);
-    if (dp == 0U || driver.mode_color == color)
+    if (dp == 0U || driver->mode_color == color)
         return;
-    driver.mode_color = color;
+    driver->mode_color = color;
     post_enum(dp, color ? 1U : 0U);
 }
 #endif
@@ -1575,7 +1578,7 @@ CommandStatus tuya_mcu_command(
         const auto fn = values[0];
         const auto dp = values[1];
         if (valid_function(fn)) {
-            auto tuya = driver.settings->tuya_settings();
+            auto tuya = driver->settings->tuya_settings();
             // Adding a second dimmer removes CT, RGB and white, as in Tasmota.
             const bool adds_dual_dimmer =
                 dp != 0U && ((fn == kFnDimmer2 && dp_of(tuya, kFnDimmer)) ||
@@ -1588,10 +1591,10 @@ CommandStatus tuya_mcu_command(
             add_function(tuya, fn, dp);
             // Two dimmers are independent channels (SetOption68), whichever mapping changed.
             const bool dual_dimmer = dp_of(tuya, kFnDimmer) != 0U && dp_of(tuya, kFnDimmer2) != 0U;
-            if (driver.settings->set_option(68U, dual_dimmer ? 1U : 0U) ==
+            if (driver->settings->set_option(68U, dual_dimmer ? 1U : 0U) ==
                 SettingsUpdateResult::failed)
                 return CommandStatus::failed;
-            if (driver.settings->set_tuya_settings(tuya) == SettingsUpdateResult::failed)
+            if (driver->settings->set_tuya_settings(tuya) == SettingsUpdateResult::failed)
                 return CommandStatus::failed;
             (void)restart.schedule(RestartTarget::current, platform::monotonic_milliseconds());
         } else {
@@ -1601,7 +1604,7 @@ CommandStatus tuya_mcu_command(
     if (!output.write("{\"TuyaMCU\":["))
         return CommandStatus::failed;
     bool added = false;
-    for (const auto& entry : driver.settings->tuya_settings().functions) {
+    for (const auto& entry : driver->settings->tuya_settings().functions) {
         if (entry.function == 0U)
             continue;
         if (!output.format("%s{\"fnId\":%u,\"dpId\":%u}", added ? "," : "",
@@ -1615,8 +1618,8 @@ CommandStatus tuya_mcu_command(
 CommandStatus tuya_send_command(const CommandRequest& request, CommandOutput& output) {
     const unsigned index = request.has_index ? request.index : 1U;
     if (index == 0U) {
-        driver.suspend_topic = true;
-        driver.topic_resume_at = platform::monotonic_milliseconds() + 1000U;
+        driver->suspend_topic = true;
+        driver->topic_resume_at = platform::monotonic_milliseconds() + 1000U;
         send_command(kCmdQueryState);
     } else if (index <= 7U && !request.payload.empty()) {
         std::array<char, 160> text{};
@@ -1666,13 +1669,13 @@ CommandStatus tuya_send_command(const CommandRequest& request, CommandOutput& ou
         }
         }
     } else if (index == 8U) {
-        driver.suspend_topic = true;
-        driver.topic_resume_at = platform::monotonic_milliseconds() + 1000U;
+        driver->suspend_topic = true;
+        driver->topic_resume_at = platform::monotonic_milliseconds() + 1000U;
         send_command(kCmdQueryProduct);
     } else if (index == 9U) {
-        auto tuya = driver.settings->tuya_settings();
+        auto tuya = driver->settings->tuya_settings();
         tuya.stat_topic = !tuya.stat_topic;
-        if (driver.settings->set_tuya_settings(tuya) == SettingsUpdateResult::failed)
+        if (driver->settings->set_tuya_settings(tuya) == SettingsUpdateResult::failed)
             return CommandStatus::failed;
         AddLog(
             LogLevel::info, "TYA: TuyaMCU Stat Topic %s", tuya.stat_topic ? "enabled" : "disabled");
@@ -1686,7 +1689,7 @@ CommandStatus tuya_send_command(const CommandRequest& request, CommandOutput& ou
  */
 CommandStatus tuya_enum_command(const CommandRequest& request, CommandOutput& output) {
     const unsigned index = request.has_index ? request.index : 1U;
-    const auto& tuya = driver.settings->tuya_settings();
+    const auto& tuya = driver->settings->tuya_settings();
     if (index < 1U || index > kEnumCount)
         return CommandStatus::invalid;
     if (request.is_query()) {
@@ -1696,7 +1699,7 @@ CommandStatus tuya_enum_command(const CommandRequest& request, CommandOutput& ou
             if (dp_of(tuya, static_cast<std::uint8_t>(kFnEnum1 + i)) == 0U)
                 continue;
             if (!output.format("%s\"Enum%u\":%u", added ? "," : "{\"TuyaEnum\":{", unsigned(i + 1U),
-                    unsigned(driver.enum_state[i])))
+                    unsigned(driver->enum_state[i])))
                 return CommandStatus::failed;
             added = true;
         }
@@ -1710,7 +1713,7 @@ CommandStatus tuya_enum_command(const CommandRequest& request, CommandOutput& ou
     std::uint32_t value = 0U;
     if (!support::parse_unsigned_decimal(request.payload, tuya.enum_max[index - 1U], value))
         return CommandStatus::invalid;
-    auto& state = driver.enum_state[index - 1U];
+    auto& state = driver->enum_state[index - 1U];
     if (value != state) {
         state = static_cast<std::uint8_t>(value);
         post_enum(dp, value);
@@ -1723,7 +1726,7 @@ CommandStatus tuya_enum_command(const CommandRequest& request, CommandOutput& ou
  * enums; other arguments only list, and without a mapped enum there is no answer, as Tasmota.
  */
 CommandStatus tuya_enum_list_command(const CommandRequest& request, CommandOutput& output) {
-    auto tuya = driver.settings->tuya_settings();
+    auto tuya = driver->settings->tuya_settings();
     if (!request.is_query()) {
         std::array<char, 32> text{};
         if (request.payload.size() >= text.size())
@@ -1736,7 +1739,7 @@ CommandStatus tuya_enum_list_command(const CommandRequest& request, CommandOutpu
             values[i] = std::strtoul(parts[i], nullptr, 0);
         if (values[0] >= 1U && values[0] <= kEnumCount && values[1] >= 1U && values[1] <= 31U) {
             tuya.enum_max[values[0] - 1U] = static_cast<std::uint8_t>(values[1]);
-            if (driver.settings->set_tuya_settings(tuya) == SettingsUpdateResult::failed)
+            if (driver->settings->set_tuya_settings(tuya) == SettingsUpdateResult::failed)
                 return CommandStatus::failed;
         }
     }
@@ -1757,13 +1760,13 @@ CommandStatus tuya_enum_list_command(const CommandRequest& request, CommandOutpu
 #if USE_TUYA_MCU_SENSORS
 /** @brief TuyaTempSetRes <0..3>: decimals of the temperature set point (fnId 72), saved. */
 CommandStatus tuya_temp_set_res_command(const CommandRequest& request, CommandOutput& output) {
-    auto tuya = driver.settings->tuya_settings();
+    auto tuya = driver->settings->tuya_settings();
     if (!request.is_query()) {
         std::uint32_t resolution = 0U;
         if (!support::parse_unsigned_decimal(request.payload, 3U, resolution))
             return CommandStatus::invalid;
         tuya.temp_set_res = static_cast<std::uint8_t>(resolution);
-        if (driver.settings->set_tuya_settings(tuya) == SettingsUpdateResult::failed)
+        if (driver->settings->set_tuya_settings(tuya) == SettingsUpdateResult::failed)
             return CommandStatus::failed;
     }
     return output.format("{\"TuyaTempSetRes\":%u}", unsigned(tuya.temp_set_res))
@@ -1775,14 +1778,14 @@ CommandStatus tuya_temp_set_res_command(const CommandRequest& request, CommandOu
 #if USE_PWM
 /** @brief TuyaRGB <0..3>: the colour format; only with a colour data point, as in Tasmota. */
 CommandStatus tuya_rgb_command(const CommandRequest& request, CommandOutput& output) {
-    auto tuya = driver.settings->tuya_settings();
+    auto tuya = driver->settings->tuya_settings();
     if (!request.is_query()) {
         std::uint32_t type = 0U;
         if (!support::parse_unsigned_decimal(request.payload, 3U, type) ||
             dp_of(tuya, kFnRgb) == 0U)
             return CommandStatus::invalid;
         tuya.rgb_type = static_cast<std::uint8_t>(type);
-        if (driver.settings->set_tuya_settings(tuya) == SettingsUpdateResult::failed)
+        if (driver->settings->set_tuya_settings(tuya) == SettingsUpdateResult::failed)
             return CommandStatus::failed;
     }
     return output.format("{\"TuyaRGB\":%u}", unsigned(tuya.rgb_type)) ? CommandStatus::handled
@@ -1796,20 +1799,20 @@ CommandStatus tuya_dim_delay_command(const CommandRequest& request, CommandOutpu
     if (request.has_index && request.index != 1U)
         return CommandStatus::invalid;
     if (request.is_query())
-        return output.format("{\"TuyaDimDelay\":{\"dimdelay\":%d}}", driver.default_dim_delay_ms)
+        return output.format("{\"TuyaDimDelay\":{\"dimdelay\":%d}}", driver->default_dim_delay_ms)
                    ? CommandStatus::handled
                    : CommandStatus::failed;
     std::int32_t delay = 0;
     if (!support::parse_signed_decimal(request.payload, -600000, 600000, delay))
         return CommandStatus::invalid;
-    driver.default_dim_delay_ms = delay;
+    driver->default_dim_delay_ms = delay;
     return output.write("{\"TuyaDimDelay\":\"Done\"}") ? CommandStatus::handled
                                                        : CommandStatus::failed;
 }
 
 /** @brief DimmerRange <min>,<max>: the MCU values of 0 and 100 %, saved; reversed values swap. */
 CommandStatus dimmer_range_command(const CommandRequest& request, CommandOutput& output) {
-    auto tuya = driver.settings->tuya_settings();
+    auto tuya = driver->settings->tuya_settings();
     if (!request.is_query()) {
         std::array<char, 32> text{};
         if (request.payload.size() >= text.size())
@@ -1822,7 +1825,7 @@ CommandStatus dimmer_range_command(const CommandRequest& request, CommandOutput&
             values[i] = std::min(std::strtoul(parts[i], nullptr, 0), 65535UL);
         tuya.dimmer_min = static_cast<std::uint16_t>(std::min(values[0], values[1]));
         tuya.dimmer_max = static_cast<std::uint16_t>(std::max(values[0], values[1]));
-        if (driver.settings->set_tuya_settings(tuya) == SettingsUpdateResult::failed)
+        if (driver->settings->set_tuya_settings(tuya) == SettingsUpdateResult::failed)
             return CommandStatus::failed;
     }
     return output.format("{\"DimmerRange\":{\"Min\":%u,\"Max\":%u}}", unsigned(tuya.dimmer_min),
@@ -1836,7 +1839,7 @@ CommandStatus dimmer_range_command(const CommandRequest& request, CommandOutput&
 
 bool initialize(const Hardware& hardware, Settings& settings, PowerService& power) {
     namespace gpio = generated::gpio;
-    driver = {};
+    driver.reset();
     PinId tx{};
     PinId rx{};
     for (std::size_t index = 0U; index < hardware.binding_count(); ++index) {
@@ -1851,8 +1854,13 @@ bool initialize(const Hardware& hardware, Settings& settings, PowerService& powe
     }
     if (!tx.valid() || !rx.valid())
         return false;
-    driver.settings = &settings;
-    driver.power = &power;
+    driver.reset(new (std::nothrow) Driver{});
+    if (!driver) {
+        AddLog(LogLevel::error, "TYA: Driver allocation failed");
+        return false;
+    }
+    driver->settings = &settings;
+    driver->power = &power;
 
     auto tuya = settings.tuya_settings();
     bool relay_set = false;
@@ -1871,49 +1879,49 @@ bool initialize(const Hardware& hardware, Settings& settings, PowerService& powe
         if (entry.dp == 0U)
             continue;
         if (entry.function >= kFnRelay1 && entry.function <= kFnRelay8)
-            driver.relays |= 1U << (entry.function - kFnRelay1);
+            driver->relays |= 1U << (entry.function - kFnRelay1);
         else if (entry.function >= kFnRelay1Inv && entry.function <= kFnRelay8Inv)
-            driver.relays |= 1U << (entry.function - kFnRelay1Inv);
+            driver->relays |= 1U << (entry.function - kFnRelay1Inv);
         else if (entry.function >= kFnSwitch1 && entry.function <= kFnSwitch4)
-            driver.switches |= 1U << (entry.function - kFnSwitch1);
+            driver->switches |= 1U << (entry.function - kFnSwitch1);
     }
-    driver.low_power_mode = dp_of(tuya, kFnLowPowerMode) != 0U;
+    driver->low_power_mode = dp_of(tuya, kFnLowPowerMode) != 0U;
 #if USE_TUYA_MCU_ENERGY
     // As Tasmota's Xnrg32: the combined data point carries voltage and current too.
     const bool combined = dp_of(tuya, kFnPowerCombined) != 0U;
-    driver.energy.voltage = combined || dp_of(tuya, kFnVoltage) != 0U;
-    driver.energy.current = combined || dp_of(tuya, kFnCurrent) != 0U;
-    driver.energy.total = dp_of(tuya, kFnPowerTotal) != 0U;
+    driver->energy.voltage = combined || dp_of(tuya, kFnVoltage) != 0U;
+    driver->energy.current = combined || dp_of(tuya, kFnCurrent) != 0U;
+    driver->energy.total = dp_of(tuya, kFnPowerTotal) != 0U;
 #endif
 #if USE_PWM
     // Tasmota's light types: a dimmer, with CT, a second dimmer or RGB, and RGB with CT or white.
     if (dp_of(tuya, kFnDimmer) != 0U) {
         const bool rgb = dp_of(tuya, kFnRgb) != 0U;
         const bool ct = dp_of(tuya, kFnCt) != 0U;
-        driver.layout.channels = rgb && ct                       ? 5U
-                                 : rgb && dp_of(tuya, kFnWhite)  ? 4U
-                                 : rgb                           ? 3U
-                                 : ct || dp_of(tuya, kFnDimmer2) ? 2U
-                                                                 : 1U;
-        driver.layout.independent = !rgb && !ct && dp_of(tuya, kFnDimmer2) != 0U;
-        driver.layout.mode = driver.layout.channels >= 4U && dp_of(tuya, kFnModeSet) != 0U;
+        driver->layout.channels = rgb && ct                       ? 5U
+                                  : rgb && dp_of(tuya, kFnWhite)  ? 4U
+                                  : rgb                           ? 3U
+                                  : ct || dp_of(tuya, kFnDimmer2) ? 2U
+                                                                  : 1U;
+        driver->layout.independent = !rgb && !ct && dp_of(tuya, kFnDimmer2) != 0U;
+        driver->layout.mode = driver->layout.channels >= 4U && dp_of(tuya, kFnModeSet) != 0U;
     }
     // As Tasmota's Light.device, the light switches with the last relays; those relays become
     // its power and leave the relay endpoints.
-    const std::size_t endpoints = driver.layout.channels == 0U ? 0U
-                                  : driver.layout.independent  ? 2U
-                                                               : 1U;
+    const std::size_t endpoints = driver->layout.channels == 0U ? 0U
+                                  : driver->layout.independent  ? 2U
+                                                                : 1U;
     std::array<std::uint8_t, 2> last{};
     std::size_t found = 0U;
     for (std::uint8_t relay = 8U; relay >= 1U && found < endpoints; --relay)
-        if ((driver.relays & (1U << (relay - 1U))) != 0U)
+        if ((driver->relays & (1U << (relay - 1U))) != 0U)
             last[found++] = relay;
     for (std::size_t i = 0U; i < found; ++i) {
-        driver.light_relays[i] = last[found - 1U - i];
-        driver.relays &= ~(1U << (driver.light_relays[i] - 1U));
+        driver->light_relays[i] = last[found - 1U - i];
+        driver->relays &= ~(1U << (driver->light_relays[i] - 1U));
     }
-    for (std::size_t i = found; i < driver.light_relays.size(); ++i)
-        driver.dim_enable |= static_cast<std::uint8_t>(1U << i);
+    for (std::size_t i = found; i < driver->light_relays.size(); ++i)
+        driver->dim_enable |= static_cast<std::uint8_t>(1U << i);
 #endif
 
     std::uint8_t fast_baud = 0U;
@@ -1922,60 +1930,63 @@ bool initialize(const Hardware& hardware, Settings& settings, PowerService& powe
     config.rx = rx;
     config.tx = tx;
     config.baud = fast_baud != 0U ? 115200U : 9600U;
-    if (serial::open_tuya(config, driver.handle) != serial::Result::success) {
+    if (serial::open_tuya(config, driver->handle) != serial::Result::success) {
         AddLog(LogLevel::error, "TYA: Serial port unavailable");
-        driver = {};
+        driver.reset();
         return false;
     }
-    driver.active = true;
-    power.attach_external_relays(driver.relays, write_relay, nullptr);
+    driver->active = true;
+    power.attach_external_relays(driver->relays, write_relay, nullptr);
 #if USE_SWITCHES
-    power.attach_external_switches(driver.switches);
+    power.attach_external_switches(driver->switches);
 #endif
     const auto now = platform::monotonic_milliseconds();
-    driver.suspend_topic = true;
-    driver.topic_resume_at = now + 1000U;
-    driver.next_tick = now + 100U;
-    driver.next_second = now + 1000U;
+    driver->suspend_topic = true;
+    driver->topic_resume_at = now + 1000U;
+    driver->next_tick = now + 100U;
+    driver->next_second = now + 1000U;
     AddLog(LogLevel::debug, "TYA: Request MCU configuration at %lu bps",
         static_cast<unsigned long>(config.baud));
     return true;
 }
 
 bool active() {
-    return driver.active;
+    return driver && driver->active;
 }
 
 #if USE_TUYA_MCU_ENERGY
 bool energy_mapped() {
-    return driver.active && (dp_of(kFnPower) != 0U || dp_of(kFnPowerCombined) != 0U);
+    return active() && (dp_of(kFnPower) != 0U || dp_of(kFnPowerCombined) != 0U);
 }
 
 EnergyReading read_energy() {
-    const auto reading = driver.energy;
-    driver.energy.total_fresh = false;
+    if (!driver)
+        return {};
+    const auto reading = driver->energy;
+    driver->energy.total_fresh = false;
     return reading;
 }
 #endif
 
 #if USE_PWM
 LightLayout light_layout() {
-    return driver.active ? driver.layout : LightLayout{};
+    return active() ? driver->layout : LightLayout{};
 }
 
 void attach_light(LightService& light) {
-    driver.light = &light;
+    if (driver)
+        driver->light = &light;
 }
 
 void write_light() {
-    if (!driver.active || driver.light == nullptr)
+    if (!active() || driver->light == nullptr)
         return;
-    const auto& value = driver.light->intent();
-    for (std::size_t endpoint = 0U; endpoint < driver.light_relays.size(); ++endpoint)
-        if (driver.light_relays[endpoint] != 0U)
-            (void)post_relay(driver.light_relays[endpoint], light_on(endpoint));
+    const auto& value = driver->light->intent();
+    for (std::size_t endpoint = 0U; endpoint < driver->light_relays.size(); ++endpoint)
+        if (driver->light_relays[endpoint] != 0U)
+            (void)post_relay(driver->light_relays[endpoint], light_on(endpoint));
     // As Tasmota, dim values go out only while on; switching off is the relay's job.
-    if (driver.layout.independent) {
+    if (driver->layout.independent) {
         if (light_on(0U))
             send_level(kFnDimmer, 0U, channel_percent(value, 0U));
         if (light_on(1U))
@@ -1984,9 +1995,9 @@ void write_light() {
     }
     if (!light_on(0U))
         return;
-    const auto channels = driver.layout.channels;
+    const auto channels = driver->layout.channels;
     // Setting a colour clears white and the reverse, so the Light shows one mode at a time.
-    const bool color = driver.light->shows_color();
+    const bool color = driver->light->shows_color();
     if (channels >= 4U) {
         // Values of the mode being left may still wait, as during TuyaDimDelay; sent after the
         // new mode, they would switch the MCU back.
@@ -2003,8 +2014,8 @@ void write_light() {
         return;
     }
     // Forget the colour, so the MCU returning to it is applied again.
-    driver.hsb.fill(0xFFFFU);
-    driver.rgb[0] = '\0';
+    driver->hsb.fill(0xFFFFU);
+    driver->rgb[0] = '\0';
     if (channels == 4U) {
         send_level(kFnWhite, 1U, value.dimmer);
     } else {
@@ -2016,22 +2027,25 @@ void write_light() {
 #endif
 
 void set_publisher(const Publisher publisher, void* const context) {
-    driver.publisher = publisher;
-    driver.publisher_context = context;
+    if (!driver)
+        return;
+    driver->publisher = publisher;
+    driver->publisher_context = context;
 }
 
 #if USE_TIME
 void set_time_source(TimeService* const time) {
-    driver.time = time;
+    if (driver)
+        driver->time = time;
 }
 #endif
 
 #if USE_TUYA_MCU_SENSORS
 bool visit_sensor_readings(const SensorReadingVisitor visitor, void* const context) {
-    if (!driver.active)
+    if (!active())
         return true;
     for (std::uint8_t fn = kFnTemp; fn <= kFnTimer4; ++fn) {
-        if ((driver.sensors_reported & (1U << (fn - kFnTemp))) == 0U || dp_of(fn) == 0U)
+        if ((driver->sensors_reported & (1U << (fn - kFnTemp))) == 0U || dp_of(fn) == 0U)
             continue;
         if (!visitor(context, sensor_reading(fn)))
             return false;
@@ -2041,65 +2055,65 @@ bool visit_sensor_readings(const SensorReadingVisitor visitor, void* const conte
 #endif
 
 void poll(const std::uint32_t now, const LinkState link) {
-    if (!driver.active)
+    if (!active())
         return;
-    driver.link = link;
+    driver->link = link;
     std::array<std::uint8_t, 32> bytes{};
     for (;;) {
-        const auto received = serial::read(driver.handle, bytes.data(), bytes.size());
+        const auto received = serial::read(driver->handle, bytes.data(), bytes.size());
         if (received.result != serial::Result::success || received.count == 0U)
             break;
         for (std::size_t i = 0U; i < received.count; ++i)
             process_byte(bytes[i], now);
     }
     flush_tx();
-    if (reached(now, driver.next_tick)) {
-        driver.next_tick = now + 100U;
-        if (driver.timeout_ms != 0) {
-            driver.timeout_ms -= 100;
-            if (driver.timeout_ms <= 0) {
-                if (driver.startup_state != Startup::wait_ack_query)
+    if (reached(now, driver->next_tick)) {
+        driver->next_tick = now + 100U;
+        if (driver->timeout_ms != 0) {
+            driver->timeout_ms -= 100;
+            if (driver->timeout_ms <= 0) {
+                if (driver->startup_state != Startup::wait_ack_query)
                     AddLog(LogLevel::error, "TYA: Protocol timeout state %u -> %u",
-                        unsigned(driver.startup_state), unsigned(driver.timeout_state));
-                driver.startup_state = driver.timeout_state;
-                driver.timeout_ms = 0;
+                        unsigned(driver->startup_state), unsigned(driver->timeout_state));
+                driver->startup_state = driver->timeout_state;
+                driver->timeout_ms = 0;
             }
         }
 #if USE_PWM
-        for (std::size_t i = 0U; i < driver.dim_delay_ms.size(); ++i) {
-            if (driver.dim_delay_ms[i] <= 0)
+        for (std::size_t i = 0U; i < driver->dim_delay_ms.size(); ++i) {
+            if (driver->dim_delay_ms[i] <= 0)
                 continue;
-            driver.dim_delay_ms[i] -= 100;
-            if (driver.dim_delay_ms[i] <= 0) {
-                driver.dim_delay_ms[i] = 0;
+            driver->dim_delay_ms[i] -= 100;
+            if (driver->dim_delay_ms[i] <= 0) {
+                driver->dim_delay_ms[i] = 0;
                 AddLog(LogLevel::debug, "TYA: DimDelay%u->0", unsigned(i));
             }
         }
 #endif
         state_machine();
     }
-    if (reached(now, driver.next_second)) {
-        driver.next_second = now + 1000U;
+    if (reached(now, driver->next_second)) {
+        driver->next_second = now + 1000U;
         // Tasmota also meant to send the time every minute, but a precedence slip in its
         // `!send_time & 2` test means it only answers the MCU's requests; so does Newmota.
-        if (!driver.low_power_mode && ++driver.heartbeat_timer >= kHeartbeatIntervalSeconds) {
-            driver.heartbeat_timer = 0U;
-            driver.send_heartbeat = true;
+        if (!driver->low_power_mode && ++driver->heartbeat_timer >= kHeartbeatIntervalSeconds) {
+            driver->heartbeat_timer = 0U;
+            driver->send_heartbeat = true;
         }
-        if (reached(now, driver.topic_resume_at))
-            driver.suspend_topic = false;
-        if (driver.logged_errors != driver.errors) {
+        if (reached(now, driver->topic_resume_at))
+            driver->suspend_topic = false;
+        if (driver->logged_errors != driver->errors) {
             AddLog(LogLevel::error, "TYA: Errorcnt %lu->%lu",
-                static_cast<unsigned long>(driver.logged_errors),
-                static_cast<unsigned long>(driver.errors));
-            driver.logged_errors = driver.errors;
+                static_cast<unsigned long>(driver->logged_errors),
+                static_cast<unsigned long>(driver->errors));
+            driver->logged_errors = driver->errors;
         }
     }
 }
 
 CommandStatus dispatch(
     const CommandRequest& request, CommandOutput& output, RestartController& restart) {
-    if (!driver.active)
+    if (!active())
         return CommandStatus::unknown;
     if (support::ascii_iequals(request.name, "TuyaMCU"))
         return tuya_mcu_command(request, output, restart);

@@ -35,7 +35,9 @@ struct SenSlot {
 
 static_assert(layout<SenSlot>(11));
 
-SenSlot slots[2]{};
+constexpr std::uint8_t kSlots = 2;
+// kSlots SenSlot entries on the heap while a device is attached.
+Slot* slots{};
 constexpr std::uint8_t kAddresses[]{0x6b};
 constexpr Field kFields[]{{"PM1", SensorQuantity::particulate_tenths},
     {"PM2.5", SensorQuantity::particulate_tenths}, {"PM4", SensorQuantity::particulate_tenths},
@@ -105,7 +107,7 @@ Read read(Slot& dev, std::uint32_t) {
 } // namespace
 
 constexpr i2c_sensor::Driver sen6x_frame{kAddresses, std::size(kAddresses), kModels, kFields,
-    std::size(kFields), &slots[0].head, sizeof(SenSlot), std::size(slots), attach, read, false};
+    std::size(kFields), &slots, sizeof(SenSlot), kSlots, attach, read, false};
 
 extern const SensorDriverHooks sen6x_driver = i2c_sensor::hooks<sen6x_frame>();
 } // namespace newmota

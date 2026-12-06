@@ -47,7 +47,9 @@ struct CcsSlot {
 
 static_assert(layout<CcsSlot>(2));
 
-CcsSlot slots[2]{};
+constexpr std::uint8_t kSlots = 2;
+// kSlots CcsSlot entries on the heap while a device is attached.
+Slot* slots{};
 constexpr std::uint8_t kAddresses[]{0x5a, 0x5b};
 constexpr Field kFields[]{
     {"eCO2", SensorQuantity::carbon_dioxide}, {"TVOC", SensorQuantity::volatile_organic_parts}};
@@ -126,7 +128,7 @@ Read read(Slot& dev, std::uint32_t) {
 } // namespace
 
 constexpr i2c_sensor::Driver ccs811_frame{kAddresses, std::size(kAddresses), kModels, kFields,
-    std::size(kFields), &slots[0].head, sizeof(CcsSlot), std::size(slots), attach, read, false};
+    std::size(kFields), &slots, sizeof(CcsSlot), kSlots, attach, read, false};
 
 extern const SensorDriverHooks ccs811_driver = i2c_sensor::hooks<ccs811_frame>();
 } // namespace newmota

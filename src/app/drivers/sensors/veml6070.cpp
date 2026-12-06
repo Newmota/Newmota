@@ -36,7 +36,9 @@ struct VemlSlot {
 
 static_assert(layout<VemlSlot>(3));
 
-VemlSlot slots[2]{};
+constexpr std::uint8_t kSlots = 2;
+// kSlots VemlSlot entries on the heap while a device is attached.
+Slot* slots{};
 constexpr std::uint8_t kAddresses[]{0x38}; // With 0x39 (span 2).
 constexpr Field kFields[]{{"UvLevel", SensorQuantity::count},
     {"UvIndex", SensorQuantity::uv_index, 2}, {"UvPower", SensorQuantity::irradiance}};
@@ -97,8 +99,7 @@ const char* members(const Slot& dev, const std::size_t field) {
 } // namespace
 
 constexpr i2c_sensor::Driver veml6070_frame{kAddresses, std::size(kAddresses), kModels, kFields,
-    std::size(kFields), &slots[0].head, sizeof(VemlSlot), std::size(slots), attach, read, false, 2,
-    members};
+    std::size(kFields), &slots, sizeof(VemlSlot), kSlots, attach, read, false, 2, members};
 
 extern const SensorDriverHooks veml6070_driver = i2c_sensor::hooks<veml6070_frame>();
 } // namespace newmota

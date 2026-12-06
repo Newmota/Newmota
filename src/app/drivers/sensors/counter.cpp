@@ -28,6 +28,8 @@
 #include "support/text.h"
 
 #include <array>
+#include <memory>
+#include <new>
 #include <string_view>
 
 namespace newmota::counter {
@@ -56,7 +58,9 @@ struct Policy {
     [[nodiscard]] bool levels() const { return low_ms != 0 || high_ms != 0; }
 };
 
-std::array<Channel, kCounters> channels{};
+/** Taken by the first initialize() that finds a counter pin and kept until restart, with the
+ * counts between rescans; null without counter pins. */
+std::unique_ptr<std::array<Channel, kCounters>> counters;
 Policy policy{};
 const Settings* options{};
 const TimeService* time_source{};
@@ -68,8 +72,15 @@ bool loaded{}, dirty{}, rising{};
     return options != nullptr && options->option(index, value) && value != 0;
 }
 
+/** @brief Returns the counters; only after a check that they exist. */
+[[nodiscard]] std::array<Channel, kCounters>& channels() {
+    return *counters;
+}
+
 [[nodiscard]] bool any_used() {
-    for (const auto& channel : channels)
+    if (!counters)
+        return false;
+    for (const auto& channel : *counters)
         if (channel.used)
             return true;
     return false;
@@ -111,7 +122,7 @@ void load() {
     policy.low_ms = static_cast<std::uint16_t>(get(&payload[3], 2));
     policy.high_ms = static_cast<std::uint16_t>(get(&payload[5], 2));
     for (std::size_t i = 0; i < kCounters; ++i)
-        channels[i].value = get(&payload[kValuesOffset + 4 * i], 4);
+        channels()[i].value = get(&payload[kValuesOffset + 4 * i], 4);
     loaded = true;
 }
 
@@ -122,7 +133,7 @@ void store() {
     put(&payload[3], policy.low_ms, 2);
     put(&payload[5], policy.high_ms, 2);
     for (std::size_t i = 0; i < kCounters; ++i)
-        put(&payload[kValuesOffset + 4 * i], channels[i].value, 4);
+        put(&payload[kValuesOffset + 4 * i], channels()[i].value, 4);
     if (save_driver_settings(kSpec, payload.data()))
         dirty = false;
     else
@@ -131,7 +142,7 @@ void store() {
 
 /** @brief Moves what the capture recorded since the last call into the value. */
 void sync(const std::size_t index) {
-    auto& channel = channels[index];
+    auto& channel = channels()[index];
     edges::Snapshot snapshot{};
     if (!channel.open || edges::snapshot(channel.capture, snapshot) != edges::Result::success)
         return;
@@ -155,7 +166,7 @@ void sync(const std::size_t index) {
 }
 
 void close(const std::size_t index) {
-    auto& channel = channels[index];
+    auto& channel = channels()[index];
     if (!channel.open)
         return;
     sync(index);
@@ -165,7 +176,7 @@ void close(const std::size_t index) {
 }
 
 [[nodiscard]] edges::Result open(const std::size_t index) {
-    auto& channel = channels[index];
+    auto& channel = channels()[index];
     edges::Configuration config{};
     config.pin = channel.pin;
     config.pull = channel.pull;
@@ -191,7 +202,7 @@ edges::Result reopen() {
     rising = option(159); // SetOption159 - (Counter) Count on both rising and falling edges
     auto failure = edges::Result::success;
     for (std::size_t i = 0; i < kCounters; ++i) {
-        if (!channels[i].used)
+        if (!channels()[i].used)
             continue;
         close(i);
         const auto result = open(i);
@@ -200,22 +211,36 @@ edges::Result reopen() {
         if (failure == edges::Result::success)
             failure = result;
         AddLog(LogLevel::error, "CNT: counter %u on GPIO%u failed (%u)", unsigned(i + 1),
-            unsigned(channels[i].pin.value()), unsigned(result));
+            unsigned(channels()[i].pin.value()), unsigned(result));
     }
     return failure;
 }
 
 void reset() {
+    if (!counters)
+        return;
     save();
     for (std::size_t i = 0; i < kCounters; ++i) {
         close(i);
-        channels[i].used = false;
+        channels()[i].used = false;
     }
 }
 
 void initialize(std::uint32_t, const Hardware* hardware) {
     if (hardware == nullptr)
         return;
+    if (!counters) {
+        bool configured = false;
+        for (std::uint8_t i = 1; i <= kCounters; ++i)
+            configured = configured || hardware->find_function(PinRole::counter, i) != nullptr;
+        if (!configured)
+            return;
+        counters.reset(new (std::nothrow) std::array<Channel, kCounters>{});
+        if (!counters) {
+            AddLog(LogLevel::error, "CNT: counter allocation failed");
+            return;
+        }
+    }
     for (std::size_t i = 0; i < kCounters; ++i) {
         const auto* const binding =
             hardware->find_function(PinRole::counter, static_cast<std::uint8_t>(i + 1));
@@ -223,15 +248,15 @@ void initialize(std::uint32_t, const Hardware* hardware) {
             continue;
         const bool no_pull =
             (binding->modifiers & static_cast<std::uint8_t>(PinModifier::no_pull)) != 0;
-        channels[i].pin = binding->pin;
-        channels[i].pull = no_pull ? platform::GpioPull::none : platform::GpioPull::up;
-        channels[i].used = true;
+        channels()[i].pin = binding->pin;
+        channels()[i].pull = no_pull ? platform::GpioPull::none : platform::GpioPull::up;
+        channels()[i].used = true;
     }
     if (!any_used())
         return; // Without a counter pin there is no settings file either.
     if (!loaded)
         load();
-    for (auto& channel : channels)
+    for (auto& channel : channels())
         channel.shown = channel.value;
     (void)reopen();
 }
@@ -243,7 +268,7 @@ void poll(const std::uint32_t now) {
         (void)reopen();
     for (std::size_t i = 0; i < kCounters; ++i) {
         sync(i);
-        channels[i].shown = channels[i].value;
+        channels()[i].shown = channels()[i].value;
     }
     // As in Tasmota, pulses alone cause a save only at local midnight, to spare the flash.
     const auto time = time_source->snapshot(now);
@@ -256,12 +281,14 @@ void poll(const std::uint32_t now) {
 }
 
 bool visit_readings(const SensorReadingVisitor visitor, void* context) {
+    if (!counters)
+        return true;
     for (std::size_t i = 0; i < kCounters; ++i) {
-        if (!channels[i].used)
+        if (!channels()[i].used)
             continue;
         SensorReading reading{"COUNTER", kFields[i],
             measures_period(i) ? SensorQuantity::pulse_period : SensorQuantity::pulses,
-            static_cast<std::int32_t>(channels[i].shown)};
+            static_cast<std::int32_t>(channels()[i].shown)};
         reading.no_history = true;
         reading.own_unit = measures_period(i);
         if (!visitor(context, reading))
@@ -309,7 +336,7 @@ bool visit_readings(const SensorReadingVisitor visitor, void* context) {
         if (add)
             text.remove_prefix(1);
         std::uint32_t value{};
-        if (!channels[index].used || !support::parse_unsigned_decimal(text, UINT32_MAX, value))
+        if (!channels()[index].used || !support::parse_unsigned_decimal(text, UINT32_MAX, value))
             return CommandStatus::invalid;
         if (minus)
             value = 0U - value;
@@ -318,7 +345,7 @@ bool visit_readings(const SensorReadingVisitor visitor, void* context) {
     }
     sync(index);
     return output.format("{\"Counter%u\":%lu}", unsigned(index + 1),
-               static_cast<unsigned long>(channels[index].value))
+               static_cast<unsigned long>(channels()[index].value))
                ? CommandStatus::handled
                : CommandStatus::failed;
 }
@@ -327,12 +354,12 @@ bool visit_readings(const SensorReadingVisitor visitor, void* context) {
     const CommandRequest& request, const std::size_t index, CommandOutput& output) {
     if (!request.is_query()) {
         std::uint32_t type{};
-        if (!channels[index].used || !support::parse_unsigned_decimal(request.payload, 1, type))
+        if (!channels()[index].used || !support::parse_unsigned_decimal(request.payload, 1, type))
             return CommandStatus::invalid;
         sync(index);
         policy.period_mask =
             static_cast<std::uint8_t>((policy.period_mask & ~(1U << index)) | (type << index));
-        channels[index].value = channels[index].shown = 0;
+        channels()[index].value = channels()[index].shown = 0;
         store();
     }
     return output.format(
@@ -348,18 +375,18 @@ void bind(const Settings& settings, const TimeService& time) {
 }
 
 bool read(const std::size_t index, std::uint32_t& value) {
-    if (index >= kCounters || !channels[index].used)
+    if (index >= kCounters || !counters || !channels()[index].used)
         return false;
     sync(index);
-    value = channels[index].value;
+    value = channels()[index].value;
     return true;
 }
 
 bool write(const std::size_t index, const bool add, std::uint32_t& value) {
-    if (index >= kCounters || !channels[index].used)
+    if (index >= kCounters || !counters || !channels()[index].used)
         return false;
     sync(index);
-    auto& channel = channels[index];
+    auto& channel = channels()[index];
     value = channel.value = add ? channel.value + value : value;
     channel.shown = channel.value;
     dirty = true;
@@ -371,10 +398,10 @@ bool restarts_after_telemetry() {
 }
 
 void telemetry_accepted() {
-    if (!restarts_after_telemetry())
+    if (!counters || !restarts_after_telemetry())
         return;
     for (std::size_t i = 0; i < kCounters; ++i) {
-        auto& channel = channels[i];
+        auto& channel = channels()[i];
         if (!channel.used || channel.shown == 0)
             continue;
         // Pulses since the published poll stay counted.
@@ -385,6 +412,8 @@ void telemetry_accepted() {
 }
 
 void save() {
+    if (!counters)
+        return;
     for (std::size_t i = 0; i < kCounters; ++i)
         sync(i);
     if (dirty)

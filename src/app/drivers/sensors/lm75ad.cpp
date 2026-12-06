@@ -31,7 +31,9 @@ struct Lm75Slot {
 
 static_assert(layout<Lm75Slot>(1));
 
-Lm75Slot slots[8]{};
+constexpr std::uint8_t kSlots = 8;
+// kSlots Lm75Slot entries on the heap while a device is attached.
+Slot* slots{};
 constexpr std::uint8_t kAddresses[]{0x48, 0x49, 0x4a, 0x4b, 0x4c, 0x4d, 0x4e, 0x4f};
 constexpr Field kFields[]{{"Temperature", SensorQuantity::temperature}};
 constexpr Model kModels[]{{"LM75AD", 1}};
@@ -55,7 +57,7 @@ Read read(Slot& dev, std::uint32_t) {
 } // namespace
 
 constexpr i2c_sensor::Driver lm75ad_frame{kAddresses, std::size(kAddresses), kModels, kFields,
-    std::size(kFields), &slots[0].head, sizeof(Lm75Slot), std::size(slots), attach, read, false};
+    std::size(kFields), &slots, sizeof(Lm75Slot), kSlots, attach, read, false};
 
 extern const SensorDriverHooks lm75ad_driver = i2c_sensor::hooks<lm75ad_frame>();
 } // namespace newmota

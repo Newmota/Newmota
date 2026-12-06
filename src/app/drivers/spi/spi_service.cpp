@@ -18,6 +18,8 @@
 #include "newmota/platform/gpio.h"
 #include "newmota/platform/platform.h"
 #include <array>
+#include <memory>
+#include <new>
 
 namespace newmota::device_spi {
 namespace {
@@ -40,10 +42,32 @@ struct DeviceState {
     bool occupied{}, faulted{};
 };
 
-std::array<BusState, kMaximumBuses> buses{};
-std::array<Lease, kMaximumLeases> leases{};
-std::array<DeviceState, kMaximumDevices> devices{};
+struct Tables {
+    std::array<BusState, kMaximumBuses> buses{};
+    std::array<Lease, kMaximumLeases> leases{};
+    std::array<DeviceState, kMaximumDevices> devices{};
+};
+
+/** Held from the first bus open until no bus, lease or device remains; a faulted bus or device
+ * stays occupied and keeps it. */
+std::unique_ptr<Tables> tables;
 std::uint32_t generation{};
+
+/** @brief Frees the tables once nothing in them is occupied. */
+void release_unused() {
+    if (!tables)
+        return;
+    for (const auto& bus : tables->buses)
+        if (bus.occupied)
+            return;
+    for (const auto& entry : tables->leases)
+        if (entry.occupied)
+            return;
+    for (const auto& target : tables->devices)
+        if (target.occupied)
+            return;
+    tables.reset();
+}
 
 /** @brief A single generation domain scopes both bus-wire and CS claims without collisions. */
 runtime_pins::Owner owner(std::uint32_t id) {
@@ -51,16 +75,16 @@ runtime_pins::Owner owner(std::uint32_t id) {
 }
 
 Lease* lease(Bus handle) {
-    if (handle.slot >= leases.size())
+    if (!tables || handle.slot >= tables->leases.size())
         return nullptr;
-    auto& entry = leases[handle.slot];
+    auto& entry = tables->leases[handle.slot];
     return entry.occupied && entry.generation == handle.generation ? &entry : nullptr;
 }
 
 DeviceState* device(Device handle) {
-    if (handle.slot >= devices.size())
+    if (!tables || handle.slot >= tables->devices.size())
         return nullptr;
-    auto& entry = devices[handle.slot];
+    auto& entry = tables->devices[handle.slot];
     return entry.occupied && entry.generation == handle.generation ? &entry : nullptr;
 }
 
@@ -111,6 +135,12 @@ Result open(const BusConfiguration& config, Bus& handle) {
     if (!output(config.clock) || (config.mosi.valid() && !output(config.mosi)) ||
         (config.miso.valid() && !input(config.miso)))
         return Result::unsupported;
+    if (!tables)
+        tables.reset(new (std::nothrow) Tables{});
+    if (!tables)
+        return Result::no_memory;
+    auto& buses = tables->buses;
+    auto& leases = tables->leases;
     std::size_t selected = buses.size(), free = buses.size(), lease_slot = leases.size();
     for (std::size_t i = 0; i < buses.size(); ++i) {
         if (!buses[i].occupied && free == buses.size())
@@ -126,11 +156,13 @@ Result open(const BusConfiguration& config, Bus& handle) {
             lease_slot = i;
             break;
         }
-    if (lease_slot == leases.size() || generation > UINT32_MAX - 2)
+    if (lease_slot == leases.size() || generation > UINT32_MAX - 2) {
+        release_unused();
         return Result::busy;
+    }
     if (selected == buses.size()) {
         if (free == buses.size())
-            return Result::busy;
+            return Result::busy; // Every bus is occupied, so the tables stay.
         selected = free;
         const auto token = ++generation;
         std::array<PinId, 3> pins{};
@@ -140,8 +172,10 @@ Result open(const BusConfiguration& config, Bus& handle) {
             pins[count++] = config.mosi;
         if (config.miso.valid())
             pins[count++] = config.miso;
-        if (!runtime_pins::claim(owner(token), pins.data(), count))
+        if (!runtime_pins::claim(owner(token), pins.data(), count)) {
+            release_unused();
             return Result::busy;
+        }
         buses[selected] = {config, token, true, false, false};
         const auto lease_id = ++generation;
         leases[lease_slot] = {lease_id, std::uint8_t(selected), true};
@@ -169,20 +203,21 @@ Result close(Bus handle) {
     auto* entry = lease(handle);
     if (!entry)
         return Result::success;
-    auto& bus = buses[entry->bus];
+    auto& bus = tables->buses[entry->bus];
     if (bus.busy)
         return Result::busy;
-    for (const auto& target : devices)
+    for (const auto& target : tables->devices)
         if (target.occupied && target.lease.slot == handle.slot &&
             target.lease.generation == handle.generation)
             return Result::busy;
     bool shared{};
-    for (const auto& other : leases)
+    for (const auto& other : tables->leases)
         if (&other != entry && other.occupied && other.bus == entry->bus)
             shared = true;
     if (!shared && !release_bus(bus))
         return Result::failed;
     *entry = {};
+    release_unused();
     return Result::success;
 }
 
@@ -192,11 +227,12 @@ Result attach(Bus handle, const DeviceConfiguration& config, Device& output_hand
     if (!selected || !config.select.valid() || config.mode > 3 || config.frequency_hz < 1000 ||
         config.frequency_hz > 250000 || config.setup_us > 100 || config.hold_us > 100)
         return Result::invalid_argument;
-    auto& bus = buses[selected->bus];
+    auto& bus = tables->buses[selected->bus];
     if (bus.faulted || bus.busy)
         return Result::busy;
     if (!output(config.select))
         return Result::unsupported;
+    auto& devices = tables->devices;
     std::size_t slot{};
     while (slot < devices.size() && devices[slot].occupied)
         ++slot;
@@ -221,7 +257,7 @@ Result close(Device handle) {
     if (!target)
         return Result::success;
     const auto* selected = lease(target->lease);
-    if (selected && buses[selected->bus].busy)
+    if (selected && tables->buses[selected->bus].busy)
         return Result::busy;
     if (!write_pin(target->config.select, !target->config.select_active_high) ||
         platform::gpio_configure_input(target->config.select, platform::GpioPull::none) !=
@@ -231,13 +267,14 @@ Result close(Device handle) {
     }
     runtime_pins::release(owner(target->generation));
     *target = {};
+    release_unused();
     return Result::success;
 }
 
 bool active(Device handle) {
     const auto* target = device(handle);
     const auto* selected = target ? lease(target->lease) : nullptr;
-    return target && !target->faulted && selected && !buses[selected->bus].faulted;
+    return target && !target->faulted && selected && !tables->buses[selected->bus].faulted;
 }
 
 Result transfer(Device handle, const std::uint8_t* tx, std::uint8_t* rx, std::size_t size,
@@ -246,7 +283,7 @@ Result transfer(Device handle, const std::uint8_t* tx, std::uint8_t* rx, std::si
     auto* selected = target ? lease(target->lease) : nullptr;
     if (!target || !selected || size > kMaximumTransfer || !timeout_ms || timeout_ms > 100)
         return Result::invalid_argument;
-    auto& bus = buses[selected->bus];
+    auto& bus = tables->buses[selected->bus];
     if (bus.busy)
         return Result::busy;
     if (target->faulted || bus.faulted)

@@ -14,6 +14,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string_view>
 
 namespace newmota {
@@ -157,6 +158,11 @@ struct MessageRouterStats final {
  * independent consumers.  A full ordered queue rejects the new message and
  * increments an observable overflow counter; it never silently overwrites a
  * message that a slow consumer has not read.
+ *
+ * Only a consumer reads the ordered queue, so in the application image its
+ * storage lives on the heap from the first subscribe() until the last
+ * unsubscribe(); Safeboot keeps it static. Without a consumer, ordered
+ * publications are accepted and dropped.
  */
 class MessageRouter final {
   public:
@@ -176,11 +182,16 @@ class MessageRouter final {
         const MessageMetadata& metadata, std::string_view payload);
     /**
      * @brief Registers an independent ordered-message consumer.
-     * @return A consumer handle, or kInvalidConsumer when all slots are used.
+     *
+     * The first consumer allocates the ordered queue.
+     * @return A consumer handle, or kInvalidConsumer when all slots are used or
+     *         the queue memory cannot be allocated.
      */
     [[nodiscard]] std::uint8_t subscribe();
     /**
      * @brief Releases a consumer and makes its queue space reusable.
+     *
+     * The last consumer frees the ordered queue.
      * @return false for an invalid or already released handle.
      */
     [[nodiscard]] bool unsubscribe(std::uint8_t consumer);
@@ -221,6 +232,12 @@ class MessageRouter final {
         std::uint32_t dropped{};
     };
 
+    /** @brief Ordered messages and their sequences; exists while a consumer does. */
+    struct OrderedQueue final {
+        std::array<CanonicalMessage, kOrderedQueueCapacity> messages{};
+        std::array<std::uint32_t, kOrderedQueueCapacity> sequences{};
+    };
+
     /** @brief Returns the next non-zero wrapping publication sequence. */
     [[nodiscard]] static std::uint32_t advance(std::uint32_t value);
     /** @brief Tests ordering for values within the bounded wrap-safe window. */
@@ -238,8 +255,13 @@ class MessageRouter final {
 
     std::array<CanonicalMessage, kSnapshotCapacity> snapshots_{};
     std::array<bool, kSnapshotCapacity> has_snapshot_{};
-    std::array<CanonicalMessage, kOrderedQueueCapacity> ordered_{};
-    std::array<std::uint32_t, kOrderedQueueCapacity> ordered_sequences_{};
+#ifdef NEWMOTA_IMAGE_SAFEBOOT
+    // Safeboot trades idle RAM for image size and keeps the queue in static storage.
+    OrderedQueue ordered_storage_{};
+    OrderedQueue* const ordered_{&ordered_storage_};
+#else
+    std::unique_ptr<OrderedQueue> ordered_{};
+#endif
     std::array<Consumer, kMaximumConsumers> consumers_{};
     std::uint32_t message_sequence_{};
     std::uint32_t next_ordered_{};

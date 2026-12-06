@@ -24,8 +24,11 @@ std::unique_ptr<detail::PwmController> g_controller;
 /** @brief Returns the single PWM owner, creating it on first use; nullptr when out of memory. */
 [[nodiscard]] detail::PwmController* create_controller() {
     if (!g_controller) {
-        g_controller.reset(new (std::nothrow)
-                detail::PwmController{detail::pwm_native_backend(), detail::pwm_native_context()});
+        void* const context = detail::pwm_native_context();
+        if (context == nullptr)
+            return nullptr;
+        g_controller.reset(
+            new (std::nothrow) detail::PwmController{detail::pwm_native_backend(), context});
     }
     return g_controller.get();
 }

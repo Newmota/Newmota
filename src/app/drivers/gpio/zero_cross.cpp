@@ -18,6 +18,7 @@
 #include "drivers/gpio/zero_cross.h"
 #include "drivers/gpio/edge_capture_service.h"
 #include "newmota/platform/platform.h"
+#include "support/slot_table.h"
 #include <array>
 
 namespace newmota::zero_cross {
@@ -30,7 +31,9 @@ struct Route {
     bool active{};
 };
 
-std::array<Route, 8> routes{};
+/** Held from the first open until the last close; a route whose capture did not close keeps
+ * its generation and with it the table. */
+support::SlotTable<Route, 8> routes;
 const Hardware* hardware{};
 std::uint32_t generation{};
 std::uint32_t group_depth{};
@@ -41,6 +44,28 @@ Route* route(Handle handle) {
         return nullptr;
     auto& result = routes[handle.slot];
     return result.generation == handle.generation && result.active ? &result : nullptr;
+}
+
+void release_unused() {
+    routes.release_unused([](const Route& value) { return value.generation != 0U; });
+}
+
+/** @brief Checks that each relay is assigned, listed once and not timed by another route. */
+bool relays_free(const PinId* relays, const std::size_t count) {
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto* binding = hardware->find_pin(relays[i]);
+        if (!binding || binding->role != PinRole::relay)
+            return false;
+        for (std::size_t j = 0; j < i; ++j)
+            if (relays[j].value() == relays[i].value())
+                return false;
+        for (const auto& prior : routes)
+            if (prior.generation)
+                for (const auto pin : prior.relays)
+                    if (pin.valid() && pin.value() == relays[i].value())
+                        return false;
+    }
+    return true;
 }
 
 bool fresh(Route& value, edges::Snapshot& snapshot) {
@@ -61,33 +86,21 @@ bool open(PinId input, const PinId* relays, std::size_t count, std::uint32_t com
     Handle& handle) {
     handle = {};
     if (!hardware || !relays || !count || count > 2 || compensation > 20000 ||
-        generation == UINT32_MAX)
+        generation == UINT32_MAX || !routes.acquire())
         return false;
     std::size_t slot{};
     while (slot < routes.size() && routes[slot].generation)
         ++slot;
-    if (slot == routes.size())
-        return false;
-    for (std::size_t i = 0; i < count; ++i) {
-        const auto* binding = hardware->find_pin(relays[i]);
-        if (!binding || binding->role != PinRole::relay)
-            return false;
-        for (std::size_t j = 0; j < i; ++j)
-            if (relays[j].value() == relays[i].value())
-                return false;
-        for (const auto& prior : routes)
-            if (prior.generation)
-                for (const auto pin : prior.relays)
-                    if (pin.valid() && pin.value() == relays[i].value())
-                        return false;
-    }
+    const bool accepted = slot != routes.size() && relays_free(relays, count);
     edges::Configuration config{};
     config.pin = input;
     config.edge = platform::edge_capture::Edge::both;
     config.pull = platform::GpioPull::up;
-    auto& value = routes[slot];
-    if (edges::open(config, value.capture) != edges::Result::success)
+    if (!accepted || edges::open(config, routes[slot].capture) != edges::Result::success) {
+        release_unused();
         return false;
+    }
+    auto& value = routes[slot];
     value.generation = ++generation;
     value.compensation = compensation;
     value.active = true;
@@ -101,9 +114,10 @@ void close(Handle handle) {
     auto* value = route(handle);
     if (!value)
         return;
-    if (edges::close(value->capture) == edges::Result::success)
+    if (edges::close(value->capture) == edges::Result::success) {
         *value = {};
-    else
+        release_unused();
+    } else
         value->active = false; // Keep the mapping reserved if native cleanup is uncertain.
 }
 

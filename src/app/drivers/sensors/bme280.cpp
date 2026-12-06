@@ -50,7 +50,9 @@ struct BoschSlot {
 
 static_assert(layout<BoschSlot>(3));
 
-BoschSlot slots[4]{};
+constexpr std::uint8_t kSlots = 4;
+// kSlots BoschSlot entries on the heap while a device is attached.
+Slot* slots{};
 constexpr std::uint8_t kAddresses[]{0x76, 0x77};
 constexpr Field kFields[]{{"Temperature", SensorQuantity::temperature},
     {"Pressure", SensorQuantity::pressure}, {"Humidity", SensorQuantity::humidity}};
@@ -252,7 +254,7 @@ Read read(Slot& dev, std::uint32_t) {
 } // namespace
 
 constexpr i2c_sensor::Driver bme280_frame{kAddresses, std::size(kAddresses), kModels, kFields,
-    std::size(kFields), &slots[0].head, sizeof(BoschSlot), std::size(slots), attach, read, false};
+    std::size(kFields), &slots, sizeof(BoschSlot), kSlots, attach, read, false};
 
 extern const SensorDriverHooks bme280_driver = i2c_sensor::hooks<bme280_frame>();
 } // namespace newmota

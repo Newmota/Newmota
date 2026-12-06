@@ -15,7 +15,7 @@
 
 #include "drivers/adc/adc_service.h"
 #include "core/hardware/runtime_pin_claims.h"
-#include <array>
+#include "support/slot_table.h"
 
 namespace newmota::adc {
 namespace {
@@ -28,7 +28,8 @@ struct Input {
     bool active{}, fault{};
 };
 
-std::array<Input, kMaximumInputs> inputs;
+/** Held from the first open until the last close; a faulted input stays active and keeps it. */
+support::SlotTable<Input, kMaximumInputs> inputs;
 std::uint32_t generation{}, started{}, last_start{};
 std::size_t next{}, pending{kMaximumInputs};
 bool started_once{};
@@ -38,6 +39,10 @@ Input* find(Handle handle) {
         return nullptr;
     auto& input = inputs[handle.slot];
     return input.active && input.generation == handle.generation ? &input : nullptr;
+}
+
+void release_unused() {
+    inputs.release_unused([](const Input& input) { return input.active; });
 }
 
 /** @brief Drops the entire partial window; stale completed data is explicitly invalid. */
@@ -53,13 +58,17 @@ Result open(PinId pin, Handle& handle) {
     handle = {};
     if (!pin.valid() || generation == UINT32_MAX)
         return Result::invalid_argument;
+    if (!inputs.acquire())
+        return Result::busy; // No memory for the input table.
     for (std::size_t i = 0; i < inputs.size(); ++i) {
         auto& input = inputs[i];
         if (input.active)
             continue;
         const runtime_pins::Owner owner{runtime_pins::OwnerKind::adc, ++generation};
-        if (!runtime_pins::claim(owner, &pin, 1))
+        if (!runtime_pins::claim(owner, &pin, 1)) {
+            release_unused();
             return Result::busy;
+        }
         input = {};
         input.owner = owner;
         input.pin = pin;
@@ -76,6 +85,7 @@ Result open(PinId pin, Handle& handle) {
         runtime_pins::release(owner);
         input = {};
         handle = {};
+        release_unused();
         return result;
     }
     return Result::busy;
@@ -98,6 +108,7 @@ Result close(Handle handle) {
     }
     runtime_pins::release(input->owner);
     *input = {};
+    release_unused();
     return Result::success;
 }
 

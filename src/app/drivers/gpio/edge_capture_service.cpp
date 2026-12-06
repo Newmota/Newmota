@@ -15,7 +15,7 @@
 
 #include "drivers/gpio/edge_capture_service.h"
 #include "core/hardware/runtime_pin_claims.h"
-#include <array>
+#include "support/slot_table.h"
 #include <limits>
 
 namespace newmota::edges {
@@ -29,8 +29,13 @@ struct State {
     bool active{}, faulted{};
 };
 
-std::array<State, 16> states{};
+/** Held from the first open until the last close; a faulted slot keeps it. */
+support::SlotTable<State, 16> states;
 std::uint32_t generation{1};
+
+void release_unused() {
+    states.release_unused([](const State& entry) { return entry.active || entry.faulted; });
+}
 
 State* state(Handle handle) {
     if (handle.slot >= states.size())
@@ -50,14 +55,18 @@ void poll() {
 
 Result open(const Configuration& configuration, Handle& handle) {
     handle = {};
+    if (!states.acquire())
+        return Result::busy; // No memory for the slot table.
     std::size_t slot{};
     while (slot < states.size() && (states[slot].active || states[slot].faulted))
         ++slot;
     if (slot == states.size() || generation == std::numeric_limits<std::uint32_t>::max())
         return Result::busy;
     const auto id = ++generation;
-    if (!runtime_pins::claim(token(id), &configuration.pin, 1))
+    if (!runtime_pins::claim(token(id), &configuration.pin, 1)) {
+        release_unused();
         return Result::busy;
+    }
     native::Handle native_handle{};
     const auto result = native::open(configuration, native_handle);
     if (result != Result::success) {
@@ -65,6 +74,7 @@ Result open(const Configuration& configuration, Handle& handle) {
             states[slot].faulted = true;
         else
             runtime_pins::release(token(id));
+        release_unused();
         return result;
     }
     states[slot] = {native_handle, configuration.pin, id, true, false};
@@ -96,6 +106,7 @@ Result close(Handle handle) {
     }
     runtime_pins::release(token(entry->generation));
     *entry = {};
+    release_unused();
     return Result::success;
 }
 } // namespace newmota::edges

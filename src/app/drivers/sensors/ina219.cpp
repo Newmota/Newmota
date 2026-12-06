@@ -34,7 +34,9 @@ struct InaSlot {
 
 static_assert(layout<InaSlot>(3));
 
-InaSlot slots[4]{};
+constexpr std::uint8_t kSlots = 4;
+// kSlots InaSlot entries on the heap while a device is attached.
+Slot* slots{};
 constexpr std::uint8_t kAddresses[]{0x40, 0x41, 0x44, 0x45};
 constexpr Field kFields[]{{"Voltage", SensorQuantity::voltage},
     {"Current", SensorQuantity::current}, {"Power", SensorQuantity::power}};
@@ -104,7 +106,7 @@ Read read(Slot& dev, std::uint32_t) {
 } // namespace
 
 constexpr i2c_sensor::Driver ina219_frame{kAddresses, std::size(kAddresses), kModels, kFields,
-    std::size(kFields), &slots[0].head, sizeof(InaSlot), std::size(slots), attach, read, false};
+    std::size(kFields), &slots, sizeof(InaSlot), kSlots, attach, read, false};
 
 extern const SensorDriverHooks ina219_driver = i2c_sensor::hooks<ina219_frame>();
 } // namespace newmota

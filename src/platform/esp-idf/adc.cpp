@@ -18,6 +18,7 @@
 #include "esp_adc/adc_cali.h"
 #include "esp_adc/adc_cali_scheme.h"
 #include "soc/soc_caps.h"
+#include "support/slot_table.h"
 #include <array>
 
 namespace newmota::platform::adc {
@@ -30,11 +31,17 @@ struct Route {
     bool active{};
 };
 
-std::array<Route, 16> routes;
+/** Held from the first open until the last close; a route whose cleanup failed stays active
+ * and keeps it. The oneshot driver and calibration run on the application task only. */
+support::SlotTable<Route, 16> routes;
 std::array<adc_oneshot_unit_handle_t, SOC_ADC_PERIPH_NUM> units{};
 bool pending{};
 Reading completed{};
 Result completion{Result::failed};
+
+void release_unused() {
+    routes.release_unused([](const Route& route) { return route.active; });
+}
 
 Route* find(PinId pin) {
     for (auto& route : routes)
@@ -53,6 +60,8 @@ Result open(PinId pin) {
     adc_channel_t channel;
     if (adc_oneshot_io_to_channel(pin.value(), &unit, &channel) != ESP_OK)
         return Result::unsupported;
+    if (!routes.acquire())
+        return Result::busy; // No memory for the route table.
     Route* route{};
     for (auto& entry : routes)
         if (!entry.active) {
@@ -65,8 +74,10 @@ Result open(PinId pin) {
         adc_oneshot_unit_init_cfg_t configuration{};
         configuration.unit_id = unit;
         const auto result = adc_oneshot_new_unit(&configuration, &units[unit]);
-        if (result != ESP_OK)
+        if (result != ESP_OK) {
+            release_unused();
             return result == ESP_ERR_NOT_SUPPORTED ? Result::unsupported : Result::failed;
+        }
     }
     *route = {};
     route->pin = pin;
@@ -169,6 +180,7 @@ Result close(PinId pin) {
     if (gpio_configure_input(pin, GpioPull::none) != GpioResult::success)
         return Result::failed;
     *route = {};
+    release_unused();
     return Result::success;
 }
 } // namespace newmota::platform::adc

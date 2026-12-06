@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <new>
 
 namespace newmota::i2c_sensor {
 static_assert(platform::i2c::kBusCount <= 2, "Slot::bus holds one bit");
@@ -27,7 +28,13 @@ static_assert(platform::i2c::kBusCount <= 2, "Slot::bus holds one bit");
 namespace {
 Slot& slot(const Driver& driver, std::size_t index) {
     return *reinterpret_cast<Slot*>(
-        reinterpret_cast<std::uint8_t*>(driver.slots) + index * driver.stride);
+        reinterpret_cast<std::uint8_t*>(*driver.slots) + index * driver.stride);
+}
+
+/** @brief Frees the slots; their claims are released already. */
+void free_slots(const Driver& driver) {
+    delete[] reinterpret_cast<std::uint8_t*>(*driver.slots);
+    *driver.slots = nullptr;
 }
 
 const std::int32_t* values(const Slot& dev) {
@@ -75,15 +82,29 @@ bool claim(const Driver& driver, const std::uint8_t bus, const std::uint8_t addr
 } // namespace
 
 void reset(const Driver& driver) {
+    if (!*driver.slots)
+        return;
     for (std::size_t i = 0; i < driver.capacity; ++i) {
         auto& dev = slot(driver, i);
         if (dev.address)
             release(driver, dev.bus, dev.address);
-        clear(driver, dev);
     }
+    free_slots(driver);
 }
 
 void initialize(const Driver& driver) {
+    bool bus_available = false;
+    for (std::uint8_t bus = 0; bus < platform::i2c::kBusCount; ++bus)
+        bus_available = bus_available || platform::i2c::available(bus);
+    if (!bus_available || *driver.slots)
+        return; // No bus to scan, or reset() did not run.
+    // Slot types hold at most 32-bit fields, which new[] aligns; the bytes start zeroed.
+    *driver.slots = reinterpret_cast<Slot*>(new (std::nothrow)
+            std::uint8_t[static_cast<std::size_t>(driver.capacity) * driver.stride]());
+    if (!*driver.slots) {
+        AddLog(LogLevel::error, "I2C: %s slots allocation failed", driver.models[0].name);
+        return;
+    }
     std::size_t used = 0;
     for (std::uint8_t bus = 0; bus < platform::i2c::kBusCount; ++bus) {
         if (!platform::i2c::available(bus))
@@ -106,9 +127,13 @@ void initialize(const Driver& driver) {
                 driver.models[dev.model].name, unsigned(address), bus + 1U);
         }
     }
+    if (used == 0)
+        free_slots(driver);
 }
 
 void poll(const Driver& driver, const std::uint32_t now) {
+    if (!*driver.slots)
+        return;
     for (std::size_t i = 0; i < driver.capacity; ++i) {
         auto& dev = slot(driver, i);
         if (!dev.address)
@@ -139,6 +164,8 @@ void poll(const Driver& driver, const std::uint32_t now) {
 }
 
 bool visit(const Driver& driver, const SensorReadingVisitor visitor, void* const context) {
+    if (!*driver.slots)
+        return true;
     for (std::size_t i = 0; i < driver.capacity; ++i) {
         const auto& dev = slot(driver, i);
         if (!dev.address || !dev.valid)

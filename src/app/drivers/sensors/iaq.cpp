@@ -49,7 +49,9 @@ struct IaqSlot {
 
 static_assert(layout<IaqSlot>(2));
 
-IaqSlot slots[2]{};
+constexpr std::uint8_t kSlots = 2;
+// kSlots IaqSlot entries on the heap while a device is attached.
+Slot* slots{};
 constexpr std::uint8_t kAddresses[]{0x5a};
 constexpr Field kFields[]{
     {"eCO2", SensorQuantity::carbon_dioxide}, {"TVOC", SensorQuantity::volatile_organic_parts}};
@@ -102,8 +104,7 @@ const char* members(const Slot& dev, const std::size_t field) {
 } // namespace
 
 constexpr i2c_sensor::Driver iaq_frame{kAddresses, std::size(kAddresses), kModels, kFields,
-    std::size(kFields), &slots[0].head, sizeof(IaqSlot), std::size(slots), attach, read, false, 1,
-    members};
+    std::size(kFields), &slots, sizeof(IaqSlot), kSlots, attach, read, false, 1, members};
 
 extern const SensorDriverHooks iaq_driver = i2c_sensor::hooks<iaq_frame>();
 } // namespace newmota

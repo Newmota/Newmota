@@ -958,7 +958,9 @@ void discard_native(void* const opaque) {
     static_cast<NativeState*>(opaque)->plan.reset();
 }
 
-NativeState g_native_state{};
+// Created with the controller by the first prepare and kept until restart, like the controller:
+// timer and channel records outlive every handle and quarantine. Only task code reads it.
+std::unique_ptr<NativeState> g_native_state;
 const PwmBackendOps kNativeBackend{
     prepare_native, activate_native, write_native, release_native, discard_native};
 
@@ -969,9 +971,11 @@ const PwmBackendOps& pwm_native_backend() {
     return kNativeBackend;
 }
 
-/** @brief Returns the bounded LEDC timer and channel tables. */
+/** @brief Returns the bounded LEDC timer and channel tables, allocating them on first use. */
 void* pwm_native_context() {
-    return &g_native_state;
+    if (!g_native_state)
+        g_native_state.reset(new (std::nothrow) NativeState{});
+    return g_native_state.get();
 }
 
 } // namespace newmota::platform::detail

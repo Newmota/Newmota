@@ -60,6 +60,13 @@ struct PwmBackendOps {
 
 /** @brief Platform supplies one native PWM implementation; plans live on the heap. */
 [[nodiscard]] const PwmBackendOps& pwm_native_backend();
+/**
+ * @brief Returns the native state the controller passes to every backend call.
+ *
+ * Called once, when the first prepare creates the controller; a platform may allocate the state
+ * then and keep it until restart.
+ * @return nullptr when that state cannot be allocated.
+ */
 [[nodiscard]] void* pwm_native_context();
 
 /** @brief Shared bounded lifecycle manager, instantiated by host fakes/native API. */

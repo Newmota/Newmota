@@ -16,6 +16,7 @@
 #include "newmota/platform/edge_capture_state.h"
 #include "driver/gpio.h"
 #include "esp_attr.h"
+#include "esp_heap_caps.h"
 #include "esp_intr_alloc.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -23,12 +24,33 @@
 #include "hal/gpio_ll.h"
 #include <array>
 #include <limits>
+#include <memory>
+#include <new>
 
 namespace newmota::platform::edge_capture {
 namespace {
 using State = detail::State;
 
-std::array<State, 16> states{};
+/**
+ * @brief The capture slots, held from the first open until no slot is active or faulted.
+ *
+ * gpio_isr_handler_add() keeps a pointer to one slot, and the handler also runs while the flash
+ * cache is off (ESP_INTR_FLAG_IRAM), so the slots live in internal RAM and never in PSRAM. They
+ * are allocated before any handler is installed. A faulted slot may still be referenced by a
+ * handler whose removal failed, so it keeps the table until restart.
+ */
+struct Table {
+    std::array<State, 16> entries{};
+};
+
+struct TableDeleter {
+    void operator()(Table* const table) const {
+        table->~Table();
+        heap_caps_free(table);
+    }
+};
+
+std::unique_ptr<Table, TableDeleter> table;
 portMUX_TYPE capture_lock = portMUX_INITIALIZER_UNLOCKED;
 std::uint32_t generation{1};
 bool service_installed{};
@@ -45,11 +67,24 @@ void IRAM_ATTR interrupt(void* argument) {
     portEXIT_CRITICAL_ISR(&capture_lock);
 }
 
+/** @brief Frees the table once no slot is active or faulted, so no handler can reach it. */
+void release_unused() {
+    if (!table)
+        return;
+    bool used{};
+    portENTER_CRITICAL(&capture_lock);
+    for (const auto& entry : table->entries)
+        used |= entry.active || entry.faulted;
+    portEXIT_CRITICAL(&capture_lock);
+    if (!used)
+        table.reset();
+}
+
 /** @brief Looks up a slot only while capture_lock is held. */
 State* find_locked(Handle handle) {
-    if (handle.slot >= states.size())
+    if (!table || handle.slot >= table->entries.size())
         return nullptr;
-    auto& entry = states[handle.slot];
+    auto& entry = table->entries[handle.slot];
     return (entry.active || entry.faulted) && entry.generation == handle.generation ? &entry
                                                                                     : nullptr;
 }
@@ -72,6 +107,13 @@ Result open(const Configuration& configuration, Handle& handle) {
     if (!gpio_available(configuration.pin) ||
         (gpio_capabilities(configuration.pin) & requirements) != requirements)
         return Result::unsupported;
+    if (!table) {
+        void* const memory = heap_caps_malloc(sizeof(Table), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        if (memory == nullptr)
+            return Result::busy; // No internal RAM for the slots.
+        table.reset(new (memory) Table{});
+    }
+    auto& states = table->entries;
     portENTER_CRITICAL(&capture_lock);
     bool duplicate{};
     for (const auto& entry : states)
@@ -81,13 +123,17 @@ Result open(const Configuration& configuration, Handle& handle) {
     while (slot < states.size() && (states[slot].active || states[slot].faulted))
         ++slot;
     portEXIT_CRITICAL(&capture_lock);
-    if (duplicate || slot == states.size() || generation == UINT32_MAX)
+    if (duplicate || slot == states.size() || generation == UINT32_MAX) {
+        release_unused();
         return Result::busy;
+    }
     if (!service_installed) {
         const auto result = gpio_install_isr_service(ESP_INTR_FLAG_IRAM);
         // Another owner may already have installed the shared GPIO service.
-        if (result != ESP_OK && result != ESP_ERR_INVALID_STATE)
+        if (result != ESP_OK && result != ESP_ERR_INVALID_STATE) {
+            release_unused();
             return Result::failed;
+        }
         service_installed = true;
     }
     auto& entry = states[slot];
@@ -102,6 +148,7 @@ Result open(const Configuration& configuration, Handle& handle) {
             portEXIT_CRITICAL(&capture_lock);
             return Result::failed;
         }
+        release_unused();
         return Result::unsupported;
     }
     portENTER_CRITICAL(&capture_lock);
@@ -130,6 +177,7 @@ Result open(const Configuration& configuration, Handle& handle) {
         portEXIT_CRITICAL(&capture_lock);
         if (!disabled || !removed)
             return Result::failed;
+        release_unused();
         return Result::unsupported;
     }
     handle = {id, static_cast<std::uint8_t>(slot)};
@@ -177,6 +225,9 @@ Result close(Handle handle) {
     else
         entry->faulted = true;
     portEXIT_CRITICAL(&capture_lock);
-    return removed ? Result::success : Result::failed;
+    if (!removed)
+        return Result::failed;
+    release_unused();
+    return Result::success;
 }
 } // namespace newmota::platform::edge_capture

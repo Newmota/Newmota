@@ -34,6 +34,8 @@
 #endif
 
 #include <initializer_list>
+#include <memory>
+#include <new>
 
 namespace newmota::platform {
 namespace {
@@ -59,10 +61,10 @@ struct Card final {
 #if SOC_GP_LDO_SUPPORTED && SOC_SDMMC_IO_POWER_EXTERNAL
     sd_pwr_ctrl_handle_t power{};
 #endif
-    bool open{};
 };
 
-Card card;
+/** The open card's host, card and transport state; exists from open until close. */
+std::unique_ptr<Card> opened_card;
 
 bool read_sectors(
     void* const context, const std::uint32_t sector, void* const buffer, const std::size_t count) {
@@ -102,6 +104,7 @@ void release(Card& opened) {
 
 void close_card(void* const context) {
     release(*static_cast<Card*>(context));
+    opened_card.reset();
 }
 
 /** @brief Maps a failed card identification to "nobody answered" or a hard failure. */
@@ -120,7 +123,7 @@ void close_card(void* const context) {
     }
 }
 
-[[nodiscard]] SdCardResult open_spi(const SdCardConfig& config) {
+[[nodiscard]] SdCardResult open_spi(const SdCardConfig& config, Card& card) {
 #if SOC_SPI_PERIPH_NUM > 2
     if (config.spi_bus > 1U)
         return SdCardResult::unsupported;
@@ -242,7 +245,7 @@ struct SlotChoice final {
     return choice;
 }
 
-[[nodiscard]] SdCardResult open_sdmmc(const SdCardConfig& config) {
+[[nodiscard]] SdCardResult open_sdmmc(const SdCardConfig& config, Card& card) {
     if (config.clock < 0 || config.command < 0 || config.d0 < 0)
         return SdCardResult::invalid_pins;
     const bool four_bit = config.d1 >= 0 && config.d2 >= 0 && config.d3 >= 0;
@@ -306,17 +309,23 @@ struct SlotChoice final {
 
 SdCardResult open_sd_card(const SdCardConfig& config, SectorDevice& device) {
     device = {};
-    if (card.open)
+    if (opened_card)
         return SdCardResult::failed;
-    card = {};
+    // Taken before the bus or slot is touched; the drivers read it on this task only.
+    opened_card.reset(new (std::nothrow) Card{});
+    if (!opened_card) {
+        AddLog(LogLevel::error, "UFS: SD card state allocation failed");
+        return SdCardResult::failed;
+    }
+    auto& card = *opened_card;
     card.mode = config.mode;
     SdCardResult result = SdCardResult::unsupported;
     if (config.mode == SdCardConfig::Mode::spi) {
-        result = open_spi(config);
+        result = open_spi(config, card);
     }
 #if SOC_SDMMC_HOST_SUPPORTED
     else {
-        result = open_sdmmc(config);
+        result = open_sdmmc(config, card);
     }
 #endif
     if (result == SdCardResult::opened &&
@@ -324,9 +333,9 @@ SdCardResult open_sd_card(const SdCardConfig& config, SectorDevice& device) {
         result = SdCardResult::failed;
     if (result != SdCardResult::opened) {
         release(card);
+        opened_card.reset();
         return result;
     }
-    card.open = true;
     device = SectorDevice{&card, static_cast<std::uint32_t>(card.card.csd.capacity), read_sectors,
         write_sectors, sync_card, close_card};
     return SdCardResult::opened;

@@ -102,8 +102,8 @@ bool parse_pin(const char* const text, newmota::platform::TlsDigest& pin) {
     return true;
 }
 
-bool read_exactly(TlsClient& tls, std::uint8_t* const output, const std::size_t size,
-    const std::size_t chunk) {
+bool read_exactly(
+    TlsClient& tls, std::uint8_t* const output, const std::size_t size, const std::size_t chunk) {
     std::size_t offset = 0U;
     for (int round = 0; offset < size && round < 500; ++round) {
         const auto result = tls.read(output + offset, std::min(chunk, size - offset));

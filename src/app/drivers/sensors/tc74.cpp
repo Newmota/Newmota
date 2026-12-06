@@ -28,7 +28,9 @@ struct Tc74Slot {
 
 static_assert(layout<Tc74Slot>(1));
 
-Tc74Slot slots[16]{};
+constexpr std::uint8_t kSlots = 16;
+// kSlots Tc74Slot entries on the heap while a device is attached.
+Slot* slots{};
 constexpr std::uint8_t kAddresses[]{0x48, 0x49, 0x4a, 0x4b, 0x4c, 0x4d, 0x4e, 0x4f};
 constexpr Field kFields[]{{"Temperature", SensorQuantity::temperature}};
 constexpr Model kModels[]{{"TC74", 1}};
@@ -59,7 +61,7 @@ Read read(Slot& dev, std::uint32_t) {
 } // namespace
 
 constexpr i2c_sensor::Driver tc74_frame{kAddresses, std::size(kAddresses), kModels, kFields,
-    std::size(kFields), &slots[0].head, sizeof(Tc74Slot), std::size(slots), attach, read, true};
+    std::size(kFields), &slots, sizeof(Tc74Slot), kSlots, attach, read, true};
 
 // Constant lifecycle descriptor: no static constructor or linker discovery.
 extern const SensorDriverHooks tc74_driver = i2c_sensor::hooks<tc74_frame>();

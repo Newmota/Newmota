@@ -35,7 +35,9 @@ struct ShtSlot {
 
 static_assert(layout<ShtSlot>(3));
 
-ShtSlot slots[4]{};
+constexpr std::uint8_t kSlots = 4;
+// kSlots ShtSlot entries on the heap while a device is attached.
+Slot* slots{};
 constexpr std::uint8_t kAddresses[]{0x44, 0x45, 0x46, 0x70};
 constexpr Field kFields[]{{"Temperature", SensorQuantity::temperature},
     {"Humidity", SensorQuantity::humidity}, {"DewPoint", SensorQuantity::dew_point}};
@@ -97,7 +99,7 @@ Read read(Slot& dev, std::uint32_t) {
 } // namespace
 
 constexpr i2c_sensor::Driver sht3x_frame{kAddresses, std::size(kAddresses), kModels, kFields,
-    std::size(kFields), &slots[0].head, sizeof(ShtSlot), std::size(slots), attach, read, false};
+    std::size(kFields), &slots, sizeof(ShtSlot), kSlots, attach, read, false};
 
 extern const SensorDriverHooks sht3x_driver = i2c_sensor::hooks<sht3x_frame>();
 } // namespace newmota

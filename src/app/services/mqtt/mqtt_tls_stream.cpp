@@ -132,8 +132,8 @@ void MqttTlsStream::fail() {
     phase_ = Phase::failed;
 }
 
-TcpStreamOpenResult MqttTlsStream::open(void* const context, const std::string_view host,
-    const std::uint16_t port, const bool secure) {
+TcpStreamOpenResult MqttTlsStream::open(
+    void* const context, const std::string_view host, const std::uint16_t port, const bool secure) {
     auto& self = *static_cast<MqttTlsStream*>(context);
     self.tls_.close();
     if (!secure) {

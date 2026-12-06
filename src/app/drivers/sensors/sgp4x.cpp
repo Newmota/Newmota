@@ -48,7 +48,9 @@ struct SgpSlot {
 
 static_assert(layout<SgpSlot>(4));
 
-SgpSlot slots[1]{};
+constexpr std::uint8_t kSlots = 1;
+// kSlots SgpSlot entries on the heap while a device is attached.
+Slot* slots{};
 constexpr std::uint8_t kAddresses[]{0x59};
 // Raw signals are ticks without a unit; the indices are Sensirion's VOC and NOx index.
 constexpr Field kFields[]{{"VOC_Raw", SensorQuantity::other}, {"NOX_Raw", SensorQuantity::other},
@@ -139,7 +141,7 @@ Read read(Slot& dev, const std::uint32_t now) {
 } // namespace
 
 constexpr i2c_sensor::Driver sgp4x_frame{kAddresses, std::size(kAddresses), kModels, kFields,
-    std::size(kFields), &slots[0].head, sizeof(SgpSlot), std::size(slots), attach, read, false};
+    std::size(kFields), &slots, sizeof(SgpSlot), kSlots, attach, read, false};
 
 extern const SensorDriverHooks sgp4x_driver = i2c_sensor::hooks<sgp4x_frame>();
 } // namespace newmota

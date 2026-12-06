@@ -12,6 +12,7 @@
 #include "core/message/message.h"
 
 #include <cstring>
+#include <new>
 
 namespace newmota {
 namespace {
@@ -198,14 +199,15 @@ MessagePublishResult MessageRouter::publish_ordered(
         return MessagePublishResult::queue_full;
     }
 
+    // A consumer exists here, so the queue does too.
     const auto slot = next_ordered_ % kOrderedQueueCapacity;
-    if (!ordered_[slot].assign(copy, payload)) {
+    if (!ordered_->messages[slot].assign(copy, payload)) {
         return MessagePublishResult::invalid;
     }
-    ordered_sequences_[slot] = next_ordered_;
+    ordered_->sequences[slot] = next_ordered_;
     next_ordered_ = advance(next_ordered_);
     if (ordered_count_ == 0U) {
-        oldest_ordered_ = ordered_sequences_[slot];
+        oldest_ordered_ = ordered_->sequences[slot];
     }
     ++ordered_count_;
     message_sequence_ = copy.sequence;
@@ -217,6 +219,14 @@ std::uint8_t MessageRouter::subscribe() {
     for (std::size_t index = 0; index < consumers_.size(); ++index) {
         auto& consumer = consumers_[index];
         if (!consumer.active) {
+#ifndef NEWMOTA_IMAGE_SAFEBOOT
+            if (!ordered_) {
+                ordered_.reset(new (std::nothrow) OrderedQueue{});
+                if (!ordered_) {
+                    return kInvalidConsumer; // The caller retries, as for a full table.
+                }
+            }
+#endif
             consumer = {true, next_ordered_, 0U};
             return static_cast<std::uint8_t>(index);
         }
@@ -231,6 +241,11 @@ bool MessageRouter::unsubscribe(const std::uint8_t consumer) {
     }
     consumers_[consumer] = {};
     reclaim_ordered();
+#ifndef NEWMOTA_IMAGE_SAFEBOOT
+    if (!has_consumer()) {
+        ordered_.reset();
+    }
+#endif
     return true;
 }
 
@@ -265,7 +280,7 @@ const CanonicalMessage* MessageRouter::next_ordered(const std::uint8_t consumer_
     }
 
     const auto slot = consumer.next_ordered % kOrderedQueueCapacity;
-    if (ordered_sequences_[slot] != consumer.next_ordered) {
+    if (ordered_->sequences[slot] != consumer.next_ordered) {
         consumer.dropped += distance(consumer.next_ordered, oldest_ordered_);
         consumer.next_ordered = oldest_ordered_;
         if (consumer.next_ordered == next_ordered_) {
@@ -273,7 +288,7 @@ const CanonicalMessage* MessageRouter::next_ordered(const std::uint8_t consumer_
         }
     }
     const auto current_slot = consumer.next_ordered % kOrderedQueueCapacity;
-    const auto* result = &ordered_[current_slot];
+    const auto* result = &ordered_->messages[current_slot];
     consumer.next_ordered = advance(consumer.next_ordered);
     return result;
 }

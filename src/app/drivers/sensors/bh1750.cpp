@@ -28,7 +28,9 @@ struct Bh1750Slot {
 
 static_assert(layout<Bh1750Slot>(1));
 
-Bh1750Slot slots[4]{};
+constexpr std::uint8_t kSlots = 4;
+// kSlots Bh1750Slot entries on the heap while a device is attached.
+Slot* slots{};
 constexpr std::uint8_t kAddresses[]{0x23, 0x5c};
 constexpr Field kFields[]{{"Illuminance", SensorQuantity::illuminance}};
 constexpr Model kModels[]{{"BH1750", 1}};
@@ -51,7 +53,7 @@ Read read(Slot& dev, std::uint32_t) {
 } // namespace
 
 constexpr i2c_sensor::Driver bh1750_frame{kAddresses, std::size(kAddresses), kModels, kFields,
-    std::size(kFields), &slots[0].head, sizeof(Bh1750Slot), std::size(slots), attach, read, false};
+    std::size(kFields), &slots, sizeof(Bh1750Slot), kSlots, attach, read, false};
 
 // Constant lifecycle descriptor: no static constructor or linker discovery.
 extern const SensorDriverHooks bh1750_driver = i2c_sensor::hooks<bh1750_frame>();

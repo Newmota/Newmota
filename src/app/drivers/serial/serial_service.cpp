@@ -17,7 +17,7 @@
 #include "core/hardware/runtime_pin_claims.h"
 #include "newmota/platform/gpio.h"
 #include "newmota/platform/platform.h"
-#include <array>
+#include "support/slot_table.h"
 #include <limits>
 
 namespace newmota::serial {
@@ -35,8 +35,13 @@ struct State {
     std::uint32_t break_at{}, break_idle{};
 };
 
-std::array<State, kPortCount> ports{};
+/** Held from the first open until the last close; a faulted port keeps it. */
+support::SlotTable<State, kPortCount> ports;
 std::uint32_t generation{1};
+
+void release_unused() {
+    ports.release_unused([](const State& s) { return s.active || s.faulted; });
+}
 
 constexpr runtime_pins::Owner pin_owner(const std::uint32_t instance) {
     return {runtime_pins::OwnerKind::serial, instance};
@@ -93,13 +98,17 @@ static Result open_port(const Config& c, Handle& h, const Claim claim) {
         c.stop_bits > 2 || unsigned(c.parity) > 2 || !c.rx_capacity ||
         c.rx_capacity > native::kMaximumRxCapacity)
         return Result::invalid_argument;
+    if (!ports.acquire())
+        return Result::no_memory;
     std::size_t index{};
     while (index < ports.size() && (ports[index].active || ports[index].faulted))
         ++index;
     // Berry handles store generations in a positive signed 32-bit integer.
     if (index == ports.size() ||
-        generation >= static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max()))
+        generation >= static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max())) {
+        release_unused();
         return Result::busy;
+    }
     const auto token = ++generation;
     PinId pins[2]{};
     std::size_t count{};
@@ -121,8 +130,10 @@ static Result open_port(const Config& c, Handle& h, const Claim claim) {
         claimed = runtime_pins::claim(pin_owner(token), pins, count);
         break;
     }
-    if (!claimed)
+    if (!claimed) {
+        release_unused();
         return Result::busy;
+    }
     native::Port port{};
     const auto result = native::open(c, port);
     if (result != Result::success) {
@@ -130,6 +141,7 @@ static Result open_port(const Config& c, Handle& h, const Claim claim) {
             ports[index].faulted = true;
         else
             runtime_pins::release(pin_owner(token));
+        release_unused();
         return result;
     }
     ports[index] = {};
@@ -228,8 +240,10 @@ bool break_pending(Handle handle) {
 
 /** @brief Defers collection cleanup until IRQ/native TX completion. */
 Result request_close(Handle h) {
-    if (h.slot >= ports.size())
+    if (h.slot >= kPortCount)
         return Result::invalid_argument;
+    if (h.slot >= ports.size())
+        return Result::success; // No port is open.
     auto& s = ports[h.slot];
     if (!s.active || s.generation != h.generation)
         return Result::success;
@@ -252,8 +266,10 @@ bool any_active() {
 
 /** @brief Drains or safely stops native ownership before releasing pad claims. */
 Result close(Handle h) {
-    if (h.slot >= ports.size())
+    if (h.slot >= kPortCount)
         return Result::invalid_argument;
+    if (h.slot >= ports.size())
+        return Result::success; // No port is open.
     auto& s = ports[h.slot];
     if (!s.active || s.generation != h.generation)
         return Result::success;
@@ -300,6 +316,7 @@ Result close(Handle h) {
     }
     runtime_pins::release(pin_owner(s.generation));
     s = {};
+    release_unused();
     return Result::success;
 }
 

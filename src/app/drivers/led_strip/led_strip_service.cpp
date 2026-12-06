@@ -16,8 +16,8 @@
 #include "core/hardware/runtime_pin_claims.h"
 #include "newmota/platform/gpio.h"
 #include "newmota/platform/platform.h"
+#include "support/slot_table.h"
 #include <algorithm>
-#include <array>
 #include <cstdlib>
 #include <limits>
 
@@ -39,7 +39,9 @@ struct State {
     FaultHandler fault_handler{};
 };
 
-std::array<State, kCapacity> states{};
+/** Held from the first open until the last close; a faulted strip keeps its generation and with
+ * it the table. Its frame buffers are separate allocations owned by each state. */
+support::SlotTable<State, kCapacity> states;
 // Never reuse generations within this service.
 std::uint32_t generation{1};
 // The longest frame, with its reset, takes about 21 ms.
@@ -54,6 +56,10 @@ State* state(Handle h) {
         return nullptr;
     auto& s = states[h.slot];
     return s.handle.generation == h.generation && !s.closing ? &s : nullptr;
+}
+
+void release_unused() {
+    states.release_unused([](const State& s) { return s.handle.generation != 0U; });
 }
 
 void fault(State& s) {
@@ -95,6 +101,7 @@ Result open(const Config& c, Handle& out) {
     out = {};
     if (!c.pin.valid() || !c.count || c.count > native::kMaximumPixels || unsigned(c.order) > 5)
         return Result::invalid_argument;
+    // Without the table no strip is open, so the shared-strip search finds nothing.
     for (const auto& s : states)
         if (s.handle.generation && s.config.managed && s.config.pin.value() == c.pin.value()) {
             if (s.faulted)
@@ -108,22 +115,29 @@ Result open(const Config& c, Handle& out) {
         }
     if (!(platform::gpio_capabilities(c.pin) & capability_mask(PinCapability::output)))
         return Result::unsupported;
+    if (!states.acquire())
+        return Result::no_memory;
     std::size_t index{};
     while (index < states.size() && states[index].handle.generation)
         ++index;
     // Berry handles store generations in a positive signed 32-bit integer.
     if (index == states.size() ||
-        generation >= static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max()))
+        generation >= static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max())) {
+        release_unused();
         return Result::busy;
+    }
     const auto token = ++generation;
     // Designated GPIO_WS2812 pads use their own explicit binding owner path.
-    if (!runtime_pins::claim_led_strip(pin_owner(token), c.pin))
+    if (!runtime_pins::claim_led_strip(pin_owner(token), c.pin)) {
+        release_unused();
         return Result::busy;
+    }
     Pixel* pixels{};
     void* allocation{};
     std::uint8_t* wire{};
     if (!allocate(c.count, pixels, allocation, wire)) {
         runtime_pins::release(pin_owner(token));
+        release_unused();
         return Result::no_memory;
     }
     native::Port port{};
@@ -136,6 +150,7 @@ Result open(const Config& c, Handle& out) {
                 nullptr, 0U, true};
         else
             runtime_pins::release(pin_owner(token));
+        release_unused();
         return result;
     }
     out = {token, static_cast<std::uint8_t>(index)};
@@ -290,8 +305,10 @@ Result show(Handle h) {
 }
 
 Result close(Handle h) {
-    if (h.slot >= states.size())
+    if (h.slot >= kCapacity)
         return Result::invalid_argument;
+    if (h.slot >= states.size())
+        return Result::success; // No strip is open.
     auto& s = states[h.slot];
     if (!h.generation || s.handle.generation != h.generation)
         return Result::success;
@@ -310,12 +327,15 @@ Result close(Handle h) {
     std::free(s.allocation);
     runtime_pins::release(pin_owner(h.generation));
     s = {};
+    release_unused();
     return Result::success;
 }
 
 Result request_close(Handle h) {
-    if (h.slot >= states.size())
+    if (h.slot >= kCapacity)
         return Result::invalid_argument;
+    if (h.slot >= states.size())
+        return Result::success; // No strip is open.
     auto& s = states[h.slot];
     if (s.handle.generation == h.generation && !s.config.managed)
         s.closing = true;
@@ -323,7 +343,9 @@ Result request_close(Handle h) {
 }
 
 void poll() {
-    for (auto& s : states) {
+    // By index: closing the last strip frees the table, which ends the loop.
+    for (std::size_t index = 0; index < states.size(); ++index) {
+        auto& s = states[index];
         if (!s.handle.generation || s.faulted || readiness(s) != Result::success)
             continue;
         if (s.closing)

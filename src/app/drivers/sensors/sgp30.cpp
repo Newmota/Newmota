@@ -35,7 +35,9 @@ struct SgpSlot {
 
 static_assert(layout<SgpSlot>(2));
 
-SgpSlot slots[2]{};
+constexpr std::uint8_t kSlots = 2;
+// kSlots SgpSlot entries on the heap while a device is attached.
+Slot* slots{};
 constexpr std::uint8_t kAddresses[]{0x58};
 constexpr Field kFields[]{
     {"eCO2", SensorQuantity::carbon_dioxide}, {"TVOC", SensorQuantity::volatile_organic_parts}};
@@ -72,7 +74,7 @@ Read read(Slot& dev, std::uint32_t) {
 } // namespace
 
 constexpr i2c_sensor::Driver sgp30_frame{kAddresses, std::size(kAddresses), kModels, kFields,
-    std::size(kFields), &slots[0].head, sizeof(SgpSlot), std::size(slots), attach, read, false};
+    std::size(kFields), &slots, sizeof(SgpSlot), kSlots, attach, read, false};
 
 extern const SensorDriverHooks sgp30_driver = i2c_sensor::hooks<sgp30_frame>();
 } // namespace newmota

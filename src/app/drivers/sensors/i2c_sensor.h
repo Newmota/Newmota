@@ -12,9 +12,11 @@
 /** @file i2c_sensor.h
  * @brief Scans, claims, names, polls and visits I2C sensors described by one constant driver.
  *
- * No virtuals and no heap: a driver is a constexpr Driver in flash plus its own static slot
- * array. A slot starts with the 4-byte Slot header, followed by `value[]` (one signed milli-unit
- * per driver field) and then any driver state. A slot with a non-zero address is the bus claim.
+ * No virtuals: a driver is a constexpr Driver in flash plus one static pointer to its slots. The
+ * frame takes the slots from the heap when it scans and keeps them while a device is attached, so
+ * a driver that found nothing holds no RAM. A slot starts with the 4-byte Slot header, followed
+ * by `value[]` (one signed milli-unit per driver field) and then any driver state. A slot with a
+ * non-zero address is the bus claim.
  * Interrupt or long-init devices keep hand-written hooks and use only the helpers below.
  */
 #pragma once
@@ -69,9 +71,9 @@ struct Driver {
     const Model* models;
     const Field* fields; ///< Output order; at most sixteen.
     std::uint8_t field_count;
-    Slot* slots;           ///< Header of the driver's first static slot.
+    Slot** slots;          ///< The driver's slot pointer: its heap slots, or null without any.
     std::uint16_t stride;  ///< sizeof the driver's slot type.
-    std::uint8_t capacity; ///< Slots in the array.
+    std::uint8_t capacity; ///< Slots the frame allocates.
     /** @brief Identifies the chip, sets Slot::model and configures it; false releases the address.
      */
     bool (*attach)(Slot& dev);
@@ -101,9 +103,11 @@ template <class S> [[nodiscard]] S& as(Slot& dev) {
     return *reinterpret_cast<S*>(&dev);
 }
 
-/** @brief Releases every claim and clears every slot, without bus traffic. */
+/** @brief Releases every claim and frees the slots, without bus traffic. */
 void reset(const Driver& driver);
-/** @brief Scans bus x address: claim, attach, then keep or release. */
+/** @brief Scans bus x address: claim, attach, then keep or release. Takes the slots first and
+ * frees them again when no device attached; without memory the driver stays inactive.
+ */
 void initialize(const Driver& driver);
 /** @brief Reads each attached device once; the first poll after attach is skipped. */
 void poll(const Driver& driver, std::uint32_t now);

@@ -180,7 +180,7 @@ runtime. Network-capable Safeboot retains the MQTT client, command path, and com
 settings record. Its MQTT runtime uses static storage to reduce recovery-image code size and
 may occupy RAM while MQTT is disabled. The application allocates the MQTT runtime only while
 the persisted broker is enabled; its application message router remains resident for WebUI
-and power-state consumers.
+and power-state consumers, and holds its ordered response queue only while MQTT reads it.
 
 ### TLS MQTT
 

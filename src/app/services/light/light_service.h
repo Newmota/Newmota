@@ -27,6 +27,8 @@
 #include "services/power/power_service.h"
 #include "services/settings/settings.h"
 
+#include <memory>
+
 namespace newmota {
 class CommandOutput;
 class TimeService;
@@ -197,8 +199,22 @@ class LightService final {
     bool strip_steps_complete_{};
     led_strip::Handle strip_{};
     PinId strip_pin_{};
-    std::array<led_strip::Pixel, platform::led_strip::kMaximumPixels> manual_pixels_{};
-    std::array<led_strip::Pixel, platform::led_strip::kMaximumPixels> strip_frame_{};
+
+    /** @brief Returns the retained manual frame (Scheme 14, Led, Pixels writes). */
+    [[nodiscard]] led_strip::Pixel* manual_pixels() const { return pixel_buffers_.get(); }
+
+    /** @brief Returns the frame rendered and handed to the strip. */
+    [[nodiscard]] led_strip::Pixel* strip_frame() const {
+        return pixel_buffers_.get() + pixel_capacity_;
+    }
+
+    /** @brief Returns the pixels both frames hold for the configured count: zero without them. */
+    [[nodiscard]] std::size_t frame_pixels() const;
+    /** Manual frame, then render frame, pixel_capacity_ each. Taken when the strip opens, grown
+     * by Pixels before the strip grows, and kept until restart; a strip that does not open
+     * holds none. */
+    std::unique_ptr<led_strip::Pixel[]> pixel_buffers_{};
+    std::size_t pixel_capacity_{};
 #endif
 #if USE_LED_DRIVER
     led_driver::Driver led_driver_{};

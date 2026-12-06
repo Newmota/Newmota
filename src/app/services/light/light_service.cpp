@@ -22,6 +22,9 @@
 #include "core/command/command.h"
 #include "newmota/log.h"
 #include <algorithm>
+#include <memory>
+#include <new>
+#include <utility>
 #if USE_TIME
 #include "services/time/time_service.h"
 #endif
@@ -117,11 +120,20 @@ void LightService::initialize(
         channel_count_ = (settings.light_settings().strip_type & 8U) != 0U ? 4U : 3U;
         for (std::size_t i = 0U; i < channel_count_; ++i)
             channel_indices_[i] = static_cast<std::uint8_t>(i);
-        const auto result = led_strip::open(strip_config(settings.light_settings()), strip_);
-        if (result == led_strip::Result::success)
+        // Both frames are taken before the strip claims its pin; they stay until restart.
+        const std::size_t count = settings.light_settings().strip_pixels;
+        pixel_buffers_.reset(new (std::nothrow) led_strip::Pixel[2U * count]);
+        if (!pixel_buffers_) {
+            AddLog(LogLevel::error, "LGT: Strip frame allocation failed");
+            last_result_ = platform::PwmResult::resource_unavailable;
+        } else if (led_strip::open(strip_config(settings.light_settings()), strip_) ==
+                   led_strip::Result::success) {
+            pixel_capacity_ = count;
             (void)led_strip::set_editor(strip_, this, strip_edit, strip_fault);
-        else
+        } else {
+            pixel_buffers_.reset();
             last_result_ = platform::PwmResult::native_failure;
+        }
     }
 #endif
 #if USE_LED_DRIVER
@@ -640,7 +652,7 @@ platform::PwmResult LightService::update(const LightSettings& value, const bool 
 #if USE_WS2812
         if (addressable_ && value.scheme == 14U) {
             const auto manual = active_scheme_ == 14U && value.strip_pixels == intent().strip_pixels
-                                    ? manual_power(value, manual_pixels_.data(), pixel_count())
+                                    ? manual_power(value, manual_pixels(), frame_pixels())
                                     : 0U;
             for (std::uint8_t endpoint = 1U; endpoint <= endpoint_count(); ++endpoint) {
                 if ((endpoint_channels(endpoint) & selected) == 0U)
@@ -684,7 +696,16 @@ platform::PwmResult LightService::update(const LightSettings& value, const bool 
         accepted_power = 0U;
     // Before saving, so a strip that could not grow keeps a count it can drive after a restart. A
     // strip that failed to open has nothing to grow, and a smaller saved count may be its way back.
+    // Larger frames are taken first, so a failed allocation leaves the strip as it was.
+    std::unique_ptr<led_strip::Pixel[]> grown;
     if (strip_count_changed && led_strip::active(strip_)) {
+        if (next.strip_pixels > pixel_capacity_) {
+            grown.reset(new (std::nothrow) led_strip::Pixel[2U * next.strip_pixels]);
+            if (!grown) {
+                AddLog(LogLevel::error, "LGT: Strip frame allocation failed");
+                return platform::PwmResult::resource_unavailable;
+            }
+        }
         const auto reserved = led_strip::reserve(strip_, next.strip_pixels);
         if (reserved != led_strip::Result::success)
             return reserved == led_strip::Result::failed
@@ -695,6 +716,13 @@ platform::PwmResult LightService::update(const LightSettings& value, const bool 
     next.desired_power = accepted_power;
     if (settings_->set_light_settings(next) == SettingsUpdateResult::failed)
         return platform::PwmResult::native_failure;
+#if USE_WS2812
+    if (grown) {
+        // The new count clears the manual frame, so nothing is carried over.
+        pixel_buffers_ = std::move(grown);
+        pixel_capacity_ = next.strip_pixels;
+    }
+#endif
 #if USE_POWER_PROVENANCE
     /** Source LightPreparePower attributes only accepted linked power changes to SRC_LIGHT. */
     if (power_ && desired_on_ != accepted_power)
@@ -708,7 +736,7 @@ platform::PwmResult LightService::update(const LightSettings& value, const bool 
     if (addressable_) {
         strip_steps_complete_ = false;
         if (clear_manual_pixels)
-            manual_pixels_ = {};
+            std::fill_n(manual_pixels(), pixel_capacity_, led_strip::Pixel{});
         const auto configured = led_strip::configure(strip_, strip_config(next));
         if (configured != led_strip::Result::success)
             return platform::PwmResult::native_failure;
@@ -1004,6 +1032,10 @@ platform::PwmResult strip_result(led_strip::Result result) {
 }
 } // namespace
 
+std::size_t LightService::frame_pixels() const {
+    return std::min(pixel_count(), pixel_capacity_);
+}
+
 led_strip::Config LightService::strip_config(const LightSettings& settings) const {
     constexpr led_strip::Order orders[] = {led_strip::Order::grb, led_strip::Order::grb,
         led_strip::Order::rgb, led_strip::Order::rbg, led_strip::Order::brg, led_strip::Order::bgr,
@@ -1028,28 +1060,29 @@ std::uint8_t LightService::manual_power(
 
 platform::PwmResult LightService::write_pixels(
     std::size_t index, const led_strip::Pixel* colors, std::size_t count, bool repeat) {
-    if (!available() || !addressable_ || !colors || !count || index >= pixel_count() ||
-        count > pixel_count() - index)
+    const auto pixels = frame_pixels();
+    if (!available() || !addressable_ || !colors || !count || index >= pixels ||
+        count > pixels - index)
         return platform::PwmResult::invalid_request;
     if (last_result_ != platform::PwmResult::success || !led_strip::active(strip_))
         return platform::PwmResult::native_failure;
     // Stage raw intent without touching the retained manual frame or DMA bytes.
     // Entering manual mode has the same clear-on-entry behavior as Scheme 14.
     if (active_scheme_ == 14U)
-        strip_frame_ = manual_pixels_;
+        std::copy_n(manual_pixels(), pixel_capacity_, strip_frame());
     else
-        strip_frame_ = {};
+        std::fill_n(strip_frame(), pixel_capacity_, led_strip::Pixel{});
     for (std::size_t i = 0; i < count; ++i)
-        strip_frame_[index + i] = colors[repeat ? 0U : i];
+        strip_frame()[index + i] = colors[repeat ? 0U : i];
     auto next = intent();
     next.scheme = 14U;
-    next.desired_power = manual_power(next, strip_frame_.data(), pixel_count());
+    next.desired_power = manual_power(next, strip_frame(), pixels);
     if (settings_->set_light_settings(next) == SettingsUpdateResult::failed)
         return platform::PwmResult::native_failure;
 #if USE_POWER_TARGETS
     PowerService::TargetUpdate target_update(power_, desired_on_ != next.desired_power);
 #endif
-    manual_pixels_ = strip_frame_;
+    std::copy_n(strip_frame(), pixel_capacity_, manual_pixels());
 #if USE_POWER_PROVENANCE
     if (power_ && desired_on_ != next.desired_power)
         power_->record_source(PowerOperationSource::light);
@@ -1084,7 +1117,8 @@ void LightService::strip_fault(void* context) {
 platform::PwmResult LightService::strip_sample(
     const std::uint32_t now, const std::array<std::uint16_t, 16>& perceptual) {
     const auto& settings = intent();
-    const auto count = pixel_count();
+    // An active strip has its frames, so the count is not zero.
+    const auto count = frame_pixels();
     if (!led_strip::active(strip_))
         return platform::PwmResult::native_failure;
     const auto scheme = settings.scheme;
@@ -1092,11 +1126,11 @@ platform::PwmResult LightService::strip_sample(
         StripPixel uniform{};
         for (std::size_t c = 0; c < channel_count_; ++c)
             channel(uniform, c) = static_cast<std::uint8_t>(perceptual[c] / 257U);
-        std::fill_n(strip_frame_.begin(), count, uniform);
+        std::fill_n(strip_frame(), count, uniform);
     } else if (scheme == 14U) {
-        std::copy_n(manual_pixels_.begin(), count, strip_frame_.begin());
+        std::copy_n(manual_pixels(), count, strip_frame());
     } else if (scheme == 5U) {
-        std::fill_n(strip_frame_.begin(), count, StripPixel{});
+        std::fill_n(strip_frame(), count, StripPixel{});
 #if USE_TIME
         if (time_ && time_->synchronized()) {
             const auto civil = TimeService::civil_time(time_->snapshot(now).local_seconds);
@@ -1113,7 +1147,7 @@ platform::PwmResult LightService::strip_sample(
                 const auto range = (width + 1U) / 2U;
                 const auto& color = settings.strip_clock_colors[color_index];
                 const auto add = [&](std::size_t at, std::size_t numerator) {
-                    auto& pixel = strip_frame_[at % count];
+                    auto& pixel = strip_frame()[at % count];
                     for (std::size_t c = 0; c < channel_count_; ++c)
                         channel(pixel, c) = static_cast<std::uint8_t>(std::min<std::size_t>(
                             255U, channel(pixel, c) +
@@ -1166,7 +1200,7 @@ platform::PwmResult LightService::strip_sample(
                                        ? interpolate(palette[invert ? 1 : 0],
                                              palette[invert ? 0 : 1], level, gradient - 1U)
                                        : palette[invert ? size - level - 1U : level];
-                strip_frame_[(settings.strip_rotation & 2U) ? count - i - 1U : i] = value;
+                strip_frame()[(settings.strip_rotation & 2U) ? count - i - 1U : i] = value;
             }
         } else {
             constexpr std::size_t widths[] = {1, 2, 4, 8, 255};
@@ -1191,26 +1225,26 @@ platform::PwmResult LightService::strip_sample(
                 auto previous = color_at(offset);
                 for (std::size_t i = 0; i < count; ++i) {
                     const auto next = repeats[width] > 1U ? color_at(i + offset + 1U) : previous;
-                    strip_frame_[i] = interpolate(previous, next, elapsed % period, period);
+                    strip_frame()[i] = interpolate(previous, next, elapsed % period, period);
                     previous = next;
                 }
             } else {
                 const bool bars = widths[width] <= count / size;
                 for (std::size_t i = 0; i < count; ++i)
-                    strip_frame_[i] =
+                    strip_frame()[i] =
                         palette[bars ? ((i + offset) / widths[width]) % size : offset % size];
             }
         }
     }
     if (channel_count_ == 4U && scheme >= 5U && scheme < 14U && (separate_ || scheme != 5U))
         for (std::size_t i = 0; i < count; ++i)
-            strip_frame_[i].w = settings.channels[3];
+            strip_frame()[i].w = settings.channels[3];
     // Frame storage is separate from the DMA buffer; native data cannot be edited
     // until drain. Apply output power/brightness and gamma only at this boundary.
     for (std::size_t i = 0; i < count; ++i) {
         for (std::size_t c = 0; c < 4U; ++c) {
             std::uint16_t component =
-                static_cast<std::uint16_t>(channel(strip_frame_[i], c) * 257U);
+                static_cast<std::uint16_t>(channel(strip_frame()[i], c) * 257U);
             if (scheme >= 5U) {
                 component = c < channel_count_ ? static_cast<std::uint16_t>(
                                                      static_cast<std::uint32_t>(component) *
@@ -1219,7 +1253,7 @@ platform::PwmResult LightService::strip_sample(
             }
             if (settings.gamma)
                 component = light_color::gamma16(component);
-            channel(strip_frame_[i], c) = static_cast<std::uint8_t>((component + 128U) / 257U);
+            channel(strip_frame()[i], c) = static_cast<std::uint8_t>((component + 128U) / 257U);
         }
     }
     // Pixels height describes column height; alternate columns run backwards.
@@ -1227,10 +1261,9 @@ platform::PwmResult LightService::strip_sample(
     if (settings.strip_alternate && settings.strip_height > 1U) {
         const auto height = std::min<std::size_t>(settings.strip_height, count);
         for (std::size_t base = height; base < count; base += 2U * height)
-            std::reverse(
-                strip_frame_.begin() + base, strip_frame_.begin() + std::min(base + height, count));
+            std::reverse(strip_frame() + base, strip_frame() + std::min(base + height, count));
     }
-    return strip_result(led_strip::frame(strip_, strip_frame_.data(), count));
+    return strip_result(led_strip::frame(strip_, strip_frame(), count));
 }
 #endif // USE_WS2812
 
@@ -1238,7 +1271,9 @@ platform::PwmResult LightService::pixel(std::size_t index, led_strip::Pixel& out
 #if USE_WS2812
     if (!addressable_ || index >= pixel_count())
         return platform::PwmResult::invalid_request;
-    out = manual_pixels_[index];
+    if (index >= frame_pixels())
+        return platform::PwmResult::native_failure; // The strip did not open.
+    out = manual_pixels()[index];
     return platform::PwmResult::success;
 #else
     (void)index;

@@ -27,11 +27,16 @@ std::uint8_t resolution(const std::uint16_t range) {
     return range == 255U ? 8U : range == 511U ? 9U : 10U;
 }
 
-// Serialized application operations keep their scratch off the small native
-// stacks. Duty writes run on every fade step and stay in BSS.
-std::array<platform::PwmDutyUpdate, 16> writes;
-std::array<platform::PwmOperationResult, 16> operations;
-std::array<std::size_t, 16> indices;
+/** @brief Duty write workspace, off the small native stacks. */
+struct DutyWork final {
+    std::array<platform::PwmDutyUpdate, 16> writes{};
+    std::array<platform::PwmOperationResult, 16> operations{};
+    std::array<std::size_t, 16> indices{};
+};
+
+// Taken when the first PWM output is configured and kept until restart, since duty writes run
+// on every fade step; without PWM outputs it is never allocated.
+std::unique_ptr<DutyWork> duty_work;
 
 /** @brief Startup and retuning scratch, on the heap only while one runs. */
 struct Plan final {
@@ -88,6 +93,16 @@ void PwmOutputs::initialize(const Hardware& hardware, const LightSettings& setti
     }
     if (count == 0U)
         return;
+    if (!duty_work) {
+        duty_work.reset(new (std::nothrow) DutyWork{});
+        if (!duty_work) {
+            AddLog(LogLevel::error, "PWM: Out of memory");
+            for (std::size_t j = 0U; j < count; ++j)
+                outputs_[plan->indices[j]].result = outputs_[plan->indices[j]].last_operation =
+                    platform::PwmResult::no_memory;
+            return;
+        }
+    }
     auto& results = plan->results;
     platform::PwmPlanToken token;
     const auto prepared =
@@ -142,14 +157,20 @@ platform::PwmResult PwmOutputs::write(
         }
         outputs_[i].last_operation = platform::PwmResult::success;
         if (duties[i] != applied(i)) {
-            indices[count] = i;
-            writes[count++] = {outputs_[i].handle, duties[i]};
+            // initialize() fails every output when it has no workspace; status() stops those.
+            if (!duty_work)
+                return platform::PwmResult::no_memory;
+            duty_work->indices[count] = i;
+            duty_work->writes[count++] = {outputs_[i].handle, duties[i]};
         } else
             confirmed_mask_ |= static_cast<std::uint16_t>(1U << i);
     }
     if (count == 0U)
         return platform::PwmResult::success;
-    auto result = platform::pwm_write_batch(writes.data(), count, operations.data());
+    const auto& indices = duty_work->indices;
+    const auto& operations = duty_work->operations;
+    auto result =
+        platform::pwm_write_batch(duty_work->writes.data(), count, duty_work->operations.data());
     for (std::size_t j = 0U; j < count; ++j) {
         outputs_[indices[j]].last_operation = operations[j].result;
         if (operations[j].result == platform::PwmResult::success &&
