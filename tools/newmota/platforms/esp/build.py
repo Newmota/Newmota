@@ -446,6 +446,21 @@ MATTER_SETTINGS = {
 MAIN_TASK_STACK_FLOOR = 10240
 SAFEBOOT_MAIN_TASK_STACK_FLOOR = 8192
 MAIN_TASK_STACK_RESERVES = {"USE_MATTER": 2048, "USE_BLE": 4096}
+# Application images run non-ISR FreeRTOS and ring buffer code from flash. On chips whose
+# IRAM and DRAM share one SRAM, every byte of IRAM code is a byte less heap; on the C3 this
+# frees 8.8 KB. IRAM ISRs use the FromISR variants and critical sections, which stay in
+# IRAM, and so do the ring buffer ISR functions the UART driver's interrupt handler calls.
+# Safeboot keeps the SDK defaults: it favors speed and needs little heap.
+APPLICATION_IRAM_SETTINGS = {
+    "CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH": "y",
+    "CONFIG_RINGBUF_PLACE_FUNCTIONS_INTO_FLASH": "y",
+}
+# Native Wi-Fi in application images keeps its TX and RX paths in flash, as on Tasmota.
+# On the C3 this frees 19.9 KB of IRAM (8.4 KB TX, 11.5 KB RX) at some Wi-Fi throughput.
+APPLICATION_WIFI_IRAM_SETTINGS = {
+    "CONFIG_ESP_WIFI_IRAM_OPT": "n",
+    "CONFIG_ESP_WIFI_RX_IRAM_OPT": "n",
+}
 
 
 class EspIdfAdapter(PlatformAdapter):
@@ -921,6 +936,8 @@ def native_requirements(
         reserve for name, reserve in MAIN_TASK_STACK_RESERVES.items() if values.get(name, False)
     )
     native_settings: dict[str, str] = {"CONFIG_ESP_MAIN_TASK_STACK_SIZE": str(stack)}
+    if environment.role != "safeboot":
+        native_settings.update(APPLICATION_IRAM_SETTINGS)
     if any(
         values.get(name, False)
         for name in ("USE_CRYPTO_HW_SHA1", "USE_CRYPTO_HW_SHA256", "USE_CRYPTO_HW_SHA512")
@@ -1028,6 +1045,8 @@ def native_requirements(
         )
         if _wpa3_removed(environment, values):
             native_settings.update(dict.fromkeys(WPA3_SETTINGS, "n"))
+        if environment.role != "safeboot" and environment.capabilities.get("wifi") is True:
+            native_settings.update(APPLICATION_WIFI_IRAM_SETTINGS)
     if any(
         values.get(name, False)
         for name in ("USE_DISPLAY", "USE_ETHERNET", "USE_WS2812", "USE_SDCARD")

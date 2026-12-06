@@ -12,11 +12,3 @@ CONFIG_LIBC_PICOLIBC=y
 CONFIG_LIBC_PICOLIBC_NEWLIB_COMPATIBILITY=n
 CONFIG_LOG_DEFAULT_LEVEL_INFO=y
 CONFIG_LOG_MAXIMUM_LEVEL_INFO=y
-# Non-ISR FreeRTOS and ring buffer functions run from flash instead of IRAM.
-# On chips whose IRAM and DRAM share one internal SRAM (C2, C3, C6, H2, ...),
-# every byte of IRAM code is a byte less heap. Only code that runs with the
-# cache disabled must avoid them; IRAM ISRs use the FromISR variants and
-# critical sections, which stay in IRAM. The ring buffer ISR functions stay in
-# IRAM as well, because the UART driver's interrupt handler calls them.
-CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH=y
-CONFIG_RINGBUF_PLACE_FUNCTIONS_INTO_FLASH=y
