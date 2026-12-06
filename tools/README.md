@@ -9,7 +9,7 @@ commands are described in the [command guide](newmota/README.md).
 
 ```text
 tools/
-  menuconfig.py             User build configurator and build launcher (`make config`)
+  menuconfig.py             User build configurator; builds, flashes, monitors (`make config`)
   record_compile.py         Standalone compiler recorder for compilation databases
   format_cpp.py             Pinned C/C++ formatting for first-party sources
   p256_comb_table.py        Generates or checks the ESP MPI P-256 generator comb table

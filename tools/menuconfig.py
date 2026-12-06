@@ -1,25 +1,39 @@
 #!/usr/bin/env python3
-"""Configure a user build, export it to user_config/, and build it (`make config`).
+"""Configure a user build in user_config/, then build, flash or monitor it (`make config`).
 
 Interactive:
   make config                         start from a checked-in environment
   make config ENV=esp32c3-4m          start from that environment, or a user configuration
 
+Keys b, f, u and m write user_config/<name>.yaml and run make build, flash, update or
+flash-monitor ENV=<name>; o runs make monitor without writing. Builds and flashes show their
+output in a pane and save it to build/config-logs/; the monitor gets the terminal, and
+Ctrl+] leaves it.
+
 Scripted (no terminal needed):
   uv run python tools/menuconfig.py --env esp32c3-4m --enable USE_BLE --name my-c3 --write
   uv run python tools/menuconfig.py --env my-c3 --build
+  uv run python tools/menuconfig.py --env my-c3 --flash --port /dev/ttyUSB0
+  uv run python tools/menuconfig.py --env my-c3 --monitor
   uv run python tools/menuconfig.py --env esp32c3-4m --list-features
 """
 
 from __future__ import annotations
 
 import argparse
+import codecs
 import os
+import re
+import select
+import shlex
+import signal
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
+from pathlib import Path
 
-from newmota.catalog import CatalogError, load_environments
+from newmota.catalog import CatalogError, load_environments, project_version
 from newmota.configurator import (
     PROFILES,
     ConfigSession,
@@ -34,6 +48,8 @@ from newmota.configurator import (
 )
 from newmota.host import SdkVersionError
 from newmota.model import ROOT, SetupUnavailable
+from newmota.package import package_manifest_path
+from newmota.progress import format_elapsed
 
 TABS = ("Target", "Features", "Summary", "Help")
 PLATFORM_NAMES = {
@@ -54,7 +70,8 @@ MARKERS = {
 HELP = (
     "On Target pick the platform family, then the chip and environment to start from.",
     "Choose features on Features. Summary previews the file.",
-    "w writes user_config/<name>.yaml; b writes it and builds it.",
+    "w writes user_config/<name>.yaml; b, f, u and m write it and build, flash or update it.",
+    "Port on Target picks the serial port; auto takes the only one or asks which.",
     "",
     "Feature markers",
     "  [*] selected by you           [=] on in the base environment",
@@ -67,7 +84,19 @@ HELP = (
     "  a / z             expand / collapse all groups",
     "  w                 write user_config/<name>.yaml",
     "  b                 write, then build (make build ENV=<name>)",
+    "  f                 write, build and flash (make flash ENV=<name>)",
+    "  u                 write, build and update the app partition (make update ENV=<name>)",
+    "  m                 write, build, flash and monitor (make flash-monitor ENV=<name>)",
+    "  o                 monitor only, no write (make monitor ENV=<name>)",
+    "                    Ctrl+] leaves the monitor; Enter then returns to make config",
+    "  h, ?              this help; h again returns to the previous tab",
     "  q                 quit (asks before discarding changes)",
+    "",
+    "While b, f, u or m runs, its output fills the screen (m opens the monitor after it)",
+    "  Up/Down, PgUp/PgDn, Home/End   scroll; End follows new output again",
+    "  c, Ctrl+C         stop the command",
+    "  q, Enter          return once it has ended",
+    "  The full output is kept in build/config-logs/<name>-<command>.log.",
     "",
     "Turning a feature off also turns off the features you selected on top of it.",
     "Selecting one pulls in its dependencies; they stay out of the file.",
@@ -97,17 +126,221 @@ def environment_label(item) -> str:
     return f"{item.name:<28} {item.board:<28} {item.flash_kb // 1024}M"
 
 
-def build_command(name: str) -> tuple[list[str], dict[str, str]]:
-    """The command `make build ENV=<name>` runs, with its environment."""
+# make target -> (title, status after success). All but monitor write the file first.
+ACTIONS = {
+    "build": ("Build", "Built {name}: build/firmware/{name}/"),
+    "flash": ("Flash", "Flashed {name}"),
+    "update": ("Update", "Updated the app partition of {name}"),
+    "flash-monitor": ("Flash and monitor", "Flashed {name}; monitor closed"),
+    "monitor": ("Monitor", "Monitor of {name} closed"),
+}
+MONITOR_EXIT = "Ctrl+] leaves the monitor."
+ACTION_KEYS = {
+    ord(letter): command
+    for letters, command in (
+        ("bB", "build"),
+        ("fF", "flash"),
+        ("uU", "update"),
+        ("mM", "flash-monitor"),
+        ("oO", "monitor"),
+    )
+    for letter in letters
+}
+
+
+def make_command(command: str, name: str, port: str | None = None) -> str:
+    """The make line equivalent to newmota_command()."""
+
+    line = f"make {command} ENV={name}"
+    return line + (f" PORT={shlex.quote(port)}" if port and command != "build" else "")
+
+
+def newmota_command(
+    command: str, name: str, port: str | None = None, extra: tuple[str, ...] = ()
+) -> tuple[list[str], dict[str, str]]:
+    """The command `make <command> ENV=<name> [PORT=<port>]` runs, with its environment."""
 
     env = {**os.environ, "PYTHONPATH": str(ROOT / "tools")}
-    return [sys.executable, "-m", "newmota", "build", name], env
+    argv = [sys.executable, "-m", "newmota", command, name]
+    if port and command != "build":
+        argv += ["--port", port]
+    return [*argv, *extra], env
 
 
-def run_build(name: str) -> int:
-    command, env = build_command(name)
-    print(f"$ make build ENV={name}", flush=True)
-    return subprocess.run(command, cwd=ROOT, env=env, check=False).returncode
+def run_newmota(
+    command: str, name: str, port: str | None = None, extra: tuple[str, ...] = ()
+) -> int:
+    argv, env = newmota_command(command, name, port, extra)
+    print(f"$ {make_command(command, name, port)}", flush=True)
+    if "monitor" in command:
+        print(MONITOR_EXIT, flush=True)
+    return subprocess.run(argv, cwd=ROOT, env=env, check=False).returncode
+
+
+def programs_over_serial(platform: str) -> bool:
+    """Whether flash and update take a serial port (Pico uses USB BOOTSEL instead)."""
+
+    from newmota.device import DeviceAdapter
+    from newmota.platforms import flasher_for
+
+    resolve = type(flasher_for(platform)).resolve_programming_port
+    return resolve is DeviceAdapter.resolve_programming_port
+
+
+# Commands the output pane runs; m runs flash there and the monitor in the terminal.
+PANE_COMMANDS = {"build": "build", "flash": "flash", "update": "update", "flash-monitor": "flash"}
+LOG_DIR = ROOT / "build" / "config-logs"
+STOP_GRACE = 3.0  # seconds between SIGTERM and SIGKILL when a run is stopped
+# CSI (colors, erase line), OSC (titles, links), character sets, two-byte escapes.
+ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[()*+].|[@-Z\\-_])")
+SEVERITY = re.compile(r"\b(error|fatal|failed|warning)\b", re.IGNORECASE)
+
+
+def clean_line(raw: str) -> str:
+    """One output line as a terminal would leave it: no escapes, the last \\r rewrite wins."""
+
+    text = ANSI.sub("", raw).rstrip("\r")
+    text = text[text.rfind("\r") + 1 :].expandtabs()
+    return "".join(character for character in text if character.isprintable())
+
+
+def severity(line: str) -> str:
+    """'error' or 'warning' after the first such word in the line, else ''."""
+
+    found = SEVERITY.search(line)
+    if not found:
+        return ""
+    return "warning" if found.group(1).lower() == "warning" else "error"
+
+
+class Transcript:
+    """Child output as display lines; a line still being written can change."""
+
+    def __init__(self) -> None:
+        self.lines: list[str] = []
+        self.partial = ""
+        self._wrapped: list[tuple[str, str]] = []
+        self._width = 0
+        self._count = 0
+
+    def feed(self, text: str) -> None:
+        *done, partial = (self.partial + text).split("\n")
+        self.lines += [clean_line(line) for line in done]
+        # Keep only the last rewrite of a progress line, so it cannot grow without bound.
+        cut = partial.rstrip("\r").rfind("\r")
+        self.partial = partial[cut + 1 :]
+
+    def rows(self, width: int) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+        """(finished, current) display rows wrapped to width, each as (text, severity)."""
+
+        if width != self._width:
+            self._wrapped, self._width, self._count = [], width, 0
+        for line in self.lines[self._count :]:
+            self._wrapped += wrap(line, width)
+        self._count = len(self.lines)
+        return self._wrapped, wrap(clean_line(self.partial), width) if self.partial else []
+
+
+def wrap(line: str, width: int) -> list[tuple[str, str]]:
+    kind = severity(line)
+    return [(line[start : start + width], kind) for start in range(0, max(len(line), 1), width)]
+
+
+class Job:
+    """One newmota run with merged, piped output; the raw output also goes to a log file."""
+
+    def __init__(self, argv: list[str], env: dict[str, str], log: Path, header: str) -> None:
+        log.parent.mkdir(parents=True, exist_ok=True)
+        self.path = log
+        self.log = log.open("wb")
+        self.log.write(header.encode())
+        try:
+            self.process = subprocess.Popen(
+                argv,
+                cwd=ROOT,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,  # own process group; no access to the curses terminal
+            )
+        except OSError:
+            self.log.close()
+            raise
+        assert self.process.stdout is not None
+        self.pipe = self.process.stdout.fileno()
+        self.decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        self.output = Transcript()
+        self.started = time.monotonic()
+        self.elapsed = 0.0
+        self.stop_requested: float | None = None
+        self.code: int | None = None
+
+    @property
+    def running(self) -> bool:
+        return self.code is None
+
+    def state(self) -> str:
+        if self.running:
+            return "stopping" if self.stop_requested else "running"
+        if self.code == 0:
+            return "ok"
+        return "stopped" if self.stop_requested else f"failed (exit {self.code})"
+
+    def readable(self) -> bool:
+        return bool(select.select([self.pipe], [], [], 0)[0])
+
+    def read(self) -> bool:
+        """Take in one chunk of output; False at end of file."""
+
+        data = os.read(self.pipe, 65536)
+        if data:
+            self.log.write(data)
+            self.output.feed(self.decoder.decode(data))
+        return bool(data)
+
+    def check(self) -> None:
+        """Escalate a stop after the grace period; finish once the process has exited."""
+
+        if not self.running:
+            return
+        now = time.monotonic()
+        self.elapsed = now - self.started
+        exited = self.process.poll() is not None
+        if not exited and self.stop_requested and now - self.stop_requested > STOP_GRACE:
+            self._signal(signal.SIGKILL)
+        if not exited:
+            return
+        # Output written just before the exit is still in the pipe.
+        for _ in range(64):
+            if not (self.readable() and self.read()):
+                break
+        self.output.feed(self.decoder.decode(b"", final=True))
+        self.process.stdout.close()
+        self.log.close()
+        self.code = self.process.returncode
+
+    def kill(self) -> None:
+        self._signal(signal.SIGKILL)
+        self.process.wait()
+        self.check()
+
+    def stop(self) -> None:
+        if self.running and self.stop_requested is None:
+            self.stop_requested = time.monotonic()
+            self._signal(signal.SIGTERM)
+
+    def _signal(self, number: int) -> None:
+        try:
+            os.killpg(self.process.pid, number)
+        except (ProcessLookupError, PermissionError):
+            pass  # the group is gone; macOS answers EPERM when only zombies are left
+
+
+def built(name: str) -> bool:
+    """Whether build/firmware/<name>/ has a package for the current version."""
+
+    return package_manifest_path(name, project_version()).is_file()
 
 
 class Configurator:
@@ -118,6 +351,7 @@ class Configurator:
         self.collapsed = {group for group, _ in grouped_features()}
         self.filter = ""
         self.saved = session.document()
+        self.port: str | None = None  # session only; None lets newmota choose like make flash
 
     @property
     def dirty(self) -> bool:
@@ -137,7 +371,12 @@ class Configurator:
             Row(f"Language          {s.language}", action="language"),
             Row("", "dim", action="none"),
             Row("Open a user configuration...", action="open"),
+            Row(f"Port              {self.port or 'auto'}", action="port"),
             Row("Write and build", action="build"),
+            Row("Write, build and flash", action="flash"),
+            Row("Write, build and update app partition", action="update"),
+            Row("Write, build, flash and monitor", action="flash-monitor"),
+            Row("Monitor only", action="monitor"),
         ]
 
     def target_detail(self, row: Row) -> list[str]:
@@ -151,9 +390,39 @@ class Configurator:
             "language": ["Build-time web UI language (language/*.toml). Not a runtime switch."],
             "none": [""],
             "open": [f"{len(user_files())} file(s) in user_config/. Opening replaces this one."],
+            "port": [
+                "Serial port for flash, update and monitor; never written to the file.",
+                "auto chooses like make flash: one port directly, several open a picker.",
+                *(
+                    ["Pico flashes over USB BOOTSEL: keep auto for f, u and m."]
+                    if s.base.platform_directory == "pico-sdk"
+                    else []
+                ),
+            ],
             "build": [f"Write user_config/{s.name}.yaml, then run make build ENV={s.name}."],
+            "flash": [
+                f"Write user_config/{s.name}.yaml, then run {self.make('flash')}.",
+                "Builds, probes and writes the complete image.",
+            ],
+            "update": [
+                f"Write user_config/{s.name}.yaml, then run {self.make('update')}.",
+                "Builds and writes only the app partition.",
+            ],
+            "flash-monitor": [
+                f"Write user_config/{s.name}.yaml, then run {self.make('flash-monitor')}.",
+                MONITOR_EXIT,
+            ],
+            "monitor": [
+                f"Run {self.make('monitor')} without writing or building.",
+                MONITOR_EXIT
+                if built(s.name)
+                else f"No build of {s.name} yet; b, f, u or m build it.",
+            ],
         }[row.action]
         return [*lines, "", *detail_env(s.base.name)]
+
+    def make(self, command: str) -> str:
+        return make_command(command, self.session.name, self.port)
 
     def feature_rows(self) -> list[Row]:
         s = self.session
@@ -249,6 +518,7 @@ def run_curses(app: Configurator) -> None:
             "header": curses.A_BOLD,
             "dim": curses.A_DIM,
             "error": curses.A_BOLD,
+            "warning": curses.A_BOLD,
         }
         if curses.has_colors():
             curses.start_color()
@@ -259,6 +529,7 @@ def run_curses(app: Configurator) -> None:
             curses.init_pair(4, curses.COLOR_RED, -1)
             attrs["header"] = curses.color_pair(3) | curses.A_BOLD
             attrs["error"] = curses.color_pair(4) | curses.A_BOLD
+            attrs["warning"] = curses.color_pair(3)
         bar_on = curses.color_pair(1) | curses.A_BOLD if curses.has_colors() else curses.A_REVERSE
         cursor_attr = curses.color_pair(2) if curses.has_colors() else curses.A_REVERSE
 
@@ -343,6 +614,7 @@ def run_curses(app: Configurator) -> None:
                     return False
 
         views = {tab: {"cursor": 0, "top": 0} for tab in TABS}
+        back = 0
         tab = 0
         message, bad = "", False
 
@@ -381,37 +653,205 @@ def run_curses(app: Configurator) -> None:
             message = f"Wrote {s.path.relative_to(ROOT)} - b builds it"
             return True
 
-        def build():
-            nonlocal message, bad
-            if not write():
-                return
-            name = app.session.name
+        def in_terminal(title, command, name, port, extra=()):
+            """Leave curses, run newmota <command> in the terminal, and come back."""
             curses.def_prog_mode()
             curses.endwin()
+            # Ctrl+C belongs to the child; make config keeps running.
+            previous = signal.signal(signal.SIGINT, lambda *_: None)
             try:
-                code = run_build(name)
-            except OSError as error:
-                print(f"build could not start: {error}")
-                code = -1
-            print(
-                f"\nBuild {'succeeded' if code == 0 else f'failed (exit {code})'}. "
-                "Press Enter to return to make config.",
-                flush=True,
-            )
-            try:
-                input()
-            except EOFError:
-                pass
+                try:
+                    code = run_newmota(command, name, port, extra)
+                except OSError as error:
+                    print(f"{command} could not start: {error}")
+                    code = -1
+                print(
+                    f"\n{title} {'succeeded' if code == 0 else f'failed (exit {code})'}. "
+                    "Press Enter to return to make config.",
+                    flush=True,
+                )
+                try:
+                    input()
+                except EOFError:
+                    pass
+            finally:
+                signal.signal(signal.SIGINT, previous)
             curses.reset_prog_mode()
             scr.clear()
-            message, bad = (
-                (f"Built {name}: build/firmware/{name}/", False)
-                if code == 0
-                else (
-                    f"Build of {name} failed (exit {code}); rerun make build ENV={name} to read it",
-                    True,
+            return code
+
+        def pane_port(command):
+            """(go, port, note): the Port row, or auto resolved here for a serial flash.
+
+            The pane gives newmota no terminal for its own port picker.
+            """
+            nonlocal message, bad
+            from newmota.device import DeviceError, discover_ports
+
+            if app.port or command not in ("flash", "update"):
+                return True, app.port, None
+            try:
+                if not programs_over_serial(app.session.base.platform):
+                    return True, None, None
+                ports = discover_ports()
+            except DeviceError as error:
+                message, bad = str(error), True
+                return False, None, None
+            if not ports:
+                message, bad = "No typical USB/UART serial device found; connect one", True
+                return False, None, None
+            if len(ports) == 1:
+                return True, ports[0].device, f"Auto-selected serial port: {ports[0].label()}"
+            chosen = pick(f"Port for {command}", [port.label() for port in ports])
+            if chosen is None:
+                message = "Port selection cancelled"
+                return False, None, None
+            return True, ports[chosen].device, None
+
+        def output_pane(job, line, leave_on_success=False):
+            """Show the job's output until it has ended and the user leaves."""
+            follow, top = True, 0
+            previous = signal.signal(signal.SIGINT, lambda *_: job.stop())
+            curses.raw()  # Ctrl+C arrives as a key, not as a signal to make and uv
+            scr.nodelay(True)
+            try:
+                while True:
+                    height, width = scr.getmaxyx()
+                    body = max(1, height - 2)
+                    done, current = job.output.rows(max(1, width - 1))
+                    total = len(done) + len(current)
+                    last = max(0, total - body)
+                    top = last if follow else max(0, min(top, last))
+                    follow = top >= last  # at the bottom, new output scrolls into view
+                    scr.erase()
+                    state = job.state()
+                    put(scr, 0, 0, f" $ {line}".ljust(width - 1), bar_on)
+                    clock = f" {format_elapsed(job.elapsed)}  {state} "
+                    put(
+                        scr,
+                        0,
+                        max(0, width - 1 - len(clock)),
+                        clock,
+                        bar_on if state in ("running", "ok") else attrs["error"] | curses.A_REVERSE,
+                    )
+                    for row in range(top, min(top + body, total)):
+                        text, kind = done[row] if row < len(done) else current[row - len(done)]
+                        put(scr, 1 + row - top, 0, text, attrs.get(kind, curses.A_NORMAL))
+                    where = "end" if top >= last else f"{top + body}/{total}"
+                    if job.running:
+                        hint = f"Up/Down PgUp/PgDn Home/End scroll  c stop  [{where}]"
+                    else:
+                        hint = f"q, Enter back  log: {job.path.relative_to(ROOT)}  [{where}]"
+                    put(scr, height - 1, 0, hint, curses.A_DIM)
+                    scr.refresh()
+
+                    waiting = [sys.stdin] + ([job.pipe] if job.running else [])
+                    ready = select.select(waiting, [], [], 0.25)[0]
+                    if job.running and job.pipe in ready:
+                        job.read()
+                    job.check()
+                    if leave_on_success and job.code == 0:
+                        return
+                    while (key := scr.getch()) != -1:
+                        if key in (ord("c"), ord("C"), 3):
+                            job.stop()
+                        elif not job.running and key in (
+                            ord("q"),
+                            ord("Q"),
+                            10,
+                            13,
+                            27,
+                            curses.KEY_ENTER,
+                        ):
+                            return
+                        elif key == curses.KEY_UP:
+                            follow, top = False, top - 1
+                        elif key == curses.KEY_PPAGE:
+                            follow, top = False, top - (body - 1)
+                        elif key == curses.KEY_HOME:
+                            follow, top = False, 0
+                        elif key == curses.KEY_DOWN:
+                            top += 1
+                        elif key == curses.KEY_NPAGE:
+                            top += body - 1
+                        elif key == curses.KEY_END:
+                            follow = True
+            finally:
+                scr.nodelay(False)
+                curses.noraw()
+                curses.cbreak()
+                signal.signal(signal.SIGINT, previous)
+                if job.running:  # left by an exception: do not leave the child behind
+                    job.kill()
+                scr.clear()
+
+        def run_action(command):
+            """Write (except for monitor), run make <command> in the output pane, come back.
+
+            The monitor needs the terminal: o runs it there, m runs flash in the pane first.
+            """
+            nonlocal message, bad
+            name = app.session.name
+            title, done = ACTIONS[command]
+            if command == "monitor":
+                if not built(name):
+                    message, bad = f"No build of {name} yet; b, f, u or m build it", True
+                    return
+                code = in_terminal(title, command, name, app.port)
+                again = app.make(command)
+                message, bad = (
+                    (done.format(name=name), False)
+                    if code == 0
+                    else (f"{title} of {name} failed (exit {code}); rerun {again} to read it", True)
                 )
+                return
+            if not write():
+                return
+            run = PANE_COMMANDS[command]
+            go, port, note = pane_port(run)
+            if not go:
+                return
+            line = make_command(run, name, port)
+            argv, env = newmota_command(run, name, port)
+            env["PYTHONUNBUFFERED"] = "1"
+            log = LOG_DIR / f"{name}-{run}.log"
+            try:
+                job = Job(argv, env, log, f"$ {line}\n" + (f"{note}\n" if note else ""))
+            except OSError as error:
+                message, bad = f"{run} could not start: {error}", True
+                return
+            if note:
+                job.output.feed(note + "\n")
+            output_pane(job, line, leave_on_success=command == "flash-monitor")
+            if job.code != 0:
+                verb = "stopped" if job.stop_requested else f"failed (exit {job.code})"
+                message, bad = f"{title} of {name} {verb}; log: {log.relative_to(ROOT)}", True
+                return
+            if command == "flash-monitor":
+                # As make flash-monitor: same port, and the monitor knows the target was reset.
+                code = in_terminal(title, "monitor", name, port, ("--after-flash",))
+                if code != 0:
+                    message, bad = f"Flashed {name}; monitor failed (exit {code})", True
+                    return
+            message, bad = done.format(name=name), False
+
+        def choose_port():
+            nonlocal message, bad
+            from newmota.device import DeviceError, discover_ports
+
+            try:
+                ports = discover_ports()
+            except DeviceError as error:
+                message, bad = str(error), True
+                return
+            devices = [None, *(port.device for port in ports)]
+            chosen = pick(
+                "Port",
+                ["auto", *(port.label() for port in ports)],
+                devices.index(app.port) if app.port in devices else 0,
             )
+            if chosen is not None:
+                app.port = devices[chosen]
 
         def retarget(base):
             nonlocal message, bad
@@ -486,14 +926,16 @@ def run_curses(app: Configurator) -> None:
                         app.saved = app.session.document()
                     except CatalogError as error:
                         message, bad = str(error), True
-            elif row.action == "build":
-                build()
+            elif row.action == "port":
+                choose_port()
+            elif row.action in ACTIONS:
+                run_action(row.action)
 
         while True:
             height, width = scr.getmaxyx()
-            if height < 12 or width < 50:
+            if height < 13 or width < 50:
                 scr.erase()
-                put(scr, 0, 0, "Terminal too small (need 50x12). Resize, or q to quit.")
+                put(scr, 0, 0, "Terminal too small (need 50x13). Resize, or q to quit.")
                 scr.refresh()
                 if scr.getch() in (ord("q"), ord("Q")):
                     return
@@ -502,7 +944,7 @@ def run_curses(app: Configurator) -> None:
             view = views[TABS[tab]]
             view["cursor"] = max(0, min(view["cursor"], len(rows) - 1))
             detail_h = 7 if detail else 0
-            list_h = height - 3 - detail_h - (1 if detail else 0)
+            list_h = height - 4 - detail_h - (1 if detail else 0)
             view["top"] = max(0, min(view["top"], max(0, len(rows) - list_h)))
             view["top"] = min(view["top"], view["cursor"])
             if view["cursor"] >= view["top"] + list_h:
@@ -535,11 +977,11 @@ def run_curses(app: Configurator) -> None:
                     cursor_attr if current else attr,
                 )
             if detail and rows:
-                put(scr, height - 3 - detail_h, 0, "-" * (width - 1), curses.A_DIM)
+                put(scr, height - 4 - detail_h, 0, "-" * (width - 1), curses.A_DIM)
                 for line, text in enumerate(detail(rows[view["cursor"]])[:detail_h]):
                     put(
                         scr,
-                        height - 2 - detail_h + line,
+                        height - 3 - detail_h + line,
                         1,
                         text,
                         attrs["header"] if line == 0 else curses.A_NORMAL,
@@ -547,18 +989,25 @@ def run_curses(app: Configurator) -> None:
             status = message or app.session.error
             put(
                 scr,
-                height - 2,
+                height - 3,
                 0,
                 status,
                 attrs["error"] if (bad or app.session.error) else curses.A_DIM,
             )
             hint = {
-                "Target": "Enter change  w write  b build  q quit",
-                "Features": "Space toggle  / filter  a/z open/close all  w write  b build  q quit",
-                "Summary": "Up/Down scroll  w write  b build  q quit",
-                "Help": "Up/Down scroll  q quit",
+                "Target": "Enter change  Tab switch tab  h help  q quit",
+                "Features": "Space toggle  / filter  a/z expand/collapse all  h help  q quit",
+                "Summary": "Up/Down scroll  Tab switch tab  h help  q quit",
+                "Help": "Up/Down scroll  h back  q quit",
             }[TABS[tab]]
-            put(scr, height - 1, 0, hint, curses.A_DIM)
+            put(scr, height - 2, 0, hint, curses.A_DIM)
+            put(
+                scr,
+                height - 1,
+                0,
+                "w write  b build  f flash  u update  m flash+monitor  o monitor",
+                curses.A_DIM,
+            )
             scr.refresh()
 
             key = scr.getch()
@@ -582,10 +1031,13 @@ def run_curses(app: Configurator) -> None:
                 view["cursor"] = 0
             elif key == curses.KEY_END:
                 view["cursor"] = len(rows) - 1
+            elif key in (ord("h"), ord("H"), ord("?")):
+                help_tab = TABS.index("Help")
+                tab, back = (back, help_tab) if tab == help_tab else (help_tab, tab)
             elif key in (ord("w"), ord("W")):
                 write()
-            elif key in (ord("b"), ord("B")):
-                build()
+            elif key in ACTION_KEYS:
+                run_action(ACTION_KEYS[key])
             elif key == curses.KEY_RESIZE:
                 pass
             elif TABS[tab] == "Features":
@@ -661,26 +1113,41 @@ def main() -> int:
     parser.add_argument("--enable", action="append", default=[], metavar="USE_X")
     parser.add_argument("--disable", action="append", default=[], metavar="USE_X")
     parser.add_argument("--write", action="store_true", help="write user_config/<name>.yaml")
-    parser.add_argument("--build", action="store_true", help="write, then build the result")
+    actions = parser.add_mutually_exclusive_group()
+    for flag, help_text in (
+        ("build", "write, then build the result (make build)"),
+        ("flash", "write, build and flash (make flash)"),
+        ("update", "write, build and write only the app partition (make update)"),
+        ("flash-monitor", "write, build, flash and monitor (make flash-monitor)"),
+        ("monitor", "monitor a built configuration without writing (make monitor)"),
+    ):
+        actions.add_argument(
+            f"--{flag}", dest="action", action="store_const", const=flag, help=help_text
+        )
+    parser.add_argument("--port", help="serial port for the device actions (default: auto)")
     parser.add_argument("--force", action="store_true", help="overwrite an existing file")
     parser.add_argument("--print", action="store_true", help="print the file instead of writing")
     parser.add_argument(
         "--list-features", action="store_true", help="show every feature's state for this base"
     )
     args = parser.parse_args()
-    scripted = args.write or args.build or args.print or args.list_features
+    if args.port and args.action in (None, "build"):
+        parser.error("--port needs --flash, --update, --flash-monitor or --monitor")
+    scripted = args.write or args.action or args.print or args.list_features
     try:
         session = build_session(args)
         if args.list_features:
             list_features(session)
         if args.print:
             sys.stdout.write(session.document())
-        if args.write or args.build:
+        if args.write or args.action not in (None, "monitor"):
             if problem := session.write(overwrite=args.force):
                 raise CatalogError(problem)
             print(f"Wrote {session.path.relative_to(ROOT)}")
-        if args.build:
-            return run_build(session.name)
+        if args.action == "monitor" and not built(session.name):
+            raise CatalogError(f"no build of {session.name} in build/firmware/; build it first")
+        if args.action:
+            return run_newmota(args.action, session.name, args.port)
         if scripted:
             return 0
         if not (sys.stdin.isatty() and sys.stdout.isatty()):

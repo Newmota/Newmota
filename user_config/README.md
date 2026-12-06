@@ -5,14 +5,20 @@ YAML files and any other files placed here are ignored.
 
 `make config` writes these user configurations interactively: pick the platform family, chip,
 and base environment, then the profile, language, and features. `w` writes the file; `b` writes
-it and builds it. Dependencies are added automatically and left out of the file; unavailable
-features show why. The name follows the chosen environment until you set one.
+it and builds it, `f` also flashes it, `u` writes only the app partition, and `m` flashes and
+opens the monitor. `o` opens the monitor of an existing build without writing; Ctrl+] leaves it.
+Builds and flashes show their output in a scrollable pane (`c` stops, `q` returns) and keep it
+in `build/config-logs/<name>-<command>.log`. The Port row picks the serial port; `auto` uses the
+only one or asks which before flashing. Dependencies are added automatically and left out of
+the file; unavailable features show why. The name follows the chosen environment until you set
+one.
 `make config ENV=<name>` starts from a checked-in environment or a user configuration. The same
 editor runs without a terminal:
 
 ```bash
 uv run python tools/menuconfig.py --env esp32c3-4m --enable USE_BLE --name my-c3 --write
 uv run python tools/menuconfig.py --env my-c3 --build
+uv run python tools/menuconfig.py --env my-c3 --flash --port /dev/ttyUSB0
 uv run python tools/menuconfig.py --env esp32c3-4m --list-features
 ```
 

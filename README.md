@@ -53,7 +53,8 @@ for flashing, updates, backups, and monitoring.
 ## Configuration
 
 `make config` creates a personal build in `user_config/` based on one of the checked-in
-environments: choose platform, chip, profile, language, and features. Device settings such
+environments: choose platform, chip, profile, language, and features, then build, flash,
+update, or monitor it from the same menu. Device settings such
 as Wi-Fi, MQTT, and GPIO templates are set at runtime through commands or the web interface.
 
 See [configuration](config/README.md) for overrides and optional drivers, and

@@ -509,14 +509,22 @@ def monitor(
     environment_name: str,
     requested_port: str | None,
     baud: int | None,
+    after_flash: bool = False,
 ) -> None:
+    """Open the monitor; after_flash continues a separate flash as flash-monitor would."""
+
     environment = resolve_environment(environment_name)
     adapter = flasher_for(environment.platform)
+    package = (
+        load_package(package_manifest_path(environment.name, project_version()))
+        if after_flash
+        else None
+    )
     port = adapter.resolve_monitor_port(requested_port, "")
     adapter.monitor(
         environment,
-        None,
+        package,
         port,
         baud,
-        after_flash=False,
+        after_flash=after_flash,
     )

@@ -187,7 +187,7 @@ def command_device(args: argparse.Namespace) -> None:
     elif args.command == "backup":
         device.backup(args.environment, args.port, args.output, args.baud)
     elif args.command == "monitor":
-        device.monitor(args.environment, args.port, args.baud)
+        device.monitor(args.environment, args.port, args.baud, args.after_flash)
     elif args.command == "update":
         device.update_built(args.environment, args.port, args.baud, args.jobs)
     elif args.command in {"flash", "flash-monitor"}:
@@ -297,6 +297,12 @@ def parser() -> argparse.ArgumentParser:
             command.add_argument("environment")
         if name == "backup":
             command.add_argument("--output", type=Path, required=True)
+        if name == "monitor":
+            command.add_argument(
+                "--after-flash",
+                action="store_true",
+                help="monitor as flash-monitor does: the built package, waiting for the port",
+            )
         if name in {"flash", "flash-monitor", "update"}:
             command.add_argument("--jobs", type=int)
         if name.startswith("flash"):
