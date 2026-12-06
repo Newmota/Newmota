@@ -495,9 +495,9 @@ class EspIdfAdapter(PlatformAdapter):
 
     @classmethod
     def effective_sdk_log_level(cls, environment: Environment, requested: str) -> str:
-        """Reserve C5, C6 and C61 recovery space while retaining SDK error diagnostics."""
+        """Reserve recovery space while retaining SDK error diagnostics."""
 
-        if environment.chip in {"esp32c5", "esp32c6", "esp32c61"} and environment.role == "safeboot":
+        if environment.role == "safeboot":
             return "none" if requested == "none" else "error"
         return requested
 
