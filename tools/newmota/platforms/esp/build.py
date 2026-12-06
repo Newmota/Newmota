@@ -453,6 +453,8 @@ VHCI_BLE_SETTINGS = {
 # a scan and an advertisement.
 BLE_ACTIVITY_TARGETS = frozenset({"esp32c3", "esp32s3"})
 BLE_ACTIVITY_SETTINGS = {"CONFIG_BT_CTRL_BLE_MAX_ACT": "4"}
+# The ESP32 controller keeps 1 KB of static DRAM per link; two match the host.
+ESP32_BLE_SETTINGS = {"CONFIG_BTDM_CTRL_BLE_MAX_CONN": "2"}
 # Global addresses let controllers on other subnets reach the device; link-local alone is not enough.
 MATTER_SETTINGS = {
     "CONFIG_LWIP_IPV6_AUTOCONFIG": "y",
@@ -1015,6 +1017,8 @@ def native_requirements(
             native_settings.update(VHCI_BLE_SETTINGS)
         if environment.sdk_target in BLE_ACTIVITY_TARGETS:
             native_settings.update(BLE_ACTIVITY_SETTINGS)
+        if environment.sdk_target == "esp32":
+            native_settings.update(ESP32_BLE_SETTINGS)
     if values.get("USE_MATTER", False):
         native_settings.update(MATTER_SETTINGS)
     else:
