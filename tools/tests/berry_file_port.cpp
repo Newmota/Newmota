@@ -1,5 +1,5 @@
 /*
-  berry_file_port.cpp - host tests for Berry plain-file reads on LittleFS
+  berry_file_port.cpp - host tests for Berry file reads and .next members on LittleFS
 
   Copyright (C) 2026 Christian Baars and Newmota contributors
 
@@ -13,10 +13,12 @@
 #include "newmota/log.h"
 #include "newmota/platform/block_device.h"
 #include "services/berry/berry_port.h"
+#include "support/tamp.h"
 
 extern "C" {
 #include "be_sys.h"
 #include "lfs.h"
+#include "tamp/compressor.h"
 }
 
 #include <array>
@@ -27,6 +29,7 @@ extern "C" {
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
 
@@ -207,6 +210,170 @@ void test_empty_and_missing() {
         "missing file result");
 }
 
+/** @brief Reads as load() and compile(path, "file"): be_loadmode checks for bytecode with a 3-byte
+ * read, then the parser reads 256-byte chunks until fread returns 0. */
+std::string load_source(const char* const path) {
+    void* const check_handle = be_fopen(path, "rb");
+    if (check_handle == nullptr) {
+        return "(cannot open)";
+    }
+    std::array<char, 256> chunk{};
+    (void)be_fread(check_handle, chunk.data(), 3U);
+    (void)be_fclose(check_handle);
+    void* const handle = be_fopen(path, "r");
+    std::string text;
+    for (std::size_t read = 0U; (read = be_fread(handle, chunk.data(), chunk.size())) != 0U;) {
+        text.append(chunk.data(), read);
+    }
+    (void)be_fclose(handle);
+    return text;
+}
+
+struct TestMember final {
+    std::string name, data;
+    bool tamp;
+    std::uint16_t window_bits = 10U;
+    long raw_size_error = 0; /**< Added to the raw_size written to the index. */
+};
+
+std::string tamp_stream(const std::string& raw, const std::uint16_t window_bits) {
+    std::vector<unsigned char> window(std::size_t{1U} << window_bits);
+    TampConf conf{};
+    conf.window = window_bits & 0xFU;
+    conf.literal = 8U;
+    conf.extended = 1U;
+    TampCompressor compressor{};
+    std::string stream(raw.size() * 2U + 64U, '\0');
+    std::size_t written = 0U, consumed = 0U;
+    check(tamp_compressor_init(&compressor, &conf, window.data()) == TAMP_OK &&
+              tamp_compressor_compress_and_flush(&compressor,
+                  reinterpret_cast<unsigned char*>(stream.data()), stream.size(), &written,
+                  reinterpret_cast<const unsigned char*>(raw.data()), raw.size(), &consumed,
+                  false) == TAMP_OK &&
+              consumed == raw.size(),
+        "compress a test member");
+    stream.resize(written);
+    return stream;
+}
+
+void append_u32(std::string& out, const std::size_t value) {
+    for (unsigned shift = 0U; shift < 32U; shift += 8U) {
+        out.push_back(static_cast<char>((value >> shift) & 0xFFU));
+    }
+}
+
+/** @brief Writes a package in the ext_pack.py layout. */
+void write_package(const std::string_view path, const std::vector<TestMember>& members) {
+    std::size_t offset = 6U;
+    for (const auto& member : members) {
+        offset += 14U + member.name.size();
+    }
+    std::string package = "NXT1", payloads;
+    package.push_back(static_cast<char>(members.size() & 0xFFU));
+    package.push_back(static_cast<char>(members.size() >> 8U));
+    for (const auto& member : members) {
+        const std::string payload =
+            member.tamp ? tamp_stream(member.data, member.window_bits) : member.data;
+        append_u32(package, offset + payloads.size());
+        append_u32(package, payload.size());
+        append_u32(package, static_cast<std::size_t>(
+                                static_cast<long>(member.data.size()) + member.raw_size_error));
+        package.push_back(member.tamp ? '\1' : '\0');
+        package.push_back(static_cast<char>(member.name.size()));
+        package += member.name;
+        payloads += payload;
+    }
+    write_test_file(path, package + payloads);
+}
+
+void test_package() {
+    std::string source, lines;
+    for (int index = 0; index < 60; ++index) {
+        source += "var value_" + std::to_string(index) + " = " + std::to_string(index * index) +
+                  "   # a comment that repeats\n";
+        lines += "{\"effect\":" + std::to_string(index) + "}\n";
+    }
+    lines += std::string(250, 'l') + "\n" + "last";
+    const std::string stored = "0123456789\nstored";
+    check(newmota::filesystem::ensure_directory("/ext") ==
+              newmota::filesystem::MutationResult::succeeded,
+        "create /ext");
+    write_package("/ext/demo.next", {{"demo.be", source, true}, {"effects.jsonl", lines, true},
+                                        {"raw.bin", stored, false}, {"empty", "", false}});
+    check(tamp_stream(source, 10U).size() < source.size(), "the source member compresses");
+
+    check(load_source("/ext/demo.next/demo.be") == source, "load a Tamp member");
+    check(load_source("/ext/demo.next/raw.bin") == stored, "load a stored member");
+
+    void* handle = be_fopen("/ext/demo.next/effects.jsonl", "r");
+    check(handle != nullptr && be_fsize(handle) == lines.size(), "Tamp member size is raw_size");
+    check(read_line(handle) == "{\"effect\":0}\n", "readline on a Tamp member");
+    check(be_ftell(handle) == 13, "position after a Tamp line");
+    check(be_fseek(handle, 3) == -1, "a Tamp member does not seek forward");
+    for (int index = 1; index < 60; ++index) {
+        (void)read_line(handle);
+    }
+    check(read_line(handle) == std::string(250, 'l') + "\n", "long line of a Tamp member");
+    check(read_line(handle) == "last\n", "last Tamp line without newline gets one");
+    check(read_line(handle).empty(), "end of a Tamp member");
+    check(be_fseek(handle, 0) == 0 && read_rest(handle) == lines, "rewind and read a Tamp member");
+    check(read_rest(handle).empty(), "read at the end of a Tamp member");
+    check(be_fclose(handle) == 0, "close a Tamp member");
+
+    handle = be_fopen("/ext/demo.next/raw.bin", "rb");
+    check(be_fsize(handle) == stored.size(), "stored member size");
+    check(be_fseek(handle, 3) == 0 && be_ftell(handle) == 3, "seek a stored member");
+    check(read_line(handle) == "3456789\n", "readline on a stored member");
+    check(read_rest(handle) == "stored", "read the rest of a stored member");
+    check(be_fseek(handle, 18) == -1, "seek past a stored member");
+    check(be_fclose(handle) == 0, "close a stored member");
+
+    handle = be_fopen("/ext/demo.next/empty", "r");
+    check(handle != nullptr && be_fsize(handle) == 0U && read_rest(handle).empty(), "empty member");
+    (void)be_fclose(handle);
+
+    check(be_fopen("/ext/demo.next/missing", "r") == nullptr &&
+              newmota::berry_file_open_result() == newmota::BerryFileOpenResult::not_found,
+        "missing member");
+    check(be_fopen("/ext/demo.next/", "r") == nullptr, "empty member name");
+    check(be_fopen("/ext/none.next/demo.be", "r") == nullptr &&
+              newmota::berry_file_open_result() == newmota::BerryFileOpenResult::not_found,
+        "missing package");
+    check(be_fopen("/ext/demo.next/raw.bin/x", "r") == nullptr, "member names are flat");
+    check(be_fopen("/lines.txt/raw.bin", "r") == nullptr, "a plain file is no package");
+    check(newmota::filesystem::ensure_directory("/data.next") ==
+              newmota::filesystem::MutationResult::succeeded,
+        "create /data.next");
+    write_test_file("/data.next/plain.txt", "plain\n");
+    handle = be_fopen("/data.next/plain.txt", "r");
+    check(handle != nullptr && read_line(handle) == "plain\n", "packages are only read in /ext");
+    (void)be_fclose(handle);
+}
+
+void test_package_rejects() {
+    const std::string text(400, 'x');
+    write_package("/ext/window.next", {{"window.be", text, true, 11U}});
+    check(be_fopen("/ext/window.next/window.be", "r") == nullptr &&
+              newmota::berry_file_open_result() == newmota::BerryFileOpenResult::failed,
+        "a window above 10 bits is rejected");
+
+    write_package("/ext/short.next", {{"short.be", text, true, 10U, 1}});
+    check(be_fopen("/ext/short.next/short.be", "r") == nullptr &&
+              newmota::berry_file_open_result() == newmota::BerryFileOpenResult::failed,
+        "a stream ending before raw_size fails the open");
+    write_package("/ext/long.next", {{"long.be", text, true, 10U, -1}});
+    check(be_fopen("/ext/long.next/long.be", "r") == nullptr &&
+              newmota::berry_file_open_result() == newmota::BerryFileOpenResult::failed,
+        "a stream running past raw_size fails the open");
+
+    write_package("/ext/stored.next", {{"stored.be", text, false, 10U, -1}});
+    check(be_fopen("/ext/stored.next/stored.be", "r") == nullptr,
+        "a stored member whose raw_size differs is rejected");
+
+    write_test_file("/ext/magic.next", "NXT0\1\0");
+    check(be_fopen("/ext/magic.next/a.be", "r") == nullptr, "a wrong magic is rejected");
+}
+
 /** @brief A handle kept across an unmount fails every access, and close still releases it. */
 void test_unmounted() {
     write_test_file("/kept.txt", "kept\n");
@@ -247,6 +414,8 @@ int main() {
     test_long_lines();
     test_read_seek_tell_size();
     test_empty_and_missing();
+    test_package();
+    test_package_rejects();
     test_unmounted();
     if (failures != 0) {
         return 1;

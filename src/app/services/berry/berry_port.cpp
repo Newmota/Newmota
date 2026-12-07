@@ -17,16 +17,23 @@
 #if USE_WEB_CONSOLE
 #include "newmota/console_history.h"
 #endif
+#if USE_BERRY_EXTENSIONS
+#include "support/tamp.h"
+#endif
 
 extern "C" {
 #include "be_sys.h"
 #include "berry.h"
 }
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <new>
+#include <string_view>
 
 namespace {
 
@@ -52,6 +59,316 @@ void FlushBerryLine() {
         berry_line.data());
     berry_line_length = 0;
 }
+
+#if USE_BERRY_EXTENSIONS
+using newmota::filesystem::FileReader;
+using newmota::filesystem::ReadResult;
+
+/** @brief A package is a `.next` file directly in this directory; `<package>/<member>` opens a
+ * member. */
+constexpr std::string_view kPackageDirectory = "/ext/";
+constexpr std::string_view kPackageSuffix = ".next";
+constexpr std::size_t kPackageIndexEntry = 14U; // offset, stored_size, raw_size, flags, name_len
+constexpr std::uint8_t kPackageTampFlag = 0x01U;
+constexpr std::size_t kPackageInputCapacity = 32U;
+
+/** @brief One open member of a `.next` package: a Tamp stream or stored bytes. */
+struct PackageMember final {
+    PackageMember* next{};
+    FileReader file{};
+    std::uint32_t payload{}, stored_size{}, raw_size{};
+    std::uint32_t position{}; /**< Raw bytes delivered. */
+    std::uint32_t consumed{}; /**< Payload bytes read from the file. */
+    std::uint8_t header_size{};
+    bool tamp{}, failed{};
+    TampConf conf{};
+    TampDecompressor decompressor{};
+    std::size_t input_used{}, input_size{};
+    std::array<unsigned char, kPackageInputCapacity> input{};
+    // A Tamp member's window follows the structure in the same allocation.
+};
+
+PackageMember* open_members = nullptr;
+
+[[nodiscard]] PackageMember* package_member(void* const handle) {
+    PackageMember* member = open_members;
+    while (member != nullptr && member != handle) {
+        member = member->next;
+    }
+    return member;
+}
+
+[[nodiscard]] std::uint32_t read_u32(const unsigned char* const bytes) {
+    return static_cast<std::uint32_t>(bytes[0]) | static_cast<std::uint32_t>(bytes[1]) << 8U |
+           static_cast<std::uint32_t>(bytes[2]) << 16U |
+           static_cast<std::uint32_t>(bytes[3]) << 24U;
+}
+
+[[nodiscard]] bool read_exact(FileReader& file, void* const data, const std::size_t size) {
+    std::size_t read = 0U;
+    return newmota::filesystem::read(file, data, size, read) == ReadResult::succeeded &&
+           read == size;
+}
+
+/** @brief Scans the package index from the file for @p name and returns its entry. */
+[[nodiscard]] ReadResult find_package_entry(FileReader& file, const std::string_view name,
+    std::array<unsigned char, kPackageIndexEntry>& entry) {
+    std::array<unsigned char, 6> header{};
+    if (!read_exact(file, header.data(), header.size()) ||
+        std::memcmp(header.data(), "NXT1", 4U) != 0) {
+        return ReadResult::failed;
+    }
+    const auto count = static_cast<unsigned>(header[4] | header[5] << 8U);
+    std::uint32_t next = static_cast<std::uint32_t>(header.size());
+    for (unsigned index = 0U; index < count; ++index) {
+        if (!read_exact(file, entry.data(), entry.size())) {
+            return ReadResult::failed;
+        }
+        const std::size_t length = entry[kPackageIndexEntry - 1U];
+        next += static_cast<std::uint32_t>(kPackageIndexEntry + length);
+        bool same = length == name.size();
+        for (std::size_t done = 0U; same && done < length;) {
+            std::array<char, 16> chunk{};
+            const std::size_t part = std::min(chunk.size(), length - done);
+            if (!read_exact(file, chunk.data(), part)) {
+                return ReadResult::failed;
+            }
+            same = std::memcmp(chunk.data(), name.data() + done, part) == 0;
+            done += part;
+        }
+        if (same) {
+            return ReadResult::succeeded;
+        }
+        if (newmota::filesystem::seek(file, next) != ReadResult::succeeded) {
+            return ReadResult::failed;
+        }
+    }
+    return ReadResult::not_found;
+}
+
+/** @brief Moves a member to its first raw byte. */
+[[nodiscard]] bool restart_member(PackageMember& member) {
+    member.position = 0U;
+    member.consumed = member.header_size;
+    member.input_used = member.input_size = 0U;
+    return newmota::filesystem::seek(member.file, member.payload + member.header_size) ==
+               ReadResult::succeeded &&
+           (!member.tamp || tamp_decompressor_init(&member.decompressor, &member.conf,
+                                reinterpret_cast<unsigned char*>(&member + 1),
+                                static_cast<std::uint8_t>(member.conf.window)) == TAMP_OK);
+}
+
+/** @brief Reads the next input bytes of a Tamp member; at the payload end the input stays empty. */
+[[nodiscard]] bool refill_member(PackageMember& member) {
+    member.input_used = 0U;
+    member.input_size =
+        std::min<std::size_t>(member.input.size(), member.stored_size - member.consumed);
+    member.consumed += static_cast<std::uint32_t>(member.input_size);
+    return member.input_size == 0U ||
+           read_exact(member.file, member.input.data(), member.input_size);
+}
+
+/**
+ * @brief Decompresses up to @p capacity bytes; fewer only where the stream ends.
+ * @return false on a read failure or corrupt stream.
+ */
+[[nodiscard]] bool inflate_member(PackageMember& member, unsigned char* const output,
+    const std::size_t capacity, std::size_t& made) {
+    made = 0U;
+    while (made < capacity) {
+        if (member.input_used == member.input_size && !refill_member(member)) {
+            return false;
+        }
+        std::size_t written = 0U, used = 0U;
+        const tamp_res result = tamp_decompressor_decompress(&member.decompressor, output + made,
+            capacity - made, &written, member.input.data() + member.input_used,
+            member.input_size - member.input_used, &used);
+        member.input_used += used;
+        made += written;
+        if (result < 0) {
+            return false;
+        }
+        if (written == 0U && member.input_used == member.input_size &&
+            member.consumed == member.stored_size) {
+            break; // The stream ended.
+        }
+    }
+    return true;
+}
+
+/** @brief Decompresses a Tamp member once; true when it holds exactly raw_size bytes. */
+[[nodiscard]] bool verify_member(PackageMember& member) {
+    std::array<unsigned char, 32> chunk{};
+    std::uint32_t total = 0U;
+    std::size_t made = 0U;
+    do {
+        if (!inflate_member(member, chunk.data(), chunk.size(), made)) {
+            return false;
+        }
+        total += static_cast<std::uint32_t>(made);
+    } while (made == chunk.size() && total <= member.raw_size);
+    return total == member.raw_size;
+}
+
+/**
+ * @brief Opens @p name inside the package file @p package.
+ *
+ * A Tamp member's window comes from its stream header and is rejected above
+ * NEWMOTA_TAMP_WINDOW_BITS_MAX, and the stream is decompressed once to check that it holds exactly
+ * raw_size bytes. A stored member's raw_size must equal its stored_size.
+ */
+[[nodiscard]] void* open_package_member(
+    const std::string_view package, const std::string_view name) {
+    FileReader file{};
+    ReadResult result = newmota::filesystem::open_reader(package, file);
+    std::array<unsigned char, kPackageIndexEntry> entry{};
+    if (result == ReadResult::succeeded) {
+        result = find_package_entry(file, name, entry);
+    }
+    const std::uint32_t offset = read_u32(entry.data()), stored = read_u32(entry.data() + 4),
+                        raw = read_u32(entry.data() + 8);
+    const bool tamp = (entry[12] & kPackageTampFlag) != 0U;
+    std::uint32_t size = 0U;
+    if (result == ReadResult::succeeded &&
+        (newmota::filesystem::file_size(file, size) != ReadResult::succeeded ||
+            (entry[12] & ~kPackageTampFlag) != 0U || offset > size || stored > size - offset ||
+            (!tamp && stored != raw) ||
+            newmota::filesystem::seek(file, offset) != ReadResult::succeeded)) {
+        result = ReadResult::failed;
+    }
+    TampConf conf{};
+    std::size_t header_size = 0U;
+    if (result == ReadResult::succeeded && tamp) {
+        std::array<unsigned char, 2> header{};
+        const std::size_t length = std::min<std::size_t>(header.size(), stored);
+        if (!read_exact(file, header.data(), length) ||
+            tamp_decompressor_read_header(&conf, header.data(), length, &header_size) != TAMP_OK ||
+            conf.window > NEWMOTA_TAMP_WINDOW_BITS_MAX || conf.use_custom_dictionary != 0U) {
+            result = ReadResult::failed;
+        }
+    }
+    void* const storage =
+        result == ReadResult::succeeded
+            ? std::malloc(sizeof(PackageMember) + (tamp ? std::size_t{1U} << conf.window : 0U))
+            : nullptr;
+    if (storage == nullptr) {
+        if (file.native != nullptr) {
+            (void)newmota::filesystem::close(file);
+        }
+        file_open_result = result == ReadResult::not_found ? newmota::BerryFileOpenResult::not_found
+                           : result == ReadResult::unavailable
+                               ? newmota::BerryFileOpenResult::unavailable
+                               : newmota::BerryFileOpenResult::failed;
+        return nullptr;
+    }
+    auto* const member = new (storage) PackageMember{};
+    member->file = file;
+    member->payload = offset;
+    member->stored_size = stored;
+    member->raw_size = raw;
+    member->header_size = static_cast<std::uint8_t>(header_size);
+    member->tamp = tamp;
+    member->conf = conf;
+    if (!restart_member(*member) ||
+        (tamp && !(verify_member(*member) && restart_member(*member)))) {
+        (void)newmota::filesystem::close(member->file);
+        member->~PackageMember();
+        std::free(member);
+        file_open_result = newmota::BerryFileOpenResult::failed;
+        return nullptr;
+    }
+    member->next = open_members;
+    open_members = member;
+    file_open_result = newmota::BerryFileOpenResult::opened;
+    return member;
+}
+
+/** @brief Reads raw member bytes; 0 at the end and, from then on, after an I/O error. */
+[[nodiscard]] std::size_t read_member(
+    PackageMember& member, void* const buffer, const std::size_t length) {
+    const std::size_t wanted = std::min<std::size_t>(length, member.raw_size - member.position);
+    if (member.failed || wanted == 0U) {
+        return 0U;
+    }
+    auto* const output = static_cast<unsigned char*>(buffer);
+    std::size_t made = 0U;
+    if (!member.tamp) {
+        member.failed =
+            newmota::filesystem::read(member.file, output, wanted, made) != ReadResult::succeeded ||
+            made != wanted;
+    } else {
+        member.failed = !inflate_member(member, output, wanted, made) || made != wanted;
+    }
+    if (member.failed) {
+        return 0U;
+    }
+    member.position += static_cast<std::uint32_t>(wanted);
+    return wanted;
+}
+
+/** @brief Seeks a stored member anywhere up to its end; a Tamp member only back to its start. */
+[[nodiscard]] int seek_member(PackageMember& member, const long offset) {
+    if (member.failed) {
+        return -1;
+    }
+    if (member.tamp) {
+        if (offset != 0) {
+            return -1;
+        }
+        member.failed = !restart_member(member);
+    } else {
+        if (offset < 0 || static_cast<unsigned long>(offset) > member.raw_size) {
+            return -1;
+        }
+        member.position = static_cast<std::uint32_t>(offset);
+        member.failed = newmota::filesystem::seek(member.file, member.payload + member.position) !=
+                        ReadResult::succeeded;
+    }
+    return member.failed ? -1 : 0;
+}
+
+/**
+ * @brief Reads one line as be_fgets does. A stored member reads ahead and seeks back to the line
+ * end, as plain files do; a Tamp member cannot seek back and reads byte by byte.
+ */
+[[nodiscard]] char* read_member_line(
+    PackageMember& member, char* const text, const std::size_t capacity) {
+    std::size_t length = 0U;
+    if (member.tamp) {
+        while (length < capacity && read_member(member, text + length, 1U) == 1U &&
+               text[length++] != '\n') {}
+    } else {
+        const std::uint32_t start = member.position;
+        length = read_member(member, text, capacity);
+        if (const auto* const newline = static_cast<const char*>(std::memchr(text, '\n', length));
+            newline != nullptr) {
+            length = static_cast<std::size_t>(newline - text) + 1U;
+            (void)seek_member(member, static_cast<long>(start + length));
+        }
+    }
+    if (member.failed || length == 0U) {
+        return nullptr;
+    }
+    if (text[length - 1U] != '\n' && length < capacity) {
+        text[length++] = '\n';
+    }
+    text[length] = '\0';
+    return text;
+}
+
+/** @brief Closes a member and releases its state. */
+[[nodiscard]] int close_member(PackageMember* const member) {
+    PackageMember** link = &open_members;
+    while (*link != member) {
+        link = &(*link)->next;
+    }
+    *link = member->next;
+    const bool closed = newmota::filesystem::close(member->file);
+    member->~PackageMember();
+    std::free(member);
+    return closed ? 0 : -1;
+}
+#endif
 
 } // namespace
 
@@ -110,6 +427,15 @@ extern "C" void* be_fopen(const char* const filename, const char* const modes) {
     if (filename == nullptr || filename[0] == '\0') {
         return nullptr;
     }
+#if USE_BERRY_EXTENSIONS
+    const std::string_view path{filename};
+    if (const auto end = path.find('/', kPackageDirectory.size());
+        path.substr(0U, kPackageDirectory.size()) == kPackageDirectory &&
+        end != std::string_view::npos && end >= kPackageDirectory.size() + kPackageSuffix.size() &&
+        path.substr(end - kPackageSuffix.size(), kPackageSuffix.size()) == kPackageSuffix) {
+        return open_package_member(path.substr(0U, end), path.substr(end + 1U));
+    }
+#endif
 
     newmota::filesystem::FileReader reader{};
     switch (newmota::filesystem::open_reader(filename, reader)) {
@@ -132,6 +458,11 @@ extern "C" void* be_fopen(const char* const filename, const char* const modes) {
 
 /** @brief Closes a Berry streaming reader and releases its transient cache. */
 extern "C" int be_fclose(void* const handle) {
+#if USE_BERRY_EXTENSIONS
+    if (auto* const member = package_member(handle)) {
+        return close_member(member);
+    }
+#endif
     newmota::filesystem::FileReader reader{handle};
     return newmota::filesystem::close(reader) ? 0 : -1;
 }
@@ -143,6 +474,11 @@ extern "C" size_t be_fwrite(void*, const void*, size_t) {
 
 /** @brief Reads one parser chunk from a Berry LittleFS handle. */
 extern "C" size_t be_fread(void* const handle, void* const buffer, const size_t length) {
+#if USE_BERRY_EXTENSIONS
+    if (auto* const member = package_member(handle)) {
+        return read_member(*member, buffer, length);
+    }
+#endif
     newmota::filesystem::FileReader reader{handle};
     std::size_t read = 0U;
     return newmota::filesystem::read(reader, buffer, length, read) ==
@@ -167,6 +503,11 @@ extern "C" char* be_fgets(void* const handle, void* const buffer, const int size
     newmota::filesystem::FileReader reader{handle};
     auto* const text = static_cast<char*>(buffer);
     const auto capacity = static_cast<std::size_t>(size - 1);
+#if USE_BERRY_EXTENSIONS
+    if (auto* const member = package_member(handle)) {
+        return read_member_line(*member, text, capacity);
+    }
+#endif
     std::uint32_t start = 0U;
     std::size_t read = 0U;
     if (newmota::filesystem::tell(reader, start) != ReadResult::succeeded ||
@@ -196,6 +537,11 @@ extern "C" int be_fseek(void* const handle, const long offset) {
     if (offset < 0 || static_cast<long>(position) != offset) { // Out of range for any volume.
         return -1;
     }
+#if USE_BERRY_EXTENSIONS
+    if (auto* const member = package_member(handle)) {
+        return seek_member(*member, offset);
+    }
+#endif
     newmota::filesystem::FileReader reader{handle};
     return newmota::filesystem::seek(reader, position) == newmota::filesystem::ReadResult::succeeded
                ? 0
@@ -204,6 +550,11 @@ extern "C" int be_fseek(void* const handle, const long offset) {
 
 /** @brief Reports the byte offset of a Berry file, or -1 on failure or above LONG_MAX. */
 extern "C" long int be_ftell(void* const handle) {
+#if USE_BERRY_EXTENSIONS
+    if (auto* const member = package_member(handle)) {
+        return static_cast<long int>(member->position);
+    }
+#endif
     newmota::filesystem::FileReader reader{handle};
     std::uint32_t offset = 0U;
     if (newmota::filesystem::tell(reader, offset) != newmota::filesystem::ReadResult::succeeded) {
@@ -220,6 +571,11 @@ extern "C" long int be_fflush(void*) {
 
 /** @brief Reports the size in bytes of a Berry file, or 0 on failure. */
 extern "C" size_t be_fsize(void* const handle) {
+#if USE_BERRY_EXTENSIONS
+    if (auto* const member = package_member(handle)) {
+        return member->raw_size;
+    }
+#endif
     newmota::filesystem::FileReader reader{handle};
     std::uint32_t size = 0U;
     return newmota::filesystem::file_size(reader, size) ==

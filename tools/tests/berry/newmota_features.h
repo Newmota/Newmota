@@ -11,5 +11,6 @@
 #pragma once
 
 #define NEWMOTA_FILESYSTEM_ENABLED 1
+#define USE_BERRY_EXTENSIONS 1
 #define USE_SDCARD 0
 #define USE_WEB_CONSOLE 0
