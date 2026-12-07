@@ -47,6 +47,10 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
         "Core services",
         "Berry add_driver hooks, Driver class and add_cmd commands, as in Tasmota.",
     ),
+    "USE_BERRY_EXTENSIONS": (
+        "Core services",
+        "Berry extensions: driver files and packages in /ext.",
+    ),
     "USE_BERRY_ULP": (
         "Core services",
         "Berry ULP module: load and run ULP coprocessor programs, wake from deep sleep.",
@@ -358,6 +362,7 @@ DEPENDENCY_REASONS: dict[str | tuple[str, str], str] = {
     "USE_BERRY": "ships a Berry module",
     "USE_BERRY_WEBCLIENT": "adds client TLS to Berry webclient",
     ("USE_MATTER", "USE_BERRY"): "the stack above authentication is written in Berry",
+    ("USE_BERRY_EXTENSIONS", "USE_BERRY_DRIVERS"): "each extension runs as a Berry driver",
     ("USE_BERRY_PERSIST", "USE_BERRY"): "a module of the Berry runtime",
     ("USE_DISPLAY_FONTS", "USE_DISPLAY"): "fonts are drawn for a display",
     ("USE_LVGL", "USE_DISPLAY"): "LVGL renders to the display panel",

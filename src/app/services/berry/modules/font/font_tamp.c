@@ -9,18 +9,11 @@
   (at your option) any later version.
 */
 /** @file font_tamp.c
- * @brief Compiles the decompressor the font build stages beside the feature header.
- *
- * tamp's generic file names would collide in the flat source folders of some SDKs, so its
- * sources are included here and no other file sees its headers.
+ * @brief Decompresses font blocks with the shared Tamp decompressor (support/tamp.c).
  */
 #include "services/berry/modules/font/font_tamp.h"
 
-#define TAMP_STREAM 0
-
-#pragma GCC diagnostic ignored "-Wundef"
-#include "tamp/common.c"
-#include "tamp/decompressor.c"
+#include "support/tamp.h"
 
 enum { FONT_WINDOW_BITS = 8 };
 

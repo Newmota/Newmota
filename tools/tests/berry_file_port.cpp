@@ -44,7 +44,8 @@ void check(const bool condition, const char* const what) {
     }
 }
 
-bool flash_read(const void*, const std::uint32_t offset, void* const buffer, const std::size_t size) {
+bool flash_read(
+    const void*, const std::uint32_t offset, void* const buffer, const std::size_t size) {
     std::memcpy(buffer, flash.data() + offset, size);
     return true;
 }
@@ -64,8 +65,8 @@ bool flash_sync(const void*) {
     return true;
 }
 
-int lfs_flash_read(const lfs_config*, const lfs_block_t block, const lfs_off_t offset, void* const buffer,
-    const lfs_size_t size) {
+int lfs_flash_read(const lfs_config*, const lfs_block_t block, const lfs_off_t offset,
+    void* const buffer, const lfs_size_t size) {
     return flash_read(nullptr, block * kBlockSize + offset, buffer, size) ? 0 : LFS_ERR_IO;
 }
 

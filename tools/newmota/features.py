@@ -991,6 +991,10 @@ OPTIONAL_FEATURES = {
         dependencies=("USE_BERRY",),
         profiles=STANDARD_PROFILES,
     ),
+    # Berry extensions in /ext, each run as a driver; selects the shared Tamp decompressor.
+    "USE_BERRY_EXTENSIONS": FeatureSpec(
+        (), dependencies=("USE_BERRY_DRIVERS",), profiles=STANDARD_PROFILES
+    ),
     # Tasmota's DeepSleepTime; the families add their native deep-sleep entry.
     "USE_DEEPSLEEP": FeatureSpec(
         (
@@ -1753,6 +1757,8 @@ def _requirements(
         sources.append(f"platform/{platform}/spi_controller.cpp")
     if values["USE_BERRY_SOLIDIFY"]:
         sources.append("app/services/berry/modules/newmota/solidified_drivers.c")
+    if values["USE_TAMP"]:
+        sources.append("app/support/tamp.c")
     if values["USE_BERRY"] and values["USE_WS2812"]:
         sources.append("app/services/berry/modules/led_strip/led_strip_module.cpp")
     if values["USE_BERRY"] and values["USE_SERIAL"]:
@@ -2100,6 +2106,8 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
             )
     # Code shared by the DVP and CSI cameras: the Berry module, commands and settings.
     values["USE_CAMERA"] = values["USE_WEBCAM"] or values["USE_CSI_WEBCAM"]
+    # One Tamp decompressor for the fonts and Berry extensions; derived, never selected.
+    values["USE_TAMP"] = values["USE_DISPLAY_FONTS"] or values["USE_BERRY_EXTENSIONS"]
     # Driver classes a personal environment builds in; derived from its solidify list.
     values["USE_BERRY_SOLIDIFY"] = values["USE_BERRY"] and bool(environment.solidify)
     values["USE_SENSORS"] = any(
@@ -2404,6 +2412,10 @@ def resolve_features(
 
     cmake.extend(cmake_codec_settings(sources))
     write_if_changed(directory / "requirements.cmake", "\n".join(cmake))
+    if selected_values["USE_TAMP"]:
+        from newmota.tamp import stage_tamp
+
+        stage_tamp(directory)
     if selected_values["USE_DISPLAY_FONTS"]:
         from newmota.fonts import generate_fonts
 

@@ -1264,12 +1264,18 @@ def stage_project_sources(
     for original, destination in sources.items():
         copy_if_changed(original, destination)
     copy_if_changed(context.features.header, include_dir / "newmota_features.h")
-    if context.features.enabled("USE_DISPLAY_FONTS"):
-        from newmota.fonts import GENERATED
+    generated: list[str] = []
+    if context.features.enabled("USE_TAMP"):
+        from newmota.tamp import STAGED
 
-        for name in GENERATED:
-            (include_dir / name).parent.mkdir(parents=True, exist_ok=True)
-            copy_if_changed(context.features.header.parent / name, include_dir / name)
+        generated.extend(STAGED)
+    if context.features.enabled("USE_DISPLAY_FONTS"):
+        from newmota.fonts import HEADER
+
+        generated.append(HEADER)
+    for name in generated:
+        (include_dir / name).parent.mkdir(parents=True, exist_ok=True)
+        copy_if_changed(context.features.header.parent / name, include_dir / name)
     copy_if_changed(context.hardware.header, include_dir / context.hardware.header.name)
     copy_if_changed(
         context.hardware.names_header,
