@@ -335,6 +335,24 @@ class SdState final {
         return error_ == FR_OK ? ReadResult::succeeded : ReadResult::failed;
     }
 
+    [[nodiscard]] ReadResult tell(FileReader& reader, std::uint32_t& offset) {
+        const auto* const native = static_cast<NativeFile*>(reader.native);
+        if (native == nullptr) {
+            return ReadResult::invalid_path;
+        }
+        offset = static_cast<std::uint32_t>(f_tell(&native->file));
+        return ReadResult::succeeded;
+    }
+
+    [[nodiscard]] ReadResult file_size(FileReader& reader, std::uint32_t& size) {
+        const auto* const native = static_cast<NativeFile*>(reader.native);
+        if (native == nullptr) {
+            return ReadResult::invalid_path;
+        }
+        size = static_cast<std::uint32_t>(f_size(&native->file));
+        return ReadResult::succeeded;
+    }
+
     [[nodiscard]] ReadResult stat(
         const std::string_view path, EntryType& type, std::uint32_t& size) {
         if (filesystem_ == nullptr) {
@@ -585,6 +603,14 @@ bool close(FileReader& reader) {
 
 ReadResult seek(FileReader& reader, const std::uint32_t offset) {
     return state.seek(reader, offset);
+}
+
+ReadResult tell(FileReader& reader, std::uint32_t& offset) {
+    return state.tell(reader, offset);
+}
+
+ReadResult file_size(FileReader& reader, std::uint32_t& size) {
+    return state.file_size(reader, size);
 }
 
 ReadResult stat(const std::string_view path, EntryType& type, std::uint32_t& size) {

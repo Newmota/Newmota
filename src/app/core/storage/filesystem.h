@@ -101,6 +101,10 @@ struct FileWriter final {
 [[nodiscard]] bool close(FileWriter& writer);
 /** @brief Positions a live reader at the supplied absolute byte offset. */
 [[nodiscard]] ReadResult seek(FileReader& reader, std::uint32_t offset);
+/** @brief Reports the absolute byte offset of a live reader. */
+[[nodiscard]] ReadResult tell(FileReader& reader, std::uint32_t& offset);
+/** @brief Reports the size in bytes of the file behind a live reader. */
+[[nodiscard]] ReadResult file_size(FileReader& reader, std::uint32_t& size);
 /** @brief Reports entry type and file size without reading contents. */
 [[nodiscard]] ReadResult stat(std::string_view path, EntryType& type, std::uint32_t& size);
 

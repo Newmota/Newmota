@@ -106,6 +106,8 @@ COMMA := ,
 HOST_TEST_FLAGS := -std=c++17 -fno-exceptions -fno-rtti -Wall -Wextra -Wconversion -Werror
 HOST_APP_INC := -Isrc/app -Isrc/app/include -Isrc/platform/include
 COREMQTT := src/third_party/coremqtt/v2.3.1
+# The ESP firmware's LittleFS configuration; it is the strictest, as it compiles out malloc.
+HOST_LFS_DEFS := -DLFS_MULTIVERSION -DLFS_NO_DEBUG -DLFS_NO_ERROR -DLFS_NO_MALLOC -DLFS_NO_WARN
 host_test = $(HOST_CXX) $(HOST_TEST_FLAGS) $(2) -o build/host/$(1)-test && build/host/$(1)-test
 
 test-host:
@@ -132,6 +134,9 @@ test-host:
 	@$(HOST_CC) -std=c11 -DMQTT_DO_NOT_USE_CUSTOM_CONFIG=1 -Wall -Wextra -Wconversion -Werror \
 		-I$(COREMQTT)/include -I$(COREMQTT)/interface \
 		-c $(COREMQTT)/core_mqtt_serializer.c -o build/host/core-mqtt-serializer.o
+	@$(HOST_CC) -std=c99 $(HOST_LFS_DEFS) -c src/third_party/littlefs/lfs.c -o build/host/lfs.o
+	@$(HOST_CC) -std=c99 $(HOST_LFS_DEFS) -c src/third_party/littlefs/lfs_util.c -o build/host/lfs-util.o
+	@$(call host_test,berry-file-port,-fsanitize=address$(COMMA)undefined -fno-omit-frame-pointer $(HOST_LFS_DEFS) $(HOST_APP_INC) -Itools/tests/berry -isystem src/third_party/littlefs -Isrc/third_party/berry/src -Isrc/third_party/berry/default src/app/core/storage/filesystem.cpp src/app/services/berry/berry_port.cpp tools/tests/berry_file_port.cpp build/host/lfs.o build/host/lfs-util.o)
 	@$(call host_test,mqtt-codec,$(HOST_APP_INC) -I$(COREMQTT)/include -I$(COREMQTT)/interface -Itools/tests/mqtt src/app/services/mqtt/mqtt_wire.cpp src/app/services/mqtt/mqtt_codec.cpp tools/tests/mqtt_codec.cpp build/host/core-mqtt-serializer.o)
 	@PYTHONPATH=tools $(PYTHON) -m unittest discover -s tools/tests -p 'test_*.py'
 

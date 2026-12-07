@@ -405,7 +405,8 @@ class FilesystemState final {
             return ReadResult::too_large;
         }
 
-        const lfs_ssize_t read = lfs_file_read(&filesystem_, &file, data, file_size);
+        const lfs_ssize_t read =
+            lfs_file_read(&filesystem_, &file, data, static_cast<lfs_size_t>(file_size));
         if (read != file_size) {
             error_ = read < 0 ? static_cast<int>(read) : LFS_ERR_IO;
             (void)lfs_file_close(&filesystem_, &file);
@@ -457,6 +458,9 @@ class FilesystemState final {
     [[nodiscard]] ReadResult read(
         FileReader& reader, void* const data, const std::size_t capacity, std::size_t& size) {
         size = 0U;
+        if (!mounted_) {
+            return ReadResult::unavailable;
+        }
         auto* const native = static_cast<NativeFile*>(reader.native);
         if (native == nullptr || (data == nullptr && capacity != 0U) ||
             capacity > static_cast<std::size_t>(LFS_FILE_MAX)) {
@@ -502,14 +506,47 @@ class FilesystemState final {
     }
 
     [[nodiscard]] ReadResult seek(FileReader& reader, std::uint32_t offset) {
+        if (!mounted_)
+            return ReadResult::unavailable;
         auto* native = static_cast<NativeFile*>(reader.native);
         if (!native || offset > LFS_FILE_MAX)
             return ReadResult::invalid_path;
-        const auto result = lfs_file_seek(&filesystem_, &native->file, offset, LFS_SEEK_SET);
+        const auto result = lfs_file_seek(
+            &filesystem_, &native->file, static_cast<lfs_soff_t>(offset), LFS_SEEK_SET);
         if (result < 0) {
             error_ = result;
             return ReadResult::failed;
         }
+        return ReadResult::succeeded;
+    }
+
+    [[nodiscard]] ReadResult tell(FileReader& reader, std::uint32_t& offset) {
+        if (!mounted_)
+            return ReadResult::unavailable;
+        auto* native = static_cast<NativeFile*>(reader.native);
+        if (!native)
+            return ReadResult::invalid_path;
+        const auto result = lfs_file_tell(&filesystem_, &native->file);
+        if (result < 0) {
+            error_ = result;
+            return ReadResult::failed;
+        }
+        offset = static_cast<std::uint32_t>(result);
+        return ReadResult::succeeded;
+    }
+
+    [[nodiscard]] ReadResult file_size(FileReader& reader, std::uint32_t& size) {
+        if (!mounted_)
+            return ReadResult::unavailable;
+        auto* native = static_cast<NativeFile*>(reader.native);
+        if (!native)
+            return ReadResult::invalid_path;
+        const auto result = lfs_file_size(&filesystem_, &native->file);
+        if (result < 0) {
+            error_ = result;
+            return ReadResult::failed;
+        }
+        size = static_cast<std::uint32_t>(result);
         return ReadResult::succeeded;
     }
 
@@ -589,7 +626,8 @@ class FilesystemState final {
             return MutationResult::failed;
         }
 
-        const lfs_ssize_t written = lfs_file_write(&filesystem_, &file, data, size);
+        const lfs_ssize_t written =
+            lfs_file_write(&filesystem_, &file, data, static_cast<lfs_size_t>(size));
         if (written != static_cast<lfs_ssize_t>(size)) {
             error_ = written < 0 ? static_cast<int>(written) : LFS_ERR_IO;
             (void)lfs_file_close(&filesystem_, &file);
@@ -943,6 +981,30 @@ ReadResult seek(FileReader& reader, const std::uint32_t offset) {
     return state.seek(reader, offset);
 }
 
+/** @brief Reports the position of a streaming reader on its own volume. */
+ReadResult tell(FileReader& reader, std::uint32_t& offset) {
+#if USE_SDCARD
+    if (reader.native != nullptr && sd::handle_volume(reader.native) == Volume::sd) {
+        last_volume = Volume::sd;
+        return sd::tell(reader, offset);
+    }
+    last_volume = Volume::flash;
+#endif
+    return state.tell(reader, offset);
+}
+
+/** @brief Reports the file size of a streaming reader on its own volume. */
+ReadResult file_size(FileReader& reader, std::uint32_t& size) {
+#if USE_SDCARD
+    if (reader.native != nullptr && sd::handle_volume(reader.native) == Volume::sd) {
+        last_volume = Volume::sd;
+        return sd::file_size(reader, size);
+    }
+    last_volume = Volume::flash;
+#endif
+    return state.file_size(reader, size);
+}
+
 /** @brief Reports one entry on the volume that owns @p path. */
 ReadResult stat(const std::string_view path, EntryType& type, std::uint32_t& size) {
 #if USE_SDCARD
@@ -1125,6 +1187,14 @@ bool close(FileWriter& writer) {
 }
 
 ReadResult seek(FileReader&, std::uint32_t) {
+    return ReadResult::unavailable;
+}
+
+ReadResult tell(FileReader&, std::uint32_t&) {
+    return ReadResult::unavailable;
+}
+
+ReadResult file_size(FileReader&, std::uint32_t&) {
     return ReadResult::unavailable;
 }
 

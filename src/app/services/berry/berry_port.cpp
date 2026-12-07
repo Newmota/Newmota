@@ -25,6 +25,7 @@ extern "C" {
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 
 namespace {
@@ -150,19 +151,66 @@ extern "C" size_t be_fread(void* const handle, void* const buffer, const size_t 
                : 0U;
 }
 
-/** @brief Rejects Berry line reads in the initial read-only bridge. */
-extern "C" char* be_fgets(void*, void*, int) {
-    return nullptr;
+/**
+ * @brief Reads one line of at most @p size - 1 bytes, including its newline, as fgets.
+ *
+ * As Tasmota, a last line without a newline gets one, and a size of 2 or less fails. A read
+ * past the newline is undone with a seek; if that seek fails, the read-ahead bytes stay in the
+ * returned line, as the position is already past them.
+ * @return @p buffer, or nullptr at end of file or on a read failure.
+ */
+extern "C" char* be_fgets(void* const handle, void* const buffer, const int size) {
+    if (buffer == nullptr || size <= 2) {
+        return nullptr;
+    }
+    using newmota::filesystem::ReadResult;
+    newmota::filesystem::FileReader reader{handle};
+    auto* const text = static_cast<char*>(buffer);
+    const auto capacity = static_cast<std::size_t>(size - 1);
+    std::uint32_t start = 0U;
+    std::size_t read = 0U;
+    if (newmota::filesystem::tell(reader, start) != ReadResult::succeeded ||
+        newmota::filesystem::read(reader, text, capacity, read) != ReadResult::succeeded ||
+        read == 0U) {
+        return nullptr;
+    }
+    std::size_t length = read;
+    if (const auto* const newline = static_cast<const char*>(std::memchr(text, '\n', read));
+        newline != nullptr) {
+        length = static_cast<std::size_t>(newline - text) + 1U;
+        if (length < read &&
+            newmota::filesystem::seek(reader, start + static_cast<std::uint32_t>(length)) !=
+                ReadResult::succeeded) {
+            length = read;
+        }
+    } else if (length < capacity) {
+        text[length++] = '\n';
+    }
+    text[length] = '\0';
+    return text;
 }
 
-/** @brief Rejects Berry file seeks in the initial read-only bridge. */
-extern "C" int be_fseek(void*, long) {
-    return -1;
+/** @brief Moves a Berry file to an absolute byte offset; 0 on success, -1 on failure. */
+extern "C" int be_fseek(void* const handle, const long offset) {
+    const auto position = static_cast<std::uint32_t>(offset);
+    if (offset < 0 || static_cast<long>(position) != offset) { // Out of range for any volume.
+        return -1;
+    }
+    newmota::filesystem::FileReader reader{handle};
+    return newmota::filesystem::seek(reader, position) == newmota::filesystem::ReadResult::succeeded
+               ? 0
+               : -1;
 }
 
-/** @brief Reports no Berry file position in the initial read-only bridge. */
-extern "C" long int be_ftell(void*) {
-    return -1;
+/** @brief Reports the byte offset of a Berry file, or -1 on failure or above LONG_MAX. */
+extern "C" long int be_ftell(void* const handle) {
+    newmota::filesystem::FileReader reader{handle};
+    std::uint32_t offset = 0U;
+    if (newmota::filesystem::tell(reader, offset) != newmota::filesystem::ReadResult::succeeded) {
+        return -1;
+    }
+    const auto position = static_cast<long int>(offset); // Negative only with a 32-bit long.
+    return position < 0 ? -1 : position;
 }
 
 /** @brief Rejects Berry file flushing in the initial read-only bridge. */
@@ -170,9 +218,14 @@ extern "C" long int be_fflush(void*) {
     return -1;
 }
 
-/** @brief Reports zero size without the general Berry file API. */
-extern "C" size_t be_fsize(void*) {
-    return 0;
+/** @brief Reports the size in bytes of a Berry file, or 0 on failure. */
+extern "C" size_t be_fsize(void* const handle) {
+    newmota::filesystem::FileReader reader{handle};
+    std::uint32_t size = 0U;
+    return newmota::filesystem::file_size(reader, size) ==
+                   newmota::filesystem::ReadResult::succeeded
+               ? size
+               : 0U;
 }
 
 /** @brief Reports that Berry directory queries are not integrated yet. */
