@@ -224,7 +224,7 @@ RestartReason restart_reason() {
  * @brief Counts candidate warm resets without enabling unqualified boot protection.
  * Only software, watchdog and panic resets continue a valid record. Every other
  * cause starts at one. The count remains diagnostic until SRAM retention through
- * the bootloader has been qualified; availability stays false so autoexec fails closed.
+ * the bootloader has been qualified; availability stays false.
  */
 FastRestartInfo begin_fast_restart_tracking() {
     const auto reason = restart_reason();

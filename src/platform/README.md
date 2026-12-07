@@ -38,8 +38,8 @@ AmebaD counts quick application restarts in SDK user backup register 3, with a m
 and inverse count in the same word. Software and watchdog resets continue a valid count;
 power-on, brownout, deep-sleep wakes, unknown reset causes and invalid records start at 1.
 The count saturates at 255 and clears after ten seconds of runtime or before the automatic
-Safeboot handoff. Safeboot does not count boots. This enables protected Berry `autoexec.be`
-and the shared boot-loop fallback without flash writes. Backup registers 1, 4 and 5 remain
+Safeboot handoff. Safeboot does not count boots. This enables the shared boot-loop fallback
+without flash writes. Backup registers 1, 4 and 5 remain
 owned by deep sleep; register 2 remains available to the SDK's factory tests. Retention and
 boot-loop recovery still need hardware qualification.
 
@@ -50,8 +50,8 @@ valid count; other reset causes and invalid records start at 1. It saturates at 
 clears after ten seconds of runtime. Counts above 1 appear in the existing startup log.
 This is a retention candidate for BK7231N and BK7238: bootloader SRAM preservation,
 warm-reset paths, cold starts and stable-window clearing still need hardware checks.
-The boot guard continues to report retention unavailable, so Beken skips `autoexec.be`
-and does not reduce a boot. The diagnostic count makes no flash writes.
+The boot guard continues to report retention unavailable, so Beken does not reduce a
+boot. The diagnostic count makes no flash writes.
 
 Bouffalo maintains the same diagnostic record in the SDK's no-init SRAM region on
 BL602, BL616 and BL618DG. Unknown resets continue a valid count; deep-sleep wakes
@@ -59,8 +59,7 @@ and invalid records start at 1. The count saturates at 255 and clears after ten
 seconds, before the existing `FW` boot confirmation. No-init placement excludes
 BSS initialization and heap use; it does not establish reset retention or a fresh
 count after power cycling. Those checks remain open on every target. The boot
-guard reports retention unavailable, so `autoexec.be` stays skipped and the count
-does not reduce a boot. The diagnostic record adds no flash writes.
+guard reports retention unavailable, so the count does not reduce a boot. The diagnostic record adds no flash writes.
 
 The common platform contracts cover clocks and sleep, GPIO, filesystem block access,
 networking, web request handoff, MQTT streams, critical settings, and platform identity.

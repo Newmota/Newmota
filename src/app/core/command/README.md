@@ -208,7 +208,7 @@ and LVGL by hand. A reduced boot logs an error, adds `"BootLoop":<count>` to `St
 shows the count on the web Information page.
 
 The count is kept on ESP chips with RTC memory and on Pico. ESP32-C2, Beken, Bouffalo, and
-AmebaD have no retained count, so they never reduce a boot and always skip `autoexec.be`.
+AmebaD have no retained count, so they never reduce a boot and always run `autoexec.be`.
 
 ## Energy Status 9
 

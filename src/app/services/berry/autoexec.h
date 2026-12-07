@@ -23,7 +23,6 @@ enum class AutoexecState : std::uint8_t {
     not_found,
     disabled,
     boot_loop,
-    protection_unavailable,
     storage_unavailable,
     failed,
 };
@@ -50,7 +49,6 @@ class AutoexecService final {
     std::uint8_t fast_restart_count_{};
     AutoexecState state_{AutoexecState::waiting};
     bool disabled_{};
-    bool tracking_available_{};
 };
 
 } // namespace newmota

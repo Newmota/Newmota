@@ -297,7 +297,7 @@ FastRestartInfo begin_fast_restart_tracking() {
     StoreFastRestartCount(count);
     return {count, true};
 #else
-    // Without supported no-init storage, keep autoexec.be disabled.
+    // Without supported no-init storage there is no count.
     return {};
 #endif
 }

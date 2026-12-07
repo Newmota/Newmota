@@ -29,7 +29,6 @@ void AutoexecService::initialize(const bool disabled) {
     fast_restart_count_ = restart.count;
     state_ = AutoexecState::waiting;
     disabled_ = disabled;
-    tracking_available_ = restart.available;
 }
 
 /** @brief Runs autoexec.be once unless disabled or the boot guard reports a loop. */
@@ -40,10 +39,6 @@ void AutoexecService::poll() {
             AddLog(LogLevel::info, "BRY: autoexec.be disabled by SetOption153");
         } else if (!filesystem::is_mounted()) {
             state_ = AutoexecState::storage_unavailable;
-        } else if (!tracking_available_) {
-            state_ = AutoexecState::protection_unavailable;
-            AddLog(
-                LogLevel::error, "BRY: autoexec.be skipped; retained boot protection unavailable");
         } else if (boot_guard().reduced()) {
             state_ = AutoexecState::boot_loop;
             AddLog(LogLevel::error, "BRY: autoexec.be skipped after %u fast boots",
