@@ -56,7 +56,8 @@ class ExtensionService final {
 
     /**
      * @brief Starts every extension in `/ext` once, in name order, each in its own protected
-     * call; runs before autoexec.be, as Tasmota loads its `.tapp` files.
+     * call; runs before autoexec.be, as Tasmota loads its `.tapp` files. Skipped, as
+     * autoexec.be, when the boot guard reports a boot loop.
      */
     void poll();
 

@@ -16,6 +16,7 @@
 #include "services/berry/extensions.h"
 
 #include "core/storage/filesystem.h"
+#include "core/system/boot_guard.h"
 #include "newmota/log.h"
 #include "services/berry/berry_service.h"
 #include "support/json.h"
@@ -38,8 +39,8 @@ namespace {
 constexpr std::string_view kDirectory = "/ext";
 constexpr std::string_view kPackageSuffix = ".next";
 constexpr std::string_view kManifestPrefix = "#@ extension:";
-constexpr std::size_t kManifestCapacity = 1024U; ///< The first line, with its line end.
-constexpr std::size_t kPathCapacity = 192U; ///< As the filesystem's path limit.
+constexpr std::size_t kManifestCapacity = 1024U; ///< The first line, without its line end.
+constexpr std::size_t kPathCapacity = 192U;      ///< As the filesystem's path limit.
 constexpr std::size_t kClassCapacity = 64U;
 
 constexpr const char* kManifestErrors[] = {
@@ -60,7 +61,7 @@ struct ExtensionWork final {
 
 /** @brief Manifest scratch, freed before the main file is compiled. */
 struct ManifestScratch final {
-    std::array<char, kManifestCapacity + 1U> line;
+    std::array<char, kManifestCapacity + 3U> line; ///< With CR LF and the NUL.
     std::array<support::JsonToken, kExtensionManifestTokens> tokens;
 };
 
@@ -68,9 +69,18 @@ struct ManifestScratch final {
  * the name order without a list of names. */
 bool VisitExtension(void* const context, const filesystem::DirectoryEntry& entry) {
     auto& work = *static_cast<ExtensionWork*>(context);
-    if (entry.type != filesystem::EntryType::file || extension_id(entry.name).empty() ||
-        entry.name.size() >= work.name.size() ||
-        (work.listed && entry.name <= std::string_view{work.previous.data()}) ||
+    const auto id = extension_id(entry.name);
+    if (entry.type != filesystem::EntryType::file || id.empty()) {
+        return true;
+    }
+    if (entry.name.size() >= work.name.size()) {
+        if (!work.listed) { // The first pass visits every entry, so this logs once.
+            AddLog(LogLevel::error, "EXT: %.*s: name too long", static_cast<int>(id.size()),
+                id.data());
+        }
+        return true;
+    }
+    if ((work.listed && entry.name <= std::string_view{work.previous.data()}) ||
         (work.found && entry.name >= std::string_view{work.name.data()})) {
         return true;
     }
@@ -96,14 +106,16 @@ bool VisitExtension(void* const context, const filesystem::DirectoryEntry& entry
         be_fgets(file, scratch->line.data(), static_cast<int>(scratch->line.size()));
     (void)be_fclose(file);
     std::string_view line = text == nullptr ? std::string_view{} : std::string_view{text};
-    // be_fgets ends a short last line with a newline, so a line without one filled the buffer.
-    if (!line.empty() && line.back() != '\n') {
+    // be_fgets ends a last line without a line end with a newline while there is room, so a
+    // line without one filled the buffer.
+    const bool ended = line.empty() || line.back() == '\n';
+    if (!line.empty() && ended) {
+        line.remove_suffix(line.size() > 1U && line[line.size() - 2U] == '\r' ? 2U : 1U);
+    }
+    if (!ended || line.size() > kManifestCapacity) {
         return line.substr(0U, kManifestPrefix.size()) == kManifestPrefix
                    ? "manifest longer than 1 KiB"
                    : kManifestErrors[static_cast<std::size_t>(ExtensionManifestResult::missing)];
-    }
-    if (!line.empty()) {
-        line.remove_suffix(line.size() > 1U && line[line.size() - 2U] == '\r' ? 2U : 1U);
     }
     const auto result = parse_extension_manifest(
         line, id, work.class_name.data(), work.class_name.size(), scratch->tokens.data());
@@ -117,11 +129,10 @@ void LoadExtension(BerryService& berry, ExtensionWork& work) {
     const std::string_view name{work.name.data()};
     const auto id = extension_id(name);
     const bool package = name.substr(id.size()) == kPackageSuffix;
-    const int length = package ? std::snprintf(work.main.data(), work.main.size(),
-                                     "/ext/%s/%.*s.be", work.name.data(),
-                                     static_cast<int>(id.size()), id.data())
-                               : std::snprintf(work.main.data(), work.main.size(), "/ext/%s",
-                                     work.name.data());
+    const int length =
+        package ? std::snprintf(work.main.data(), work.main.size(), "/ext/%s/%.*s.be",
+                      work.name.data(), static_cast<int>(id.size()), id.data())
+                : std::snprintf(work.main.data(), work.main.size(), "/ext/%s", work.name.data());
     work.name[id.size()] = '\0';
     const char* const id_text = work.name.data();
     AddLog(LogLevel::info, "EXT: starting %s", id_text);
@@ -166,7 +177,8 @@ ExtensionManifestResult parse_extension_manifest(std::string_view line, const st
         !support::json_integer(json, json.member(root, "api"),
             std::numeric_limits<std::int32_t>::min(), std::numeric_limits<std::int32_t>::max(),
             api) ||
-        !support::json_copy_string(json, json.member(root, "class"), class_name, capacity, length) ||
+        !support::json_copy_string(
+            json, json.member(root, "class"), class_name, capacity, length) ||
         length == 0U) {
         return ExtensionManifestResult::invalid;
     }
@@ -177,13 +189,18 @@ ExtensionManifestResult parse_extension_manifest(std::string_view line, const st
                                 : ExtensionManifestResult::api_mismatch;
 }
 
-/** @brief Not gated on the boot guard: extensions also start without a retained boot count. */
+/** @brief Skipped after a boot loop, as autoexec.be; without a retained boot count it runs. */
 void ExtensionService::poll() {
     if (done_) {
         return;
     }
     done_ = true;
     if (!filesystem::is_mounted()) {
+        return;
+    }
+    if (boot_guard().reduced()) {
+        AddLog(LogLevel::error, "EXT: extensions skipped after %u fast boots",
+            static_cast<unsigned int>(boot_guard().restart().count));
         return;
     }
     const std::unique_ptr<ExtensionWork> work{new (std::nothrow) ExtensionWork{}};

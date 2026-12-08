@@ -350,6 +350,7 @@ def stage_berry_runtime(
             path = source_directory / name
             path.unlink(missing_ok=True)
             path.with_suffix(".o").unlink(missing_ok=True)
+            path.with_suffix(".d").unlink(missing_ok=True)
         return {}
 
     staged = {}

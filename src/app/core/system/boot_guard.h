@@ -17,7 +17,8 @@
 
 namespace newmota {
 
-/** @brief Quick restarts from which this boot skips BLE, Matter, LVGL autostart and autoexec. */
+/** @brief Quick restarts from which this boot skips BLE, Matter, LVGL autostart, Berry extensions
+ * and autoexec. */
 inline constexpr std::uint8_t kBootLoopReducedCount = 4U;
 /** @brief Quick restarts from which this boot also starts without the user GPIO overrides. */
 inline constexpr std::uint8_t kBootLoopNoGpioCount = 5U;

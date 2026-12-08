@@ -11,6 +11,7 @@
 */
 
 #include "core/storage/filesystem.h"
+#include "core/system/boot_guard.h"
 #include "newmota/log.h"
 #include "newmota/platform/block_device.h"
 #include "services/berry/berry_port.h"
@@ -25,6 +26,7 @@ extern "C" {
 }
 
 #include <array>
+#include <cstdarg>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -89,12 +91,11 @@ int lfs_flash_sync(const lfs_config*) {
     return 0;
 }
 
-/** @brief Formats the flash image as the factory image tool does before the first mount. */
-bool format_flash() {
-    flash.fill(0xFF);
+/** @brief The LittleFS configuration of the test flash, for direct access. */
+lfs_config& raw_config() {
     static std::array<std::uint8_t, 512U> read_buffer{}, program_buffer{};
     static std::array<std::uint8_t, 128U> lookahead_buffer{};
-    lfs_config config{};
+    static lfs_config config{};
     config.read = lfs_flash_read;
     config.prog = lfs_flash_program;
     config.erase = lfs_flash_erase;
@@ -110,8 +111,38 @@ bool format_flash() {
     config.prog_buffer = program_buffer.data();
     config.lookahead_buffer = lookahead_buffer.data();
     config.disk_version = 0x00020000U;
+    return config;
+}
+
+/** @brief Formats the flash image as the factory image tool does before the first mount. */
+bool format_flash() {
+    flash.fill(0xFF);
     lfs_t filesystem{};
-    return lfs_format(&filesystem, &config) == LFS_ERR_OK;
+    return lfs_format(&filesystem, &raw_config()) == LFS_ERR_OK;
+}
+
+/** @brief Writes a file through LittleFS itself, for a name longer than the filesystem's paths. */
+void write_raw_file(const char* const path, const std::string_view content) {
+    newmota::filesystem::unmount();
+    static std::array<std::uint8_t, 512U> file_buffer{};
+    lfs_file_config file_config{};
+    file_config.buffer = file_buffer.data();
+    lfs_t filesystem{};
+    lfs_file_t file{};
+    bool written = lfs_mount(&filesystem, &raw_config()) == LFS_ERR_OK;
+    if (written) {
+        written = lfs_file_opencfg(&filesystem, &file, path,
+                      LFS_O_WRONLY | LFS_O_CREAT | LFS_O_TRUNC, &file_config) == LFS_ERR_OK;
+        if (written) {
+            written = lfs_file_write(&filesystem, &file, content.data(),
+                          static_cast<lfs_size_t>(content.size())) ==
+                      static_cast<lfs_ssize_t>(content.size());
+            written = lfs_file_close(&filesystem, &file) == LFS_ERR_OK && written;
+        }
+        written = lfs_unmount(&filesystem) == LFS_ERR_OK && written;
+    }
+    check(written, "write a raw test file");
+    check(newmota::filesystem::mount() == newmota::filesystem::MountResult::mounted, "remount");
 }
 
 void write_test_file(const std::string_view path, const std::string_view content) {
@@ -378,6 +409,25 @@ void test_package_rejects() {
 }
 
 std::vector<std::string> started; ///< "id main class" of each start_extension() call.
+std::vector<std::string> logs;    ///< Every AddLog() line.
+newmota::platform::FastRestartInfo fast_restart{}; ///< What the boot guard begins with.
+
+/** @brief Counts the log lines equal to @p line. */
+std::size_t log_count(const std::string_view line) {
+    std::size_t count = 0U;
+    for (const auto& logged : logs) {
+        count += logged == line ? 1U : 0U;
+    }
+    return count;
+}
+
+/** @brief A manifest line for @p id padded to @p size bytes, without a line end. */
+std::string manifest_of_size(const std::string_view id, const std::size_t size) {
+    std::string line = R"(#@ extension:{"id":")" + std::string{id} + R"(","api":1,"class":"C_)" +
+                       std::string{id} + R"(","pad":")";
+    line.append(size - line.size() - 2U, ' ');
+    return line + "\"}";
+}
 
 void test_extension_manifest() {
     using newmota::ExtensionManifestResult;
@@ -457,15 +507,53 @@ void test_extension_boot() {
     check(newmota::filesystem::ensure_directory("/ext/j.be") ==
               newmota::filesystem::MutationResult::succeeded,
         "create a directory named like an extension");
+    write_test_file("/ext/k.be", manifest_of_size("k", 1024U));
+    write_test_file("/ext/l.be", manifest_of_size("l", 1024U) + "\r\nclass C_l\nend\n");
+    write_test_file("/ext/m.be", manifest_of_size("m", 1025U));
+    write_test_file("/ext/n.be", manifest_of_size("n", 1025U) + "\nclass C_n\nend\n");
+    const std::string long_id(200U, 'z');
+    write_raw_file(("/ext/" + long_id + ".be").c_str(), extension_source(long_id));
 
+    logs.clear();
     newmota::BerryService berry;
     newmota::ExtensionService extensions{berry};
     extensions.poll();
-    const std::vector<std::string> expected{
-        "a /ext/a.next/a.be C_a", "b /ext/b.be C_b", "h /ext/h.be C_h"};
+    const std::vector<std::string> expected{"a /ext/a.next/a.be C_a", "b /ext/b.be C_b",
+        "h /ext/h.be C_h", "k /ext/k.be C_k", "l /ext/l.be C_l"};
     check(started == expected, "extensions start in name order; the others are skipped");
+    check(log_count("EXT: m: manifest longer than 1 KiB") == 1U &&
+              log_count("EXT: n: manifest longer than 1 KiB") == 1U,
+        "a manifest line over 1024 bytes is rejected");
+    check(log_count("EXT: " + long_id + ": name too long") == 1U,
+        "a name too long for the buffers is logged once");
     extensions.poll();
     check(started.size() == expected.size(), "the boot load runs once");
+}
+
+/** @brief Extensions skip a boot loop as autoexec.be, but not a count that is not retained. */
+void test_extension_boot_loop() {
+    newmota::BerryService berry;
+    started.clear();
+    logs.clear();
+    fast_restart = {newmota::kBootLoopReducedCount, true};
+    newmota::boot_guard().begin(0U);
+    newmota::ExtensionService skipped{berry};
+    skipped.poll();
+    check(started.empty() && log_count("EXT: extensions skipped after 4 fast boots") == 1U,
+        "a boot loop skips the extensions");
+
+    fast_restart = {newmota::kBootLoopSafebootCount, false};
+    newmota::boot_guard().begin(0U);
+    newmota::ExtensionService unretained{berry};
+    unretained.poll();
+    check(started.size() == 5U, "extensions start without a retained boot count");
+
+    fast_restart = {newmota::kBootLoopReducedCount - 1U, true};
+    newmota::boot_guard().begin(0U);
+    started.clear();
+    newmota::ExtensionService below{berry};
+    below.poll();
+    check(started.size() == 5U, "extensions start below the boot-loop count");
 }
 
 /** @brief A handle kept across an unmount fails every access, and close still releases it. */
@@ -490,7 +578,14 @@ void test_unmounted() {
 } // namespace
 
 namespace newmota {
-void AddLog(LogLevel, const char*, ...) {}
+void AddLog(LogLevel, const char* const format, ...) {
+    std::array<char, 512> line{};
+    va_list arguments;
+    va_start(arguments, format);
+    (void)std::vsnprintf(line.data(), line.size(), format, arguments);
+    va_end(arguments);
+    logs.emplace_back(line.data());
+}
 
 BerryService::~BerryService() = default;
 
@@ -502,6 +597,12 @@ bool BerryService::start_extension(
 } // namespace newmota
 
 namespace newmota::platform {
+FastRestartInfo begin_fast_restart_tracking() {
+    return fast_restart;
+}
+
+void mark_boot_stable() {}
+
 bool open_filesystem_block_device(BlockDevice& device) {
     device = BlockDevice{flash.data(), static_cast<std::uint32_t>(flash.size()), kPageSize,
         kPageSize, kBlockSize, flash_read, flash_program, flash_erase, flash_sync};
@@ -521,6 +622,7 @@ int main() {
     test_extension_manifest();
     test_extension_ids();
     test_extension_boot();
+    test_extension_boot_loop();
     test_unmounted();
     if (failures != 0) {
         return 1;
