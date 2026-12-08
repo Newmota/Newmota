@@ -99,6 +99,12 @@ extern "C" {
 #include "be_vm.h"
 #include "berry.h"
 }
+#if USE_BERRY_EXTENSIONS
+extern "C" {
+#include "be_gc.h"
+}
+extern "C" const bclass be_class_Extensions;
+#endif
 
 #include <array>
 #include <cstdint>
@@ -238,6 +244,41 @@ void LogScriptError(bvm* const vm, const char* const path) {
     AddLog(LogLevel::error, "BRY: %s failed [%s] %s", path, exception, message);
 }
 
+#if USE_BERRY_EXTENSIONS
+struct ExtensionStart final {
+    const char* id;
+    const char* main;
+    const char* class_name;
+};
+
+/** @brief The Extensions instance, rooted natively so that no script can replace it; Tasmota
+ * keeps its registry on the tasmota object. */
+bgcobject* extensions_root{};
+
+/** @brief Calls `start(id, main, class_name)` of the Extensions instance, creating it first;
+ * argument: comptr. */
+int StartExtension(bvm* const vm) {
+    const auto& start = *static_cast<const ExtensionStart*>(be_tocomptr(vm, 1));
+    if (extensions_root == nullptr) {
+        be_pushntvclass(vm, &be_class_Extensions);
+        be_call(vm, 0);
+        extensions_root = static_cast<bgcobject*>(var_toobj(be_indexof(vm, -1)));
+        be_gc_fix(vm, extensions_root);
+    } else {
+        be_pushnil(vm);
+        var_setinstance(be_indexof(vm, -1), extensions_root);
+    }
+    const int extensions = be_absindex(vm, -1);
+    be_getmember(vm, extensions, "start");
+    be_pushvalue(vm, extensions);
+    be_pushstring(vm, start.id);
+    be_pushstring(vm, start.main);
+    be_pushstring(vm, start.class_name);
+    be_call(vm, 4);
+    be_return_nil(vm);
+}
+#endif
+
 } // namespace
 
 bool berry_execution_deadline_reached() {
@@ -287,6 +328,11 @@ BerryService::~BerryService() {
         remove_widget_module(); // widget content belongs to the scripts of this VM
 #endif
         remove_newmota_module();
+#if USE_BERRY_EXTENSIONS
+        if (extensions_root != nullptr)
+            be_gc_unfix(vm_, extensions_root);
+        extensions_root = nullptr;
+#endif
         be_vm_delete(vm_);
     }
 }
@@ -844,6 +890,30 @@ BerryReplResult BerryService::repl_owned(
     delete[] owned_source;
     return result;
 }
+
+#if USE_BERRY_EXTENSIONS
+bool BerryService::start_extension(
+    const char* const id, const char* const main, const char* const class_name) {
+    if (vm_ == nullptr || execution_active) {
+        AddLog(LogLevel::error, "BRY: %s not started, Berry %s", main,
+            vm_ == nullptr ? "is not running" : "is busy");
+        return false;
+    }
+    ExtensionStart start{id, main, class_name};
+    ClearStack(vm_);
+    be_pushntvfunction(vm_, StartExtension);
+    be_pushcomptr(vm_, &start);
+    execution_deadline = platform::monotonic_milliseconds() + kExecutionTimeoutMilliseconds;
+    execution_active = true;
+    const int result = be_pcall(vm_, 1);
+    execution_active = false;
+    if (result != BE_OK) {
+        LogScriptError(vm_, main);
+    }
+    ClearStack(vm_);
+    return result == BE_OK;
+}
+#endif
 
 /** @brief Streams and executes one Berry file inside the persistent VM. */
 BerryScriptResult BerryService::execute_file(const char* const path) {

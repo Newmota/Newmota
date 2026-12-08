@@ -120,6 +120,15 @@ class BerryService final {
     [[nodiscard]] CommandStatus script_command(
         const CommandRequest& request, CommandOutput& output);
 #endif
+#if USE_BERRY_EXTENSIONS
+    /**
+     * @brief Calls `start(id, main, class_name)` of the natively rooted Extensions instance in
+     * its own protected call and deadline, creating the instance on first use. A failure is
+     * logged with the main file's path.
+     * @return true when the extension runs as a driver.
+     */
+    [[nodiscard]] bool start_extension(const char* id, const char* main, const char* class_name);
+#endif
     /** @brief Dispatches deferred callbacks and timers due on a scheduler tick. */
     void poll(std::uint32_t now, bool timer_tick);
 

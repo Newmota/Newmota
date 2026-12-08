@@ -138,7 +138,7 @@ test-host:
 	@$(HOST_CC) -std=c99 $(HOST_LFS_DEFS) -c src/third_party/littlefs/lfs_util.c -o build/host/lfs-util.o
 	@$(HOST_CC) -std=c99 -DTAMP_LAZY_MATCHING=0 -Isrc/app -Isrc/third_party -c src/app/support/tamp.c -o build/host/tamp.o
 	@$(HOST_CC) -std=c99 -w -DTAMP_LAZY_MATCHING=0 -c src/third_party/tamp/compressor.c -o build/host/tamp-compressor.o
-	@$(call host_test,berry-file-port,-fsanitize=address$(COMMA)undefined -fno-omit-frame-pointer $(HOST_LFS_DEFS) -DTAMP_LAZY_MATCHING=0 $(HOST_APP_INC) -Itools/tests/berry -isystem src/third_party/littlefs -isystem src/third_party -Isrc/third_party/berry/src -Isrc/third_party/berry/default src/app/core/storage/filesystem.cpp src/app/services/berry/berry_port.cpp tools/tests/berry_file_port.cpp build/host/lfs.o build/host/lfs-util.o build/host/tamp.o build/host/tamp-compressor.o)
+	@$(call host_test,berry-file-port,-fsanitize=address$(COMMA)undefined -fno-omit-frame-pointer $(HOST_LFS_DEFS) -DTAMP_LAZY_MATCHING=0 $(HOST_APP_INC) -Itools/tests/berry -isystem src/third_party/littlefs -isystem src/third_party -Isrc/third_party/berry/src -Isrc/third_party/berry/default src/app/core/storage/filesystem.cpp src/app/services/berry/berry_port.cpp src/app/services/berry/extensions.cpp src/app/support/json.cpp src/app/support/number.cpp src/app/support/text.cpp tools/tests/berry_file_port.cpp build/host/lfs.o build/host/lfs-util.o build/host/tamp.o build/host/tamp-compressor.o)
 	@$(call host_test,mqtt-codec,$(HOST_APP_INC) -I$(COREMQTT)/include -I$(COREMQTT)/interface -Itools/tests/mqtt src/app/services/mqtt/mqtt_wire.cpp src/app/services/mqtt/mqtt_codec.cpp tools/tests/mqtt_codec.cpp build/host/core-mqtt-serializer.o)
 	@PYTHONPATH=tools $(PYTHON) -m unittest discover -s tools/tests -p 'test_*.py'
 

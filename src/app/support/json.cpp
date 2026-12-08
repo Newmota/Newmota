@@ -221,11 +221,11 @@ bool json_unsigned(
                 return false;
             value <<= 4;
             if (digit >= '0' && digit <= '9')
-                value |= digit - '0';
+                value |= static_cast<std::uint32_t>(digit - '0');
             else if (digit >= 'a' && digit <= 'f')
-                value |= digit - 'a' + 10;
+                value |= static_cast<std::uint32_t>(digit - 'a' + 10);
             else if (digit >= 'A' && digit <= 'F')
-                value |= digit - 'A' + 10;
+                value |= static_cast<std::uint32_t>(digit - 'A' + 10);
             else
                 return false;
         }
@@ -287,11 +287,11 @@ bool json_copy_string(const JsonReader& json, std::size_t token, char* output, s
                     const auto c = text[++i];
                     code <<= 4;
                     if (c >= '0' && c <= '9')
-                        code |= c - '0';
+                        code |= static_cast<unsigned>(c - '0');
                     else if (c >= 'a' && c <= 'f')
-                        code |= c - 'a' + 10;
+                        code |= static_cast<unsigned>(c - 'a' + 10);
                     else if (c >= 'A' && c <= 'F')
-                        code |= c - 'A' + 10;
+                        code |= static_cast<unsigned>(c - 'A' + 10);
                     else
                         return false;
                 }

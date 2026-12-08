@@ -993,7 +993,12 @@ OPTIONAL_FEATURES = {
     ),
     # Berry extensions in /ext, each run as a driver; selects the shared Tamp decompressor.
     "USE_BERRY_EXTENSIONS": FeatureSpec(
-        (), dependencies=("USE_BERRY_DRIVERS",), profiles=STANDARD_PROFILES
+        (
+            "app/services/berry/extensions.cpp",
+            "app/services/berry/modules/newmota/extension_class.c",
+        ),
+        dependencies=("USE_BERRY_DRIVERS",),
+        profiles=STANDARD_PROFILES,
     ),
     # Tasmota's DeepSleepTime; the families add their native deep-sleep entry.
     "USE_DEEPSLEEP": FeatureSpec(

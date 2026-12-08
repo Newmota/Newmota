@@ -1,5 +1,6 @@
 /*
-  berry_file_port.cpp - host tests for Berry file reads and .next members on LittleFS
+  berry_file_port.cpp - host tests for Berry file reads, .next members and the extension boot
+  load on LittleFS
 
   Copyright (C) 2026 Christian Baars and Newmota contributors
 
@@ -13,6 +14,8 @@
 #include "newmota/log.h"
 #include "newmota/platform/block_device.h"
 #include "services/berry/berry_port.h"
+#include "services/berry/berry_service.h"
+#include "services/berry/extensions.h"
 #include "support/tamp.h"
 
 extern "C" {
@@ -374,6 +377,97 @@ void test_package_rejects() {
     check(be_fopen("/ext/magic.next/a.be", "r") == nullptr, "a wrong magic is rejected");
 }
 
+std::vector<std::string> started; ///< "id main class" of each start_extension() call.
+
+void test_extension_manifest() {
+    using newmota::ExtensionManifestResult;
+    std::array<char, 16> name{};
+    std::array<newmota::support::JsonToken, newmota::kExtensionManifestTokens> tokens{};
+    const auto parse = [&name, &tokens](const std::string_view line) {
+        return newmota::parse_extension_manifest(
+            line, "scd41", name.data(), name.size(), tokens.data());
+    };
+    check(parse(R"(#@ extension:{"id":"scd41","version":3,"api":1,"class":"SCD41"})") ==
+                  ExtensionManifestResult::valid &&
+              std::string_view{name.data()} == "SCD41",
+        "valid manifest");
+    check(parse(R"(#@ extension:{"class":"X","api":1,"id":"scd41","more":[1,{"a":2}]})") ==
+              ExtensionManifestResult::valid,
+        "members in any order and unknown members");
+    check(parse(R"(# extension:{"id":"scd41","api":1,"class":"X"})") ==
+              ExtensionManifestResult::missing,
+        "no manifest prefix");
+    check(parse("") == ExtensionManifestResult::missing, "empty first line");
+    check(parse(R"(#@ extension:{"id":"scd41","api":1,"class":"X")") ==
+              ExtensionManifestResult::invalid,
+        "unterminated JSON");
+    check(parse(R"(#@ extension:["scd41"])") == ExtensionManifestResult::invalid, "not an object");
+    check(parse(R"(#@ extension:{"id":"scd41","api":1})") == ExtensionManifestResult::invalid,
+        "class missing");
+    check(parse(R"(#@ extension:{"id":"scd41","api":1,"class":""})") ==
+              ExtensionManifestResult::invalid,
+        "empty class");
+    check(parse(R"(#@ extension:{"id":"scd41","api":1,"class":"ClassNameTooLong"})") ==
+              ExtensionManifestResult::invalid,
+        "class longer than its buffer");
+    check(parse(R"(#@ extension:{"id":"scd41","api":"1","class":"X"})") ==
+              ExtensionManifestResult::invalid,
+        "api as a string");
+    check(parse(R"(#@ extension:{"id":7,"api":1,"class":"X"})") == ExtensionManifestResult::invalid,
+        "id as a number");
+    check(parse(R"(#@ extension:{"id":"scd40","api":1,"class":"X"})") ==
+              ExtensionManifestResult::id_mismatch,
+        "id differs from the file name");
+    check(parse(R"(#@ extension:{"id":"scd41","api":2,"class":"X"})") ==
+              ExtensionManifestResult::api_mismatch,
+        "unsupported api");
+}
+
+void test_extension_ids() {
+    check(newmota::extension_id("scd41.be") == "scd41", "id of a .be file");
+    check(newmota::extension_id("wled.next") == "wled", "id of a package");
+    check(newmota::extension_id("scd41.be_").empty(), "a disabled file is skipped");
+    check(newmota::extension_id("wled.next_").empty(), "a disabled package is skipped");
+    check(newmota::extension_id("scd41.json").empty(), "settings are skipped");
+    check(newmota::extension_id(".be").empty(), "no empty id");
+}
+
+/** @brief Main file text with a manifest for @p id. */
+std::string extension_source(const std::string_view id, const std::string_view api = "1") {
+    return R"(#@ extension:{"id":")" + std::string{id} + R"(","version":1,"api":)" +
+           std::string{api} + R"(,"class":"C_)" + std::string{id} + "\"}\nclass C_" +
+           std::string{id} + "\nend\n";
+}
+
+/** @brief Runs after test_package(), whose packages in /ext fail or lack a manifest. */
+void test_extension_boot() {
+    write_test_file("/ext/b.be", extension_source("b"));
+    write_package("/ext/a.next", {{"a.be", extension_source("a"), true}, {"x.be", "", false}});
+    write_test_file("/ext/c.be_", extension_source("c"));
+    write_test_file("/ext/c.json", "{}");
+    write_test_file("/ext/d.be", extension_source("other"));
+    write_test_file("/ext/e.be", extension_source("e", "2"));
+    write_test_file("/ext/f.be", "class F\nend\n");
+    write_test_file("/ext/g.be",
+        "#@ extension:{\"id\":\"g\",\"api\":1,\"class\":\"G\"," + std::string(1100, ' ') + "}\n");
+    std::string crlf = extension_source("h");
+    crlf.insert(crlf.find('\n'), "\r");
+    write_test_file("/ext/h.be", crlf);
+    write_package("/ext/i.next", {{"other.be", extension_source("i"), false}});
+    check(newmota::filesystem::ensure_directory("/ext/j.be") ==
+              newmota::filesystem::MutationResult::succeeded,
+        "create a directory named like an extension");
+
+    newmota::BerryService berry;
+    newmota::ExtensionService extensions{berry};
+    extensions.poll();
+    const std::vector<std::string> expected{
+        "a /ext/a.next/a.be C_a", "b /ext/b.be C_b", "h /ext/h.be C_h"};
+    check(started == expected, "extensions start in name order; the others are skipped");
+    extensions.poll();
+    check(started.size() == expected.size(), "the boot load runs once");
+}
+
 /** @brief A handle kept across an unmount fails every access, and close still releases it. */
 void test_unmounted() {
     write_test_file("/kept.txt", "kept\n");
@@ -397,6 +491,14 @@ void test_unmounted() {
 
 namespace newmota {
 void AddLog(LogLevel, const char*, ...) {}
+
+BerryService::~BerryService() = default;
+
+bool BerryService::start_extension(
+    const char* const id, const char* const main, const char* const class_name) {
+    started.push_back(std::string{id} + " " + main + " " + class_name);
+    return true;
+}
 } // namespace newmota
 
 namespace newmota::platform {
@@ -416,6 +518,9 @@ int main() {
     test_empty_and_missing();
     test_package();
     test_package_rejects();
+    test_extension_manifest();
+    test_extension_ids();
+    test_extension_boot();
     test_unmounted();
     if (failures != 0) {
         return 1;

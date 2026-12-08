@@ -35,6 +35,9 @@ SOLIDIFIED_SOURCES = {
     "USE_BERRY_DRIVERS": (
         ROOT / "src/app/services/berry/modules/newmota/embedded/driver_class.be",
     ),
+    "USE_BERRY_EXTENSIONS": (
+        ROOT / "src/app/services/berry/modules/newmota/embedded/extension_class.be",
+    ),
     "USE_DISPLAY_DRAW": (ROOT / "src/app/services/berry/modules/display/embedded/draw_class.be",),
 }
 LVGL_INPUTS = tuple(
@@ -338,6 +341,7 @@ def stage_berry_runtime(
         shutil.rmtree(include_directory / "services" / "berry", ignore_errors=True)
         for name in (
             "autoexec.cpp",
+            "extensions.cpp",
             "berry_service.cpp",
             "berry_port.cpp",
             "berry_module_table.c",
@@ -369,7 +373,14 @@ def stage_berry_runtime(
         staged[source] = destination
     for header in sorted((ROOT / "src/app/services/berry").glob("*.h")):
         staged[header] = include_directory / "services/berry" / header.name
-    # Remove retired runtime sources without discarding unchanged objects or headers.
+    # Remove retired runtime sources without discarding unchanged objects or headers. Beken
+    # compiles every staged source, so a top-level one left from a disabled feature must go too.
+    for original in (ROOT / "src/app/services/berry").glob("*.c*"):
+        previous = source_directory / original.name
+        if previous not in staged.values():
+            previous.unlink(missing_ok=True)
+            previous.with_suffix(".o").unlink(missing_ok=True)
+            previous.with_suffix(".d").unlink(missing_ok=True)
     for previous in berry_source_directory.glob("*.c"):
         if previous not in staged.values():
             previous.unlink()

@@ -172,6 +172,9 @@
 #endif
 #if USE_BERRY
 #include "services/berry/autoexec.h"
+#if USE_BERRY_EXTENSIONS
+#include "services/berry/extensions.h"
+#endif
 #if USE_MATTER
 #include "services/matter/berry/matter_module.h"
 #endif
@@ -359,6 +362,9 @@ BerryMqttBridge berry_mqtt;
 #endif
 BerryService berry;
 AutoexecService autoexec{berry};
+#if USE_BERRY_EXTENSIONS
+ExtensionService extensions{berry};
+#endif
 #endif
 #if USE_WGET
 WgetService wget{platform::tcp_stream()};
@@ -2146,6 +2152,9 @@ void SynchronizeMqttConfiguration() {
 #endif
 #if defined(NEWMOTA_IMAGE_APPLICATION)
         boot_guard().poll(now);
+#endif
+#if USE_BERRY_EXTENSIONS
+        extensions.poll(); // Before autoexec.be, as Tasmota loads its .tapp files.
 #endif
 #if USE_BERRY
         autoexec.poll();
