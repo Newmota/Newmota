@@ -176,6 +176,16 @@ firmware uploads until its asynchronous download finishes. Existing browser uplo
   while Tasmota-compatible `log(message, level)` writes to those sinks and returns nil. Shared
   command results also appear in the Web Console history. Panels whose APIs do not exist are
   visibly disabled.
+- With `USE_BERRY_EXTENSIONS` (Standard and Large), Tools has an Extensions tab next to the
+  file browser. It lists every ID of the `Ext` command with its state (Running, Stopped,
+  Disabled; a running extension whose file was disabled shows both) and offers Start or Stop
+  (`ExtStart`/`ExtStop <id>` through `/api/command`) and Disable or Enable. Disable
+  renames every enabled `/ext/<id>.be` and `/ext/<id>.next` to a trailing `_`, Enable renames
+  every disabled one back, through `POST /api/filesystem/rename`; `POST /api/filesystem/list`
+  of `/ext` names the files. A rejected command, an `Error` from a command or a refused
+  rename is shown, and the list reloads after each action.
+  The tab uses only these existing routes. Settings stay in `/ext/<id>.json`, edited in the
+  file browser.
 - The Web Console and Berry Console keep separate, page-local histories of the 20 most recent
   submitted inputs. Up/Down navigates history; Berry preserves normal caret movement inside
   multiline source and uses the keys at the source boundaries. Berry input accepts up to 64 KiB
@@ -214,14 +224,18 @@ splits Wi-Fi, MQTT, Module, Template, and Timers into tabs, with compact Module 
 GPIO editors on the same `/api/gpio` routes. Information and the filesystem browser show
 LittleFS used, free, and total space from `/api/info`.
 It retains a smaller English-only asset rather than embedding the complete generic page.
-With Berry, Home also shows Berry widgets with their markup, data and controls. Its only charts
+With Berry, Home also shows Berry widgets with their markup, data and controls. With
+`USE_BERRY_EXTENSIONS`, which only Standard and Large profiles carry,
+Tools adds the same extension list with Start, Stop, Disable and Enable as a section below
+the file browser. Its only charts
 are `matrix` and, with `USE_MATTER`, `qr`; `w2`/`w3` widen a card, row spans and the update
 highlight are left out. The build keeps only the page sections
 whose features are on: `<!--#if USE_X-->` in markup and `/*#if USE_X*/` in scripts, closed by
 `#endif` the same way, with `!USE_X` for the opposite; an unknown name or an unbalanced marker
 fails the build. MQTT, timers, lights, energy, the RBL upload and the panels below follow their
-features. The generic page uses the same markers; there only the audio card (`USE_WEB_AUDIO`)
-and its file suggestions (`USE_WEB_FILESYSTEM`) are cut so far. Update
+features. The generic page uses the same markers; there only the audio card (`USE_WEB_AUDIO`),
+its file suggestions (`USE_WEB_FILESYSTEM`) and the Extensions tab (`USE_BERRY_EXTENSIONS`)
+are cut so far. Update
 requests use sequential binary chunks capped at 1 KiB, with verification before activation.
 The normal application login policy applies to Beken, including its existing open mode when
 WebPassword is empty. Beken's compact root page uses the same filesystem listing and transfer routes. Safeboot follows the same login policy.

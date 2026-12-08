@@ -13,6 +13,6 @@ runtime translation dictionary or language switch, which keeps Compact firmware 
 Protocol-facing strings remain English: command names, JSON keys, MQTT topics, and server
 error responses are not translated. Add browser presentation text to the catalog only when
 it is safe to localize independently of those protocol contracts. The active login,
-navigation, dashboard, console, Wi-Fi, information, filesystem browser and text editor, and browser status surfaces are
+navigation, dashboard, console, Wi-Fi, information, filesystem browser and text editor, extension list, and browser status surfaces are
 cataloged now; staged mockup panels may retain fixed technical/demo labels until their
 backing APIs are implemented.

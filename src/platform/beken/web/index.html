@@ -117,6 +117,11 @@
 <label for="fs-text">File contents</label><textarea id="fs-text" wrap="off" spellcheck="false" style="width:100%;height:50vh;font-family:monospace;white-space:pre;overflow:auto"></textarea>
 <button id="fs-save" type="button">Save</button><button id="fs-back" type="button">Back / Cancel</button>
 </div>
+<!--#if USE_BERRY_EXTENSIONS-->
+<h2>Extensions</h2>
+<table class="file-table"><thead><tr><th>Name</th><th>State</th><th>Actions</th></tr></thead><tbody id="extList"></tbody></table>
+<p id="extStatus" class="muted" role="status" aria-live="polite"></p>
+<!--#endif-->
 </section></div>
 <!--#endif-->
 <!--#if USE_WEB_CONSOLE-->
@@ -446,7 +451,7 @@ function showPage(name){
  for(const button of document.querySelectorAll("[data-page]")){if(button.dataset.page===name){button.setAttribute("aria-current","page");byId("pageTitle").textContent=button.textContent}else button.removeAttribute("aria-current")}
  byId("sidebar").classList.remove("open");byId("menu").setAttribute("aria-expanded","false");
 /*#if USE_WEB_FILESYSTEM*/
- if(name==="tools")loadFilesystemPage();
+ if(name==="tools")loadFilesystemPage()/*#if USE_BERRY_EXTENSIONS*/,loadExtensions()/*#endif*/;
 /*#endif*/
  if(name==="information")refreshInfo().catch(error=>say(error.message));
  if(name==="home"){/*#if USE_PWM*/pollLights();/*#endif*//*#if USE_SENSORS*/pollSensors();/*#endif*//*#if USE_BERRY*/pollWidgets()/*#endif*/}
@@ -731,6 +736,46 @@ async function fsRename(path){
  fsSetBusy(true);let message="";try{await fsRequest("rename",path+"\n"+target)}catch(error){message=error.message}finally{fsSetBusy(false)}
  await loadFilesystemPage();if(message)fsMessage(message);
 }
+/*#if USE_BERRY_EXTENSIONS*/
+// Extensions: states from Ext; disable renames every enabled /ext/<id>.be and .next to a trailing _,
+// enable renames every disabled one back.
+let extBusy=false;
+async function extCommand(command){const data=(await hw(command))[command.split(" ")[0]]||{};if(data.Error)throw new Error(data.Error);return data}
+async function loadExtensions(message=""){
+ if(extBusy)return;
+ extBusy=true;const body=byId("extList");for(const button of body.querySelectorAll("button"))button.disabled=true;
+ try{
+  const data=await extCommand("Ext"),states=new Map(),files=[];
+  for(const state of["Running","Stopped","Disabled"])for(const id of data[state]||[])(states.get(id)||states.set(id,[]).get(id)).push(state);
+  for(let offset=0;states.size;){
+   const list=await fsRequest("list",offset+"\n/ext");
+   for(const entry of list.entries||[])if(entry.type!=="directory")files.push(String(entry.name));
+   if(!list.more)break;
+   if(!(list.next>offset))throw new Error(fsWords.failed);
+   offset=list.next;
+  }
+  body.replaceChildren();
+  for(const[id,list]of[...states].sort((a,b)=>a[0]<b[0]?-1:1)){
+   const row=body.insertRow(),cell=document.createElement("td"),file=tail=>[".be",".next"].map(type=>id+type+tail).filter(name=>files.includes(name));
+   const add=(label,action)=>{const button=document.createElement("button");button.type="button";button.textContent=label;button.addEventListener("click",()=>extAction(action));cell.append(button," ")};
+   const on=file(""),off=file("_"),rename=(names,target)=>async()=>{for(const name of names)await fsRequest("rename",`/ext/${name}\n/ext/${target(name)}`)};
+   row.insertCell().textContent=id;row.insertCell().textContent=list.join(" · ");row.append(cell);
+   if(list.includes("Running"))add("Stop",()=>extCommand("ExtStop "+id));
+   else if(list.includes("Stopped"))add("Start",()=>extCommand("ExtStart "+id));
+   if(on.length)add("Disable",rename(on,name=>name+"_"));
+   else if(off.length)add("Enable",rename(off,name=>name.slice(0,-1)));
+  }
+  if(!states.size)message=message||"No extensions in /ext.";
+ }catch(error){body.replaceChildren();message=error.message}
+ extBusy=false;byId("extStatus").textContent=message;
+}
+async function extAction(action){
+ if(extBusy||fsBusy)return;
+ extBusy=true;for(const button of byId("extList").querySelectorAll("button"))button.disabled=true;
+ let message="";try{await action()}catch(error){message=error.message}
+ extBusy=false;await loadExtensions(message);
+}
+/*#endif*/
 /*#endif*/
 async function controllerApi(path,body){return (await request(path,body===undefined?"GET":"POST",body,"text/plain")).data}
 

@@ -677,6 +677,9 @@
   .panel-config:has(#cfg-template:checked) .subpanel-template,
   .panel-config:has(#cfg-timers:checked) .subpanel-timers,
   .panel-config:has(#cfg-backup:checked) .subpanel-backup,
+/*#if USE_BERRY_EXTENSIONS*/
+  .panel-tools:has(#tools-ext:checked) .subpanel-ext,
+/*#endif*/
   .panel-tools:has(#tools-fs:checked) .subpanel-fs{
     display:block;
   }
@@ -692,6 +695,9 @@
   .fs-breadcrumb button:hover{ text-decoration:underline; }
   .file-link{ border:0; padding:0; background:transparent; color:var(--accent); cursor:pointer; font:inherit; text-align:left; }
   .file-link:hover{ text-decoration:underline; }
+/*#if USE_BERRY_EXTENSIONS*/
+  #ext-message,
+/*#endif*/
   #fs-message{ min-height:1.4em; color:var(--text-dim); font-size:13px; }
   .file-table th, .file-table td{ text-align:left; padding:10px 8px; border-bottom:1px solid var(--border-soft); font-size:13.5px; }
   .file-table th{ color:var(--text-dim); font-weight:600; font-size:12px; }
@@ -1278,6 +1284,10 @@
       <div class="subtabs">
         <input type="radio" name="toolsnav" id="tools-fs" class="subtab-input visually-hidden-input" checked>
         <label for="tools-fs" class="subtab-label">{{i18n.web.filesystem}}</label>
+<!--#if USE_BERRY_EXTENSIONS-->
+        <input type="radio" name="toolsnav" id="tools-ext" class="subtab-input visually-hidden-input">
+        <label for="tools-ext" class="subtab-label">{{i18n.web.extensions}}</label>
+<!--#endif-->
       </div>
       <div class="subpanel subpanel-fs">
 
@@ -1309,6 +1319,19 @@
 <button id="fs-save" class="btn" type="button">{{i18n.web.fs_save}}</button><button id="fs-back" class="btn" type="button">{{i18n.web.fs_back}}</button>
 </div>
       </div>
+<!--#if USE_BERRY_EXTENSIONS-->
+      <div class="subpanel subpanel-ext">
+        <p class="field-hint">{{i18n.web.ext_hint}}</p>
+        <div class="table-wrap">
+          <table class="file-table">
+            <thead><tr><th>{{i18n.web.fs_name}}</th><th>{{i18n.web.ext_state}}</th><th>{{i18n.web.fs_actions}}</th></tr></thead>
+            <tbody id="ext-list"></tbody>
+          </table>
+        </div>
+        <p id="ext-message" role="status" aria-live="polite"></p>
+        <button id="ext-refresh" class="btn btn-sm" type="button">{{i18n.web.fs_refresh}}</button>
+      </div>
+<!--#endif-->
     </section>
 
   </div>
@@ -3509,6 +3532,60 @@ fsDrop.addEventListener("drop",async event=>{
 if(typeof window!=="undefined")window.addEventListener("beforeunload",event=>{if(fsDirty()||fsBusy){event.preventDefault();event.returnValue=""}});
 document.addEventListener("click",event=>{if(event.target.type==="radio"&&(fsBusy||!fsLeave())){event.preventDefault();event.stopPropagation()}},true);
 eb("fs-up").addEventListener("click",()=>{if(filesystemPath!=="/"){const i=filesystemPath.lastIndexOf("/");openFilesystemDirectory(i<=0?"/":filesystemPath.slice(0,i))}});
+/*#if USE_BERRY_EXTENSIONS*/
+// Extensions: states from the Ext command; disable renames every enabled /ext/<id>.be and
+// .next to a trailing _, enable renames every disabled one back.
+const extWords={Running:{{i18n.js.ext_running}},Stopped:{{i18n.js.ext_stopped}},Disabled:{{i18n.js.ext_disabled}},start:{{i18n.js.ext_start}},stop:{{i18n.js.ext_stop}},enable:{{i18n.js.ext_enable}},disable:{{i18n.js.ext_disable}},none:{{i18n.js.ext_none}}};
+let extBusy=false;
+async function extCommand(command){
+ const result=JSON.parse(await api("/api/command",command));
+ if(typeof result.Command==="string")throw new Error(result.Command);
+ const data=result[command.split(" ")[0]]||{};
+ if(data.Error)throw new Error(data.Error);
+ return data;
+}
+async function extFiles(){
+ const names=[];let offset=0;
+ while(true){
+  const data=await fsRequest("list",offset+"\n/ext");
+  for(const entry of data.entries||[])if(entry.type!=="directory")names.push(String(entry.name));
+  if(!data.more)return names;
+  if(!Number.isInteger(data.next)||data.next<=offset)throw new Error(fsWords.failed);
+  offset=data.next;
+ }
+}
+async function loadExtensions(message=""){
+ if(extBusy||fsBusy)return;
+ extBusy=true;const body=eb("ext-list");for(const button of body.querySelectorAll("button"))button.disabled=true;
+ try{
+  const data=await extCommand("Ext"),states=new Map();
+  for(const state of["Running","Stopped","Disabled"])for(const id of data[state]||[])(states.get(id)||states.set(id,[]).get(id)).push(state);
+  const files=states.size?await extFiles():[];
+  body.replaceChildren();
+  for(const[id,list]of[...states].sort((a,b)=>a[0]<b[0]?-1:1)){
+   const row=body.insertRow(),cell=document.createElement("td"),file=tail=>[".be",".next"].map(type=>id+type+tail).filter(name=>files.includes(name));
+   const add=(label,action)=>{const button=document.createElement("button");button.type="button";button.className="btn btn-sm";button.textContent=label;button.addEventListener("click",()=>extAction(action));cell.append(button," ")};
+   const on=file(""),off=file("_"),rename=(names,target)=>async()=>{for(const name of names)await fsRequest("rename",`/ext/${name}\n/ext/${target(name)}`)};
+   row.insertCell().textContent=id;row.insertCell().textContent=list.map(state=>extWords[state]).join(" · ");row.append(cell);
+   if(list.includes("Running"))add(extWords.stop,()=>extCommand("ExtStop "+id));
+   else if(list.includes("Stopped"))add(extWords.start,()=>extCommand("ExtStart "+id));
+   if(on.length)add(extWords.disable,rename(on,name=>name+"_"));
+   else if(off.length)add(extWords.enable,rename(off,name=>name.slice(0,-1)));
+  }
+  if(!states.size)message=message||extWords.none;
+ }catch(error){body.replaceChildren();message=error.message}
+ finally{extBusy=false}
+ eb("ext-message").textContent=message;
+}
+async function extAction(action){
+ if(extBusy||fsBusy)return;
+ extBusy=true;for(const button of eb("ext-list").querySelectorAll("button"))button.disabled=true;
+ let message="";try{await action()}catch(error){message=error.message}
+ extBusy=false;await loadExtensions(message);
+}
+eb("ext-refresh").addEventListener("click",()=>loadExtensions());
+eb("tools-ext").addEventListener("change",()=>loadExtensions());
+/*#endif*/
 function showLogin(message) {
   clearTimeout(timer);
   clearTimeout(sensorTimer);
@@ -3734,6 +3811,9 @@ async function resume() {
   if (formChanged(savedForms.mqtt)) pollMqttStatus(); else loadMqtt();
   if (eb("nav-tools").checked) {
     loadFilesystemPage();
+/*#if USE_BERRY_EXTENSIONS*/
+    if (eb("tools-ext").checked) loadExtensions();
+/*#endif*/
   }
   poll();
   pollSensors();
@@ -3859,6 +3939,9 @@ document.querySelectorAll("input[name='mainnav']").forEach(input => {
     if (input.id === "nav-tools" && input.checked) {
       refreshInfo().catch(error => setStatus(error.message));
       loadFilesystemPage();
+/*#if USE_BERRY_EXTENSIONS*/
+      if (eb("tools-ext").checked) loadExtensions();
+/*#endif*/
     }
     if (input.id === "nav-console") {
       if (input.checked) pollConsoleOutput();

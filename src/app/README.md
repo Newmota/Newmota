@@ -563,7 +563,9 @@ skipped, as `autoexec.be` is.
 | `ExtStop <id>` | Stops it without a restart: removes its driver, forgets the instance, calls its `unload()` if it has one, undefines the global named by the manifest's `class` while it still holds that class, and collects garbage. `"Result":"Stopped"`, or `"Error":"not running"` |
 
 Disabling is a rename with a trailing `_`, `<id>.be_` or `<id>.next_`, in the file browser, with
-`mv` or with `path.rename()`; renaming back enables. A disabled file is not started at boot or by
+`mv` or with `path.rename()`; renaming back enables. On the web page, the Extensions tab under
+Tools (on Beken, a section below the file browser in Tools) lists the extensions with their state
+and does Start, Stop, Disable and Enable with one click. A disabled file is not started at boot or by
 `ExtStart`; disabling does not stop a running extension, as in Tasmota. An upgrade is `ExtStop`,
 the upload of the new file, then `ExtStart`; changed settings take effect the same way. A restart
 is only the fallback for what an extension leaves behind.
