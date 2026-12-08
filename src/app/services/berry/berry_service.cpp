@@ -79,6 +79,9 @@
 #include "services/berry/modules/newmota/commands.h"
 #include "services/berry/modules/newmota/drivers.h"
 #endif
+#if USE_BERRY_EXTENSIONS
+#include "services/berry/extensions.h"
+#endif
 #if USE_MQTT
 #include "services/mqtt/berry/mqtt_module.h"
 #endif
@@ -245,20 +248,23 @@ void LogScriptError(bvm* const vm, const char* const path) {
 }
 
 #if USE_BERRY_EXTENSIONS
-struct ExtensionStart final {
-    const char* id;
-    const char* main;
-    const char* class_name;
+/** @brief One method call on the Extensions instance with up to three string arguments. */
+struct ExtensionCall final {
+    const char* method;
+    std::array<const char*, 3> arguments;
+    int count;
+    CommandOutput* output; ///< Receives `{"Ext":<result>}` when the method returns a string.
+    bool written;
+    bool returned_true; ///< The method returned a true value.
 };
 
 /** @brief The Extensions instance, rooted natively so that no script can replace it; Tasmota
  * keeps its registry on the tasmota object. */
 bgcobject* extensions_root{};
 
-/** @brief Calls `start(id, main, class_name)` of the Extensions instance, creating it first;
- * argument: comptr. */
-int StartExtension(bvm* const vm) {
-    const auto& start = *static_cast<const ExtensionStart*>(be_tocomptr(vm, 1));
+/** @brief Calls one method of the Extensions instance, creating it first; argument: comptr. */
+int CallExtensions(bvm* const vm) {
+    auto& call = *static_cast<ExtensionCall*>(be_tocomptr(vm, 1));
     if (extensions_root == nullptr) {
         be_pushntvclass(vm, &be_class_Extensions);
         be_call(vm, 0);
@@ -269,13 +275,47 @@ int StartExtension(bvm* const vm) {
         var_setinstance(be_indexof(vm, -1), extensions_root);
     }
     const int extensions = be_absindex(vm, -1);
-    be_getmember(vm, extensions, "start");
+    be_getmember(vm, extensions, call.method);
     be_pushvalue(vm, extensions);
-    be_pushstring(vm, start.id);
-    be_pushstring(vm, start.main);
-    be_pushstring(vm, start.class_name);
-    be_call(vm, 4);
+    for (int i = 0; i < call.count; ++i) {
+        be_pushstring(vm, call.arguments[static_cast<std::size_t>(i)]);
+    }
+    be_call(vm, call.count + 1);
+    // be_call leaves the result in the method's slot, below self and the arguments.
+    const int result = -(call.count + 2);
+    call.returned_true = be_tobool(vm, result);
+    if (call.output != nullptr && be_isstring(vm, result)) {
+        call.written = write_extension_list(*call.output, be_tostring(vm, result));
+    }
     be_return_nil(vm);
+}
+
+/**
+ * @brief Runs one Extensions call in a protected call. A call from a running script keeps that
+ * script's deadline; otherwise it gets its own.
+ * @param log_name Logs a failure under this name when not null.
+ * @return true when the method returned; otherwise @p error holds the exception message.
+ */
+[[nodiscard]] bool RunExtensionCall(
+    bvm* const vm, ExtensionCall& call, BerryErrorText& error, const char* const log_name) {
+    const int top = be_top(vm);
+    const bool outer_active = execution_active;
+    if (!outer_active) {
+        execution_deadline = platform::monotonic_milliseconds() + kExecutionTimeoutMilliseconds;
+        execution_active = true;
+    }
+    be_pushntvfunction(vm, CallExtensions);
+    be_pushcomptr(vm, &call);
+    const int result = be_pcall(vm, 1);
+    execution_active = outer_active;
+    if (result != BE_OK) {
+        if (log_name != nullptr)
+            LogScriptError(vm, log_name);
+        (void)std::snprintf(error.data(), error.size(), "%s",
+            be_top(vm) >= 1 && be_isstring(vm, -1) ? be_tostring(vm, -1) : "Berry call failed");
+    }
+    be_pop(vm, be_top(vm) - top);
+    return result == BE_OK;
 }
 #endif
 
@@ -564,6 +604,7 @@ void BerryService::poll(const std::uint32_t now, const bool timer_tick) {
                 break; // as in Tasmota, true ends this event's dispatch
         }
     }
+    end_berry_driver_batch(vm_); // drops the slots of drivers removed by a hook
     // After the hooks ran, so a tick method a hook assigned is found at once.
     if (berry_driver_refresh_pending() &&
         !DeadlineReached(platform::monotonic_milliseconds(), execution_deadline)) {
@@ -892,26 +933,46 @@ BerryReplResult BerryService::repl_owned(
 }
 
 #if USE_BERRY_EXTENSIONS
-bool BerryService::start_extension(
-    const char* const id, const char* const main, const char* const class_name) {
-    if (vm_ == nullptr || execution_active) {
-        AddLog(LogLevel::error, "BRY: %s not started, Berry %s", main,
-            vm_ == nullptr ? "is not running" : "is busy");
+bool BerryService::start_extension(const char* const id, const char* const main,
+    const char* const class_name, BerryErrorText& error) {
+    if (vm_ == nullptr) {
+        (void)std::snprintf(error.data(), error.size(), "Berry is not running");
+        AddLog(LogLevel::error, "BRY: %s not started, %s", main, error.data());
         return false;
     }
-    ExtensionStart start{id, main, class_name};
-    ClearStack(vm_);
-    be_pushntvfunction(vm_, StartExtension);
-    be_pushcomptr(vm_, &start);
-    execution_deadline = platform::monotonic_milliseconds() + kExecutionTimeoutMilliseconds;
-    execution_active = true;
-    const int result = be_pcall(vm_, 1);
-    execution_active = false;
-    if (result != BE_OK) {
-        LogScriptError(vm_, main);
+    ExtensionCall call{"start", {id, main, class_name}, 3, nullptr, false, false};
+    return RunExtensionCall(vm_, call, error, main);
+}
+
+bool BerryService::stop_extension(const char* const id, BerryErrorText& error) {
+    if (vm_ == nullptr) {
+        (void)std::snprintf(error.data(), error.size(), "Berry is not running");
+        return false;
     }
-    ClearStack(vm_);
-    return result == BE_OK;
+    ExtensionCall call{"stop", {id, nullptr, nullptr}, 1, nullptr, false, false};
+    return RunExtensionCall(vm_, call, error, nullptr);
+}
+
+bool BerryService::extension_running(const char* const id) {
+    if (vm_ == nullptr) {
+        return false;
+    }
+    ExtensionCall call{"running", {id, nullptr, nullptr}, 1, nullptr, false, false};
+    BerryErrorText error{};
+    return RunExtensionCall(vm_, call, error, nullptr) && call.returned_true;
+}
+
+bool BerryService::list_extensions(CommandOutput& output, BerryErrorText& error) {
+    if (vm_ == nullptr) {
+        (void)std::snprintf(error.data(), error.size(), "Berry is not running");
+        return false;
+    }
+    ExtensionCall call{"list", {}, 0, &output, false, false};
+    if (!RunExtensionCall(vm_, call, error, nullptr))
+        return false;
+    if (!call.written)
+        (void)std::snprintf(error.data(), error.size(), "response too long");
+    return call.written;
 }
 #endif
 

@@ -1,6 +1,6 @@
 /*
-  berry_file_port.cpp - host tests for Berry file reads, .next members and the extension boot
-  load on LittleFS
+  berry_file_port.cpp - host tests for Berry file reads, .next members, the extension boot load
+  and commands, and the file browser rename on LittleFS
 
   Copyright (C) 2026 Christian Baars and Newmota contributors
 
@@ -17,7 +17,9 @@
 #include "services/berry/berry_port.h"
 #include "services/berry/berry_service.h"
 #include "services/berry/extensions.h"
+#include "services/web/web_filesystem_path.h"
 #include "support/tamp.h"
+#include "support/text.h"
 
 extern "C" {
 #include "be_sys.h"
@@ -409,6 +411,7 @@ void test_package_rejects() {
 }
 
 std::vector<std::string> started; ///< "id main class" of each start_extension() call.
+std::vector<std::string> running; ///< IDs the stubbed Extensions instance holds.
 std::vector<std::string> logs;    ///< Every AddLog() line.
 newmota::platform::FastRestartInfo fast_restart{}; ///< What the boot guard begins with.
 
@@ -544,6 +547,7 @@ void test_extension_boot_loop() {
 
     fast_restart = {newmota::kBootLoopSafebootCount, false};
     newmota::boot_guard().begin(0U);
+    running.clear(); // a new VM: nothing runs
     newmota::ExtensionService unretained{berry};
     unretained.poll();
     check(started.size() == 5U, "extensions start without a retained boot count");
@@ -551,9 +555,201 @@ void test_extension_boot_loop() {
     fast_restart = {newmota::kBootLoopReducedCount - 1U, true};
     newmota::boot_guard().begin(0U);
     started.clear();
+    running.clear();
     newmota::ExtensionService below{berry};
     below.poll();
     check(started.size() == 5U, "extensions start below the boot-loop count");
+}
+
+/** @brief Runs one command through dispatch_extensions() and returns its response. */
+std::string run_command(newmota::BerryService& berry, const std::string_view name,
+    const std::string_view payload, newmota::CommandStatus& status, const bool has_index = false) {
+    std::string response;
+    newmota::CommandOutput output{[](void* const context, const std::string_view text) {
+                                      static_cast<std::string*>(context)->append(text);
+                                      return true;
+                                  },
+        &response};
+    const newmota::CommandRequest request{
+        newmota::CommandSource::serial, name, payload, 1U, has_index, !payload.empty()};
+    status = newmota::dispatch_extensions(request, berry, output);
+    return response;
+}
+
+/** @brief ExtStart, ExtStop and Ext; disabling and enabling are renames. Runs after
+ * test_extension_boot(), whose files stay in /ext.
+ */
+void test_extension_commands() {
+    using newmota::CommandStatus;
+    newmota::BerryService berry;
+    CommandStatus status{};
+    started.clear();
+    running.clear();
+    logs.clear();
+    const auto command = [&berry, &status](const std::string_view name,
+                             const std::string_view payload, const bool has_index = false) {
+        return run_command(berry, name, payload, status, has_index);
+    };
+
+    check(command("ExtStart", "b") == R"({"ExtStart":{"Id":"b","Result":"Started"}})" &&
+              status == CommandStatus::handled && started.back() == "b /ext/b.be C_b" &&
+              log_count("EXT: starting b") == 1U,
+        "ExtStart starts a .be extension");
+    check(command("extstart", " a ") == R"({"ExtStart":{"Id":"a","Result":"Started"}})" &&
+              started.back() == "a /ext/a.next/a.be C_a",
+        "ExtStart starts a package, the name without regard to case");
+    check(command("ExtStart", "b") == R"({"ExtStart":{"Id":"b","Error":"already started"}})" &&
+              status == CommandStatus::failed,
+        "a running extension is not started twice");
+    check(command("ExtStart", "c") == R"({"ExtStart":{"Id":"c","Error":"disabled"}})" &&
+              status == CommandStatus::failed,
+        "a disabled extension does not start");
+    check(command("ExtStart", "zz") == R"({"ExtStart":{"Id":"zz","Error":"not found"}})",
+        "a missing extension is reported");
+    check(command("ExtStart", "d") ==
+              R"({"ExtStart":{"Id":"d","Error":"manifest id differs from the file name"}})",
+        "ExtStart checks the manifest as the boot load");
+    check(command("ExtStart", "j") == R"({"ExtStart":{"Id":"j","Error":"not found"}})",
+        "a directory named like an extension is not one");
+    check(command("ExtStop", "b") == R"({"ExtStop":{"Id":"b","Result":"Stopped"}})" &&
+              status == CommandStatus::handled && log_count("EXT: stopping b") == 1U,
+        "ExtStop stops a running extension");
+    check(command("ExtStop", "b") == R"({"ExtStop":{"Id":"b","Error":"not running"}})" &&
+              status == CommandStatus::failed,
+        "a stopped extension cannot be stopped again");
+    check(command("ExtStart", "b") == R"({"ExtStart":{"Id":"b","Result":"Started"}})",
+        "a stopped extension starts again without a restart");
+
+    // Disabling renames the file and does not stop it, as in Tasmota.
+    check(newmota::filesystem::rename("/ext/b.be", "/ext/b.be_") ==
+              newmota::filesystem::MutationResult::succeeded,
+        "disable by rename");
+    check(command("Ext", "") ==
+                  R"({"Ext":{"Running":["a","b"],"Stopped":["h","k","l"],"Disabled":["b","c"]}})" &&
+              status == CommandStatus::handled,
+        "Ext lists running, stopped and disabled extensions");
+    check(command("ExtStop", "b") == R"({"ExtStop":{"Id":"b","Result":"Stopped"}})",
+        "a disabled extension that runs can be stopped");
+    check(command("ExtStart", "b") == R"({"ExtStart":{"Id":"b","Error":"disabled"}})",
+        "a disabled extension cannot be started");
+    started.clear();
+    newmota::ExtensionService boot{berry};
+    boot.poll();
+    const std::vector<std::string> booted{"h /ext/h.be C_h", "k /ext/k.be C_k", "l /ext/l.be C_l"};
+    check(started == booted, "the boot load skips the disabled extension");
+    check(log_count("EXT: starting a") == 1U,
+        "the boot load skips an extension ExtStart started before it, without a log line");
+    check(newmota::filesystem::rename("/ext/b.be_", "/ext/b.be") ==
+              newmota::filesystem::MutationResult::succeeded,
+        "enable by rename");
+    check(command("ExtStart", "b") == R"({"ExtStart":{"Id":"b","Result":"Started"}})",
+        "an enabled extension starts again");
+
+    command("ExtStart", "");
+    check(status == CommandStatus::invalid, "ExtStart needs an ID");
+    command("ExtStop", "?");
+    check(status == CommandStatus::invalid, "ExtStop needs an ID");
+    command("ExtStart", "../b");
+    check(status == CommandStatus::invalid, "an ID cannot name a path");
+    command("ExtStart", "b", true);
+    check(status == CommandStatus::invalid, "the commands take no index");
+    command("Ext", "b");
+    check(status == CommandStatus::invalid, "Ext is a query");
+    check(command("ExtStart", std::string(186U, 'y')) ==
+              R"({"ExtStart":{"Id":")" + std::string(186U, 'y') + R"(","Error":"name too long"}})",
+        "an ID too long for a path is reported");
+    command("ExtStop", std::string(192U, 'y'));
+    check(status == CommandStatus::invalid, "an ID longer than any path is refused");
+    command("Extension", "b");
+    check(status == CommandStatus::unknown, "other commands are not taken");
+
+    const auto kept = running;
+    running.assign(100U, std::string(10U, 'r'));
+    check(command("Ext", "") == R"({"Ext":{"Error":"response too long"}})" &&
+              status == CommandStatus::failed,
+        "a list longer than a command response is an error, not truncated JSON");
+    running = kept;
+}
+
+/** @brief The size of the file at @p path, 0 when there is none. */
+std::uint32_t file_size(const std::string_view path) {
+    newmota::filesystem::EntryType type{};
+    std::uint32_t size{};
+    return newmota::filesystem::stat(path, type, size) ==
+                       newmota::filesystem::ReadResult::succeeded &&
+                   type == newmota::filesystem::EntryType::file
+               ? size
+               : 0U;
+}
+
+/** @brief The file browser renames within one volume, never replaces and never leaves the
+ * filesystem's mutable paths.
+ */
+void test_web_rename() {
+    using newmota::web::FilesystemRenameResult;
+    using newmota::web::rename_filesystem_entry;
+    check(newmota::web::canonical_filesystem_path("/") &&
+              newmota::web::canonical_filesystem_path("/a/b.txt") &&
+              !newmota::web::canonical_filesystem_path("a.txt") &&
+              !newmota::web::canonical_filesystem_path("/a/../b") &&
+              !newmota::web::canonical_filesystem_path("/a/./b") &&
+              !newmota::web::canonical_filesystem_path("/a//b") &&
+              !newmota::web::canonical_filesystem_path("/a/") &&
+              !newmota::web::canonical_filesystem_path(std::string_view{"/a\0b", 4U}) &&
+              !newmota::web::canonical_filesystem_path("/a\x01") &&
+              !newmota::web::canonical_filesystem_path("/" + std::string(191U, 'x')),
+        "canonical paths");
+    check(newmota::web::mutable_filesystem_path("/a.txt") &&
+              newmota::web::mutable_filesystem_path("/.newmotax") &&
+              !newmota::web::mutable_filesystem_path("/") &&
+              !newmota::web::mutable_filesystem_path("/.newmota") &&
+              !newmota::web::mutable_filesystem_path("/.newmota/settings"),
+        "mutable paths");
+
+    write_test_file("/old.txt", "old");
+    write_test_file("/kept.txt", "kept");
+    check(rename_filesystem_entry("/old.txt", "/kept.txt") == FilesystemRenameResult::exists,
+        "an existing target is refused");
+    check(file_size("/kept.txt") == 4U && file_size("/old.txt") == 3U,
+        "a refused rename changes nothing");
+    check(rename_filesystem_entry("/old.txt", "/ext/new.txt") == FilesystemRenameResult::renamed &&
+              file_size("/ext/new.txt") == 3U && file_size("/old.txt") == 0U,
+        "a file is renamed into another directory");
+    check(rename_filesystem_entry("/old.txt", "/x.txt") == FilesystemRenameResult::not_found,
+        "a missing source is reported");
+    check(rename_filesystem_entry("/ext/new.txt", "/none/x.txt") == FilesystemRenameResult::failed,
+        "a missing target directory fails");
+    check(
+        rename_filesystem_entry("/ext/new.txt", "/ext/new.txt") ==
+                FilesystemRenameResult::invalid_path &&
+            rename_filesystem_entry("/ext/new.txt", "/../new.txt") ==
+                FilesystemRenameResult::invalid_path &&
+            rename_filesystem_entry("/ext/new.txt", "new.txt") ==
+                FilesystemRenameResult::invalid_path &&
+            rename_filesystem_entry("/ext/new.txt", "/.newmota/new.txt") ==
+                FilesystemRenameResult::invalid_path &&
+            rename_filesystem_entry("/ext/new.txt", "/") == FilesystemRenameResult::invalid_path &&
+            rename_filesystem_entry("/", "/root") == FilesystemRenameResult::invalid_path &&
+            rename_filesystem_entry("/.newmota", "/n") == FilesystemRenameResult::invalid_path,
+        "a rename stays among the mutable paths");
+    check(newmota::filesystem::ensure_directory("/dir") ==
+                  newmota::filesystem::MutationResult::succeeded &&
+              newmota::filesystem::ensure_directory("/dir/sub") ==
+                  newmota::filesystem::MutationResult::succeeded,
+        "create directories");
+    check(rename_filesystem_entry("/dir", "/dir/sub/dir") == FilesystemRenameResult::invalid_path,
+        "a directory cannot move into itself");
+    check(newmota::web::inside_directory("/sd/Dir", "/sd/dir/sub/Dir", true) &&
+              newmota::web::inside_directory("/sd/dir", "/sd/DIR/x", true) &&
+              !newmota::web::inside_directory("/sd/Dir", "/sd/dir/sub/Dir", false) &&
+              !newmota::web::inside_directory("/sd/Dir", "/sd/dir2/Dir", true) &&
+              !newmota::web::inside_directory("/sd/Dir", "/sd/dir", true),
+        "on the card a directory cannot move into itself under another case");
+    check(rename_filesystem_entry("/Dir", "/dir/Dir") != FilesystemRenameResult::invalid_path,
+        "on LittleFS another case is another directory");
+    check(rename_filesystem_entry("/dir", "/dir2") == FilesystemRenameResult::renamed &&
+              rename_filesystem_entry("/dir2/sub", "/dir2/sub2") == FilesystemRenameResult::renamed,
+        "directories are renamed");
 }
 
 /** @brief A handle kept across an unmount fails every access, and close still releases it. */
@@ -589,10 +785,89 @@ void AddLog(LogLevel, const char* const format, ...) {
 
 BerryService::~BerryService() = default;
 
-bool BerryService::start_extension(
-    const char* const id, const char* const main, const char* const class_name) {
+/** @brief Records the start and, like Extensions.start(), refuses a running ID. */
+bool BerryService::start_extension(const char* const id, const char* const main,
+    const char* const class_name, BerryErrorText& error) {
     started.push_back(std::string{id} + " " + main + " " + class_name);
+    for (const auto& name : running) {
+        if (name == id) {
+            (void)std::snprintf(error.data(), error.size(), "already started");
+            return false;
+        }
+    }
+    running.emplace_back(id);
     return true;
+}
+
+bool BerryService::stop_extension(const char* const id, BerryErrorText& error) {
+    for (auto name = running.begin(); name != running.end(); ++name) {
+        if (*name == id) {
+            running.erase(name);
+            return true;
+        }
+    }
+    (void)std::snprintf(error.data(), error.size(), "not running");
+    return false;
+}
+
+bool BerryService::extension_running(const char* const id) {
+    for (const auto& name : running) {
+        if (name == id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** @brief Lists what Extensions.list() would for the files test_extension_commands() leaves,
+ * written as BerryService::list_extensions() writes it.
+ */
+bool BerryService::list_extensions(CommandOutput& output, BerryErrorText& error) {
+    std::string text = R"({"Running":[)";
+    for (const auto& name : running) {
+        text += (text.back() == '[' ? "\"" : ",\"") + name + "\"";
+    }
+    text += R"(],"Stopped":["h","k","l"],"Disabled":["b","c"]})";
+    if (!write_extension_list(output, text)) {
+        (void)std::snprintf(error.data(), error.size(), "response too long");
+        return false;
+    }
+    return true;
+}
+
+// command.cpp is not linked; these follow it.
+bool CommandRequest::is_query() const {
+    return !has_payload || support::trim_ascii(payload) == "?";
+}
+
+bool CommandOutput::write(const std::string_view text) {
+    if (failed_ || text.empty()) {
+        return !failed_;
+    }
+    failed_ = !writer_(context_, text);
+    size_ += failed_ ? 0U : text.size();
+    return !failed_;
+}
+
+bool CommandOutput::format(const char* const format, ...) {
+    std::array<char, 256> buffer{};
+    va_list arguments;
+    va_start(arguments, format);
+    const int length = std::vsnprintf(buffer.data(), buffer.size(), format, arguments);
+    va_end(arguments);
+    return length >= 0 && static_cast<std::size_t>(length) < buffer.size() &&
+           write({buffer.data(), static_cast<std::size_t>(length)});
+}
+
+bool CommandOutput::json_string(const std::string_view text) {
+    std::string quoted = "\"";
+    for (const char value : text) {
+        if (value == '"' || value == '\\') {
+            quoted += '\\';
+        }
+        quoted += value;
+    }
+    return write(quoted + "\"");
 }
 } // namespace newmota
 
@@ -623,6 +898,8 @@ int main() {
     test_extension_ids();
     test_extension_boot();
     test_extension_boot_loop();
+    test_extension_commands();
+    test_web_rename();
     test_unmounted();
     if (failures != 0) {
         return 1;

@@ -93,6 +93,11 @@ void queue_berry_driver_event(BerryDriverHook hook, std::uint32_t idx,
  * events a hook causes, such as its own Power command, wait for the next poll.
  */
 void begin_berry_driver_batch();
+/** @brief Ends the batch begun by begin_berry_driver_batch(). A driver removed while it ran kept
+ * its slot as nil, so that the drivers after it still received the event; those slots are
+ * dropped now.
+ */
+void end_berry_driver_batch(bvm* vm);
 /** @brief Removes the next pending hook call of the current batch. */
 [[nodiscard]] bool next_berry_driver_event(BerryDriverEvent& event);
 /** @brief Returns the number of registered drivers, in registration order. */

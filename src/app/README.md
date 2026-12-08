@@ -545,6 +545,46 @@ end
 newmota.add_driver(Thermostat())
 ```
 
+### Berry extensions
+
+With `USE_BERRY_EXTENSIONS`, on in Standard and Large builds, an extension is one Berry file
+`/ext/<id>.be` or a package `/ext/<id>.next` built with `tools/newmota/ext_pack.py`. The first
+line of the main file is its manifest, `#@ extension:{"id":"<id>","version":1,"api":1,"class":"<Class>"}`,
+whose `id` equals the file name. In the first Berry poll, before `autoexec.be`, each one starts
+in name order: Newmota checks the manifest, runs the main file, creates `<Class>(settings)` with
+the map from `/ext/<id>.json` (`{}` without one) and registers the instance as a driver. A
+failure is logged with the ID and the next extension starts. From the fourth quick restart all are
+skipped, as `autoexec.be` is.
+
+| Command | Action and answer |
+| --- | --- |
+| `Ext` | Lists the IDs: `{"Ext":{"Running":[...],"Stopped":[...],"Disabled":[...]}}`. A running extension whose file was disabled is in Running and Disabled |
+| `ExtStart <id>` | Starts `/ext/<id>.be`, else `/ext/<id>.next`, as at boot, without a restart (the boot load then skips it): `{"ExtStart":{"Id":"<id>","Result":"Started"}}`. A failure answers `"Error":"<reason>"` in place of `Result`, such as `not found`, `disabled`, `already started`, a manifest error or the Berry error, which is also logged |
+| `ExtStop <id>` | Stops it without a restart: removes its driver, forgets the instance, calls its `unload()` if it has one, undefines the global named by the manifest's `class` while it still holds that class, and collects garbage. `"Result":"Stopped"`, or `"Error":"not running"` |
+
+Disabling is a rename with a trailing `_`, `<id>.be_` or `<id>.next_`, in the file browser, with
+`mv` or with `path.rename()`; renaming back enables. A disabled file is not started at boot or by
+`ExtStart`; disabling does not stop a running extension, as in Tasmota. An upgrade is `ExtStop`,
+the upload of the new file, then `ExtStart`; changed settings take effect the same way. A restart
+is only the fallback for what an extension leaves behind.
+
+Author contract. All scripts share one Berry VM, so a stop is only as clean as the extension:
+
+- The main file defines classes and helpers only. Newmota creates the instance and registers it
+  as a driver; the extension does not.
+- `init(settings)` registers its resources last and undoes its partial work if it raises.
+- `unload()` removes everything the extension added: commands (`newmota.remove_cmd`), timers
+  and crons by ID (`newmota.remove_timer`, `newmota.remove_cron`), so every timer and cron
+  needs an ID; widgets, MQTT subscriptions and BLE callbacks. It closes ports, sockets and files,
+  releases LED strips and undefines its other globals. It must not raise; an error is logged and
+  the stop completes.
+- Newmota removes only the driver and the class global. What `unload()` leaves, or everything
+  an extension without `unload()` registered, stays until restart, as in Tasmota.
+- Resources are read by absolute path, `/ext/<id>.next/<member>`, with `load()` or
+  `compile(path, "file")`; `import` does not reach into packages, and an imported module stays
+  cached after a stop. Code never writes into `/ext`.
+- Leak check: note `Br newmota.gc()` before `ExtStart`, then `ExtStop` and compare.
+
 ### BLE sensors
 
 `USE_BLE_SENSORS` decodes Xiaomi MiBeacon (including encrypted v3 and v5 frames), BTHome v2,

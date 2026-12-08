@@ -15,6 +15,9 @@
 
 #include "newmota_features.h"
 #include "services/web/web_service.h"
+#if USE_WEB_FILESYSTEM
+#include "services/web/web_filesystem_path.h"
+#endif
 #include "core/command/command.h"
 #include "core/command/result_timestamp.h"
 #include "core/message/message.h"
@@ -615,35 +618,9 @@ const char* upload_staging_file(const std::string_view target) {
 }
 
 #if USE_WEB_FILESYSTEM
-constexpr std::size_t kFilesystemPathCapacity = 192U;
+using web::canonical_filesystem_path;
 constexpr std::size_t kFilesystemPageEntries = 32U;
 constexpr std::size_t kFilesystemFooterReserve = 48U;
-
-/** @brief Accepts only canonical absolute paths within the shared FS bound. */
-bool canonical_filesystem_path(const std::string_view path) {
-    if (path.empty() || path.size() >= kFilesystemPathCapacity || path.front() != '/' ||
-        path.find('\0') != std::string_view::npos || (path.size() > 1U && path.back() == '/')) {
-        return false;
-    }
-    if (path == "/")
-        return true;
-
-    std::size_t component_start = 1U;
-    for (std::size_t index = 1U; index <= path.size(); ++index) {
-        if (index != path.size() && path[index] != '/') {
-            const auto character = static_cast<unsigned char>(path[index]);
-            if (character < 0x20U || character == 0x7fU)
-                return false;
-            continue;
-        }
-        const auto component = path.substr(component_start, index - component_start);
-        if (component.empty() || component == "." || component == "..") {
-            return false;
-        }
-        component_start = index + 1U;
-    }
-    return true;
-}
 
 struct FilesystemListRequest final {
     std::uint32_t offset{};
@@ -1292,12 +1269,7 @@ void WebService::handle(platform::WebExchange& exchange, const std::uint32_t now
         return;
     }
     const std::string_view filesystem_body{request.body.data(), request.body_size};
-    const auto mutable_path = [](std::string_view target) {
-        if (filesystem::volume(target) == filesystem::Volume::sd)
-            target = target.substr(3); // The card root and its staging area are protected too.
-        return canonical_filesystem_path(target) && !target.empty() && target != "/" &&
-               target != "/.newmota" && target.substr(0, 10) != "/.newmota/";
-    };
+    const auto mutable_path = web::mutable_filesystem_path;
     const auto stat_error_status = [](filesystem::ReadResult result) -> unsigned {
         switch (result) {
         case filesystem::ReadResult::unavailable:
@@ -1391,6 +1363,40 @@ void WebService::handle(platform::WebExchange& exchange, const std::uint32_t now
             return;
         }
         (void)output.write("{}");
+        return;
+    }
+    if (post && path == "/api/filesystem/rename") {
+        // Body: source, newline, destination. An existing destination is never replaced.
+        const auto separator = filesystem_body.find('\n');
+        if (separator == std::string_view::npos) {
+            error(response, 400, "Invalid filesystem rename paths");
+            return;
+        }
+        if (filesystem_upload_active()) {
+            error(response, 409, "Filesystem upload is active");
+            return;
+        }
+        switch (web::rename_filesystem_entry(
+            filesystem_body.substr(0, separator), filesystem_body.substr(separator + 1U))) {
+        case web::FilesystemRenameResult::renamed:
+            (void)output.write("{}");
+            return;
+        case web::FilesystemRenameResult::invalid_path:
+            error(response, 400, "Invalid filesystem rename paths");
+            return;
+        case web::FilesystemRenameResult::not_found:
+            error(response, 404, "Filesystem entry unavailable");
+            return;
+        case web::FilesystemRenameResult::exists:
+            error(response, 409, "Rename target exists");
+            return;
+        case web::FilesystemRenameResult::unavailable:
+            error(response, 503, "Filesystem unavailable");
+            return;
+        case web::FilesystemRenameResult::failed:
+            error(response, 500, "Filesystem rename failed");
+            return;
+        }
         return;
     }
     if (post && path == "/api/filesystem/upload/begin") {

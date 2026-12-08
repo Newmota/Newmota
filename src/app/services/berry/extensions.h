@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include "core/command/command.h"
 #include "support/json.h"
 
 #include <cstddef>
@@ -48,6 +49,22 @@ enum class ExtensionManifestResult : std::uint8_t {
  */
 [[nodiscard]] ExtensionManifestResult parse_extension_manifest(std::string_view line,
     std::string_view id, char* class_name, std::size_t capacity, support::JsonToken* tokens);
+
+/**
+ * @brief Handles the extension commands: `Ext` lists the running, stopped and disabled IDs;
+ * `ExtStart <id>` starts `/ext/<id>.be` or `/ext/<id>.next` as at boot; `ExtStop <id>`
+ * stops a running one. Both work live, without a restart.
+ * @return unknown for another command, otherwise the command status.
+ */
+[[nodiscard]] CommandStatus dispatch_extensions(
+    const CommandRequest& request, BerryService& berry, CommandOutput& output);
+
+/**
+ * @brief Writes `{"Ext":<list>}`, the answer of `Ext` with the JSON object @p list.
+ * @return false, having written nothing, when it would exceed kMaximumCommandResponseLength;
+ * also false when the output fails.
+ */
+[[nodiscard]] bool write_extension_list(CommandOutput& output, std::string_view list);
 
 class ExtensionService final {
   public:

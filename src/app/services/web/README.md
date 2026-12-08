@@ -156,8 +156,10 @@ firmware uploads until its asynchronous download finishes. Existing browser uplo
   restart, MQTT configuration/topic previews/connection diagnostics, read-only device information, the LittleFS browser and text editor, the Web Console, and
   the Berry Console when Berry is present in the firmware. The filesystem browser lists entry
   names, types, and sizes, follows bounded continuation pages automatically, and provides per-file
-  Edit and Delete actions plus Delete for directories. Directory deletion is limited to empty
-  directories. Upload accepts multiple files, folder selection, and dropped files or
+  Edit, Rename and Delete actions plus Rename and Delete for directories. Directory deletion is
+  limited to empty directories. Rename takes the new full path, so it also moves an entry within
+  its volume (`POST /api/filesystem/rename` with `source\ndestination`); it refuses an existing
+  target (409) and a directory moved into itself. Upload accepts multiple files, folder selection, and dropped files or
   folders where the browser supports directory traversal. Relative folder paths are preserved;
   empty folders are not transferred. The editor accepts UTF-8 text, supports new files and
   Save As, normalizes line endings on save, and confirms navigation with unsaved changes.

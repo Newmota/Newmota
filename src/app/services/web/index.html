@@ -3315,7 +3315,7 @@ function renderFilesystemEntries(entries, append = false) {
 }
 const fsElement=name=>eb(({up:"fs-up",message:"fs-message",list:"file-list",controls:"fs-transfer-controls",drop:"fs-drop",editor:"fs-editor",filename:"fs-filename",text:"fs-text",files:"fs-files",upload:"fs-upload",new:"fs-new",save:"fs-save",back:"fs-back",cancel:"fs-cancel",transferProgress:"fs-transfer-progress"})[name]);
 const fsRender=renderFilesystemEntries,fsBreadcrumb=renderFilesystemBreadcrumb;
-const fsWords={edit:{{i18n.js.fs_edit}},remove:{{i18n.js.fs_remove}},discard:{{i18n.js.fs_discard}},deleteConfirm:{{i18n.js.fs_deleteconfirm}},deleteDirectoryConfirm:{{i18n.js.fs_deletedirectoryconfirm}},replace:{{i18n.js.fs_replace}},cancelled:{{i18n.js.fs_cancelled}},cancelling:{{i18n.js.fs_cancelling}},failed:{{i18n.js.fs_failed}},pathInvalid:{{i18n.js.fs_pathinvalid}},done:{{i18n.js.fs_done}},binary:{{i18n.js.fs_binary}},unsupported:{{i18n.js.fs_unsupported}},loading:{{i18n.js.fs_loading}},empty:{{i18n.js.fs_empty}},new:{{i18n.js.fs_new}},save:{{i18n.js.fs_save}},back:{{i18n.js.fs_back}},cancel:{{i18n.js.fs_cancel}},drop:{{i18n.js.fs_drop}},filename:{{i18n.js.fs_filename}},text:{{i18n.js.fs_text}}};
+const fsWords={edit:{{i18n.js.fs_edit}},rename:{{i18n.js.fs_rename}},renamePrompt:{{i18n.js.fs_renameprompt}},remove:{{i18n.js.fs_remove}},discard:{{i18n.js.fs_discard}},deleteConfirm:{{i18n.js.fs_deleteconfirm}},deleteDirectoryConfirm:{{i18n.js.fs_deletedirectoryconfirm}},replace:{{i18n.js.fs_replace}},cancelled:{{i18n.js.fs_cancelled}},cancelling:{{i18n.js.fs_cancelling}},failed:{{i18n.js.fs_failed}},pathInvalid:{{i18n.js.fs_pathinvalid}},done:{{i18n.js.fs_done}},binary:{{i18n.js.fs_binary}},unsupported:{{i18n.js.fs_unsupported}},loading:{{i18n.js.fs_loading}},empty:{{i18n.js.fs_empty}},new:{{i18n.js.fs_new}},save:{{i18n.js.fs_save}},back:{{i18n.js.fs_back}},cancel:{{i18n.js.fs_cancel}},drop:{{i18n.js.fs_drop}},filename:{{i18n.js.fs_filename}},text:{{i18n.js.fs_text}}};
 let fsBusy=false,fsCancelled=false,fsEditorOriginal="",fsEditorSaved="",fsEditorSavedPath="";
 function fsDirty(){return !fsElement("editor").hidden&&(fsElement("text").value!==fsEditorSaved||fsElement("filename").value!==fsEditorSavedPath)}
 function fsLeave(){return !fsDirty()||confirm(fsWords.discard)}
@@ -3381,7 +3381,7 @@ function fsActions(cell,path,isDirectory=false){
  // The card root and each volume's staging directory stay untouchable, as on the server.
  const local=fsOnCard(path)?path.slice(3):path;
  if(!local||local==="/.newmota"||local.startsWith("/.newmota/"))return;
- const actions=[["🗑︎",fsWords.remove,()=>fsDelete(path,isDirectory)]];
+ const actions=[["⇄",fsWords.rename,()=>fsRename(path)],["🗑︎",fsWords.remove,()=>fsDelete(path,isDirectory)]];
  if(!isDirectory)actions.unshift(["✎",fsWords.edit,()=>fsEdit(path)]);
  for(const [icon,label,action]of actions){
   const button=document.createElement("button");button.type="button";button.className="icon-btn fs-icon-btn"+(label===fsWords.remove?" danger":"");button.textContent=icon;button.title=label;button.setAttribute("aria-label",label);
@@ -3391,6 +3391,14 @@ function fsActions(cell,path,isDirectory=false){
 async function fsDelete(path,isDirectory=false){
  if(!confirm((isDirectory?fsWords.deleteDirectoryConfirm:fsWords.deleteConfirm)+"\n"+path))return;
  fsSetBusy(true);let message="";try{await fsRequest("delete",path)}catch(error){message=error.message}finally{fsSetBusy(false)}
+ await loadFilesystemPage();if(message)fsMessage(message);
+}
+// The device refuses an existing target, so a rename never replaces a file.
+async function fsRename(path){
+ const target=prompt(fsWords.renamePrompt,path);
+ if(target===null||target===path)return;
+ try{if(!target.startsWith("/"))throw new Error(fsWords.pathInvalid);fsTarget("/",target.slice(1))}catch(error){fsMessage(error.message);return}
+ fsSetBusy(true);let message="";try{await fsRequest("rename",path+"\n"+target)}catch(error){message=error.message}finally{fsSetBusy(false)}
  await loadFilesystemPage();if(message)fsMessage(message);
 }
 async function controllerApi(path,body){return JSON.parse(await api(path,body))}

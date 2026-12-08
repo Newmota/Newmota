@@ -47,6 +47,7 @@ std::size_t batch_inputs{}; ///< Inputs this poll may still deliver.
 std::uint8_t pending_ticks{};
 std::uint8_t tick_hooks{}; ///< Tick hooks a driver defined at the last refresh.
 bool refresh_pending{};
+bool dispatching{}; ///< A batch runs; a removed driver leaves a nil slot until it ends.
 BerryDriverHook network_pending{BerryDriverHook::count};
 bool done{};
 
@@ -89,11 +90,13 @@ void observe_audio_direction(AudioDirection& last, const bool open, const std::u
     last = {open, open ? rate : 0U};
 }
 
-/** @brief Returns the slot of @p object, or -1. */
+/** @brief Returns the slot of @p object, or -1; the nil slot of a removed driver never matches. */
 int find_driver(const void* const object) {
-    for (int slot = 0; drivers_present() && slot < be_list_count(driver_roots); ++slot)
-        if (var_toobj(be_list_at(driver_roots, slot)) == object)
+    for (int slot = 0; drivers_present() && slot < be_list_count(driver_roots); ++slot) {
+        const bvalue* const value = be_list_at(driver_roots, slot);
+        if (!var_isnil(value) && var_toobj(value) == object)
             return slot;
+    }
     return -1;
 }
 
@@ -153,6 +156,14 @@ bool berry_drivers_pending() {
 
 void begin_berry_driver_batch() {
     batch_inputs = input_count;
+    dispatching = true;
+}
+
+void end_berry_driver_batch(bvm* const vm) {
+    dispatching = false;
+    for (int slot = static_cast<int>(berry_driver_count()) - 1; slot >= 0; --slot)
+        if (var_isnil(be_list_at(driver_roots, slot)))
+            (void)be_list_remove(vm, driver_roots, slot);
 }
 
 bool next_berry_driver_event(BerryDriverEvent& event) {
@@ -211,6 +222,8 @@ int dispatch_berry_driver(bvm* const vm) {
     be_pushnil(vm);
     var_setval(be_indexof(vm, -1), be_list_at(driver_roots, slot));
     const int instance = be_absindex(vm, -1);
+    if (be_isnil(vm, instance))
+        be_return_nil(vm); // removed during this batch
     // Duck typed on every event, as Tasmota's introspect.get(): a method or any member that
     // holds a function, including one assigned after add_driver().
     be_getmember(vm, instance, kHookNames[static_cast<std::size_t>(event->hook)]);
@@ -250,8 +263,13 @@ int remove_berry_driver(bvm* const vm) {
         be_return_nil(vm);
     const int slot = find_driver(var_toobj(be_indexof(vm, 1)));
     if (slot >= 0) {
-        (void)be_list_remove(vm, driver_roots, slot); // later drivers keep their order
-        refresh_pending = true;                       // its tick hooks may be the last ones
+        // During a batch the slot stays as nil until it ends, so the drivers after it keep their
+        // slots and still receive the event; later drivers keep their order either way.
+        if (dispatching)
+            var_setnil(be_list_at(driver_roots, slot));
+        else
+            (void)be_list_remove(vm, driver_roots, slot);
+        refresh_pending = true; // its tick hooks may be the last ones
     }
     be_return_nil(vm);
 }
@@ -263,6 +281,7 @@ void remove_berry_drivers(bvm* const vm) {
     input_head = input_count = batch_inputs = 0U;
     pending_ticks = tick_hooks = 0U;
     refresh_pending = false;
+    dispatching = false;
     network_pending = BerryDriverHook::count;
     done = false;
 }

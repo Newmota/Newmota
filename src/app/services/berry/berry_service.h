@@ -13,6 +13,7 @@
 
 #include "core/command/command.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
@@ -36,6 +37,9 @@ struct MqttPublishPacket;
 
 inline constexpr std::size_t kBerryConsoleMaxSourceBytes = 64U * 1024U;
 inline constexpr std::size_t kBerryConsoleBufferOverhead = 16U;
+
+/** @brief The message of a failed Berry call, cut to fit. */
+using BerryErrorText = std::array<char, 96>;
 
 enum class BerryScriptResult : std::uint8_t {
     executed,
@@ -122,12 +126,28 @@ class BerryService final {
 #endif
 #if USE_BERRY_EXTENSIONS
     /**
-     * @brief Calls `start(id, main, class_name)` of the natively rooted Extensions instance in
-     * its own protected call and deadline, creating the instance on first use. A failure is
-     * logged with the main file's path.
+     * @brief Calls `start(id, main, class_name)` of the natively rooted Extensions instance,
+     * creating the instance on first use. A failure is logged with the main file's path.
+     * @param error Receives the exception message on failure.
      * @return true when the extension runs as a driver.
      */
-    [[nodiscard]] bool start_extension(const char* id, const char* main, const char* class_name);
+    [[nodiscard]] bool start_extension(
+        const char* id, const char* main, const char* class_name, BerryErrorText& error);
+    /**
+     * @brief Calls `stop(id)`: forgets the instance, removes its driver, calls its `unload()`
+     * if it has one and undefines its class global.
+     * @param error Receives the exception message on failure, such as "not running".
+     */
+    [[nodiscard]] bool stop_extension(const char* id, BerryErrorText& error);
+    /** @brief Calls `running(id)`; false also when Berry is not running or the call fails. */
+    [[nodiscard]] bool extension_running(const char* id);
+    /**
+     * @brief Writes `{"Ext":{"Running":[...],"Stopped":[...],"Disabled":[...]}}`.
+     * @param error Receives the exception message on failure.
+     */
+    [[nodiscard]] bool list_extensions(CommandOutput& output, BerryErrorText& error);
+    // Each call runs in a protected call: from a running script under that script's deadline,
+    // otherwise under its own.
 #endif
     /** @brief Dispatches deferred callbacks and timers due on a scheduler tick. */
     void poll(std::uint32_t now, bool timer_tick);

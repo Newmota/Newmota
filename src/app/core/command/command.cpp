@@ -95,6 +95,9 @@
 #if USE_BERRY
 #include "services/berry/berry_service.h"
 #endif
+#if USE_BERRY_EXTENSIONS
+#include "services/berry/extensions.h"
+#endif
 #if USE_TUYA_MCU
 #include "drivers/tuya/tuya_mcu.h"
 #endif
@@ -962,6 +965,11 @@ CommandStatus CommandProcessor::dispatch(const CommandRequest& request, CommandO
     if (support::ascii_iequals(request.name, "br")) {
         return berry_.command(request, output);
     }
+#endif
+#if USE_BERRY_EXTENSIONS
+    const auto extension_status = dispatch_extensions(request, berry_, output);
+    if (extension_status != CommandStatus::unknown)
+        return extension_status;
 #endif
 #if USE_TUYA_MCU
     const auto tuya_status = tuya::dispatch(request, output, restart_);

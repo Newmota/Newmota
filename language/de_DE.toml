@@ -261,6 +261,8 @@ mqtt_password_set = "Ein Broker-Passwort ist gespeichert."
 mqtt_password_empty = "Kein Broker-Passwort ist gespeichert."
 
 fs_edit = "Bearbeiten"
+fs_rename = "Umbenennen"
+fs_renameprompt = "Neuer Pfad (eine vorhandene Datei wird nicht ersetzt):"
 fs_remove = "Löschen"
 fs_discard = "Ungespeicherte Änderungen verwerfen?"
 fs_deleteconfirm = "Diese Datei löschen?"
