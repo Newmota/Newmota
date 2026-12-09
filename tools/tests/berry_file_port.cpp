@@ -1,6 +1,6 @@
 /*
-  berry_file_port.cpp - host tests for Berry file reads, .next members, the extension boot load
-  and commands, and the file browser rename on LittleFS
+  berry_file_port.cpp - host tests for Berry file reads and writes, .next members, the extension
+  boot load and commands, and the file browser rename on LittleFS
 
   Copyright (C) 2026 Christian Baars and Newmota contributors
 
@@ -801,6 +801,122 @@ std::uint32_t file_size(const std::string_view path) {
                : 0U;
 }
 
+/** @brief Reads a whole file back, or "<missing>". */
+std::string file_content(const std::string_view path) {
+    std::array<char, 256> buffer{};
+    std::size_t size = 0U;
+    return newmota::filesystem::read_file(path, buffer.data(), buffer.size(), size) ==
+                   newmota::filesystem::ReadResult::succeeded
+               ? std::string(buffer.data(), size)
+               : std::string{"<missing>"};
+}
+
+/** @brief Writes all of @p text as Berry's file.write() does; true when all of it was taken. */
+bool write_text(void* const handle, const std::string_view text) {
+    return be_fwrite(handle, text.data(), text.size()) == text.size();
+}
+
+/** @brief Berry writes with Tasmota's open() modes anywhere but into a package, and a handle
+ * used against its mode fails instead of reaching LittleFS's asserts.
+ */
+void test_writes() {
+    void* handle = be_fopen("/w.txt", "w");
+    check(handle != nullptr && write_text(handle, "hello ") && write_text(handle, "world") &&
+              be_fflush(handle) == 0,
+        "w writes and flushes");
+    check(file_content("/w.txt") == "hello world", "a flush commits");
+    check(be_fread(handle, std::array<char, 4>{}.data(), 4U) == 0U, "w does not read");
+    check(be_fclose(handle) == 0, "close a writer");
+    handle = be_fopen("/w.txt", "wb");
+    check(handle != nullptr && write_text(handle, "new") && be_fclose(handle) == 0 &&
+              file_content("/w.txt") == "new",
+        "w empties the file");
+
+    handle = be_fopen("/w.txt", "a");
+    check(handle != nullptr && be_fseek(handle, 0) == 0 && write_text(handle, "+1") &&
+              be_fclose(handle) == 0 && file_content("/w.txt") == "new+1",
+        "a writes at the end even after a seek");
+    handle = be_fopen("/a.txt", "a+");
+    check(handle != nullptr && write_text(handle, "abc") && be_fseek(handle, 0) == 0 &&
+              read_rest(handle) == "abc" && be_fclose(handle) == 0,
+        "a+ creates, writes and reads");
+
+    handle = be_fopen("/w.txt", "r+");
+    check(handle != nullptr && be_fseek(handle, 1) == 0 && write_text(handle, "EW") &&
+              be_fseek(handle, 0) == 0 && read_rest(handle) == "nEW+1" && be_fclose(handle) == 0 &&
+              file_content("/w.txt") == "nEW+1",
+        "r+ overwrites in place and reads");
+    check(be_fopen("/none.txt", "r+") == nullptr && file_content("/none.txt") == "<missing>",
+        "r+ does not create");
+    handle = be_fopen("/w.txt", "w+");
+    check(handle != nullptr && be_fsize(handle) == 0U && write_text(handle, "xy") &&
+              be_fseek(handle, 0) == 0 && read_rest(handle) == "xy" && be_fclose(handle) == 0,
+        "w+ empties, writes and reads");
+
+    handle = be_fopen("/w.txt", "r");
+    check(handle != nullptr && !write_text(handle, "z") && be_fflush(handle) == 0 &&
+              be_fclose(handle) == 0 && file_content("/w.txt") == "xy",
+        "r does not write");
+    check(be_fopen("/w.txt", "x") == nullptr && be_fopen("/w.txt", "+w") == nullptr &&
+              be_fopen("/w.txt", "") == nullptr && file_content("/w.txt") == "xy",
+        "a mode starts with r, w or a, as in newlib");
+    handle = be_fopen("/w.txt", "rbz");
+    check(handle != nullptr && read_rest(handle) == "xy" && be_fclose(handle) == 0,
+        "newlib ignores unknown letters");
+    handle = be_fopen("/w.txt", "rt+b");
+    check(handle != nullptr && write_text(handle, "X") && be_fclose(handle) == 0 &&
+              file_content("/w.txt") == "Xy",
+        "b and t change nothing, + anywhere adds writing");
+    check(be_fopen("/w.txt", "wx") == nullptr && be_fopen("/w.txt", "a+x") == nullptr &&
+              be_fopen("/w.txt", "r+x") == nullptr && be_fopen("/w.txt", "rx") == nullptr &&
+              file_content("/w.txt") == "Xy",
+        "x fails on an existing file");
+    handle = be_fopen("/x.txt", "wbx");
+    check(handle != nullptr && write_text(handle, "new") && be_fclose(handle) == 0 &&
+              file_content("/x.txt") == "new",
+        "x creates a missing file");
+    check(be_fopen("/none.txt", "rx") == nullptr && be_fopen("/none.txt", "r+x") == nullptr &&
+              file_content("/none.txt") == "<missing>",
+        "rx and r+x never open on flash, as in Tasmota");
+
+    handle = be_fopen("/a.txt", "a");
+    check(handle != nullptr && write_text(handle, "def") && file_content("/a.txt") == "abc",
+        "an unflushed write is not committed");
+    newmota::filesystem::sync_flash_writers();
+    check(file_content("/a.txt") == "abcdef" && write_text(handle, "g") && be_fclose(handle) == 0 &&
+              file_content("/a.txt") == "abcdefg",
+        "a restart commits open writers, which stay open");
+
+    check(newmota::filesystem::ensure_directory("/.newmota") ==
+              newmota::filesystem::MutationResult::succeeded,
+        "create /.newmota");
+    handle = be_fopen("/.newmota/b.txt", "w");
+    check(handle != nullptr && write_text(handle, "s") && be_fclose(handle) == 0 &&
+              file_content("/.newmota/b.txt") == "s" &&
+              newmota::filesystem::remove("/.newmota/b.txt") ==
+                  newmota::filesystem::MutationResult::succeeded,
+        "/.newmota is writable, as in Tasmota");
+
+    write_package("/ext/pkg.next", {{"m.be", "print(1)", true}});
+    check(be_fopen("/ext/pkg.next/m.be", "w") == nullptr &&
+              be_fopen("/ext/pkg.next/m.be", "a+") == nullptr,
+        "a package member does not open for writing");
+    handle = be_fopen("/ext/pkg.next/m.be", "r+");
+    check(handle != nullptr && read_rest(handle) == "print(1)" && !write_text(handle, "x") &&
+              be_fflush(handle) == -1 && be_fclose(handle) == 0,
+        "r+ opens a package member read-only, as a .tapp member in Tasmota");
+    check(newmota::filesystem::remove("/ext/pkg.next") ==
+              newmota::filesystem::MutationResult::succeeded,
+        "remove the test package");
+    bool removed = true;
+    for (const char* const path : {"/w.txt", "/a.txt", "/x.txt", "/.newmota"}) {
+        removed =
+            newmota::filesystem::remove(path) == newmota::filesystem::MutationResult::succeeded &&
+            removed;
+    }
+    check(removed, "remove the written files");
+}
+
 /** @brief The file browser renames within one volume, never replaces and never leaves the
  * filesystem's mutable paths.
  */
@@ -876,7 +992,10 @@ void test_unmounted() {
     write_test_file("/kept.txt", "kept\n");
     void* const handle = be_fopen("/kept.txt", "r");
     check(handle != nullptr, "open kept");
+    void* const writer = be_fopen("/pending.txt", "w");
+    check(writer != nullptr && write_text(writer, "p"), "write pending");
     newmota::filesystem::unmount();
+    check(!write_text(writer, "q") && be_fflush(writer) == -1, "write and flush after unmount");
     std::array<char, 8> buffer{};
     check(be_fread(handle, buffer.data(), buffer.size()) == 0U, "read after unmount");
     check(be_fgets(handle, buffer.data(), static_cast<int>(buffer.size())) == nullptr,
@@ -885,9 +1004,13 @@ void test_unmounted() {
     check(be_fsize(handle) == 0U, "size after unmount");
     check(be_fseek(handle, 0) == -1, "seek after unmount");
     check(be_fclose(handle) == 0, "close after unmount");
+    check(be_fclose(writer) == 0, "unmount commits an open writer");
     check(be_fopen("/kept.txt", "r") == nullptr &&
               newmota::berry_file_open_result() == newmota::BerryFileOpenResult::unavailable,
         "open after unmount");
+    check(newmota::filesystem::mount() == newmota::filesystem::MountResult::mounted &&
+              file_content("/pending.txt") == "p",
+        "the committed write survives");
 }
 
 } // namespace
@@ -1037,6 +1160,7 @@ int main() {
     test_extension_boot_loop();
     test_extension_commands();
     test_extension_markers();
+    test_writes();
     test_web_rename();
     test_unmounted();
     if (failures != 0) {

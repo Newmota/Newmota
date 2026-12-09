@@ -82,6 +82,7 @@ struct NativeFile final {
     lfs_file_t file{};
     lfs_file_config config{};
     alignas(std::uint32_t) std::array<std::byte, kCacheSize> buffer{};
+    NativeFile* next_writer{}; // Open writers, synced before the volume unmounts or restarts.
 };
 
 static_assert(std::is_standard_layout_v<NativeFile> && offsetof(NativeFile, volume) == 0,
@@ -259,6 +260,7 @@ class FilesystemState final {
         if (!mounted_) {
             return;
         }
+        sync_writers(); // LittleFS does not commit open files on unmount.
         const int result = lfs_unmount(&filesystem_);
         mounted_ = false;
         if (result != LFS_ERR_OK) {
@@ -268,6 +270,19 @@ class FilesystemState final {
 
     /** @brief Reports whether the LittleFS volume is currently mounted. */
     [[nodiscard]] bool mounted() const { return mounted_; }
+
+    /** @brief Commits every open writer without closing it; keeps the first native error. */
+    void sync_writers() {
+        if (!mounted_) {
+            return;
+        }
+        for (auto* writer = writers_; writer != nullptr; writer = writer->next_writer) {
+            const int synced = lfs_file_sync(&filesystem_, &writer->file);
+            if (synced != LFS_ERR_OK) {
+                error_ = synced;
+            }
+        }
+    }
 
     /**
      * @brief Reads total capacity without traversing filesystem entries.
@@ -467,6 +482,11 @@ class FilesystemState final {
             error_ = LFS_ERR_INVAL;
             return ReadResult::invalid_path;
         }
+        // LittleFS asserts on a read through a write-only handle.
+        if ((native->file.flags & LFS_O_RDONLY) != LFS_O_RDONLY) {
+            error_ = LFS_ERR_BADF;
+            return ReadResult::failed;
+        }
         const auto result =
             lfs_file_read(&filesystem_, &native->file, data, static_cast<lfs_size_t>(capacity));
         if (result < 0) {
@@ -477,17 +497,15 @@ class FilesystemState final {
         return ReadResult::succeeded;
     }
 
-    /** @brief Closes and releases one dynamically owned LittleFS reader. */
+    /** @brief Closes any handle, also one open_file() opened, through the writer close. */
     [[nodiscard]] bool close(FileReader& reader) {
-        auto* const native = static_cast<NativeFile*>(reader.native);
-        if (native == nullptr) {
+        if (reader.native == nullptr) {
             error_ = LFS_ERR_INVAL;
             return false;
         }
-        error_ = lfs_file_close(&filesystem_, &native->file);
-        release_native_file(native);
+        FileWriter writer{reader.native};
         reader.native = nullptr;
-        return error_ == LFS_ERR_OK;
+        return close(writer);
     }
 
     [[nodiscard]] ReadResult stat(std::string_view path, EntryType& type, std::uint32_t& size) {
@@ -550,7 +568,8 @@ class FilesystemState final {
         return ReadResult::succeeded;
     }
 
-    [[nodiscard]] MutationResult open_writer(std::string_view path, FileWriter& writer) {
+    [[nodiscard]] MutationResult open_file(
+        std::string_view path, const WriteMode mode, const bool exclusive, FileWriter& writer) {
         if (!mounted_)
             return MutationResult::unavailable;
         std::array<char, kPathCapacity> buffer{};
@@ -562,20 +581,49 @@ class FilesystemState final {
             return MutationResult::failed;
         }
         native->config.buffer = native->buffer.data();
-        error_ = lfs_file_opencfg(&filesystem_, &native->file, buffer.data(),
-            LFS_O_WRONLY | LFS_O_CREAT | LFS_O_TRUNC, &native->config);
+        int flags = LFS_O_RDWR;
+        switch (mode) {
+        case WriteMode::truncate:
+            flags = LFS_O_WRONLY | LFS_O_CREAT | LFS_O_TRUNC;
+            break;
+        case WriteMode::append:
+            flags = LFS_O_WRONLY | LFS_O_CREAT | LFS_O_APPEND;
+            break;
+        case WriteMode::update:
+            break;
+        case WriteMode::truncate_update:
+            flags = LFS_O_RDWR | LFS_O_CREAT | LFS_O_TRUNC;
+            break;
+        case WriteMode::append_update:
+            flags = LFS_O_RDWR | LFS_O_CREAT | LFS_O_APPEND;
+            break;
+        }
+        if (exclusive) {
+            flags |= LFS_O_EXCL; // As ESP-IDF's LittleFS layer: fails on an existing file.
+        }
+        error_ =
+            lfs_file_opencfg(&filesystem_, &native->file, buffer.data(), flags, &native->config);
         if (error_ != LFS_ERR_OK) {
             release_native_file(native);
             return MutationResult::failed;
         }
+        native->next_writer = writers_;
+        writers_ = native;
         writer.native = native;
         return MutationResult::succeeded;
     }
 
     [[nodiscard]] MutationResult write(FileWriter& writer, const void* data, std::size_t size) {
+        if (!mounted_)
+            return MutationResult::unavailable;
         auto* native = static_cast<NativeFile*>(writer.native);
         if (!native || (!data && size) || size > LFS_FILE_MAX)
             return MutationResult::invalid_path;
+        // LittleFS asserts on a write through a read-only handle.
+        if ((native->file.flags & LFS_O_WRONLY) != LFS_O_WRONLY) {
+            error_ = LFS_ERR_BADF;
+            return MutationResult::failed;
+        }
         const auto result =
             lfs_file_write(&filesystem_, &native->file, data, static_cast<lfs_size_t>(size));
         if (result != static_cast<lfs_ssize_t>(size)) {
@@ -585,16 +633,36 @@ class FilesystemState final {
         return MutationResult::succeeded;
     }
 
+    [[nodiscard]] MutationResult flush(FileWriter& writer) {
+        if (!mounted_)
+            return MutationResult::unavailable;
+        auto* native = static_cast<NativeFile*>(writer.native);
+        if (!native)
+            return MutationResult::invalid_path;
+        error_ = lfs_file_sync(&filesystem_, &native->file);
+        return error_ == LFS_ERR_OK ? MutationResult::succeeded : MutationResult::failed;
+    }
+
     [[nodiscard]] bool close(FileWriter& writer) {
         auto* native = static_cast<NativeFile*>(writer.native);
         if (!native)
             return false;
-        const auto sync = lfs_file_sync(&filesystem_, &native->file);
-        const auto closed = lfs_file_close(&filesystem_, &native->file);
-        error_ = sync != LFS_ERR_OK ? sync : closed;
+        for (auto** link = &writers_; *link != nullptr; link = &(*link)->next_writer) {
+            if (*link == native) {
+                *link = native->next_writer;
+                break;
+            }
+        }
+        bool closed = (native->file.flags & (LFS_F_DIRTY | LFS_F_WRITING)) == 0U;
+        if (mounted_) { // After unmount only the memory is released; unmount() synced it.
+            const auto sync = lfs_file_sync(&filesystem_, &native->file);
+            const auto result = lfs_file_close(&filesystem_, &native->file);
+            error_ = sync != LFS_ERR_OK ? sync : result;
+            closed = error_ == LFS_ERR_OK;
+        }
         release_native_file(native);
         writer.native = nullptr;
-        return error_ == LFS_ERR_OK;
+        return closed;
     }
 
     /**
@@ -742,6 +810,7 @@ class FilesystemState final {
     alignas(std::uint32_t) std::array<std::byte, kCacheSize> program_buffer_{};
     alignas(std::uint32_t) std::array<std::byte, kLookaheadSize> lookahead_buffer_{};
     bool mounted_{false};
+    NativeFile* writers_{nullptr};
     int error_{LFS_ERR_OK};
 };
 
@@ -823,6 +892,11 @@ MountResult mount_sd(const platform::SdCardConfig& config) {
     (void)config;
     return MountResult::unavailable;
 #endif
+}
+
+/** @brief Commits every open flash writer. */
+void sync_flash_writers() {
+    state.sync_writers();
 }
 
 /** @brief Unmounts the SD card volume. */
@@ -934,15 +1008,33 @@ bool close(FileReader& reader) {
 
 /** @brief Opens a writer on the volume that owns @p path. */
 MutationResult open_writer(const std::string_view path, FileWriter& writer) {
+    return open_file(path, WriteMode::truncate, false, writer);
+}
+
+/** @brief Opens a file in @p mode on the volume that owns @p path. */
+MutationResult open_file(
+    const std::string_view path, const WriteMode mode, const bool exclusive, FileWriter& writer) {
 #if USE_SDCARD
     std::string_view relative;
     if (sd_path(path, relative)) {
         last_volume = Volume::sd;
-        return sd::open_writer(relative, writer);
+        return sd::open_file(relative, mode, exclusive, writer);
     }
     last_volume = Volume::flash;
 #endif
-    return state.open_writer(path, writer);
+    return state.open_file(path, mode, exclusive, writer);
+}
+
+/** @brief Commits a writer on its own volume. */
+MutationResult flush(FileWriter& writer) {
+#if USE_SDCARD
+    if (writer.native != nullptr && sd::handle_volume(writer.native) == Volume::sd) {
+        last_volume = Volume::sd;
+        return sd::flush(writer);
+    }
+    last_volume = Volume::flash;
+#endif
+    return state.flush(writer);
 }
 
 /** @brief Writes through a writer on its own volume. */
@@ -1129,6 +1221,9 @@ MountResult mount_sd(const platform::SdCardConfig&) {
 }
 
 /** @brief Performs no work when filesystem support is excluded. */
+void sync_flash_writers() {}
+
+/** @brief Performs no work when filesystem support is excluded. */
 void unmount_sd() {}
 
 /** @brief Performs no work when filesystem support is excluded. */
@@ -1174,6 +1269,14 @@ bool close(FileReader& reader) {
 }
 
 MutationResult open_writer(std::string_view, FileWriter&) {
+    return MutationResult::unavailable;
+}
+
+MutationResult open_file(std::string_view, WriteMode, bool, FileWriter&) {
+    return MutationResult::unavailable;
+}
+
+MutationResult flush(FileWriter&) {
     return MutationResult::unavailable;
 }
 

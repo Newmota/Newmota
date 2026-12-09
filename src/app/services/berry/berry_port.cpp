@@ -60,6 +60,37 @@ void FlushBerryLine() {
     berry_line_length = 0;
 }
 
+/** @brief An `fopen` mode as newlib reads it for Tasmota: "r", "w" or "a", then any letters;
+ * "+" adds the other direction, "x" makes the open fail on an existing file, others are ignored.
+ */
+struct FileMode final {
+    bool valid{}, write{}, exclusive{};
+    newmota::filesystem::WriteMode mode{};
+};
+
+[[nodiscard]] FileMode parse_file_mode(const std::string_view modes) {
+    using newmota::filesystem::WriteMode;
+    if (modes.empty()) {
+        return {};
+    }
+    bool plus = false;
+    bool exclusive = false;
+    for (const char flag : modes.substr(1U)) {
+        plus = plus || flag == '+';
+        exclusive = exclusive || flag == 'x';
+    }
+    switch (modes.front()) {
+    case 'r':
+        return {true, plus, exclusive, WriteMode::update};
+    case 'w':
+        return {true, true, exclusive, plus ? WriteMode::truncate_update : WriteMode::truncate};
+    case 'a':
+        return {true, true, exclusive, plus ? WriteMode::append_update : WriteMode::append};
+    default:
+        return {};
+    }
+}
+
 #if USE_BERRY_EXTENSIONS
 using newmota::filesystem::FileReader;
 using newmota::filesystem::ReadResult;
@@ -418,13 +449,17 @@ extern "C" char* be_readstring(char*, size_t) {
     return nullptr;
 }
 
-/** @brief Opens a LittleFS file for Berry's existing streaming parser. */
+/**
+ * @brief Opens a file for Berry with the modes of Tasmota's `open()`.
+ *
+ * As Tasmota's `.tapp` members, a `.next` package member opens only with an "r" mode and
+ * stays read-only. A file is written in place; LittleFS commits it at flush(), close() and a
+ * restart, so a crash or power loss before keeps the previous content.
+ */
 extern "C" void* be_fopen(const char* const filename, const char* const modes) {
     file_open_result = newmota::BerryFileOpenResult::failed;
-    if (modes == nullptr || (std::strcmp(modes, "r") != 0 && std::strcmp(modes, "rb") != 0)) {
-        return nullptr;
-    }
-    if (filename == nullptr || filename[0] == '\0') {
+    const FileMode mode = parse_file_mode(modes != nullptr ? modes : "");
+    if (!mode.valid || filename == nullptr || filename[0] == '\0') {
         return nullptr;
     }
 #if USE_BERRY_EXTENSIONS
@@ -433,9 +468,33 @@ extern "C" void* be_fopen(const char* const filename, const char* const modes) {
         path.substr(0U, kPackageDirectory.size()) == kPackageDirectory &&
         end != std::string_view::npos && end >= kPackageDirectory.size() + kPackageSuffix.size() &&
         path.substr(end - kPackageSuffix.size(), kPackageSuffix.size()) == kPackageSuffix) {
-        return open_package_member(path.substr(0U, end), path.substr(end + 1U));
+        // As Tasmota's ZipReadFS, any mode with an "r" opens a member, always read-only.
+        return std::strchr(modes, 'r') != nullptr
+                   ? open_package_member(path.substr(0U, end), path.substr(end + 1U))
+                   : nullptr;
     }
 #endif
+    if (mode.write) {
+        newmota::filesystem::FileWriter writer{};
+        switch (newmota::filesystem::open_file(filename, mode.mode, mode.exclusive, writer)) {
+        case newmota::filesystem::MutationResult::succeeded:
+            file_open_result = newmota::BerryFileOpenResult::opened;
+            return writer.native;
+        case newmota::filesystem::MutationResult::unavailable:
+            file_open_result = newmota::BerryFileOpenResult::unavailable;
+            return nullptr;
+        case newmota::filesystem::MutationResult::invalid_path:
+        case newmota::filesystem::MutationResult::failed:
+            return nullptr;
+        }
+        return nullptr;
+    }
+    // ESP-IDF's LittleFS layer refuses "x" on an existing file and "r" never creates one, so
+    // Tasmota's "rx" never opens on flash; its FAT layer ignores "x" there.
+    if (mode.exclusive &&
+        newmota::filesystem::volume(filename) == newmota::filesystem::Volume::flash) {
+        return nullptr;
+    }
 
     newmota::filesystem::FileReader reader{};
     switch (newmota::filesystem::open_reader(filename, reader)) {
@@ -467,9 +526,19 @@ extern "C" int be_fclose(void* const handle) {
     return newmota::filesystem::close(reader) ? 0 : -1;
 }
 
-/** @brief Rejects Berry file writes in the plain-runtime slice. */
-extern "C" size_t be_fwrite(void*, const void*, size_t) {
-    return 0;
+/** @brief Writes all of @p length bytes; 0 on failure, and always for a package member or a
+ * file opened for reading. */
+extern "C" size_t be_fwrite(void* const handle, const void* const buffer, const size_t length) {
+#if USE_BERRY_EXTENSIONS
+    if (package_member(handle) != nullptr) {
+        return 0U;
+    }
+#endif
+    newmota::filesystem::FileWriter writer{handle};
+    return length != 0U && newmota::filesystem::write(writer, buffer, length) ==
+                               newmota::filesystem::MutationResult::succeeded
+               ? length
+               : 0U;
 }
 
 /** @brief Reads one parser chunk from a Berry LittleFS handle. */
@@ -564,9 +633,17 @@ extern "C" long int be_ftell(void* const handle) {
     return position < 0 ? -1 : position;
 }
 
-/** @brief Rejects Berry file flushing in the initial read-only bridge. */
-extern "C" long int be_fflush(void*) {
-    return -1;
+/** @brief Commits a Berry file's writes; 0 on success, -1 on failure or for a package member. */
+extern "C" long int be_fflush(void* const handle) {
+#if USE_BERRY_EXTENSIONS
+    if (package_member(handle) != nullptr) {
+        return -1;
+    }
+#endif
+    newmota::filesystem::FileWriter writer{handle};
+    return newmota::filesystem::flush(writer) == newmota::filesystem::MutationResult::succeeded
+               ? 0
+               : -1;
 }
 
 /** @brief Reports the size in bytes of a Berry file, or 0 on failure. */

@@ -40,6 +40,7 @@ struct NativeFile final {
     Volume volume{Volume::sd};
     FIL file{};
     NativeFile* next_writer{}; // Open writers, synced before the volume unmounts.
+    bool append{};             // Every write goes to the end, as LittleFS's LFS_O_APPEND.
 };
 
 static_assert(std::is_standard_layout_v<NativeFile> && offsetof(NativeFile, volume) == 0,
@@ -314,16 +315,15 @@ class SdState final {
         return ReadResult::succeeded;
     }
 
+    /** @brief Closes any handle, also one open_file() opened, through the writer close. */
     [[nodiscard]] bool close(FileReader& reader) {
-        auto* const native = static_cast<NativeFile*>(reader.native);
-        if (native == nullptr) {
+        if (reader.native == nullptr) {
             error_ = FR_INVALID_OBJECT;
             return false;
         }
-        error_ = f_close(&native->file);
-        release_native_file(native);
+        FileWriter writer{reader.native};
         reader.native = nullptr;
-        return error_ == FR_OK;
+        return close(writer);
     }
 
     [[nodiscard]] ReadResult seek(FileReader& reader, const std::uint32_t offset) {
@@ -378,7 +378,8 @@ class SdState final {
         return ReadResult::succeeded;
     }
 
-    [[nodiscard]] MutationResult open_writer(const std::string_view path, FileWriter& writer) {
+    [[nodiscard]] MutationResult open_file(const std::string_view path, const WriteMode mode,
+        const bool exclusive, FileWriter& writer) {
         if (filesystem_ == nullptr) {
             return MutationResult::unavailable;
         }
@@ -392,11 +393,32 @@ class SdState final {
             error_ = FR_NOT_ENOUGH_CORE;
             return MutationResult::failed;
         }
-        error_ = f_open(&native->file, buffer.data(), FA_WRITE | FA_CREATE_ALWAYS);
+        // As ESP-IDF's FAT layer, "x" turns a creating mode into FA_CREATE_NEW; "r+" ignores it.
+        const auto create = static_cast<BYTE>(exclusive ? FA_CREATE_NEW : FA_CREATE_ALWAYS);
+        const auto append = static_cast<BYTE>(exclusive ? FA_CREATE_NEW : FA_OPEN_APPEND);
+        BYTE flags = FA_READ | FA_WRITE | FA_OPEN_EXISTING;
+        switch (mode) {
+        case WriteMode::truncate:
+            flags = FA_WRITE | create;
+            break;
+        case WriteMode::append:
+            flags = FA_WRITE | append;
+            break;
+        case WriteMode::update:
+            break;
+        case WriteMode::truncate_update:
+            flags = FA_READ | FA_WRITE | create;
+            break;
+        case WriteMode::append_update:
+            flags = FA_READ | FA_WRITE | append;
+            break;
+        }
+        error_ = f_open(&native->file, buffer.data(), flags);
         if (error_ != FR_OK) {
             release_native_file(native);
             return MutationResult::failed;
         }
+        native->append = mode == WriteMode::append || mode == WriteMode::append_update;
         native->next_writer = writers_;
         writers_ = native;
         writer.native = native;
@@ -411,10 +433,24 @@ class SdState final {
             return MutationResult::invalid_path;
         }
         UINT written = 0;
-        error_ = f_write(&native->file, data, static_cast<UINT>(size), &written);
+        // FA_OPEN_APPEND only starts at the end; a seek must not move an append write.
+        error_ = native->append ? f_lseek(&native->file, f_size(&native->file)) : FR_OK;
+        if (error_ == FR_OK) {
+            error_ = f_write(&native->file, data, static_cast<UINT>(size), &written);
+        }
         if (error_ == FR_OK && written != size) {
             error_ = FR_DENIED; // FatFs reports a full volume as a short write.
         }
+        return error_ == FR_OK ? MutationResult::succeeded : MutationResult::failed;
+    }
+
+    [[nodiscard]] MutationResult flush(FileWriter& writer) {
+        auto* const native = static_cast<NativeFile*>(writer.native);
+        if (native == nullptr) {
+            error_ = FR_INVALID_OBJECT;
+            return MutationResult::invalid_path;
+        }
+        error_ = f_sync(&native->file);
         return error_ == FR_OK ? MutationResult::succeeded : MutationResult::failed;
     }
 
@@ -438,7 +474,7 @@ class SdState final {
     [[nodiscard]] MutationResult write_file(
         const std::string_view path, const void* const data, const std::size_t size) {
         FileWriter writer{};
-        const auto opened = open_writer(path, writer);
+        const auto opened = open_file(path, WriteMode::truncate, false, writer);
         if (opened != MutationResult::succeeded) {
             return opened;
         }
@@ -617,8 +653,13 @@ ReadResult stat(const std::string_view path, EntryType& type, std::uint32_t& siz
     return state.stat(path, type, size);
 }
 
-MutationResult open_writer(const std::string_view path, FileWriter& writer) {
-    return state.open_writer(path, writer);
+MutationResult open_file(
+    const std::string_view path, const WriteMode mode, const bool exclusive, FileWriter& writer) {
+    return state.open_file(path, mode, exclusive, writer);
+}
+
+MutationResult flush(FileWriter& writer) {
+    return state.flush(writer);
 }
 
 MutationResult write(FileWriter& writer, const void* const data, const std::size_t size) {

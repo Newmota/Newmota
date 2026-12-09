@@ -93,8 +93,30 @@ struct FileWriter final {
     void* native{};
 };
 
-/** @brief Opens a file for replacement with bounded sequential writes. */
+/** @brief How open_file() opens a file, as C's `fopen` modes "w", "a", "r+", "w+" and "a+". */
+enum class WriteMode : std::uint8_t {
+    truncate,        /**< "w": created or emptied; write only. */
+    append,          /**< "a": created when missing; every write goes to the end; write only. */
+    update,          /**< "r+": must exist; read and write from the start. */
+    truncate_update, /**< "w+": as truncate, also readable. */
+    append_update,   /**< "a+": as append, also readable. */
+};
+
+/** @brief Opens a file for replacement with bounded sequential writes; open_file() with
+ * WriteMode::truncate. */
 [[nodiscard]] MutationResult open_writer(std::string_view path, FileWriter& writer);
+/**
+ * @brief Opens a file for writing in @p mode. The readable modes also take read(), and every
+ * mode seek(), tell() and file_size(), through `FileReader{writer.native}`; close() of either
+ * kind closes the handle. @p exclusive is C's "x", as ESP-IDF's file layers apply it: the open
+ * fails on an existing file; on the SD card it is ignored with WriteMode::update.
+ * @return The open outcome; failed also when WriteMode::update finds no file.
+ */
+[[nodiscard]] MutationResult open_file(
+    std::string_view path, WriteMode mode, bool exclusive, FileWriter& writer);
+/** @brief Commits what a writer has written so far without closing it; unavailable after the
+ * volume unmounted. */
+[[nodiscard]] MutationResult flush(FileWriter& writer);
 /** @brief Writes all supplied bytes or reports the native write failure. */
 [[nodiscard]] MutationResult write(FileWriter& writer, const void* data, std::size_t size);
 /** @brief Synchronizes, closes, and releases a writer even after failure. */
@@ -119,9 +141,14 @@ using DirectoryVisitor = bool (*)(void* context, const DirectoryEntry& entry);
  */
 [[nodiscard]] MountResult mount();
 /**
- * @brief Unmounts the filesystem when it is mounted.
+ * @brief Commits open writers, then unmounts the filesystem when it is mounted.
  */
 void unmount();
+/**
+ * @brief Commits every open flash writer without closing it, as before a restart; unmount_sd()
+ * does so for the card.
+ */
+void sync_flash_writers();
 /**
  * @brief Reports whether @p target is mounted.
  */

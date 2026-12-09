@@ -274,6 +274,7 @@ void save_application_state_before_restart(void* const context) {
 #if USE_COUNTER
     counter::save();
 #endif
+    filesystem::sync_flash_writers(); // LittleFS commits an open file only at flush or close.
 #if USE_SDCARD
     filesystem::unmount_sd(); // Last: Berry may still have written to the card above.
 #endif

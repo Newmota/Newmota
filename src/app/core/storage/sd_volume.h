@@ -48,7 +48,9 @@ void set_clock(LocalClock clock, void* context);
 [[nodiscard]] ReadResult tell(FileReader& reader, std::uint32_t& offset);
 [[nodiscard]] ReadResult file_size(FileReader& reader, std::uint32_t& size);
 [[nodiscard]] ReadResult stat(std::string_view path, EntryType& type, std::uint32_t& size);
-[[nodiscard]] MutationResult open_writer(std::string_view path, FileWriter& writer);
+[[nodiscard]] MutationResult open_file(
+    std::string_view path, WriteMode mode, bool exclusive, FileWriter& writer);
+[[nodiscard]] MutationResult flush(FileWriter& writer);
 [[nodiscard]] MutationResult write(FileWriter& writer, const void* data, std::size_t size);
 [[nodiscard]] bool close(FileWriter& writer);
 [[nodiscard]] MutationResult write_file(std::string_view path, const void* data, std::size_t size);
