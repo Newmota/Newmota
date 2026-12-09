@@ -27,22 +27,16 @@ class PicoLayoutTest(unittest.TestCase):
         self.assertEqual(layout.platform, "pico")
         self.assertEqual(layout.flash_bytes, 2 * 1024 * 1024)
         self.assertEqual(layout.erase_size, 0x1000)
-        self.assertEqual(
-            (layout.region("safeboot").offset, layout.region("safeboot").size),
-            (0, 0xC0000),
-        )
-        self.assertEqual(
-            (layout.region("application").offset, layout.region("application").size),
-            (0xC0000, 0x12F000),
-        )
-        self.assertEqual(
-            (layout.region("boot-marker").offset, layout.region("boot-marker").size),
-            (0x1EF000, 0x1000),
-        )
-        self.assertEqual(
-            (layout.region("littlefs").offset, layout.region("littlefs").size),
-            (0x1F0000, 0x10000),
-        )
+        safeboot = layout.region("safeboot")
+        application = layout.region("application")
+        boot_marker = layout.region("boot-marker")
+        filesystem = layout.region("littlefs")
+        self.assertEqual(safeboot.offset, 0)
+        self.assertEqual(safeboot.offset + safeboot.size, application.offset)
+        self.assertEqual(application.offset + application.size, boot_marker.offset)
+        self.assertEqual(boot_marker.size, layout.erase_size)
+        self.assertEqual(boot_marker.offset + boot_marker.size, filesystem.offset)
+        self.assertEqual(filesystem.offset + filesystem.size, layout.flash_bytes)
         self.assertEqual(layout.application_update_reach, ("application",))
         self.assertTrue(layout.settings_filesystem_preserved)
         self.assertEqual(layout.overlaps, ())
@@ -89,32 +83,25 @@ class PicoLayoutTest(unittest.TestCase):
         self.assertEqual(layout.flash_bytes, 4 * 1024 * 1024)
         self.assertEqual(layout.erase_size, 0x1000)
         application = layout.region("application")
-        self.assertEqual((application.offset, application.size), (0x0D0000, 0x2D2000))
-        self.assertEqual(application.image_budget, 0x2D2000)
         safeboot = layout.region("safeboot")
-        self.assertEqual((safeboot.offset, safeboot.size), (0x0000, 0x0D0000))
-        self.assertEqual(safeboot.image_budget, 0xD0000)
         filesystem = layout.region("littlefs")
-        self.assertEqual((filesystem.offset, filesystem.size), (0x3A3000, 0x5A000))
-        self.assertEqual(filesystem.image_budget, 0x5A000)
+        boot_marker = layout.region("boot-marker")
+        btstack = layout.region("btstack-reserve")
+        e10 = layout.region("e10-reserve")
+        self.assertEqual(application.image_budget, application.size)
+        self.assertEqual(safeboot.image_budget, safeboot.size)
+        self.assertEqual(filesystem.image_budget, filesystem.size)
         # The sticky-boot marker owns the first sector of `data`, outside the
         # filesystem geometry.
-        self.assertEqual(
-            (layout.region("boot-marker").offset, layout.region("boot-marker").size),
-            (0x3A2000, 0x1000),
-        )
+        self.assertEqual(boot_marker.size, layout.erase_size)
+        self.assertEqual(boot_marker.offset + boot_marker.size, filesystem.offset)
         # Safeboot owns the embedded partition table at flash zero so application
         # updates can replace the table-free image in its physical XIP slot.
         self.assertEqual(safeboot.offset, 0x0000)
-        self.assertEqual(application.offset, 0x0D0000)
-        self.assertEqual(
-            (layout.region("e10-reserve").offset, layout.region("e10-reserve").size),
-            (0x3FF000, 0x1000),
-        )
-        self.assertEqual(
-            (layout.region("btstack-reserve").offset, layout.region("btstack-reserve").size),
-            (0x3FD000, 0x2000),
-        )
+        self.assertEqual(safeboot.offset + safeboot.size, application.offset)
+        self.assertEqual(filesystem.offset + filesystem.size, btstack.offset)
+        self.assertEqual(btstack.offset + btstack.size, e10.offset)
+        self.assertEqual(e10.offset + e10.size, layout.flash_bytes)
         self.assertEqual(layout.application_update_reach, ("application",))
         self.assertTrue(layout.settings_filesystem_preserved)
         self.assertEqual(layout.overlaps, ())

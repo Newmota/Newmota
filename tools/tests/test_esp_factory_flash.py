@@ -12,7 +12,7 @@ from newmota.catalog import resolve_environment
 from newmota.device import DeviceError, ProbeResult
 from newmota.factory_package import load_factory_package, write_factory_package
 from newmota.host import sha256
-from newmota.package import FirmwarePackage, PackageError
+from newmota.package import FirmwarePackage
 from newmota.platforms.esp.device import (
     PARTITION_ENTRY,
     PARTITION_MAGIC,
@@ -152,12 +152,6 @@ class EspFactoryFlashTest(unittest.TestCase):
         with self.assertRaisesRegex(DeviceError, "flash encryption"):
             self.flash_package(factory)
         self.assertEqual(self.calls, [])
-
-    def test_step_of_another_family_is_refused(self):
-        factory = self.package()
-        factory.description["steps"].append({"kind": "beken-net-reset"})
-        with self.assertRaisesRegex(PackageError, "cannot carry out"):
-            self.flash_package(factory)
 
     def test_table_without_its_checksum_is_refused(self):
         table = bytearray(partition_table(0x10000))

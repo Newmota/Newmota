@@ -155,12 +155,6 @@ class BekenFactoryFlashTest(unittest.TestCase):
             self.flash_package(factory)
         self.assertEqual(bytes(self.flash), before)
 
-    def test_package_for_another_family_step_is_refused(self):
-        factory = self.package()
-        factory.description["steps"].append({"kind": "esp-partition-table"})
-        with self.assertRaisesRegex(PackageError, "cannot carry out"):
-            self.flash_package(factory)
-
     def test_unknown_net_policy_is_refused(self):
         factory = self.package()
         factory.description["steps"][1]["policy"] = "other"

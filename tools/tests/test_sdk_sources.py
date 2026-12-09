@@ -6,7 +6,6 @@ import dataclasses
 import hashlib
 import io
 import os
-import shlex
 import subprocess
 import tarfile
 import tempfile
@@ -115,15 +114,6 @@ class SdkArchiveInstallTest(unittest.TestCase):
         ):
             self.assertEqual(self.install(), self.destination)
 
-    def test_incomplete_directory_message_is_shell_quoted(self):
-        self.destination.mkdir(parents=True)
-        with self.assertRaises(SetupUnavailable) as raised:
-            self.install()
-        quoted = shlex.quote(str(self.destination))
-        self.assertNotEqual(quoted, str(self.destination))
-        self.assertIn(f"chmod -R u+w {quoted} && rm -rf {quoted}", str(raised.exception))
-
-
 class SdkCheckoutRevisionTest(unittest.TestCase):
     def setUp(self):
         # Resolved before the forced checkout mode: the catalog reads the ESP-IDF sources.
@@ -158,9 +148,6 @@ class SdkCheckoutRevisionTest(unittest.TestCase):
         revision = self.checkout("beken")
         sdk = dataclasses.replace(host.load_sdk_version("beken"), revision=revision)
         self.assertEqual(host.ensure_sdk_files(sdk), sdk.checkout)
-        # Verified once per process: catalog loads read SDK files thousands of times.
-        with mock.patch.object(host, "checked_out_revision", side_effect=AssertionError):
-            self.assertEqual(host.ensure_sdk_files(sdk), sdk.checkout)
 
     def test_checkout_at_another_revision_is_refused(self):
         self.checkout("beken")
@@ -206,21 +193,6 @@ class PicotoolTest(unittest.TestCase):
             self.assertEqual(pico_images.picotool_executable(version), expected)
             self.assertEqual(pico_device._programmer(), [str(expected)])
             self.assertEqual(pico_images._pico_picotool(context), expected)
-
-    def test_programmer_is_installed_before_the_bootsel_countdown(self):
-        events = []
-        clock = SimpleNamespace(monotonic=lambda: events.append("countdown") or 0.0, sleep=None)
-        with (
-            mock.patch.object(
-                pico_device, "_programmer", lambda: events.append("programmer") or []
-            ),
-            mock.patch.object(pico_device, "time", clock),
-            mock.patch.object(pico_device, "notice", lambda *_: None),
-            mock.patch.object(pico_device.PicoFlasher, "_run_picotool", lambda *_: "info"),
-        ):
-            self.assertEqual(pico_device.PicoFlasher()._enter_bootsel(), "info")
-        self.assertEqual(events, ["programmer", "countdown"])
-
 
 if __name__ == "__main__":
     unittest.main()

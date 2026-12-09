@@ -78,18 +78,18 @@ struct FakeFilesystem final {
 
 namespace newmota::filesystem {
 
-inline bool is_mounted(Volume) {
+bool is_mounted(Volume) {
     return test_support::fake_filesystem().available;
 }
 
-inline MutationResult ensure_directory(const std::string_view path) {
+MutationResult ensure_directory(const std::string_view path) {
     auto& fs = test_support::fake_filesystem();
     if (!fs.available)
         return MutationResult::unavailable;
     return path == fs.directory ? MutationResult::succeeded : MutationResult::invalid_path;
 }
 
-inline ReadResult read_file(
+ReadResult read_file(
     const std::string_view path, void* const data, const std::size_t capacity, std::size_t& size) {
     size = 0U;
     auto& fs = test_support::fake_filesystem();
@@ -109,7 +109,7 @@ inline ReadResult read_file(
     return ReadResult::succeeded;
 }
 
-inline MutationResult write_file(
+MutationResult write_file(
     const std::string_view path, const void* const data, const std::size_t size) {
     auto& fs = test_support::fake_filesystem();
     if (!fs.available)
@@ -126,7 +126,7 @@ inline MutationResult write_file(
     return MutationResult::succeeded;
 }
 
-inline MutationResult remove_if_exists(const std::string_view path) {
+MutationResult remove_if_exists(const std::string_view path) {
     auto& fs = test_support::fake_filesystem();
     if (!fs.available)
         return MutationResult::unavailable;

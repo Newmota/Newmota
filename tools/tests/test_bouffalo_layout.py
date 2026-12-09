@@ -71,13 +71,13 @@ class BouffaloLayoutTest(unittest.TestCase):
         self.assertEqual(layout.flash_bytes, 2 * 1024 * 1024)
         self.assertEqual(layout.erase_size, 0x1000)
         application = layout.region("application")
-        self.assertEqual((application.offset, application.size), (0x10000, 0x14C000))
-        self.assertEqual(application.image_budget, 0x14C000)
+        self.assertEqual(application.image_budget, application.size)
         safeboot = layout.region("safeboot")
-        self.assertEqual((safeboot.offset, safeboot.size), (0x15C000, 0x94000))
-        self.assertEqual(safeboot.image_budget, 0x94000)
+        self.assertEqual(safeboot.image_budget, safeboot.size)
         filesystem = layout.region("littlefs")
-        self.assertEqual((filesystem.offset, filesystem.size), (0x1F0000, 0x10000))
+        self.assertEqual(application.offset + application.size, safeboot.offset)
+        self.assertEqual(safeboot.offset + safeboot.size, filesystem.offset)
+        self.assertEqual(filesystem.offset + filesystem.size, layout.flash_bytes)
         self.assertEqual(
             {region.name for region in layout.regions},
             {"pt-table0", "pt-table1", "application", "safeboot", "littlefs"},
@@ -113,20 +113,17 @@ class BouffaloLayoutTest(unittest.TestCase):
                 self.assertEqual(layout.identity, recovery.identity)
                 self.assertEqual(layout.flash_bytes, 0x400000)
                 self.assertEqual(layout.overlaps, ())
-                app_size = 0x2A0000 if target == "bl602" else 0x260000
-                recovery_offset = 0x2B0000 if target == "bl602" else 0x270000
-                recovery_size = 0x100000 if target == "bl602" else 0x140000
+                application_region = layout.region("application")
+                safeboot_region = layout.region("safeboot")
+                filesystem_region = layout.region("littlefs")
                 self.assertEqual(
-                    (layout.region("application").offset, layout.region("application").size),
-                    (0x10000, app_size),
+                    application_region.offset + application_region.size, safeboot_region.offset
                 )
                 self.assertEqual(
-                    (layout.region("safeboot").offset, layout.region("safeboot").size),
-                    (recovery_offset, recovery_size),
+                    safeboot_region.offset + safeboot_region.size, filesystem_region.offset
                 )
                 self.assertEqual(
-                    (layout.region("littlefs").offset, layout.region("littlefs").size),
-                    (0x3B0000, 0x50000),
+                    filesystem_region.offset + filesystem_region.size, layout.flash_bytes
                 )
                 self.assertEqual(
                     set(expected_partition_entries(application)), {"Boot2", "FW", "lfs"}

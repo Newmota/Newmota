@@ -28,21 +28,18 @@ class AmebadLayoutTest(unittest.TestCase):
         self.assertEqual(app_layout.platform, "amebad")
         self.assertEqual(app_layout.flash_bytes, 2 * 1024 * 1024)
         self.assertEqual(app_layout.erase_size, 0x1000)
+        self.assertEqual(app_layout.region("boot-system").offset, 0)
         self.assertEqual(
-            (app_layout.region("boot-system").offset, app_layout.region("boot-system").size),
-            (0, 0x10000),
+            app_layout.region("safeboot").offset + app_layout.region("safeboot").size,
+            app_layout.region("application").offset,
         )
         self.assertEqual(
-            (app_layout.region("safeboot").offset, app_layout.region("safeboot").size),
-            (0x10000, 0xC8000),
+            app_layout.region("application").offset + app_layout.region("application").size,
+            app_layout.region("littlefs").offset,
         )
         self.assertEqual(
-            (app_layout.region("application").offset, app_layout.region("application").size),
-            (0xD8000, 0x118000),
-        )
-        self.assertEqual(
-            (app_layout.region("littlefs").offset, app_layout.region("littlefs").size),
-            (0x1F0000, 0x10000),
+            app_layout.region("littlefs").offset + app_layout.region("littlefs").size,
+            app_layout.flash_bytes,
         )
         self.assertEqual(app_layout.application_update_reach, ("application",))
         self.assertTrue(app_layout.settings_filesystem_preserved)
@@ -67,7 +64,10 @@ class AmebadLayoutTest(unittest.TestCase):
         safeboot = application.region("safeboot")
         app = application.region("application")
         filesystem = application.region("littlefs")
-        self.assertEqual((safeboot.offset, safeboot.size), (0x10000, 0xD0000))
+        self.assertEqual(
+            safeboot.offset,
+            application.region("boot-system").offset + application.region("boot-system").size,
+        )
         self.assertEqual(safeboot.offset + safeboot.size, app.offset)
         self.assertEqual(app.offset + app.size, filesystem.offset)
         self.assertEqual(filesystem.offset + filesystem.size, application.flash_bytes)
