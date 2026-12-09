@@ -161,6 +161,20 @@ void StoreFastRestartCount(const std::uint8_t count) {
 }
 #endif
 
+#if NEWMOTA_HAS_RETAINED_FAST_RESTART && USE_BERRY_EXTENSIONS
+constexpr std::uint32_t kRetainedMarkerMagic = 0x4e4d4d4bU;
+
+/** @brief The Berry extension marker beside the fast-restart record. Volatile, so that each store
+ * reaches memory before the call it marks. Only the extensions use it, so builds without them
+ * leave it out. */
+struct RetainedMarker final {
+    std::uint32_t magic;
+    std::uint32_t value;
+};
+
+NEWMOTA_FAST_RESTART_ATTR volatile RetainedMarker retained_marker;
+#endif
+
 } // namespace
 
 /** @brief Returns immutable identity for the active ESP-IDF environment. */
@@ -306,6 +320,28 @@ FastRestartInfo begin_fast_restart_tracking() {
 void mark_boot_stable() {
 #if NEWMOTA_HAS_RETAINED_FAST_RESTART
     StoreFastRestartCount(0U);
+#endif
+}
+
+/** @brief Reads and clears the marker in the same no-init memory as the fast-restart count; a
+ * word without its magic, as after power-on, is none. */
+std::uint32_t take_retained_marker() {
+#if NEWMOTA_HAS_RETAINED_FAST_RESTART && USE_BERRY_EXTENSIONS
+    const std::uint32_t value =
+        retained_marker.magic == kRetainedMarkerMagic ? retained_marker.value : 0U;
+    retained_marker.value = 0U;
+    retained_marker.magic = kRetainedMarkerMagic;
+    return value;
+#else
+    return 0U;
+#endif
+}
+
+void set_retained_marker(const std::uint32_t value) {
+#if NEWMOTA_HAS_RETAINED_FAST_RESTART && USE_BERRY_EXTENSIONS
+    retained_marker.value = value;
+#else
+    static_cast<void>(value);
 #endif
 }
 

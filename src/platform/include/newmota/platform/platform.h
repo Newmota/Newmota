@@ -163,6 +163,18 @@ class PlatformInfo final {
 [[nodiscard]] FastRestartInfo begin_fast_restart_tracking();
 /** @brief Clears retained fast-restart state after a stable boot window. */
 void mark_boot_stable();
+/**
+ * @brief Returns the word set_retained_marker() left before this start, then clears it; the caller
+ * reads restart_reason() to know whether the word is worth showing.
+ * @return 0 when no word was kept, and always where the platform keeps none.
+ */
+[[nodiscard]] std::uint32_t take_retained_marker();
+/**
+ * @brief Keeps @p value in RAM that a panic or watchdog reset leaves intact; never in flash.
+ * One word store, cheap enough around every Berry driver call; nothing where the platform keeps no
+ * such word.
+ */
+void set_retained_marker(std::uint32_t value);
 /** @brief Suspends cooperatively for at least @p duration milliseconds. */
 void sleep_for_milliseconds(std::uint32_t duration);
 /** @brief Busy waits for a bounded peripheral timing interval. */

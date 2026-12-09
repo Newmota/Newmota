@@ -18,6 +18,7 @@
 #include "core/storage/filesystem.h"
 #include "core/system/boot_guard.h"
 #include "newmota/log.h"
+#include "newmota/platform/platform.h"
 #include "services/berry/berry_service.h"
 #include "support/json.h"
 #include "support/text.h"
@@ -57,9 +58,46 @@ struct ExtensionWork final {
     std::array<char, kPathCapacity> previous{}, name{}, main{};
     std::array<char, kClassCapacity> class_name{};
     BerryErrorText error{};
-    bool listed{}; ///< `previous` holds the last name started.
+    std::uint32_t marker{}; ///< The marker FindLastActive() looks for.
+    bool listed{};          ///< `previous` holds the last name started.
     bool found{};
 };
+
+std::uint32_t active_marker{};      ///< What the platform word holds now.
+std::uint32_t last_active_marker{}; ///< The previous run's, after a panic or watchdog reset.
+
+/** @brief Keeps in `work.name` the ID, enabled or disabled, whose marker is `work.marker`. */
+bool VisitMarkedExtension(void* const context, const filesystem::DirectoryEntry& entry) {
+    auto& work = *static_cast<ExtensionWork*>(context);
+    auto name = entry.name;
+    if (!name.empty() && name.back() == '_') {
+        name.remove_suffix(1U);
+    }
+    const auto id = extension_id(name);
+    if (entry.type != filesystem::EntryType::file || id.empty() || id.size() >= work.name.size() ||
+        extension_marker(id) != work.marker) {
+        return true;
+    }
+    std::memcpy(work.name.data(), id.data(), id.size());
+    work.name[id.size()] = '\0';
+    work.found = true;
+    return false;
+}
+
+/** @brief Writes the ID of the extension last active before a panic or watchdog reset to
+ * `work.name`. Found again in /ext each time, so nothing is kept but the marker.
+ * @return false when there is none or no file in /ext has its ID.
+ */
+[[nodiscard]] bool FindLastActive(ExtensionWork& work) {
+    if (last_active_marker == 0U) {
+        return false;
+    }
+    work.marker = last_active_marker;
+    work.found = false;
+    // The visitor stops the listing at the first match.
+    (void)filesystem::list(kDirectory, VisitMarkedExtension, &work);
+    return work.found;
+}
 
 /** @brief Manifest scratch, freed before the main file is compiled. */
 struct ManifestScratch final {
@@ -143,6 +181,7 @@ const char* LoadExtension(BerryService& berry, ExtensionWork& work, const bool b
     if (boot && berry.extension_running(id_text)) {
         return nullptr;
     }
+    const ExtensionMarkerScope marker{extension_marker(id)};
     AddLog(LogLevel::info, "EXT: starting %s", id_text);
     if (length < 0 || static_cast<std::size_t>(length) >= work.main.size()) {
         AddLog(LogLevel::error, "EXT: %s: name too long", id_text);
@@ -260,6 +299,36 @@ ExtensionManifestResult parse_extension_manifest(std::string_view line, const st
                                 : ExtensionManifestResult::api_mismatch;
 }
 
+std::uint32_t extension_marker(const std::string_view id) {
+    std::uint32_t hash = 2166136261U;
+    for (const char value : id) {
+        hash = (hash ^ static_cast<unsigned char>(value)) * 16777619U;
+    }
+    return hash == 0U ? 1U : hash;
+}
+
+std::uint32_t active_extension_marker() {
+    return active_marker;
+}
+
+void set_active_extension_marker(const std::uint32_t marker) {
+    if (marker != active_marker) {
+        active_marker = marker;
+        platform::set_retained_marker(marker);
+    }
+}
+
+/** @brief A normal restart or power-on shows nothing, even where the word survived it. */
+void begin_extension_markers() {
+    const std::uint32_t previous = platform::take_retained_marker();
+    const auto reason = platform::restart_reason();
+    last_active_marker =
+        reason == platform::RestartReason::panic || reason == platform::RestartReason::watchdog
+            ? previous
+            : 0U;
+    active_marker = 0U;
+}
+
 /** @brief Skipped after a boot loop, as autoexec.be; without a retained boot count it runs. */
 void ExtensionService::poll() {
     if (done_) {
@@ -269,12 +338,17 @@ void ExtensionService::poll() {
     if (!filesystem::is_mounted()) {
         return;
     }
+    // One scratch for the log and the load; FindLastActive() leaves what the load reads unset.
+    const std::unique_ptr<ExtensionWork> work{new (std::nothrow) ExtensionWork{}};
+    if (work && FindLastActive(*work)) {
+        AddLog(LogLevel::info, "EXT: last active before %s: %s",
+            platform::restart_reason_name(platform::restart_reason()), work->name.data());
+    }
     if (boot_guard().reduced()) {
         AddLog(LogLevel::error, "EXT: extensions skipped after %u fast boots",
             static_cast<unsigned int>(boot_guard().restart().count));
         return;
     }
-    const std::unique_ptr<ExtensionWork> work{new (std::nothrow) ExtensionWork{}};
     if (!work) {
         AddLog(LogLevel::error, "EXT: no memory to start extensions");
         return;
@@ -292,12 +366,25 @@ void ExtensionService::poll() {
     }
 }
 
-bool write_extension_list(CommandOutput& output, const std::string_view list) {
+bool write_extension_list(
+    CommandOutput& output, const std::string_view list, const std::string_view last_active) {
     constexpr std::string_view kPrefix = "{\"Ext\":";
+    constexpr std::string_view kLastActive = ",\"LastActive\":";
     if (kPrefix.size() + list.size() + 1U > kMaximumCommandResponseLength) {
         return false;
     }
-    return output.write(kPrefix) && output.write(list) && output.write("}");
+    // json_string() into a counting output measures the escaped ID. The member goes before the
+    // object's closing brace; the list is written without it when it does not fit.
+    CommandOutput counter{[](void*, std::string_view) { return true; }, nullptr};
+    const bool member = !last_active.empty() && !list.empty() && list.back() == '}' &&
+                        counter.json_string(last_active) &&
+                        kPrefix.size() + list.size() + kLastActive.size() + counter.size() + 1U <=
+                            kMaximumCommandResponseLength;
+    return output.write(kPrefix) &&
+           output.write(member ? list.substr(0U, list.size() - 1U) : list) &&
+           (!member || (output.write(kLastActive) && output.json_string(last_active) &&
+                           output.write("}"))) &&
+           output.write("}");
 }
 
 CommandStatus dispatch_extensions(
@@ -315,7 +402,9 @@ CommandStatus dispatch_extensions(
         if (!request.is_query()) {
             return CommandStatus::invalid;
         }
-        if (work && berry.list_extensions(output, work->error)) {
+        const bool last_active = work && FindLastActive(*work);
+        if (work && berry.list_extensions(output, work->error,
+                        last_active ? std::string_view{work->name.data()} : std::string_view{})) {
             return CommandStatus::handled;
         }
         (void)(output.write("{\"Ext\":{\"Error\":") &&
@@ -340,8 +429,13 @@ CommandStatus dispatch_extensions(
     std::memcpy(work->name.data(), id.data(), id.size());
     work->name[id.size()] = '\0';
     AddLog(LogLevel::info, "EXT: stopping %s", work->name.data());
-    return WriteResult(output, command, id, "Stopped",
-        berry.stop_extension(work->name.data(), work->error) ? nullptr : work->error.data());
+    bool stopped = false;
+    {
+        // unload() runs inside the stop.
+        const ExtensionMarkerScope marker{extension_marker(id)};
+        stopped = berry.stop_extension(work->name.data(), work->error);
+    }
+    return WriteResult(output, command, id, "Stopped", stopped ? nullptr : work->error.data());
 }
 
 } // namespace newmota

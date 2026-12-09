@@ -335,6 +335,14 @@ void mark_boot_stable() {
     (void)pt_table_set_fw_boot_success(PT_ENTRY_FW_CPU0);
 }
 
+/** @brief No marker: every start but a hibernation wake reads as unknown here, so a panic or
+ * watchdog reset cannot be told from a power-on, and a marker could never be shown. */
+std::uint32_t take_retained_marker() {
+    return 0U;
+}
+
+void set_retained_marker(std::uint32_t) {}
+
 /** @brief Blocks the current task using rounded-up FreeRTOS ticks. */
 /** @brief Uses the native SDK busy wait for peripheral edge timing. */
 void delay_microseconds(const std::uint32_t duration) {

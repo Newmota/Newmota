@@ -410,6 +410,14 @@ FastRestartInfo begin_fast_restart_tracking() {
     return FastRestartInfo{static_cast<std::uint8_t>(count), true};
 }
 
+/** @brief No marker: no reset follows a crash. Normal builds arm no watchdog and the SDK's
+ * hard-fault handler halts; the boot-trace builds that do reset own watchdog scratch 2 to 7. */
+std::uint32_t take_retained_marker() {
+    return 0U;
+}
+
+void set_retained_marker(std::uint32_t) {}
+
 /** @brief Clears fast-restart state and buys a pending TBYB trial image. */
 void mark_boot_stable() {
     watchdog_hw->scratch[kScratchMagicIndex] = 0U;

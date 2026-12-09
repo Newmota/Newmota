@@ -1322,6 +1322,7 @@
 <!--#if USE_BERRY_EXTENSIONS-->
       <div class="subpanel subpanel-ext">
         <p class="field-hint">{{i18n.web.ext_hint}}</p>
+        <p class="field-hint" id="ext-last" style="color:var(--warn);" hidden></p>
         <div class="table-wrap">
           <table class="file-table">
             <thead><tr><th>{{i18n.web.fs_name}}</th><th>{{i18n.web.ext_state}}</th><th>{{i18n.web.fs_actions}}</th></tr></thead>
@@ -3535,7 +3536,7 @@ eb("fs-up").addEventListener("click",()=>{if(filesystemPath!=="/"){const i=files
 /*#if USE_BERRY_EXTENSIONS*/
 // Extensions: states from the Ext command; disable renames every enabled /ext/<id>.be and
 // .next to a trailing _, enable renames every disabled one back.
-const extWords={Running:{{i18n.js.ext_running}},Stopped:{{i18n.js.ext_stopped}},Disabled:{{i18n.js.ext_disabled}},start:{{i18n.js.ext_start}},stop:{{i18n.js.ext_stop}},enable:{{i18n.js.ext_enable}},disable:{{i18n.js.ext_disable}},none:{{i18n.js.ext_none}}};
+const extWords={Running:{{i18n.js.ext_running}},Stopped:{{i18n.js.ext_stopped}},Disabled:{{i18n.js.ext_disabled}},start:{{i18n.js.ext_start}},stop:{{i18n.js.ext_stop}},enable:{{i18n.js.ext_enable}},disable:{{i18n.js.ext_disable}},none:{{i18n.js.ext_none}},last:{{i18n.js.ext_last}}};
 let extBusy=false;
 async function extCommand(command){
  const result=JSON.parse(await api("/api/command",command));
@@ -3558,7 +3559,9 @@ async function loadExtensions(message=""){
  if(extBusy||fsBusy)return;
  extBusy=true;const body=eb("ext-list");for(const button of body.querySelectorAll("button"))button.disabled=true;
  try{
-  const data=await extCommand("Ext"),states=new Map();
+  const data=await extCommand("Ext"),states=new Map(),last=eb("ext-last");
+  // Only after a panic or watchdog reset; the extension that ran then, not its cause.
+  last.hidden=!data.LastActive;last.textContent=data.LastActive?extWords.last+" "+data.LastActive:"";
   for(const state of["Running","Stopped","Disabled"])for(const id of data[state]||[])(states.get(id)||states.set(id,[]).get(id)).push(state);
   const files=states.size?await extFiles():[];
   body.replaceChildren();

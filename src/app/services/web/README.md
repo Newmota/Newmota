@@ -183,7 +183,9 @@ firmware uploads until its asynchronous download finishes. Existing browser uplo
   renames every enabled `/ext/<id>.be` and `/ext/<id>.next` to a trailing `_`, Enable renames
   every disabled one back, through `POST /api/filesystem/rename`; `POST /api/filesystem/list`
   of `/ext` names the files. A rejected command, an `Error` from a command or a refused
-  rename is shown, and the list reloads after each action.
+  rename is shown, and the list reloads after each action. After a panic or watchdog reset, a
+  line above the list names the extension `Ext` reports as `LastActive`: the one that was last
+  active, not necessarily the cause.
   The tab uses only these existing routes. Settings stay in `/ext/<id>.json`, edited in the
   file browser.
 - The Web Console and Berry Console keep separate, page-local histories of the 20 most recent
@@ -226,8 +228,8 @@ LittleFS used, free, and total space from `/api/info`.
 It retains a smaller English-only asset rather than embedding the complete generic page.
 With Berry, Home also shows Berry widgets with their markup, data and controls. With
 `USE_BERRY_EXTENSIONS`, which only Standard and Large profiles carry,
-Tools adds the same extension list with Start, Stop, Disable and Enable as a section below
-the file browser. Its only charts
+Tools adds the same extension list with Start, Stop, Disable and Enable, and the same
+`LastActive` line, as a section below the file browser. Its only charts
 are `matrix` and, with `USE_MATTER`, `qr`; `w2`/`w3` widen a card, row spans and the update
 highlight are left out. The build keeps only the page sections
 whose features are on: `<!--#if USE_X-->` in markup and `/*#if USE_X*/` in scripts, closed by

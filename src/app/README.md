@@ -558,7 +558,7 @@ skipped, as `autoexec.be` is.
 
 | Command | Action and answer |
 | --- | --- |
-| `Ext` | Lists the IDs: `{"Ext":{"Running":[...],"Stopped":[...],"Disabled":[...]}}`. A running extension whose file was disabled is in Running and Disabled |
+| `Ext` | Lists the IDs: `{"Ext":{"Running":[...],"Stopped":[...],"Disabled":[...]}}`. A running extension whose file was disabled is in Running and Disabled. After a panic or watchdog reset, `"LastActive":"<id>"` follows (see below) |
 | `ExtStart <id>` | Starts `/ext/<id>.be`, else `/ext/<id>.next`, as at boot, without a restart (the boot load then skips it): `{"ExtStart":{"Id":"<id>","Result":"Started"}}`. A failure answers `"Error":"<reason>"` in place of `Result`, such as `not found`, `disabled`, `already started`, a manifest error or the Berry error, which is also logged |
 | `ExtStop <id>` | Stops it without a restart: removes its driver, forgets the instance, calls its `unload()` if it has one, undefines the global named by the manifest's `class` while it still holds that class, and collects garbage. `"Result":"Stopped"`, or `"Error":"not running"` |
 
@@ -569,6 +569,21 @@ and does Start, Stop, Disable and Enable with one click. A disabled file is not 
 `ExtStart`; disabling does not stop a running extension, as in Tasmota. An upgrade is `ExtStop`,
 the upload of the new file, then `ExtStart`; changed settings take effect the same way. A restart
 is only the fallback for what an extension leaves behind.
+
+Crash marker. While an extension loads (boot load, `ExtStart`), stops (`ExtStop` with its
+`unload()`) or runs one of its driver methods, a 32-bit hash of its ID is held in RAM that a reset
+leaves intact, never in flash, and cleared when the call returns. A driver belongs to the extension
+that was active when it was added. After a panic or watchdog reset the boot logs
+`EXT: last active before Panic: <id>` (or `Watchdog`), `Ext` adds `"LastActive":"<id>"` and the
+Extensions page shows it above the list. It names the extension that ran, not the cause: a crash
+from a closure (timer, cron, command or callback), low memory or a native task cannot be
+attributed. After a normal restart or power-on nothing is shown. The ID is found again by its hash
+among the files in `/ext`, enabled or disabled, so a deleted file shows nothing. The marker uses
+the memory of the boot guard's quick-restart count: it works on ESP32 targets that keep that count
+and on Beken builds with extensions (no-init SRAM, whose retention through the bootloader is not
+qualified yet). Bouffalo cannot tell a panic or watchdog reset from a power-on, AmebaD has no free
+backup register and halts on a KM4 hard fault, and Pico does not reset after a crash, so these show
+nothing. On ESP32 the task watchdog only logs, so a stalled task is not reported.
 
 Author contract. All scripts share one Berry VM, so a stop is only as clean as the extension:
 

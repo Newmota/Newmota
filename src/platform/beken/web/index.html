@@ -119,6 +119,7 @@
 </div>
 <!--#if USE_BERRY_EXTENSIONS-->
 <h2>Extensions</h2>
+<p id="extLast" class="warning" hidden></p>
 <table class="file-table"><thead><tr><th>Name</th><th>State</th><th>Actions</th></tr></thead><tbody id="extList"></tbody></table>
 <p id="extStatus" class="muted" role="status" aria-live="polite"></p>
 <!--#endif-->
@@ -745,7 +746,9 @@ async function loadExtensions(message=""){
  if(extBusy)return;
  extBusy=true;const body=byId("extList");for(const button of body.querySelectorAll("button"))button.disabled=true;
  try{
-  const data=await extCommand("Ext"),states=new Map(),files=[];
+  const data=await extCommand("Ext"),states=new Map(),files=[],last=byId("extLast");
+  // Only after a panic or watchdog reset; the extension that ran then, not its cause.
+  last.hidden=!data.LastActive;last.textContent=data.LastActive?"Last active before the panic or watchdog reset, not necessarily its cause: "+data.LastActive:"";
   for(const state of["Running","Stopped","Disabled"])for(const id of data[state]||[])(states.get(id)||states.set(id,[]).get(id)).push(state);
   for(let offset=0;states.size;){
    const list=await fsRequest("list",offset+"\n/ext");

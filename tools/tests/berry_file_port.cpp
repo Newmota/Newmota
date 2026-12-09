@@ -27,6 +27,7 @@ extern "C" {
 #include "tamp/compressor.h"
 }
 
+#include <algorithm>
 #include <array>
 #include <cstdarg>
 #include <cstddef>
@@ -414,6 +415,10 @@ std::vector<std::string> started; ///< "id main class" of each start_extension()
 std::vector<std::string> running; ///< IDs the stubbed Extensions instance holds.
 std::vector<std::string> logs;    ///< Every AddLog() line.
 newmota::platform::FastRestartInfo fast_restart{}; ///< What the boot guard begins with.
+std::uint32_t retained_word{};                     ///< The platform's retained marker word.
+std::uint32_t retained_writes{};                   ///< Stores into it.
+std::uint32_t marker_in_call{};                    ///< The word while the last start or stop ran.
+newmota::platform::RestartReason restart_cause{newmota::platform::RestartReason::power_on};
 
 /** @brief Counts the log lines equal to @p line. */
 std::size_t log_count(const std::string_view line) {
@@ -671,6 +676,120 @@ void test_extension_commands() {
     running = kept;
 }
 
+/** @brief The retained crash marker: held while an extension starts or stops, named after a panic
+ * or watchdog reset only. Runs after test_extension_commands(), whose files stay in /ext.
+ */
+void test_extension_markers() {
+    using newmota::CommandStatus;
+    using newmota::extension_marker;
+    using newmota::ExtensionMarkerScope;
+    using newmota::platform::RestartReason;
+    check(extension_marker("") == 2166136261U && extension_marker("a") == 0xe40c292cU,
+        "the marker is the FNV-1a hash of the ID");
+    check(extension_marker("h") != extension_marker("k") && extension_marker("h") != 0U,
+        "IDs have their own nonzero markers");
+
+    restart_cause = RestartReason::power_on;
+    newmota::begin_extension_markers();
+    retained_writes = 0U;
+    {
+        const ExtensionMarkerScope outer{extension_marker("h")};
+        {
+            const ExtensionMarkerScope inner{extension_marker("k")};
+            check(retained_word == extension_marker("k"), "an inner call holds its own marker");
+        }
+        check(retained_word == extension_marker("h"), "the outer marker comes back");
+        const ExtensionMarkerScope same{extension_marker("h")};
+    }
+    check(retained_word == 0U && retained_writes == 4U,
+        "the word is cleared after the call and written only when it changes");
+
+    newmota::BerryService berry;
+    CommandStatus status{};
+    const auto command = [&berry, &status](
+                             const std::string_view name, const std::string_view payload) {
+        return run_command(berry, name, payload, status);
+    };
+    started.clear();
+    running.clear();
+    check(command("ExtStart", "h") == R"({"ExtStart":{"Id":"h","Result":"Started"}})" &&
+              marker_in_call == extension_marker("h") && retained_word == 0U,
+        "ExtStart holds the marker while the extension loads");
+    check(command("ExtStop", "h") == R"({"ExtStop":{"Id":"h","Result":"Stopped"}})" &&
+              marker_in_call == extension_marker("h") && retained_word == 0U,
+        "ExtStop holds the marker while unload() runs");
+    check(command("ExtStart", "d") ==
+                  R"({"ExtStart":{"Id":"d","Error":"manifest id differs from the file name"}})" &&
+              retained_word == 0U,
+        "a failed start clears the marker");
+    check(command("Ext", "").find("LastActive") == std::string::npos,
+        "no LastActive without a marker from the previous run");
+
+    // The boot load holds each extension's marker as it starts.
+    newmota::ExtensionService loader{berry};
+    marker_in_call = 0U;
+    loader.poll();
+    check(marker_in_call == extension_marker("l") && retained_word == 0U,
+        "the boot load holds the marker of the extension it starts");
+
+    const auto boot = [&berry](const std::uint32_t word, const RestartReason reason) {
+        retained_word = word;
+        restart_cause = reason;
+        newmota::begin_extension_markers();
+        check(retained_word == 0U, "the boot takes the marker and clears it");
+        logs.clear();
+        running.clear();
+        newmota::ExtensionService extensions{berry};
+        extensions.poll();
+    };
+    boot(extension_marker("h"), RestartReason::panic);
+    check(log_count("EXT: last active before Panic: h") == 1U,
+        "the boot logs the extension last active before a panic");
+    const auto answer = command("Ext", "");
+    const std::string tail = R"(,"LastActive":"h"}})";
+    check(status == CommandStatus::handled && answer.size() > tail.size() &&
+              answer.substr(answer.size() - tail.size()) == tail,
+        "Ext names it as LastActive");
+    boot(extension_marker("c"), RestartReason::watchdog);
+    check(log_count("EXT: last active before Watchdog: c") == 1U &&
+              command("Ext", "").find(R"("LastActive":"c")") != std::string::npos,
+        "a disabled extension is named after a watchdog reset");
+    boot(extension_marker("h"), RestartReason::software);
+    check(logs.end() == std::find_if(logs.begin(), logs.end(),
+                            [](const std::string& line) {
+                                return line.find("last active") != std::string::npos;
+                            }) &&
+              command("Ext", "").find("LastActive") == std::string::npos,
+        "a normal restart shows nothing");
+    boot(extension_marker("h"), RestartReason::unknown);
+    check(command("Ext", "").find("LastActive") == std::string::npos,
+        "a reset of unknown cause shows nothing");
+    boot(extension_marker("zz"), RestartReason::panic);
+    check(log_count("EXT: last active before Panic: zz") == 0U &&
+              command("Ext", "").find("LastActive") == std::string::npos,
+        "a marker no file in /ext matches shows nothing");
+    restart_cause = RestartReason::power_on;
+    newmota::begin_extension_markers();
+
+    std::string response;
+    newmota::CommandOutput output{[](void* const context, const std::string_view text) {
+                                      static_cast<std::string*>(context)->append(text);
+                                      return true;
+                                  },
+        &response};
+    check(newmota::write_extension_list(output, R"({"Running":[]})", R"(q"x)") &&
+              response == R"({"Ext":{"Running":[],"LastActive":"q\"x"}})",
+        "LastActive is the last member, escaped");
+    response.clear();
+    const std::string full = R"({"Running":[")" + std::string(1000U, 'r') + R"("]})";
+    check(full.size() == 1016U && newmota::write_extension_list(output, full, "h") &&
+              response == R"({"Ext":)" + full + "}",
+        "a list that fits only without LastActive is written without it");
+    response.clear();
+    check(!newmota::write_extension_list(output, full + " ", "h") && response.empty(),
+        "a list too long by itself is refused, nothing written");
+}
+
 /** @brief The size of the file at @p path, 0 when there is none. */
 std::uint32_t file_size(const std::string_view path) {
     newmota::filesystem::EntryType type{};
@@ -789,6 +908,7 @@ BerryService::~BerryService() = default;
 bool BerryService::start_extension(const char* const id, const char* const main,
     const char* const class_name, BerryErrorText& error) {
     started.push_back(std::string{id} + " " + main + " " + class_name);
+    marker_in_call = retained_word;
     for (const auto& name : running) {
         if (name == id) {
             (void)std::snprintf(error.data(), error.size(), "already started");
@@ -800,6 +920,7 @@ bool BerryService::start_extension(const char* const id, const char* const main,
 }
 
 bool BerryService::stop_extension(const char* const id, BerryErrorText& error) {
+    marker_in_call = retained_word;
     for (auto name = running.begin(); name != running.end(); ++name) {
         if (*name == id) {
             running.erase(name);
@@ -822,13 +943,14 @@ bool BerryService::extension_running(const char* const id) {
 /** @brief Lists what Extensions.list() would for the files test_extension_commands() leaves,
  * written as BerryService::list_extensions() writes it.
  */
-bool BerryService::list_extensions(CommandOutput& output, BerryErrorText& error) {
+bool BerryService::list_extensions(
+    CommandOutput& output, BerryErrorText& error, const std::string_view last_active) {
     std::string text = R"({"Running":[)";
     for (const auto& name : running) {
         text += (text.back() == '[' ? "\"" : ",\"") + name + "\"";
     }
     text += R"(],"Stopped":["h","k","l"],"Disabled":["b","c"]})";
-    if (!write_extension_list(output, text)) {
+    if (!write_extension_list(output, text, last_active)) {
         (void)std::snprintf(error.data(), error.size(), "response too long");
         return false;
     }
@@ -878,6 +1000,21 @@ FastRestartInfo begin_fast_restart_tracking() {
 
 void mark_boot_stable() {}
 
+std::uint32_t take_retained_marker() {
+    const std::uint32_t value = retained_word;
+    retained_word = 0U;
+    return value;
+}
+
+void set_retained_marker(const std::uint32_t value) {
+    retained_word = value;
+    ++retained_writes;
+}
+
+RestartReason restart_reason() {
+    return restart_cause;
+}
+
 bool open_filesystem_block_device(BlockDevice& device) {
     device = BlockDevice{flash.data(), static_cast<std::uint32_t>(flash.size()), kPageSize,
         kPageSize, kBlockSize, flash_read, flash_program, flash_erase, flash_sync};
@@ -899,6 +1036,7 @@ int main() {
     test_extension_boot();
     test_extension_boot_loop();
     test_extension_commands();
+    test_extension_markers();
     test_web_rename();
     test_unmounted();
     if (failures != 0) {

@@ -293,6 +293,7 @@ ext_stop = "Stoppen"
 ext_enable = "Aktivieren"
 ext_disable = "Deaktivieren"
 ext_none = "Keine Erweiterungen in /ext."
+ext_last = "Zuletzt aktiv vor dem Neustart durch Absturz oder Watchdog, nicht unbedingt die Ursache:"
 
 light_name = "Licht"
 light_brightness = "Helligkeit"

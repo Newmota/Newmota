@@ -293,6 +293,7 @@ ext_stop = "Stop"
 ext_enable = "Enable"
 ext_disable = "Disable"
 ext_none = "No extensions in /ext."
+ext_last = "Last active before the panic or watchdog reset, not necessarily its cause:"
 
 light_name = "Light"
 light_brightness = "Brightness"

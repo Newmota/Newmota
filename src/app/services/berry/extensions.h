@@ -60,11 +60,48 @@ enum class ExtensionManifestResult : std::uint8_t {
     const CommandRequest& request, BerryService& berry, CommandOutput& output);
 
 /**
- * @brief Writes `{"Ext":<list>}`, the answer of `Ext` with the JSON object @p list.
- * @return false, having written nothing, when it would exceed kMaximumCommandResponseLength;
- * also false when the output fails.
+ * @brief Writes `{"Ext":<list>}`, the answer of `Ext` with the JSON object @p list; a non-empty
+ * @p last_active adds `"LastActive":"<id>"` as the object's last member, left out when only the
+ * list fits.
+ * @return false, having written nothing, when the list alone would exceed
+ * kMaximumCommandResponseLength; also false when the output fails.
  */
-[[nodiscard]] bool write_extension_list(CommandOutput& output, std::string_view list);
+[[nodiscard]] bool write_extension_list(
+    CommandOutput& output, std::string_view list, std::string_view last_active = {});
+
+/**
+ * @brief Retained crash marker. While an extension loads, stops or runs one of its driver methods,
+ * its marker is held in RAM that a panic or watchdog reset keeps (platform::set_retained_marker);
+ * 0 means none. After such a reset the extension is named as last active, never as the cause.
+ * @return The FNV-1a hash of @p id, 1 in place of 0.
+ */
+[[nodiscard]] std::uint32_t extension_marker(std::string_view id);
+/** @brief Returns the marker held now, 0 outside every extension call. */
+[[nodiscard]] std::uint32_t active_extension_marker();
+/** @brief Holds @p marker; the platform word is written only when it changes. */
+void set_active_extension_marker(std::uint32_t marker);
+/**
+ * @brief Takes the previous run's marker, before any extension runs. It is kept for `Ext`, the
+ * web page and the boot log only after a panic or watchdog reset; otherwise there is none.
+ */
+void begin_extension_markers();
+
+/** @brief Holds a marker for one native call and restores the outer one. A Berry error ends in
+ * the call's own protected call, so the destructor always runs. */
+class ExtensionMarkerScope final {
+  public:
+    explicit ExtensionMarkerScope(const std::uint32_t marker) : outer_(active_extension_marker()) {
+        set_active_extension_marker(marker);
+    }
+
+    ~ExtensionMarkerScope() { set_active_extension_marker(outer_); }
+
+    ExtensionMarkerScope(const ExtensionMarkerScope&) = delete;
+    ExtensionMarkerScope& operator=(const ExtensionMarkerScope&) = delete;
+
+  private:
+    std::uint32_t outer_;
+};
 
 class ExtensionService final {
   public:
@@ -74,7 +111,8 @@ class ExtensionService final {
     /**
      * @brief Starts every extension in `/ext` once, in name order, each in its own protected
      * call; runs before autoexec.be, as Tasmota loads its `.tapp` files. Skipped, as
-     * autoexec.be, when the boot guard reports a boot loop.
+     * autoexec.be, when the boot guard reports a boot loop. First logs the extension that was
+     * last active before a panic or watchdog reset.
      */
     void poll();
 

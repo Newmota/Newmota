@@ -142,10 +142,12 @@ class BerryService final {
     /** @brief Calls `running(id)`; false also when Berry is not running or the call fails. */
     [[nodiscard]] bool extension_running(const char* id);
     /**
-     * @brief Writes `{"Ext":{"Running":[...],"Stopped":[...],"Disabled":[...]}}`.
+     * @brief Writes `{"Ext":{"Running":[...],"Stopped":[...],"Disabled":[...]}}`, with
+     * `"LastActive":"<id>"` last when @p last_active is not empty.
      * @param error Receives the exception message on failure.
      */
-    [[nodiscard]] bool list_extensions(CommandOutput& output, BerryErrorText& error);
+    [[nodiscard]] bool list_extensions(
+        CommandOutput& output, BerryErrorText& error, std::string_view last_active = {});
     // Each call runs in a protected call: from a running script under that script's deadline,
     // otherwise under its own.
 #endif

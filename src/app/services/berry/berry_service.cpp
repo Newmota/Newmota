@@ -147,6 +147,21 @@ void ClearStack(bvm* vm) {
     }
 }
 
+#if USE_BERRY_DRIVERS
+/** @brief Protected call of a native driver function; true when it failed. The function holds a
+ * driver's extension marker, so the outer one comes back afterwards, also after an error. */
+bool DriverCallFailed(bvm* const vm, const int argc) {
+#if USE_BERRY_EXTENSIONS
+    const std::uint32_t outer_marker = active_extension_marker();
+    const bool failed = be_pcall(vm, argc) != BE_OK;
+    set_active_extension_marker(outer_marker);
+    return failed;
+#else
+    return be_pcall(vm, argc) != BE_OK;
+#endif
+}
+#endif
+
 /** @brief Executes a compiled closure and converts its result inside one pcall.
  *
  * Conversion may invoke user-defined tostring bytecode or raise an allocation
@@ -255,7 +270,8 @@ struct ExtensionCall final {
     int count;
     CommandOutput* output; ///< Receives `{"Ext":<result>}` when the method returns a string.
     bool written;
-    bool returned_true; ///< The method returned a true value.
+    bool returned_true;           ///< The method returned a true value.
+    std::string_view last_active; ///< Added to the `Ext` answer when not empty.
 };
 
 /** @brief The Extensions instance, rooted natively so that no script can replace it; Tasmota
@@ -285,7 +301,8 @@ int CallExtensions(bvm* const vm) {
     const int result = -(call.count + 2);
     call.returned_true = be_tobool(vm, result);
     if (call.output != nullptr && be_isstring(vm, result)) {
-        call.written = write_extension_list(*call.output, be_tostring(vm, result));
+        call.written =
+            write_extension_list(*call.output, be_tostring(vm, result), call.last_active);
     }
     be_return_nil(vm);
 }
@@ -596,7 +613,7 @@ void BerryService::poll(const std::uint32_t now, const bool timer_tick) {
             be_pushntvfunction(vm_, dispatch_berry_driver);
             be_pushcomptr(vm_, &driver_event);
             be_pushint(vm_, static_cast<bint>(slot));
-            const bool failed = be_pcall(vm_, 2) != BE_OK;
+            const bool failed = DriverCallFailed(vm_, 2);
             if (failed)
                 LogScriptError(vm_, "driver");
             ClearStack(vm_);
@@ -609,7 +626,7 @@ void BerryService::poll(const std::uint32_t now, const bool timer_tick) {
     if (berry_driver_refresh_pending() &&
         !DeadlineReached(platform::monotonic_milliseconds(), execution_deadline)) {
         be_pushntvfunction(vm_, refresh_berry_driver_hooks);
-        if (be_pcall(vm_, 0) != BE_OK)
+        if (DriverCallFailed(vm_, 0))
             LogScriptError(vm_, "driver hooks");
         ClearStack(vm_);
     }
@@ -940,7 +957,7 @@ bool BerryService::start_extension(const char* const id, const char* const main,
         AddLog(LogLevel::error, "BRY: %s not started, %s", main, error.data());
         return false;
     }
-    ExtensionCall call{"start", {id, main, class_name}, 3, nullptr, false, false};
+    ExtensionCall call{"start", {id, main, class_name}, 3, nullptr, false, false, {}};
     return RunExtensionCall(vm_, call, error, main);
 }
 
@@ -949,7 +966,7 @@ bool BerryService::stop_extension(const char* const id, BerryErrorText& error) {
         (void)std::snprintf(error.data(), error.size(), "Berry is not running");
         return false;
     }
-    ExtensionCall call{"stop", {id, nullptr, nullptr}, 1, nullptr, false, false};
+    ExtensionCall call{"stop", {id, nullptr, nullptr}, 1, nullptr, false, false, {}};
     return RunExtensionCall(vm_, call, error, nullptr);
 }
 
@@ -957,17 +974,18 @@ bool BerryService::extension_running(const char* const id) {
     if (vm_ == nullptr) {
         return false;
     }
-    ExtensionCall call{"running", {id, nullptr, nullptr}, 1, nullptr, false, false};
+    ExtensionCall call{"running", {id, nullptr, nullptr}, 1, nullptr, false, false, {}};
     BerryErrorText error{};
     return RunExtensionCall(vm_, call, error, nullptr) && call.returned_true;
 }
 
-bool BerryService::list_extensions(CommandOutput& output, BerryErrorText& error) {
+bool BerryService::list_extensions(
+    CommandOutput& output, BerryErrorText& error, const std::string_view last_active) {
     if (vm_ == nullptr) {
         (void)std::snprintf(error.data(), error.size(), "Berry is not running");
         return false;
     }
-    ExtensionCall call{"list", {}, 0, &output, false, false};
+    ExtensionCall call{"list", {}, 0, &output, false, false, last_active};
     if (!RunExtensionCall(vm_, call, error, nullptr))
         return false;
     if (!call.written)

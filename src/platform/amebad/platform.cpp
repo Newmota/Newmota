@@ -318,6 +318,15 @@ void mark_boot_stable() {
     (void)store_fast_restart_count(0U);
 }
 
+/** @brief No marker: every user backup word has an owner (deep sleep REG1, REG4 and REG5, the SDK
+ * factory tests REG2, the boot guard REG3), and the SDK's KM4 hard-fault handler halts without
+ * a reset. */
+std::uint32_t take_retained_marker() {
+    return 0U;
+}
+
+void set_retained_marker(std::uint32_t) {}
+
 /** @brief Delays the current FreeRTOS task for at least one scheduler tick. */
 /** @brief Uses the native SDK busy wait for peripheral edge timing. */
 void delay_microseconds(const std::uint32_t duration) {

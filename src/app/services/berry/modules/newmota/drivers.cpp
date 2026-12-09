@@ -12,6 +12,10 @@
 #include "services/berry/modules/newmota/drivers.h"
 
 #include "newmota/log.h"
+#include "newmota_features.h"
+#if USE_BERRY_EXTENSIONS
+#include "services/berry/extensions.h"
+#endif
 
 extern "C" {
 #include "be_gc.h"
@@ -39,6 +43,11 @@ constexpr std::uint8_t kTickHooks = 0x0FU;
 constexpr std::size_t kInputCapacity = 40;
 
 blist* driver_roots{}; ///< Rooted instances in registration order; grows like Tasmota's list.
+#if USE_BERRY_EXTENSIONS
+/// The extension marker held when each driver was added, by slot: an extension's drivers are the
+/// ones added while it loads or runs. An index, so the hot dispatch copies no ID.
+blist* driver_markers{};
+#endif
 
 std::array<BerryDriverEvent, kInputCapacity> inputs{};
 std::size_t input_head{};
@@ -88,6 +97,35 @@ void observe_audio_direction(AudioDirection& last, const bool open, const std::u
         newmota::queue_berry_driver_event(
             BerryDriverHook::audio, open ? 1U : 0U, BerryDriverWord::power, direction);
     last = {open, open ? rate : 0U};
+}
+
+/** @brief Creates a list rooted natively, out of reach of the garbage collector. */
+blist* new_rooted_list(bvm* const vm) {
+    auto* list = be_list_new(vm);
+    be_pushnil(vm);
+    var_setlist(be_indexof(vm, -1), list);
+    be_gc_fix(vm, reinterpret_cast<bgcobject*>(list));
+    be_pop(vm, 1);
+    return list;
+}
+
+#if USE_BERRY_EXTENSIONS
+/** @brief Returns the extension marker of the driver at @p slot, 0 when no extension added it. */
+std::uint32_t driver_marker(const int slot) {
+    if (driver_markers == nullptr || slot >= be_list_count(driver_markers))
+        return 0U;
+    const bvalue* const value = be_list_at(driver_markers, slot);
+    return var_isint(value) ? static_cast<std::uint32_t>(var_toint(value)) : 0U;
+}
+#endif
+
+/** @brief Removes the driver at @p slot together with its marker. */
+void remove_slot(bvm* const vm, const int slot) {
+    (void)be_list_remove(vm, driver_roots, slot);
+#if USE_BERRY_EXTENSIONS
+    if (driver_markers != nullptr && slot < be_list_count(driver_markers))
+        (void)be_list_remove(vm, driver_markers, slot);
+#endif
 }
 
 /** @brief Returns the slot of @p object, or -1; the nil slot of a removed driver never matches. */
@@ -163,7 +201,7 @@ void end_berry_driver_batch(bvm* const vm) {
     dispatching = false;
     for (int slot = static_cast<int>(berry_driver_count()) - 1; slot >= 0; --slot)
         if (var_isnil(be_list_at(driver_roots, slot)))
-            (void)be_list_remove(vm, driver_roots, slot);
+            remove_slot(vm, slot);
 }
 
 bool next_berry_driver_event(BerryDriverEvent& event) {
@@ -203,6 +241,10 @@ int refresh_berry_driver_hooks(bvm* const vm) {
     for (int slot = 0; slot < static_cast<int>(berry_driver_count()); ++slot) {
         be_pushnil(vm);
         var_setval(be_indexof(vm, -1), be_list_at(driver_roots, slot));
+#if USE_BERRY_EXTENSIONS
+        // A virtual member() runs under the driver's marker; the caller restores the outer one.
+        set_active_extension_marker(driver_marker(slot));
+#endif
         add_tick_hooks(vm, be_absindex(vm, -1));
         be_pop(vm, 1);
     }
@@ -224,6 +266,11 @@ int dispatch_berry_driver(bvm* const vm) {
     const int instance = be_absindex(vm, -1);
     if (be_isnil(vm, instance))
         be_return_nil(vm); // removed during this batch
+#if USE_BERRY_EXTENSIONS
+    // From the member lookup on, so a virtual member() runs under it too; the caller restores the
+    // outer marker after the protected call.
+    set_active_extension_marker(driver_marker(slot));
+#endif
     // Duck typed on every event, as Tasmota's introspect.get(): a method or any member that
     // holds a function, including one assigned after add_driver().
     be_getmember(vm, instance, kHookNames[static_cast<std::size_t>(event->hook)]);
@@ -245,14 +292,18 @@ int add_berry_driver(bvm* const vm) {
         be_raise(vm, "value_error", "instance required");
     if (find_driver(var_toobj(be_indexof(vm, 1))) >= 0)
         be_return_nil(vm); // added only once, as in Tasmota
-    if (driver_roots == nullptr) {
-        auto* list = be_list_new(vm);
-        be_pushnil(vm);
-        var_setlist(be_indexof(vm, -1), list);
-        be_gc_fix(vm, reinterpret_cast<bgcobject*>(list));
-        be_pop(vm, 1);
-        driver_roots = list;
-    }
+    if (driver_roots == nullptr)
+        driver_roots = new_rooted_list(vm);
+#if USE_BERRY_EXTENSIONS
+    if (driver_markers == nullptr)
+        driver_markers = new_rooted_list(vm);
+    // The marker first: a failed push of either leaves at most a trailing marker, cut here next
+    // time, so markers never shift against their drivers.
+    be_list_resize(vm, driver_markers, be_list_count(driver_roots));
+    be_pushint(vm, static_cast<bint>(active_extension_marker()));
+    (void)be_list_push(vm, driver_markers, be_indexof(vm, -1));
+    be_pop(vm, 1);
+#endif
     (void)be_list_push(vm, driver_roots, be_indexof(vm, 1));
     add_tick_hooks(vm, 1);
     be_return_nil(vm);
@@ -268,7 +319,7 @@ int remove_berry_driver(bvm* const vm) {
         if (dispatching)
             var_setnil(be_list_at(driver_roots, slot));
         else
-            (void)be_list_remove(vm, driver_roots, slot);
+            remove_slot(vm, slot);
         refresh_pending = true; // its tick hooks may be the last ones
     }
     be_return_nil(vm);
@@ -278,6 +329,11 @@ void remove_berry_drivers(bvm* const vm) {
     if (driver_roots != nullptr)
         be_gc_unfix(vm, reinterpret_cast<bgcobject*>(driver_roots));
     driver_roots = nullptr;
+#if USE_BERRY_EXTENSIONS
+    if (driver_markers != nullptr)
+        be_gc_unfix(vm, reinterpret_cast<bgcobject*>(driver_markers));
+    driver_markers = nullptr;
+#endif
     input_head = input_count = batch_inputs = 0U;
     pending_ticks = tick_hooks = 0U;
     refresh_pending = false;

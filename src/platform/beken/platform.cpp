@@ -11,6 +11,7 @@
 
 #include "newmota/platform/platform.h"
 #include "newmota/platform/gpio_detail.h"
+#include "newmota_features.h"
 #include "newmota/platform/beken/update_config.h"
 #include "image_size.h"
 
@@ -95,6 +96,22 @@ constexpr std::uint32_t kFastRestartMagic = 0x4e4d0000U;
  */
 __attribute__((
     section(".noinit.newmota_fast_restart"), used)) volatile std::uint32_t retained_fast_restart;
+
+#if USE_BERRY_EXTENSIONS
+constexpr std::uint32_t kRetainedMarkerMagic = 0x4e4d4d4bU;
+
+/** @brief The Berry extension marker in the same no-init SRAM as the fast-restart record. Its
+ * retention through the bootloader is as unqualified as that record's; a word that was not kept
+ * shows nothing, because its magic or the extension ID does not match. */
+struct RetainedMarker final {
+    std::uint32_t magic;
+    std::uint32_t value;
+};
+
+// The linker keeps every .noinit section, so only builds with extensions carry it.
+__attribute__((
+    section(".noinit.newmota_marker"), aligned(4))) volatile RetainedMarker retained_marker;
+#endif
 
 /** @brief Rejects uninitialized or damaged SRAM before reusing its count. */
 [[nodiscard]] bool valid_fast_restart_record(const std::uint32_t record) {
@@ -244,6 +261,28 @@ FastRestartInfo begin_fast_restart_tracking() {
 void mark_boot_stable() {
     store_fast_restart_count(0U);
 }
+
+#if USE_BERRY_EXTENSIONS
+/** @brief Reads and clears the marker; a word without its magic is none. Only the extensions use
+ * the marker, so builds without them keep no word. */
+std::uint32_t take_retained_marker() {
+    const std::uint32_t value =
+        retained_marker.magic == kRetainedMarkerMagic ? retained_marker.value : 0U;
+    retained_marker.value = 0U;
+    retained_marker.magic = kRetainedMarkerMagic;
+    return value;
+}
+
+void set_retained_marker(const std::uint32_t value) {
+    retained_marker.value = value;
+}
+#else
+std::uint32_t take_retained_marker() {
+    return 0U;
+}
+
+void set_retained_marker(std::uint32_t) {}
+#endif
 
 /** @brief Delays the current Beken RTOS task for @p duration milliseconds. */
 /** @brief Uses the native SDK busy wait for peripheral edge timing. */

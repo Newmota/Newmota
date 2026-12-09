@@ -1692,6 +1692,9 @@ void SynchronizeMqttConfiguration() {
         AddLog(LogLevel::info, "SYS: quick restart %u",
             static_cast<unsigned int>(boot_guard().restart().count));
 #endif
+#if USE_BERRY_EXTENSIONS
+    begin_extension_markers(); // Before any extension runs.
+#endif
     MountFilesystem();
     auto settings_result = settings.load();
 #if USE_ESP_TASMOTA_SETTINGS_IMPORT
