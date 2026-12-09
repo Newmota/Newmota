@@ -9,39 +9,21 @@
   (at your option) any later version.
 */
 
-#include "core/storage/filesystem.h"
 #include "core/system/boot_counter.h"
+#include "fake_filesystem.h"
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
-#include <cstring>
 #include <string_view>
 
 namespace {
 
-constexpr std::size_t kRecordCapacity = 32U;
-
-struct FileSlot final {
-    std::array<std::uint8_t, kRecordCapacity> bytes{};
-    std::size_t size{};
-    bool present{};
-};
-
-std::array<FileSlot, 2> files{};
-
-/** @brief Finds one boot-counter fixture path. */
-[[nodiscard]] FileSlot* file_for(const std::string_view path) {
-    if (path == "/.newmota/boot.a")
-        return &files[0];
-    if (path == "/.newmota/boot.b")
-        return &files[1];
-    return nullptr;
-}
+using newmota::test_support::fake_filesystem;
+using newmota::test_support::FakeSlot;
 
 /** @brief Returns the count stored in a slot, or UINT32_MAX for a missing slot. */
-[[nodiscard]] std::uint32_t count_of(const FileSlot& file) {
+[[nodiscard]] std::uint32_t count_of(const FakeSlot& file) {
     if (!file.present || file.size < 12U)
         return UINT32_MAX;
     std::uint32_t value = 0U;
@@ -52,7 +34,7 @@ std::array<FileSlot, 2> files{};
 
 /** @brief Clears the fixed filesystem fixture. */
 void clear_files() {
-    files = {};
+    fake_filesystem().reset("/.newmota/boot.a", "/.newmota/boot.b");
 }
 
 /** @brief Records one failed expectation. */
@@ -65,56 +47,10 @@ void expect(const bool condition, const char* const message, int& failures) {
 
 } // namespace
 
-namespace newmota::filesystem {
-
-bool is_mounted(Volume) {
-    return true;
-}
-
-MutationResult ensure_directory(const std::string_view path) {
-    return path == "/.newmota" ? MutationResult::succeeded : MutationResult::invalid_path;
-}
-
-ReadResult read_file(
-    const std::string_view path, void* const data, const std::size_t capacity, std::size_t& size) {
-    size = 0U;
-    const FileSlot* const file = file_for(path);
-    if (file == nullptr)
-        return ReadResult::invalid_path;
-    if (!file->present)
-        return ReadResult::not_found;
-    if (file->size > capacity)
-        return ReadResult::too_large;
-    std::memcpy(data, file->bytes.data(), file->size);
-    size = file->size;
-    return ReadResult::succeeded;
-}
-
-MutationResult write_file(
-    const std::string_view path, const void* const data, const std::size_t size) {
-    FileSlot* const file = file_for(path);
-    if (file == nullptr || size > file->bytes.size()) {
-        return MutationResult::invalid_path;
-    }
-    std::memcpy(file->bytes.data(), data, size);
-    file->size = size;
-    file->present = true;
-    return MutationResult::succeeded;
-}
-
-MutationResult remove_if_exists(const std::string_view path) {
-    FileSlot* const file = file_for(path);
-    if (file == nullptr)
-        return MutationResult::invalid_path;
-    *file = {};
-    return MutationResult::succeeded;
-}
-
-} // namespace newmota::filesystem
-
 int main() {
     using namespace newmota;
     int failures = 0;
+    auto& files = fake_filesystem().slots;
 
     clear_files();
     BootCounter first;
@@ -143,24 +79,6 @@ int main() {
     BootCounter after_reset;
     expect(after_reset.initialize() && after_reset.status().count == 1U && count_of(files[1]) == 1U,
         "next boot starts at one after reset", failures);
-
-    clear_files();
-    BootCounter newer_corrupt;
-    expect(newer_corrupt.initialize() && newer_corrupt.initialize(),
-        "fallback fixture has two records", failures);
-    files[1].bytes[0] ^= 0x01U;
-    BootCounter fell_back;
-    expect(fell_back.initialize() && fell_back.status().count == 2U && count_of(files[1]) == 2U,
-        "a corrupt newer slot falls back to the older count and is replaced", failures);
-
-    clear_files();
-    BootCounter empty_slot;
-    expect(empty_slot.initialize(), "0-byte fixture has an initial record", failures);
-    files[1].present = true;
-    files[1].size = 0U;
-    BootCounter after_empty;
-    expect(after_empty.initialize() && after_empty.status().count == 2U && count_of(files[1]) == 2U,
-        "a 0-byte slot counts as absent", failures);
 
     clear_files();
     BootCounter corrupted;

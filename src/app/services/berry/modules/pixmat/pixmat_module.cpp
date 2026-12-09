@@ -48,14 +48,6 @@ void member(bvm* vm, const char* name, bint value) {
     be_pop(vm, 1);
 }
 
-/** @brief Reads a nonnegative hidden integer field from a pixmat instance. */
-int metadata(bvm* vm, int at, const char* name) {
-    be_getmember(vm, at, name);
-    const auto value = bounded(vm, -1, 0, std::numeric_limits<int>::max());
-    be_pop(vm, 1);
-    return value;
-}
-
 /** @brief Validates matrix dimensions and returns the required buffer length. */
 std::size_t dimensions(bvm* vm, int w, int h, int bpp) {
     if (w < 1 || h < 1 || bpp < 0 || bpp > 4)
@@ -78,10 +70,15 @@ void class_check(bvm* vm, int at) {
         be_raise(vm, "type_error", "expected pixmat instance");
 }
 
-/** @brief Validates a Berry bytes buffer and returns its current address. */
+/** @brief Validates a Berry bytes buffer and returns its current address.
+ *
+ *  Reads the bytes members as be_tobytes() does, without its second class check, and reads the
+ *  size only when the caller writes.
+ */
 const std::uint8_t* bytes(bvm* vm, int at, std::size_t need, bool write) {
     if (!be_isbytes(vm, at))
         be_raise(vm, "type_error", "expected bytes buffer");
+    at = be_absindex(vm, at);
     if (write) {
         be_getmember(vm, at, ".size");
         const bool readonly = be_toint(vm, -1) == BYTES_SIZE_SOLIDIFIED;
@@ -89,21 +86,64 @@ const std::uint8_t* bytes(bvm* vm, int at, std::size_t need, bool write) {
         if (readonly)
             be_raise(vm, "value_error", "pixmat buffer is read only");
     }
-    std::size_t length{};
-    const auto* data = static_cast<const std::uint8_t*>(be_tobytes(vm, at, &length));
-    if (!data || length < need)
+    be_getmember(vm, at, ".p");
+    const auto* data = static_cast<const std::uint8_t*>(be_tocomptr(vm, -1));
+    be_getmember(vm, at, ".len");
+    const auto length = static_cast<std::size_t>(static_cast<std::int32_t>(be_toint(vm, -1)));
+    be_pop(vm, 2);
+    if (!data)
+        be_raise(vm, "value_error", "operation not allowed on <null> pointer");
+    if (length < need)
         be_raise(vm, "value_error", "pixmat buffer too small or closed");
     return data;
 }
 
-/** @brief Resolves matrix metadata and the current backing buffer address. */
-Matrix matrix(bvm* vm, int at, bool write) {
-    class_check(vm, at);
+/** @brief Bits of the pixel format, bpp << 1 | serpentine, kept beside one dimension. */
+constexpr int kFormatBits = 4;
+
+/** @brief Dimensions below this bound leave room for the format bits in an int. */
+constexpr int kFormatRoom = 1 << (31 - kFormatBits);
+
+/** @brief Stores the fixed layout in the two hidden fields \c .w and \c .h.
+ *
+ *  Berry integers are 32 bits on the devices, so width, height and format need two fields. Each
+ *  dimension may reach INT_MAX, but the validated buffer bound keeps the height below 2^7 when
+ *  the width reaches 2^27. The format bits go below the width when it is smaller, and a negative
+ *  \c .w says they went below the height instead.
+ */
+void store_layout(bvm* vm, int w, int h, int bpp, int serp) {
+    const int format = (bpp << 1) | serp;
+    const bool beside_width = w < kFormatRoom;
+    member(vm, ".w", beside_width ? (w << kFormatBits) | format : -w);
+    member(vm, ".h", beside_width ? h : (h << kFormatBits) | format);
+}
+
+/** @brief Resolves matrix layout and the current backing buffer address.
+ *
+ *  Other matrix arguments are checked by class first. A receiver is checked by class only when its
+ *  layout fields are not both integers, which the hot path skips. Both resolve the buffer every
+ *  call, because the retained bytes may be resized, closed or re-pointed between calls.
+ */
+Matrix matrix(bvm* vm, int at, bool write, bool receiver = false) {
+    at = be_absindex(vm, at);
+    if (!receiver || !be_isinstance(vm, at))
+        class_check(vm, at);
+    be_getmember(vm, at, ".w");
+    be_getmember(vm, at, ".h");
+    /* Missing fields name a foreign receiver, nil ones a matrix whose init did not complete. */
+    if (receiver && !(be_isint(vm, -2) && be_isint(vm, -1)))
+        class_check(vm, at);
+    const int limit = std::numeric_limits<int>::max();
+    const int w = bounded(vm, -2, -limit, limit);
+    const int h = bounded(vm, -1, 0, limit);
+    be_pop(vm, 2);
+    const bool beside_width = w >= 0;
+    const int format = (beside_width ? w : h) & ((1 << kFormatBits) - 1);
     Matrix m;
-    m.width = metadata(vm, at, ".width");
-    m.height = metadata(vm, at, ".height");
-    m.bpp = metadata(vm, at, ".bpp");
-    m.serpentine = metadata(vm, at, ".serp") != 0;
+    m.width = beside_width ? w >> kFormatBits : -w;
+    m.height = beside_width ? h : h >> kFormatBits;
+    m.bpp = format >> 1;
+    m.serpentine = (format & 1) != 0;
     const auto need = dimensions(vm, m.width, m.height, m.bpp);
     be_getmember(vm, at, ".buf");
     m.data = const_cast<std::uint8_t*>(bytes(vm, -1, need, write));
@@ -192,10 +232,7 @@ int Init(bvm* vm) {
     }
     be_setmember(vm, 1, ".buf");
     be_pop(vm, 1);
-    member(vm, ".width", w);
-    member(vm, ".height", h);
-    member(vm, ".bpp", bpp);
-    member(vm, ".serp", serp);
+    store_layout(vm, w, h, bpp, serp);
     be_return_nil(vm);
 }
 
@@ -217,13 +254,13 @@ int Buffer(bvm* vm) {
 
 /** @brief Returns the logical matrix width. */
 int Width(bvm* vm) {
-    be_pushint(vm, matrix(vm, 1, false).width);
+    be_pushint(vm, matrix(vm, 1, false, true).width);
     be_return(vm);
 }
 
 /** @brief Returns the logical matrix height. */
 int Height(bvm* vm) {
-    be_pushint(vm, matrix(vm, 1, false).height);
+    be_pushint(vm, matrix(vm, 1, false, true).height);
     be_return(vm);
 }
 
@@ -232,7 +269,7 @@ int Get(bvm* vm) {
     if (be_top(vm) != 3)
         be_raise(vm, "type_error", "get(x,y)");
     const auto x = integer(vm, 2), y = integer(vm, 3);
-    const auto m = matrix(vm, 1, false);
+    const auto m = matrix(vm, 1, false, true);
     if (!inside(m, x, y))
         be_return_nil(vm);
     if (!m.bpp) {
@@ -253,7 +290,7 @@ int Set(bvm* vm) {
     if (argc < 4 || argc > 7)
         be_raise(vm, "type_error", "set(x,y,color[,brightness]) or set(x,y,h,s,v[,brightness])");
     const auto x = integer(vm, 2), y = integer(vm, 3);
-    const auto m = matrix(vm, 1, true);
+    const auto m = matrix(vm, 1, true, true);
     std::uint8_t p[4]{};
     const int bri = argc == 5 || argc == 7 ? bounded(vm, argc, 0, 255) : 255;
     if (!m.bpp) {
@@ -303,7 +340,7 @@ int Clear(bvm* vm) {
     if (be_top(vm) > 2)
         be_raise(vm, "type_error", "clear([byte])");
     const int value = be_top(vm) == 2 ? bounded(vm, 2, 0, 255) : 0;
-    const auto m = matrix(vm, 1, true);
+    const auto m = matrix(vm, 1, true, true);
     std::memset(m.data, value, m.size());
     be_return_nil(vm);
 }
@@ -346,7 +383,7 @@ int Blit(bvm* vm) {
                               static_cast<unsigned>(rowbytes);
         if (required > std::numeric_limits<std::size_t>::max())
             be_raise(vm, "value_error", "glyph size overflow");
-        const auto m = matrix(vm, 1, true);
+        const auto m = matrix(vm, 1, true, true);
         const auto* bits = bytes(vm, 2, static_cast<std::size_t>(required), false);
         const auto a = reinterpret_cast<std::uintptr_t>(m.data),
                    b = reinterpret_cast<std::uintptr_t>(bits);
@@ -361,7 +398,7 @@ int Blit(bvm* vm) {
     const int bri = argc >= 5 ? bounded(vm, 5, 0, 255) : 255;
     const bool tinted = argc == 6;
     const auto color = tinted ? static_cast<std::uint32_t>(integer(vm, 6)) : 0U;
-    const auto dest = matrix(vm, 1, true), src = matrix(vm, 2, false);
+    const auto dest = matrix(vm, 1, true, true), src = matrix(vm, 2, false);
     if (dest.bpp != src.bpp && (src.bpp > 1 || !dest.bpp))
         be_raise(vm, "value_error", "unsupported pixmat bpp conversion");
     const bool alias = overlap(dest, src);
@@ -424,7 +461,7 @@ int Scroll(bvm* vm) {
     if (argc < 2 || argc > 3)
         be_raise(vm, "type_error", "scroll(direction[,source])");
     const int dir = bounded(vm, 2, 0, 3);
-    const auto d = matrix(vm, 1, true);
+    const auto d = matrix(vm, 1, true, true);
     const auto s = argc == 3 && !be_isnil(vm, 3) ? matrix(vm, 3, false) : d;
     if (d.width != s.width || d.height != s.height || d.bpp != s.bpp)
         be_raise(vm, "value_error", "scroll source dimensions and bpp must match");
@@ -468,10 +505,9 @@ int Scroll(bvm* vm) {
     be_return_nil(vm);
 }
 
-const bnfuncinfo methods[] = {{".buf", nullptr}, {".width", nullptr}, {".height", nullptr},
-    {".bpp", nullptr}, {".serp", nullptr}, {"init", Init}, {"deinit", Deinit}, {"width", Width},
-    {"height", Height}, {"get", Get}, {"set", Set}, {"clear", Clear}, {"blit", Blit},
-    {"scroll", Scroll}, {"buffer", Buffer}, {nullptr, nullptr}};
+const bnfuncinfo methods[] = {{".buf", nullptr}, {".w", nullptr}, {".h", nullptr}, {"init", Init},
+    {"deinit", Deinit}, {"width", Width}, {"height", Height}, {"get", Get}, {"set", Set},
+    {"clear", Clear}, {"blit", Blit}, {"scroll", Scroll}, {"buffer", Buffer}, {nullptr, nullptr}};
 } // namespace
 
 namespace newmota {

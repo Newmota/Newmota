@@ -10,6 +10,7 @@
 */
 
 #include "core/storage/record_slots.h"
+#include "fake_filesystem.h"
 
 #include <array>
 #include <cstddef>
@@ -25,38 +26,15 @@ using newmota::RecordSlotsLoad;
 using newmota::RecordSlotState;
 using newmota::filesystem::MutationResult;
 using newmota::filesystem::ReadResult;
+using newmota::test_support::fake_filesystem;
 
 /** Test record: generation (4, little endian), value (1), check byte (1). */
 constexpr std::size_t kRecordSize = 6U;
 
-struct FileSlot final {
-    std::array<std::uint8_t, 16> bytes{};
-    std::size_t size{};
-    bool present{};
-    ReadResult read_failure{ReadResult::succeeded};
-    bool write_failure{};
-    bool remove_failure{};
-    unsigned writes{};
-};
-
-std::array<FileSlot, 2> files{};
-std::array<std::string_view, 4> removal_order{};
-std::size_t removals{};
-
 constexpr RecordSlots kSlots{"/t/a", "/t/b"};
 
-[[nodiscard]] FileSlot* file_for(const std::string_view path) {
-    if (path == "/t/a")
-        return &files[0];
-    if (path == "/t/b")
-        return &files[1];
-    return nullptr;
-}
-
 void clear_files() {
-    files = {};
-    removal_order = {};
-    removals = 0U;
+    fake_filesystem().reset("/t/a", "/t/b");
 }
 
 [[nodiscard]] std::uint8_t check_byte(const std::uint8_t* const bytes) {
@@ -78,6 +56,7 @@ void clear_files() {
 
 void store(const std::uint8_t slot, const std::uint32_t generation, const std::uint8_t value) {
     const auto bytes = record(generation, value);
+    auto& files = fake_filesystem().slots;
     std::memcpy(files[slot].bytes.data(), bytes.data(), bytes.size());
     files[slot].size = bytes.size();
     files[slot].present = true;
@@ -140,58 +119,15 @@ void expect(const bool condition, const char* const message, int& failures) {
 
 } // namespace
 
-namespace newmota::filesystem {
-
-ReadResult read_file(
-    const std::string_view path, void* const data, const std::size_t capacity, std::size_t& size) {
-    size = 0U;
-    const auto* const file = file_for(path);
-    if (file == nullptr)
-        return ReadResult::invalid_path;
-    if (file->read_failure != ReadResult::succeeded)
-        return file->read_failure;
-    if (!file->present)
-        return ReadResult::not_found;
-    if (file->size > capacity)
-        return ReadResult::too_large;
-    std::memcpy(data, file->bytes.data(), file->size);
-    size = file->size;
-    return ReadResult::succeeded;
-}
-
-MutationResult write_file(
-    const std::string_view path, const void* const data, const std::size_t size) {
-    auto* const file = file_for(path);
-    if (file == nullptr || size > file->bytes.size())
-        return MutationResult::invalid_path;
-    if (file->write_failure)
-        return MutationResult::failed;
-    std::memcpy(file->bytes.data(), data, size);
-    file->size = size;
-    file->present = true;
-    ++file->writes;
-    return MutationResult::succeeded;
-}
-
-MutationResult remove_if_exists(const std::string_view path) {
-    auto* const file = file_for(path);
-    if (file == nullptr)
-        return MutationResult::invalid_path;
-    if (file->remove_failure)
-        return MutationResult::failed;
-    if (removals < removal_order.size())
-        removal_order[removals++] = path;
-    *file = {};
-    return MutationResult::succeeded;
-}
-
-} // namespace newmota::filesystem
-
 int main() {
     using newmota::kNoRecordSlot;
     using newmota::newer_generation;
     using newmota::next_generation;
     int failures = 0;
+    auto& fs = fake_filesystem();
+    auto& files = fs.slots;
+    auto& removal_order = fs.removal_order;
+    auto& removals = fs.removals;
 
     expect(newer_generation(2U, 1U) && !newer_generation(1U, 2U) && !newer_generation(5U, 5U) &&
                newer_generation(1U, UINT32_MAX) && !newer_generation(UINT32_MAX, 1U) &&
