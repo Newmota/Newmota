@@ -17,9 +17,26 @@
 
 namespace newmota::led_strip {
 using platform::led_strip::Order;
-using platform::led_strip::Pixel;
 using platform::led_strip::Result;
 inline constexpr std::size_t kCapacity = 4;
+
+/** @brief One color value; strips store it as 3 or 4 bytes (see Buffer). */
+struct Pixel {
+    std::uint8_t r{}, g{}, b{}, w{};
+};
+
+/** @brief The editable work buffer, as Tasmota's TasmotaLED exposes it.
+ *
+ * Pixels are in logical order, R G B, or W R G B on RGBW strips; show() applies the wire order
+ * and reverse. Separate from the wire buffer, so it may change while a frame is sent. Strips are
+ * never closed, as in Tasmota; the buffer only moves when the strip grows, and the buffer hook
+ * reports every move and count change.
+ */
+struct Buffer {
+    std::uint8_t* pixels{};
+    std::size_t count{};
+    std::size_t pixel_size{};
+};
 
 struct Handle {
     std::uint32_t generation{};
@@ -37,6 +54,9 @@ struct Config {
 };
 
 /** @brief Opens one strip slot and returns a generation-checked handle.
+ *
+ * A strip is never closed. Opening an unmanaged strip again on its pin returns the same handle
+ * and applies the new count, order and layout, growing the buffers when needed.
  * @param config Pin, pixel count, ordering, and ownership options.
  * @param handle Receives the active slot handle on success.
  * @return The native open result.
@@ -46,12 +66,14 @@ Result open(const Config&, Handle&);
 bool active(Handle);
 /** @brief Reports whether a strip is edited through its registered owner. */
 bool managed(Handle);
-/** @brief Edits one pixel in the owner's managed framebuffer. */
-using Editor = Result (*)(void*, std::size_t, Pixel, std::size_t);
 /** @brief Receives one notification when a managed strip operation faults. */
 using FaultHandler = void (*)(void*);
-/** @brief Installs owner callbacks used for managed edits and fault reporting. */
-Result set_editor(Handle, void*, Editor, FaultHandler = nullptr);
+/** @brief Installs the owner's fault callback on a managed strip. */
+Result set_fault_handler(Handle, void*, FaultHandler);
+/** @brief Receives a strip's work buffer after it moved or its pixel count changed. */
+using BufferHook = void (*)(std::uint8_t slot, const Buffer&);
+/** @brief Installs the one buffer hook; nullptr removes it. */
+void set_buffer_hook(BufferHook);
 /** @brief Makes room for more pixels while preserving the handle and the current pixels.
  *
  * Waits for a running frame and restarts the native port. Any failure other than `failed` leaves
@@ -64,16 +86,10 @@ Result configure(Handle, const Config&);
 Result frame(Handle, const Pixel*, std::size_t);
 /** @brief Returns whether the native frame transfer is still in progress. */
 Result busy(Handle, bool&);
-/** @brief Changes one pixel in the current frame. */
-Result set(Handle, std::size_t index, Pixel);
-/** @brief Fills the current frame with one pixel value. */
-Result fill(Handle, Pixel);
+/** @brief Returns the strip's work buffer without copying it. */
+Result buffer(Handle, Buffer&);
 /** @brief Encodes and submits the current frame to the native adapter. */
 Result show(Handle);
-/** @brief Closes an idle strip and releases its slot. */
-Result close(Handle);
-/** @brief Requests close after any active native transfer has drained. */
-Result request_close(Handle);
-/** @brief Advances strip transfers and delivers deferred fault notifications. */
+/** @brief Sends frames queued while a transfer was running and reports faults. */
 void poll();
 } // namespace newmota::led_strip

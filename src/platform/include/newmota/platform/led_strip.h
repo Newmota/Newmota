@@ -37,12 +37,14 @@ inline constexpr std::size_t wire_size(std::size_t pixels, bool rgbw = false) {
 }
 enum class Order : std::uint8_t { rgb, grb, rbg, gbr, brg, bgr };
 
-struct Pixel {
-    std::uint8_t r{}, g{}, b{}, w{};
-};
+/** @brief Bytes per pixel in a work buffer, as in Tasmota's TasmotaLED. */
+inline constexpr std::size_t pixel_size(bool rgbw) {
+    return rgbw ? 4U : 3U;
+}
 
 /** @brief Encodes pixels as MSB-first 1000/1100 symbols with LOW reset periods.
- * @param pixels Source pixels in logical order.
+ * @param pixels Source pixels in logical order, 3 bytes R G B per pixel, or 4 bytes W R G B
+ *        for RGBW (Tasmota's work buffer layout). Wire order and reverse apply only here.
  * @param count Number of pixels to encode.
  * @param order Channel order used on the wire.
  * @param reverse Whether to emit the pixel sequence in reverse order.
@@ -52,7 +54,7 @@ struct Pixel {
  * @param white_first Whether the white channel precedes RGB channels.
  * @return The encoding result.
  */
-Result encode(const Pixel*, std::size_t, Order, bool reverse, std::uint8_t*, std::size_t,
+Result encode(const std::uint8_t*, std::size_t, Order, bool reverse, std::uint8_t*, std::size_t,
     bool rgbw = false, bool white_first = false);
 /** @brief Opens a native port for the application task.
  *

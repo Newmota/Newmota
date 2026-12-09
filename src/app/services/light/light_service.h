@@ -193,8 +193,7 @@ class LightService final {
     [[nodiscard]] std::uint8_t manual_power(
         const LightSettings&, const led_strip::Pixel*, std::size_t) const;
     [[nodiscard]] platform::PwmResult write_pixels(
-        std::size_t index, const led_strip::Pixel*, std::size_t count, bool repeat);
-    static led_strip::Result strip_edit(void*, std::size_t, led_strip::Pixel, std::size_t);
+        std::size_t index, const led_strip::Pixel*, std::size_t count);
     static void strip_fault(void*);
     bool strip_steps_complete_{};
     led_strip::Handle strip_{};

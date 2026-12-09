@@ -1069,6 +1069,11 @@ OPTIONAL_FEATURES = {
         platforms=("esp", "bouffalo", "amebad", "pico"),
         profiles=STANDARD_PROFILES,
     ),
+    # The Berry led_strip class; scripts draw into its buffer with a pixmat, as in Tasmota.
+    "USE_BERRY_LED_STRIP": FeatureSpec(
+        ("app/services/berry/modules/led_strip/led_strip_module.cpp",),
+        dependencies=("USE_BERRY", "USE_WS2812", "USE_BERRY_PIXMAT"),
+    ),
     "USE_LED_DRIVER": FeatureSpec(
         ("app/drivers/led_driver/led_driver.cpp",),
         dependencies=("USE_PWM",),
@@ -1764,8 +1769,6 @@ def _requirements(
         sources.append("app/services/berry/modules/newmota/solidified_drivers.c")
     if values["USE_TAMP"]:
         sources.append("app/support/tamp.c")
-    if values["USE_BERRY"] and values["USE_WS2812"]:
-        sources.append("app/services/berry/modules/led_strip/led_strip_module.cpp")
     if values["USE_BERRY"] and values["USE_SERIAL"]:
         sources.append("app/services/berry/modules/serial/serial_module.cpp")
     if values["USE_BERRY"] and values["USE_I2C"]:
@@ -2058,6 +2061,9 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
         values["USE_BERRY_PIXMAT"] = values["USE_BERRY"] and (
             values["USE_WS2812"] or values["USE_DISPLAY"]
         )
+    # Berry gets the led_strip class wherever strips and pixmat are built, unless it is set.
+    if "USE_BERRY_LED_STRIP" not in overrides:
+        values["USE_BERRY_LED_STRIP"] = values["USE_WS2812"] and values["USE_BERRY_PIXMAT"]
     # Matter shows the energy meter only where both are built, unless it is set.
     if "USE_MATTER_ENERGY" not in overrides:
         values["USE_MATTER_ENERGY"] = values["USE_MATTER"] and values["USE_ENERGY"]

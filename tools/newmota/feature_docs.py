@@ -245,6 +245,10 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
     ),
     # LED strips
     "USE_WS2812": ("LED strips", "WS2812 addressable LED strips."),
+    "USE_BERRY_LED_STRIP": (
+        "LED strips",
+        "Berry led_strip class with its pixel buffer for pixmat (on with strips and pixmat).",
+    ),
     # LED driver chips
     "USE_LED_DRIVER": (
         "LED driver chips",
@@ -412,6 +416,8 @@ DEPENDENCY_REASONS: dict[str | tuple[str, str], str] = {
     "USE_POWER_TARGETS": "addresses relays through the power targets",
     ("USE_DISPLAY", "USE_PWM"): "dims the backlight with PWM",
     ("USE_WS2812", "USE_PWM"): "the light service in USE_PWM drives the strip",
+    ("USE_BERRY_LED_STRIP", "USE_WS2812"): "drives strips through the WS2812 strip service",
+    ("USE_BERRY_LED_STRIP", "USE_BERRY_PIXMAT"): "scripts draw into the strip buffer with a pixmat",
     ("USE_LED_DRIVER", "USE_PWM"): "the light service in USE_PWM drives the chip",
     "USE_LED_DRIVER": "is sent over the shared LED driver bus",
     "USE_RTC_CHIPS": "uses the shared RTC owner",

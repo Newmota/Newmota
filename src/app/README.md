@@ -694,8 +694,8 @@ Optional `USE_WS2812` provides a configured RGB/RGBW Light with up to 512 pixels
 non-network strip schemes 5–14, pixel/configuration commands, and native waveform
 adapters on ESP-IDF, Pico SDK, BL602, and AmebaD. The configured strip shares the
 Light owner across commands, power, MQTT, browser and Berry. The Berry `led_strip`
-RGB class can also open standalone strips on unassigned pins or borrow the
-configured Light. See the [strip API and native routes](drivers/led_strip/README.md)
+class (`USE_BERRY_LED_STRIP`) maps a strip's pixel buffer for a `pixmat`; it opens
+standalone strips on unassigned pins or borrows the configured Light. See the [strip API and native routes](drivers/led_strip/README.md)
 for ownership, wire formats, nonblocking transfers, and the Beken restriction.
 
 Optional LED driver chips such as `USE_BP5758D` drive Tuya RGBCW bulbs as a five-channel

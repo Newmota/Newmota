@@ -18,6 +18,6 @@ struct bvm;
 namespace newmota {
 /** @brief Registers the Berry LED strip class and native methods. */
 bool install_led_strip_module(bvm*);
-/** @brief Removes Berry LED strip bindings before VM teardown. */
+/** @brief Forgets the VM before its teardown; the strips stay open for the next one. */
 void remove_led_strip_module();
 } // namespace newmota

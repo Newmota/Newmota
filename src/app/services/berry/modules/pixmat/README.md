@@ -30,7 +30,8 @@ Dimensions must be positive, `bpp` is bytes per pixel from 1 through 4 or 0 for 
 bit per pixel, and `serpentine` is a boolean (default false). Allocations obey the
 Berry VM bytes limit and available heap. Formats are 1-bit (0), grayscale (1), packed
 two-channel (2), RGB `0xRRGGBB` (3), and RGBW `0xRRGGBBWW` (4). RGBW packing follows
-Tasmota's pixmat API; `led_strip` color integers use `0xWWRRGGBB`.
+Tasmota's pixmat API; an RGBW `led_strip` buffer holds W R G B, so colors drawn into it are
+`0xWWRRGGBB`.
 
 The 1-bit format uses the layout of monochrome panels, so a 128x64 frame takes 1 KB and
 a matrix can wrap `display.framebuffer()`. Each byte is a column of eight rows with the

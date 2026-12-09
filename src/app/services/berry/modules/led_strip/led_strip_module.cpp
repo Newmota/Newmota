@@ -17,12 +17,19 @@
 #include <array>
 #include <cstring>
 extern "C" {
+#include "be_gc.h"
+#include "be_list.h"
 #include "berry.h"
 }
 
 namespace {
 namespace strip = newmota::led_strip;
 std::array<strip::Handle, strip::kCapacity> handles{};
+bvm* module_vm{};
+/** One mapped bytes object per strip slot, nil until buffer() first asks, rooted natively. Strips
+ * are never freed, so the object outlives every led_strip instance and every script run, and
+ * buffer() always returns it. The buffer hook re-points it when the strip's buffer moves. */
+blist* buffers{};
 
 int integer(bvm* vm, int at, int low, int high) {
     if (!be_isint(vm, at))
@@ -61,23 +68,9 @@ strip::Handle handle(bvm* vm) {
     return {};
 }
 
-strip::Pixel pixel(bvm* vm, int at) {
-    if (!be_isint(vm, at))
-        be_raise(vm, "type_error", "led_strip expects an integer color");
-    const auto value = be_toint(vm, at);
-    if (value < (-2147483647LL - 1LL) ||
-        (value >= 0 && static_cast<std::uint64_t>(value) > 0xffffffffULL))
-        be_raise(vm, "value_error", "led_strip color out of range");
-    const auto color = static_cast<std::uint32_t>(value);
-    return {static_cast<std::uint8_t>(color >> 16), static_cast<std::uint8_t>(color >> 8),
-        static_cast<std::uint8_t>(color), static_cast<std::uint8_t>(color >> 24)};
-}
-
 int Init(bvm* vm) {
     if (be_top(vm) < 3 || be_top(vm) > 5)
         be_raise(vm, "type_error", "led_strip(pin, count[, order, reverse])");
-    if (handle(vm).generation)
-        be_raise(vm, "runtime_error", "close led_strip before reinitializing");
     strip::Config config{};
     config.pin = newmota::PinId{static_cast<std::uint16_t>(integer(vm, 2, 0, 65534))};
     config.count = static_cast<std::size_t>(
@@ -119,27 +112,6 @@ int Init(bvm* vm) {
     be_return_nil(vm);
 }
 
-int Set(bvm* vm) {
-    if (be_top(vm) != 3)
-        be_raise(vm, "type_error", "set(index, rgb)");
-    const auto h = handle(vm);
-    if (h.generation)
-        check(vm, strip::set(h,
-                      static_cast<std::size_t>(integer(vm, 2, 0,
-                          static_cast<int>(newmota::platform::led_strip::kMaximumPixels - 1))),
-                      pixel(vm, 3)));
-    be_return_nil(vm);
-}
-
-int Fill(bvm* vm) {
-    if (be_top(vm) != 2)
-        be_raise(vm, "type_error", "fill(rgb)");
-    const auto h = handle(vm);
-    if (h.generation)
-        check(vm, strip::fill(h, pixel(vm, 2)));
-    be_return_nil(vm);
-}
-
 int Show(bvm* vm) {
     const auto h = handle(vm);
     if (h.generation)
@@ -157,34 +129,66 @@ int Busy(bvm* vm) {
     be_return(vm);
 }
 
-int Close(bvm* vm) {
-    const auto h = handle(vm);
-    if (h.generation) {
-        check(vm, strip::close(h));
-        if (!strip::managed(h))
-            handles[h.slot] = {};
-    }
+void push_value(bvm* vm, const bvalue& value) {
     be_pushnil(vm);
-    be_setmember(vm, 1, ".generation");
-    be_pop(vm, 1);
-    be_return_nil(vm);
+    var_setval(be_indexof(vm, -1), &value);
 }
 
-int Deinit(bvm* vm) {
+/** Re-points a slot's bytes object at the strip's buffer, so wrapping pixmats follow at once. */
+void buffer_changed(const std::uint8_t slot, const strip::Buffer& buffer) {
+    if (!module_vm || !buffers || slot >= be_list_count(buffers) ||
+        !var_isinstance(be_list_at(buffers, slot)))
+        return;
+    push_value(module_vm, *be_list_at(buffers, slot));
+    be_pushcomptr(module_vm, buffer.pixels);
+    be_setmember(module_vm, -2, ".p");
+    be_pop(module_vm, 1);
+    be_pushint(module_vm, static_cast<bint>(buffer.count * buffer.pixel_size));
+    be_setmember(module_vm, -2, ".len");
+    be_pop(module_vm, 2);
+}
+
+/** Maps the work buffer into a Berry bytes object without copying, like pixmat's buffer(). */
+int Buffer(bvm* vm) {
+    if (be_top(vm) != 1)
+        be_raise(vm, "type_error", "buffer()");
     const auto h = handle(vm);
-    if (h.generation)
-        (void)strip::request_close(h);
-    strip::poll();
-    be_return_nil(vm);
+    strip::Buffer buffer{};
+    if (!h.generation || strip::buffer(h, buffer) != strip::Result::success)
+        be_return_nil(vm);
+    if (!buffers) {
+        auto* list = be_list_new(vm);
+        be_pushnil(vm);
+        var_setlist(be_indexof(vm, -1), list);
+        be_list_resize(vm, list, static_cast<int>(strip::kCapacity));
+        for (int i = 0; i < be_list_count(list); ++i)
+            var_setnil(be_list_at(list, i));
+        be_gc_fix(vm, reinterpret_cast<bgcobject*>(list));
+        be_pop(vm, 1);
+        buffers = list;
+    }
+    if (var_isinstance(be_list_at(buffers, h.slot))) {
+        buffer_changed(h.slot, buffer);
+        push_value(vm, *be_list_at(buffers, h.slot));
+        be_return(vm);
+    }
+    (void)be_getbuiltin(vm, "bytes");
+    be_pushcomptr(vm, buffer.pixels);
+    be_pushint(vm, static_cast<bint>(buffer.count * buffer.pixel_size));
+    be_call(vm, 2); // a mapped, fixed-size bytes object that does not own the memory
+    be_pop(vm, 2);
+    var_setval(be_list_at(buffers, h.slot), be_indexof(vm, -1));
+    be_return(vm);
 }
 
-const bnfuncinfo methods[] = {{".generation", nullptr}, {"init", Init}, {"set", Set},
-    {"fill", Fill}, {"show", Show}, {"busy", Busy}, {"close", Close}, {"deinit", Deinit},
-    {nullptr, nullptr}};
+const bnfuncinfo methods[] = {{".generation", nullptr}, {"init", Init}, {"show", Show},
+    {"busy", Busy}, {"buffer", Buffer}, {nullptr, nullptr}};
 } // namespace
 
 namespace newmota {
 bool install_led_strip_module(bvm* vm) {
+    module_vm = vm;
+    strip::set_buffer_hook(buffer_changed);
     be_pushclass(vm, "led_strip", methods);
     be_setglobal(vm, "led_strip");
     be_pop(vm, 1);
@@ -192,11 +196,12 @@ bool install_led_strip_module(bvm* vm) {
 }
 
 void remove_led_strip_module() {
-    for (auto& h : handles) {
-        if (h.generation)
-            (void)strip::request_close(h);
-        h = {};
-    }
-    strip::poll();
+    // The strips stay open; a new VM finds them again by pin.
+    strip::set_buffer_hook(nullptr);
+    if (buffers && module_vm)
+        be_gc_unfix(module_vm, reinterpret_cast<bgcobject*>(buffers));
+    buffers = nullptr;
+    module_vm = nullptr;
+    handles = {};
 }
 } // namespace newmota

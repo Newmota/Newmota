@@ -129,7 +129,7 @@ void LightService::initialize(
         } else if (led_strip::open(strip_config(settings.light_settings()), strip_) ==
                    led_strip::Result::success) {
             pixel_capacity_ = count;
-            (void)led_strip::set_editor(strip_, this, strip_edit, strip_fault);
+            (void)led_strip::set_fault_handler(strip_, this, strip_fault);
         } else {
             pixel_buffers_.reset();
             last_result_ = platform::PwmResult::native_failure;
@@ -1059,7 +1059,7 @@ std::uint8_t LightService::manual_power(
 }
 
 platform::PwmResult LightService::write_pixels(
-    std::size_t index, const led_strip::Pixel* colors, std::size_t count, bool repeat) {
+    std::size_t index, const led_strip::Pixel* colors, std::size_t count) {
     const auto pixels = frame_pixels();
     if (!available() || !addressable_ || !colors || !count || index >= pixels ||
         count > pixels - index)
@@ -1073,7 +1073,7 @@ platform::PwmResult LightService::write_pixels(
     else
         std::fill_n(strip_frame(), pixel_capacity_, led_strip::Pixel{});
     for (std::size_t i = 0; i < count; ++i)
-        strip_frame()[index + i] = colors[repeat ? 0U : i];
+        strip_frame()[index + i] = colors[i];
     auto next = intent();
     next.scheme = 14U;
     next.desired_power = manual_power(next, strip_frame(), pixels);
@@ -1096,15 +1096,6 @@ platform::PwmResult LightService::write_pixels(
         duration_[channel_indices_[c]] = 0U;
     ++revision_;
     return sample(platform::monotonic_milliseconds(), channel_mask_);
-}
-
-led_strip::Result LightService::strip_edit(
-    void* context, std::size_t index, led_strip::Pixel color, std::size_t count) {
-    auto& light = *static_cast<LightService*>(context);
-    const auto result = light.write_pixels(index, &color, count, true);
-    return result == platform::PwmResult::success           ? led_strip::Result::success
-           : result == platform::PwmResult::invalid_request ? led_strip::Result::invalid_argument
-                                                            : led_strip::Result::failed;
 }
 
 void LightService::strip_fault(void* context) {
@@ -1285,7 +1276,7 @@ platform::PwmResult LightService::pixel(std::size_t index, led_strip::Pixel& out
 platform::PwmResult LightService::pixels(
     std::size_t index, const led_strip::Pixel* colors, std::size_t count) {
 #if USE_WS2812
-    return write_pixels(index, colors, count, false);
+    return write_pixels(index, colors, count);
 #else
     (void)index;
     (void)colors;

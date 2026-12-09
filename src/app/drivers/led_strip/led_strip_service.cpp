@@ -29,19 +29,20 @@ struct State {
     Config config{};
     Handle handle{};
     native::Port port{};
-    Pixel* pixels{};
+    std::uint8_t* pixels{};
     std::uint8_t* wire{};
     void* allocation{};
-    std::size_t capacity{};
-    bool faulted{}, closing{}, pending{};
-    void* editor_context{};
-    Editor editor{};
+    std::size_t capacity{}; // pixels the port and the wire buffer hold
+    std::size_t bytes{};    // size of the work buffer
+    bool faulted{}, pending{};
+    void* fault_context{};
     FaultHandler fault_handler{};
 };
 
-/** Held from the first open until the last close; a faulted strip keeps its generation and with
- * it the table. Its frame buffers are separate allocations owned by each state. */
+/** Held from the first open on: strips are never closed, as in Tasmota. Its frame buffers are
+ * separate allocations owned by each state. */
 support::SlotTable<State, kCapacity> states;
+BufferHook buffer_hook{};
 // Never reuse generations within this service.
 std::uint32_t generation{1};
 // The longest frame, with its reset, takes about 21 ms.
@@ -55,7 +56,7 @@ State* state(Handle h) {
     if (h.slot >= states.size() || !h.generation)
         return nullptr;
     auto& s = states[h.slot];
-    return s.handle.generation == h.generation && !s.closing ? &s : nullptr;
+    return s.handle.generation == h.generation ? &s : nullptr;
 }
 
 void release_unused() {
@@ -67,7 +68,12 @@ void fault(State& s) {
         return;
     s.faulted = true;
     if (s.fault_handler)
-        s.fault_handler(s.editor_context);
+        s.fault_handler(s.fault_context);
+}
+
+void report_buffer(const State& s) {
+    if (buffer_hook && s.pixels)
+        buffer_hook(s.handle.slot, {s.pixels, s.config.count, native::pixel_size(s.config.rgbw)});
 }
 
 Result readiness(State& s) {
@@ -79,8 +85,17 @@ Result readiness(State& s) {
     return result;
 }
 
-bool allocate(const std::size_t capacity, Pixel*& pixels, void*& allocation, std::uint8_t*& wire) {
-    pixels = static_cast<Pixel*>(std::calloc(capacity, sizeof(Pixel)));
+void store(std::uint8_t* at, const Pixel pixel, const bool rgbw) {
+    if (rgbw)
+        *at++ = pixel.w;
+    at[0] = pixel.r;
+    at[1] = pixel.g;
+    at[2] = pixel.b;
+}
+
+bool allocate(const std::size_t capacity, const bool rgbw, std::uint8_t*& pixels, void*& allocation,
+    std::uint8_t*& wire) {
+    pixels = static_cast<std::uint8_t*>(std::calloc(capacity, native::pixel_size(rgbw)));
     // DMA adapters need at least 32-byte alignment. Keep the original pointer.
     // Extra tail padding also contains cache-line rounding by native cache clean.
     allocation = std::calloc(1, native::wire_size(capacity, true) + 63);
@@ -95,6 +110,56 @@ bool allocate(const std::size_t capacity, Pixel*& pixels, void*& allocation, std
         (reinterpret_cast<std::uintptr_t>(allocation) + 31) & ~std::uintptr_t{31});
     return true;
 }
+
+/** Makes room for count pixels of the given layout. Waits for a running frame and restarts the
+ * native port. Any failure other than `failed` leaves the strip working at its old size. */
+Result grow(State& s, const std::size_t count, const bool rgbw) {
+    if (count <= s.capacity && count * native::pixel_size(rgbw) <= s.bytes)
+        return Result::success;
+    const auto capacity = std::max(count, s.capacity);
+    auto idle = readiness(s);
+    for (unsigned waited = 0U; idle == Result::busy && waited < kIdleWaitMilliseconds; ++waited) {
+        platform::delay_microseconds(1000U);
+        idle = readiness(s);
+    }
+    if (idle != Result::success)
+        return idle;
+    // The adapter buffer goes first, because it is the largest and the new one may need its room.
+    if (const auto closed = native::close(s.port); closed != Result::success) {
+        fault(s);
+        return closed;
+    }
+    std::uint8_t* pixels{};
+    void* allocation{};
+    std::uint8_t* wire{};
+    native::Port port{};
+    const auto result = allocate(capacity, rgbw, pixels, allocation, wire)
+                            ? native::open(s.config.pin, capacity, port)
+                            : Result::no_memory;
+    if (result == Result::success) {
+        const auto bytes = capacity * native::pixel_size(rgbw);
+        std::copy_n(s.pixels, std::min(s.bytes, bytes), pixels);
+        std::free(s.pixels);
+        std::free(s.allocation);
+        s.pixels = pixels;
+        s.wire = wire;
+        s.allocation = allocation;
+        s.capacity = capacity;
+        s.bytes = bytes;
+        s.port = port;
+        return result;
+    }
+    std::free(pixels);
+    std::free(allocation);
+    // The old buffers are still here, so the strip carries on at its old size.
+    if (result != Result::failed &&
+        native::open(s.config.pin, s.capacity, port) == Result::success) {
+        s.port = port;
+        return result;
+    }
+    fault(s);
+    return Result::failed;
+}
 } // namespace
 
 Result open(const Config& c, Handle& out) {
@@ -102,14 +167,24 @@ Result open(const Config& c, Handle& out) {
     if (!c.pin.valid() || !c.count || c.count > native::kMaximumPixels || unsigned(c.order) > 5)
         return Result::invalid_argument;
     // Without the table no strip is open, so the shared-strip search finds nothing.
-    for (const auto& s : states)
-        if (s.handle.generation && s.config.managed && s.config.pin.value() == c.pin.value()) {
+    for (auto& s : states)
+        if (s.handle.generation && s.config.pin.value() == c.pin.value()) {
+            if (c.managed)
+                return Result::busy; // The pad is already driven.
             if (s.faulted)
                 return Result::failed;
-            if (c.managed || c.rgbw != s.config.rgbw ||
-                (c.rgbw && c.white_first != s.config.white_first) || c.count != s.config.count ||
-                c.order != s.config.order || c.reverse != s.config.reverse)
-                return Result::invalid_argument;
+            if (s.config.managed) {
+                if (c.rgbw != s.config.rgbw || (c.rgbw && c.white_first != s.config.white_first) ||
+                    c.count != s.config.count || c.order != s.config.order ||
+                    c.reverse != s.config.reverse)
+                    return Result::invalid_argument;
+            } else {
+                // A strip opened again, by a script run again, takes the new settings.
+                if (const auto result = grow(s, c.count, c.rgbw); result != Result::success)
+                    return result;
+                s.config = c;
+                report_buffer(s);
+            }
             out = s.handle;
             return Result::success;
         }
@@ -132,10 +207,10 @@ Result open(const Config& c, Handle& out) {
         release_unused();
         return Result::busy;
     }
-    Pixel* pixels{};
+    std::uint8_t* pixels{};
     void* allocation{};
     std::uint8_t* wire{};
-    if (!allocate(c.count, pixels, allocation, wire)) {
+    if (!allocate(c.count, c.rgbw, pixels, allocation, wire)) {
         runtime_pins::release(pin_owner(token));
         release_unused();
         return Result::no_memory;
@@ -154,7 +229,8 @@ Result open(const Config& c, Handle& out) {
         return result;
     }
     out = {token, static_cast<std::uint8_t>(index)};
-    states[index] = {c, out, port, pixels, wire, allocation, c.count};
+    states[index] = {
+        c, out, port, pixels, wire, allocation, c.count, c.count * native::pixel_size(c.rgbw)};
     return Result::success;
 }
 
@@ -167,14 +243,17 @@ bool managed(Handle h) {
     return s && s->config.managed;
 }
 
-Result set_editor(Handle h, void* context, Editor editor, FaultHandler fault_handler) {
+Result set_fault_handler(Handle h, void* context, FaultHandler fault_handler) {
     auto* s = state(h);
     if (!s || !s->config.managed)
         return Result::invalid_argument;
-    s->editor_context = context;
-    s->editor = editor;
+    s->fault_context = context;
     s->fault_handler = fault_handler;
     return Result::success;
+}
+
+void set_buffer_hook(BufferHook hook) {
+    buffer_hook = hook;
 }
 
 Result reserve(Handle h, const std::size_t count) {
@@ -183,59 +262,23 @@ Result reserve(Handle h, const std::size_t count) {
         return Result::invalid_argument;
     if (s->faulted)
         return Result::failed;
-    if (count <= s->capacity)
-        return Result::success;
-    auto idle = readiness(*s);
-    for (unsigned waited = 0U; idle == Result::busy && waited < kIdleWaitMilliseconds; ++waited) {
-        platform::delay_microseconds(1000U);
-        idle = readiness(*s);
-    }
-    if (idle != Result::success)
-        return idle;
-    // The adapter buffer goes first, because it is the largest and the new one may need its room.
-    if (const auto closed = native::close(s->port); closed != Result::success) {
-        fault(*s);
-        return closed;
-    }
-    Pixel* pixels{};
-    void* allocation{};
-    std::uint8_t* wire{};
-    native::Port port{};
-    const auto result = allocate(count, pixels, allocation, wire)
-                            ? native::open(s->config.pin, count, port)
-                            : Result::no_memory;
-    if (result == Result::success) {
-        std::copy_n(s->pixels, s->capacity, pixels);
-        std::free(s->pixels);
-        std::free(s->allocation);
-        s->pixels = pixels;
-        s->wire = wire;
-        s->allocation = allocation;
-        s->capacity = count;
-        s->port = port;
-        return result;
-    }
-    std::free(pixels);
-    std::free(allocation);
-    // The old buffers are still here, so the strip carries on at its old size.
-    if (result != Result::failed &&
-        native::open(s->config.pin, s->capacity, port) == Result::success) {
-        s->port = port;
-        return result;
-    }
-    fault(*s);
-    return Result::failed;
+    const auto result = grow(*s, count, s->config.rgbw);
+    if (result == Result::success)
+        report_buffer(*s);
+    return result;
 }
 
 Result configure(Handle h, const Config& config) {
     auto* s = state(h);
     if (!s || !s->config.managed || config.pin.value() != s->config.pin.value() || !config.count ||
-        config.count > s->capacity || unsigned(config.order) > 5U)
+        config.count > s->capacity || unsigned(config.order) > 5U ||
+        config.rgbw != s->config.rgbw) // The pixel size is fixed by the buffers.
         return Result::invalid_argument;
     if (s->faulted)
         return Result::failed;
     s->config = config;
     s->config.managed = true;
+    report_buffer(*s);
     return Result::success;
 }
 
@@ -245,8 +288,9 @@ Result frame(Handle h, const Pixel* pixels, std::size_t count) {
         return Result::invalid_argument;
     if (s->faulted)
         return Result::failed;
+    const auto size = native::pixel_size(s->config.rgbw);
     for (std::size_t i = 0; i < count; ++i)
-        s->pixels[i] = pixels[i];
+        store(s->pixels + i * size, pixels[i], s->config.rgbw);
     s->pending = true;
     const auto result = show(h);
     return result == Result::busy ? Result::success : result;
@@ -261,28 +305,12 @@ Result busy(Handle h, bool& out) {
     return result == Result::busy ? Result::success : result;
 }
 
-Result set(Handle h, std::size_t index, Pixel pixel) {
-    auto* s = state(h);
-    if (!s || index >= s->config.count)
+Result buffer(Handle h, Buffer& out) {
+    out = {};
+    const auto* s = state(h);
+    if (!s || !s->pixels)
         return Result::invalid_argument;
-    if (s->config.managed && s->editor)
-        return s->editor(s->editor_context, index, pixel, 1U);
-    if (const auto result = readiness(*s); result != Result::success)
-        return result;
-    s->pixels[index] = pixel;
-    return Result::success;
-}
-
-Result fill(Handle h, Pixel pixel) {
-    auto* s = state(h);
-    if (!s)
-        return Result::invalid_argument;
-    if (s->config.managed && s->editor)
-        return s->editor(s->editor_context, 0U, pixel, s->config.count);
-    if (const auto result = readiness(*s); result != Result::success)
-        return result;
-    for (std::size_t i = 0; i < s->config.count; ++i)
-        s->pixels[i] = pixel;
+    out = {s->pixels, s->config.count, native::pixel_size(s->config.rgbw)};
     return Result::success;
 }
 
@@ -304,54 +332,9 @@ Result show(Handle h) {
     return result;
 }
 
-Result close(Handle h) {
-    if (h.slot >= kCapacity)
-        return Result::invalid_argument;
-    if (h.slot >= states.size())
-        return Result::success; // No strip is open.
-    auto& s = states[h.slot];
-    if (!h.generation || s.handle.generation != h.generation)
-        return Result::success;
-    if (s.config.managed)
-        return s.faulted ? Result::failed : Result::success;
-    if (s.faulted)
-        return Result::failed;
-    if (const auto result = readiness(s); result != Result::success)
-        return result;
-    const auto result = native::close(s.port);
-    if (result != Result::success) {
-        fault(s);
-        return result;
-    }
-    std::free(s.pixels);
-    std::free(s.allocation);
-    runtime_pins::release(pin_owner(h.generation));
-    s = {};
-    release_unused();
-    return Result::success;
-}
-
-Result request_close(Handle h) {
-    if (h.slot >= kCapacity)
-        return Result::invalid_argument;
-    if (h.slot >= states.size())
-        return Result::success; // No strip is open.
-    auto& s = states[h.slot];
-    if (s.handle.generation == h.generation && !s.config.managed)
-        s.closing = true;
-    return Result::success;
-}
-
 void poll() {
-    // By index: closing the last strip frees the table, which ends the loop.
-    for (std::size_t index = 0; index < states.size(); ++index) {
-        auto& s = states[index];
-        if (!s.handle.generation || s.faulted || readiness(s) != Result::success)
-            continue;
-        if (s.closing)
-            (void)close(s.handle);
-        else if (s.pending)
+    for (auto& s : states)
+        if (s.handle.generation && s.pending && !s.faulted && readiness(s) == Result::success)
             (void)show(s.handle);
-    }
 }
 } // namespace newmota::led_strip

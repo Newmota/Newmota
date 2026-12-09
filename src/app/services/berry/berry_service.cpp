@@ -54,7 +54,7 @@
 #if defined(USE_BERRY_PERSIST) && USE_BERRY_PERSIST
 #include "services/berry/modules/persist/persist_module.h"
 #endif
-#if USE_WS2812
+#if USE_BERRY_LED_STRIP
 #include "services/berry/modules/led_strip/led_strip_module.h"
 #endif
 #if USE_SERIAL
@@ -357,7 +357,7 @@ BerryService::~BerryService() {
 #if USE_SERIAL
         remove_serial_module();
 #endif
-#if USE_WS2812
+#if USE_BERRY_LED_STRIP
         remove_led_strip_module();
 #endif
 #if USE_BERRY_GPIO
@@ -449,7 +449,7 @@ bool BerryService::initialize(CommandProcessor& commands, LightService* const li
     if (modules_ready)
         modules_ready = install_serial_module(vm_);
 #endif
-#if USE_WS2812
+#if USE_BERRY_LED_STRIP
     if (modules_ready)
         modules_ready = install_led_strip_module(vm_);
 #endif
@@ -484,7 +484,7 @@ bool BerryService::initialize(CommandProcessor& commands, LightService* const li
 #if USE_SERIAL
         remove_serial_module();
 #endif
-#if USE_WS2812
+#if USE_BERRY_LED_STRIP
         remove_led_strip_module();
 #endif
 #if USE_BERRY_GPIO

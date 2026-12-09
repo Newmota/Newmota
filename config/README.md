@@ -154,6 +154,7 @@ Standard and Large applications take the `tasmota32` defaults that Newmota imple
 | `USE_DISPLAY_FONT_5X8`, `USE_DISPLAY_FONT_12X24`, `USE_DISPLAY_FONT_16X32` | Off | Add that size to the `font` class; select `USE_DISPLAY_FONTS` |
 | `USE_LVGL` | Off | Selects `USE_DISPLAY`. [LVGL](../src/app/services/berry/modules/lvgl/README.md) |
 | `USE_WS2812` | On for Standard and Large | Not on Beken; on Bouffalo only BL602. [LED strip](../src/app/drivers/led_strip/README.md) |
+| `USE_BERRY_LED_STRIP` | On with `USE_WS2812` and `USE_BERRY_PIXMAT` | Berry `led_strip` class; scripts draw into its buffer with a `pixmat`; selects `USE_WS2812` and `USE_BERRY_PIXMAT`. [Berry API](../src/app/drivers/led_strip/README.md) |
 | `USE_BP5758D`, `USE_BP1658CJ`, `USE_SM2335`, `USE_SM2135` | On for Standard and Large | Each selects `USE_LED_DRIVER`. [LED driver chips](../src/app/drivers/led_driver/README.md) |
 | `USE_WEB_HTTPS` | On for Large | Off for Compact, Standard, and Safeboot. [Web interface](../src/app/services/web/README.md) |
 

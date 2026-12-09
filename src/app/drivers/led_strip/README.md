@@ -43,40 +43,53 @@ SetOption17 selects decimal color responses. Clear/manual clears on entry and
 retains subsequent pixel edits through power off/on. Network schemes and
 L1MusicSync are deferred.
 
-With Berry enabled, the global class is
-`led_strip(pin, count[, order, reverse])`. Pins are physical GPIO numbers, counts
+With Berry, `USE_BERRY_LED_STRIP` adds the global class
+`led_strip(pin, count[, order, reverse])`. It needs `USE_BERRY_PIXMAT` and is on wherever
+`USE_WS2812` and `pixmat` are built. Pins are physical GPIO numbers, counts
 are 1–512, order defaults to `"GRB"`, and reverse defaults to `false`. Accepted
 orders are `"RGB"`, `"GRB"`, `"RBG"`, `"GBR"`, `"BRG"`, and `"BGR"`.
 Append `W` to a color order for RGBW, or prepend it for white-first wire order
-(for example `"GRBW"` or `"WGRB"`). Colors are integers in `0xWWRRGGBB` order
-regardless of wire order; existing `0xRRGGBB` colors have white zero.
+(for example `"GRBW"` or `"WGRB"`). The methods are `buffer()`, `show()` and `busy()`.
+
+As in Tasmota, the pixels live in a work buffer of 3 bytes per pixel, R G B, or 4 bytes
+W R G B on RGBW strips, in logical order. `show()` applies the wire order and reverse.
+`buffer()` maps that buffer into a `bytes` object without copying, like `pixmat`'s
+`buffer()`, and a `pixmat` draws into it:
 
 ```berry
-strip = led_strip(4, 16)
-strip.fill(0x001020)
-strip.set(0, 0xFF0000)  # zero-based pixel index
+strip = led_strip(4, 64)
+m = pixmat(strip.buffer(), 8, 8, 3, true)  # 8x8, serpentine; bpp 4 for RGBW strips
+m.clear()
+m.set(2, 3, 0x00FF00)                       # x, y, 0xRRGGBB
 strip.show()
 ```
 
-`set(index, rgb)` and `fill(rgb)` edit retained pixels; `show()` starts native
-transmission and returns immediately. `busy()` includes the final bit and reset
-interval. While busy, edits, another show, and `close()` raise an error; retry
-after a timer or a later application iteration. Standalone strips have no queued frame or implicit refresh. Initial pixels are black; construction does not transmit.
-`close()` is idempotent after success. Closed methods return nil. Collection and
-VM teardown defer cleanup until the native transfer drains. Uncertain hardware
-failures raise a hardware error from `busy()`, edits, `show()`, and `close()`, and
-retain buffers, peripheral ownership, and pad reservations until restart.
+A `pixmat` with bpp 4 packs colors big-endian, so on an RGBW strip they are `0xWWRRGGBB`.
+`show()` starts native transmission and returns immediately. `busy()` includes the final
+bit and reset interval. The buffer may be changed at any time, because a frame is sent from a
+separate wire buffer. While busy, another `show()` raises an error; retry after a timer or a
+later application iteration. Standalone strips have no queued frame or implicit refresh.
+Initial pixels are black; construction does not transmit.
 
-An available, unassigned pad can be opened directly. Opening the configured `WS2812` pad borrows its existing Light owner; count,
-order and reverse must match that owner. Pixel edits select its manual mode and
-update the same power state. Closing or collecting a borrowed object and VM
-teardown leave the configured Light active. Light frames coalesce while hardware
-is busy: the latest complete frame is sent after the current transfer drains.
-Editable intent is separate from the immutable DMA buffer. Every unrelated
-configured pad, inactive/invalid binding, console pad, and active script GPIO or
-serial pad remains reserved. Only one strip may own a physical pad. The portable
-owner has four handle slots; native resource availability may impose a smaller
-limit. Generation handles reject access after a close and reopen.
+As in Tasmota, a strip is never freed. Calling `led_strip` again on a pin Berry already drives
+returns the same strip with the new count, order and reverse, so a script or extension can run
+again; the strip grows its buffers when the new count or RGBW layout needs more room. Each strip
+keeps a single `bytes` object, and `buffer()` always returns it. When the buffer moves or the
+count changes, that object is pointed at the new buffer and length, so every `pixmat` wrapping
+it follows with no stale window. Uncertain hardware failures raise a hardware error from
+`busy()`, `show()` and a new `led_strip` on that pin, and retain buffers, peripheral
+ownership, and pad reservations until restart.
+
+An available, unassigned pad can be opened directly. Opening the configured `WS2812` pad borrows
+its existing Light owner; count, order and reverse must match that owner. Its buffer is the
+Light's own work buffer: `show()` sends what the script drew, and the Light overwrites it with
+its next frame. `Pixels` changes the length of the mapped `bytes`, and raising it above the
+highest count since the start moves the buffer, as in Tasmota, where the `Pixels` command also
+reallocates it; the `bytes` follows both. Light frames coalesce while hardware is busy: the
+latest complete frame is sent after the current transfer drains. Every unrelated configured
+pad, inactive/invalid binding, console pad, and active script GPIO or serial pad remains
+reserved. Only one strip may own a physical pad. The portable owner has four strip slots;
+native resource availability may impose a smaller limit.
 
 | Platform | Native waveform and GPIO routes |
 | --- | --- |
@@ -94,9 +107,8 @@ enables continuous master mode and clears the SDK's interframe delay. RMT and
 PIO emit the same symbol timing. Buffers are bounded and retained until hardware
 drains; no waveform uses application bit-banging.
 
-Host checks validate encoding, bounds, pin ownership, stale handles, and Berry
-lifecycle. Native compilation establishes SDK compatibility. Actual pulse timing,
+Native compilation establishes SDK compatibility. Actual pulse timing,
 DMA behavior under network load, electrical operation, and the selected strip
 revision still require board qualification. The configured Light supports RGB and
 RGBW wire formats. The standalone Berry constructor also accepts RGBW color
-orders and keeps existing RGB integer calls.
+orders.
