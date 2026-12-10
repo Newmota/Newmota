@@ -444,11 +444,16 @@ BLE_SETTINGS = {
     "CONFIG_BT_NIMBLE_TRANSPORT_ACL_FROM_LL_COUNT": "12",
 }
 # On ESP32, C3 and S3 the host reaches the controller over VHCI and owns its buffers.
-# MSYS_2 serves only allocations larger than an MSYS_1 block, so twelve leave ample
-# room. On the other chips the controller's link layer shares the MSYS pools, which
-# therefore keep the SDK sizes.
+# Each prepared-write entry holds one MSYS_1 block whatever its size, and a peer may queue
+# all 16. MSYS_1 therefore uses the 24 blocks of 128 bytes the SDK gives the other chips,
+# in the same 3 KiB as its 12 blocks of 256: 16 entries leave 8 blocks for other traffic,
+# and larger packets chain blocks. MSYS_2 serves only allocations larger than an MSYS_1
+# block, so twelve leave ample room. On the other chips the controller's link layer
+# shares the MSYS pools, which therefore keep the SDK sizes.
 VHCI_BLE_TARGETS = frozenset({"esp32", "esp32c3", "esp32s3"})
 VHCI_BLE_SETTINGS = {
+    "CONFIG_BT_NIMBLE_MSYS_1_BLOCK_COUNT": "24",
+    "CONFIG_BT_NIMBLE_MSYS_1_BLOCK_SIZE": "128",
     "CONFIG_BT_NIMBLE_MSYS_2_BLOCK_COUNT": "12",
 }
 # The C3 and S3 controller reserves 828 bytes per activity. Four hold two links,

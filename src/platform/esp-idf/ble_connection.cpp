@@ -927,6 +927,12 @@ int on_server_event(ble_gap_event* event, void*) {
             advertise();
             return 0;
         }
+        // The server tracks one accepted link. A connectable advertisement restarted just
+        // before the first link was recorded can still admit a second central.
+        if (server->connection != BLE_HS_CONN_HANDLE_NONE) {
+            (void)ble_gap_terminate(event->connect.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+            return 0;
+        }
         server->connection = event->connect.conn_handle;
         link_changed();
         ble_detail::scan_links(1);
@@ -942,12 +948,15 @@ int on_server_event(ble_gap_event* event, void*) {
         }
         return 0;
     case BLE_GAP_EVENT_DISCONNECT:
+        if (event->disconnect.conn.conn_handle != server->connection)
+            return 0; // a refused second central
         post(228, 0, 0, nullptr, 0);
         server->connection = BLE_HS_CONN_HANDLE_NONE;
         link_changed();
         st.subscription_count = 0;
         ble_detail::scan_links(-1);
         finish(BLE_HS_ENOTCONN);
+        (void)ble_gap_adv_stop(); // a non-connectable advertisement restarts connectable
         advertise();
         return 0;
     case BLE_GAP_EVENT_SUBSCRIBE: {
@@ -983,7 +992,10 @@ void advertise() {
     if (server == nullptr || !server->advertising_enabled || ble_gap_adv_active())
         return;
     ble_gap_adv_params parameters{};
-    parameters.conn_mode = server->adv_mode == 0 ? BLE_GAP_CONN_MODE_NON : BLE_GAP_CONN_MODE_UND;
+    // While a central holds the accepted link, advertise without accepting another.
+    parameters.conn_mode = server->adv_mode == 0 || server->connection != BLE_HS_CONN_HANDLE_NONE
+                               ? BLE_GAP_CONN_MODE_NON
+                               : BLE_GAP_CONN_MODE_UND;
     parameters.disc_mode = BLE_GAP_DISC_MODE_GEN;
     parameters.itvl_min = server->itvl_min;
     parameters.itvl_max = server->itvl_max;
