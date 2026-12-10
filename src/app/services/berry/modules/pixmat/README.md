@@ -29,9 +29,10 @@ Constructors:
 Dimensions must be positive, `bpp` is bytes per pixel from 1 through 4 or 0 for one
 bit per pixel, and `serpentine` is a boolean (default false). Allocations obey the
 Berry VM bytes limit and available heap. Formats are 1-bit (0), grayscale (1), packed
-two-channel (2), RGB `0xRRGGBB` (3), and RGBW `0xRRGGBBWW` (4). RGBW packing follows
-Tasmota's pixmat API; an RGBW `led_strip` buffer holds W R G B, so colors drawn into it are
-`0xWWRRGGBB`.
+two-channel (2), RGB `0xRRGGBB` (3), and RGBW `0xWWRRGGBB` (4). Packed colors are stored
+big-endian, so an RGBW pixel holds W R G B, the layout of an RGBW `led_strip` buffer, of
+Tasmota's `Leds` and of WLED's 32-bit colors. An RGB color `0xRRGGBB` is the same color with
+white 0 in an RGBW matrix.
 
 The 1-bit format uses the layout of monochrome panels, so a 128x64 frame takes 1 KB and
 a matrix can wrap `display.framebuffer()`. Each byte is a column of eight rows with the
@@ -57,7 +58,7 @@ Methods:
 | `fill(color[,x,y,width,height])` | Writes a packed color into every pixel, or into a rectangle clipped to the matrix. A 1-bit matrix sets pixels for a nonzero color. |
 | `palette(pal,start,step[,brightness])` | RGB and RGBW only. Pixel `i`, counted row by row in logical order, gets palette index `(start + i*step) & 0xFF`. |
 | `palette(pal,index_bytes[,brightness])` | As above, with one index byte per pixel in the same order; the bytes must cover every pixel. |
-| `fade(amount[,color])` | Moves every stored byte toward black, or toward the packed color, by `amount/255`: 0 keeps the matrix, 255 reaches the target. |
+| `fade(amount[,color])` | Moves every stored byte toward black, or toward the packed color, as WLED's `color_fade`: each keeps `(256-amount)/256` of its distance, rounded toward the target, so repeated fades reach it. 0 keeps the matrix, 255 reaches the target. WLED's `fadeToBlackBy(f)` is `fade(f+1)`. |
 | `blur(amount)` | WLED's blur: each pixel keeps `255-amount` and passes `amount/2` (in 256ths) to each neighbour, along rows and then, with more than one row, along columns. As in WLED, amounts above about 215 make alternating patterns. |
 | `mix(source,alpha[,add])` | Blends a matrix of the same bpp into this one, `alpha` 0–255 being the source share, over the common top-left area. With `add` true it adds the source scaled by `alpha`, saturating at 255. Overlapping views follow the `blit` rule. |
 | `deinit()` | Releases the retained buffer reference. Repeated calls are harmless; drawing raises an error until reinitialized. |
@@ -73,7 +74,8 @@ in ticks, scaled to 0–255, as in Tasmota. Colors between two entries are inter
 with Tasmota's rounding; indices are not wrapped between the last and first entry. A nil
 palette selects the HSV wheel (index 0 red, 85 green, 170 blue) at full saturation. Brightness
 scales the result. RGBW matrices receive the color with white 0, as `set` with HSV does.
-`pixmat.color(pal,index[,brightness])` returns the same color as a packed `0xRRGGBB`.
+`pixmat.color(pal,index[,brightness])` returns the same color as a packed `0xRRGGBB`, which
+an RGBW matrix also takes as that color with white 0.
 
 ```berry
 fire = bytes("00000000" "40800000" "80FF4000" "C0FFC000" "FFFFFFFF")

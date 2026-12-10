@@ -330,8 +330,8 @@ int Set(bvm* vm) {
             p[0] = v;
             p[1] = v;
         } else {
-            // RGBW stores white last, initially zero.
-            hsv_rgb(static_cast<int>(hue) * 1536 / 360, sat, v, p);
+            // RGBW stores W R G B, as packed 0xWWRRGGBB; white stays zero.
+            hsv_rgb(static_cast<int>(hue) * 1536 / 360, sat, v, p + (m.bpp == 4 ? 1 : 0));
         }
     }
     for (int c = 0; c < m.bpp; ++c)
@@ -633,10 +633,10 @@ int PaletteFill(bvm* vm) {
     const auto pal = palette_arg(vm, 2);
     const auto* indices =
         indexed ? bytes(vm, 3, static_cast<std::size_t>(m.width) * m.height, false) : nullptr;
-    std::uint8_t rgb[4]{}; // RGBW keeps white zero, as set() with HSV does
+    std::uint8_t rgb[4]{}; // RGBW is W R G B with white zero, as set() with HSV writes it
     for (int y = 0, i = 0; y < m.height; ++y)
         for (int x = 0; x < m.width; ++x, ++i, index += step) {
-            palette_rgb(pal, indices ? indices[i] : index & 0xFFU, bri, rgb);
+            palette_rgb(pal, indices ? indices[i] : index & 0xFFU, bri, rgb + (m.bpp == 4 ? 1 : 0));
             std::memcpy(m.pixel(x, y), rgb, static_cast<std::size_t>(m.bpp));
         }
     be_return_nil(vm);
@@ -697,7 +697,12 @@ int Fill(bvm* vm) {
     be_return_nil(vm);
 }
 
-/** @brief Moves every pixel toward black or toward a packed color by amount/255. */
+/** @brief Moves every pixel toward black or toward a packed color, as WLED's color_fade().
+ *
+ *  Each channel keeps (256-amount)/256 of its distance to the target, rounded toward the target,
+ *  so repeated fades reach it and 255 reaches it at once. Toward black this is WLED's
+ *  color_fade(c, 255-amount), and fadeToBlackBy(f) is amount f+1.
+ */
 int Fade(bvm* vm) {
     const int argc = be_top(vm);
     if (argc != 2 && argc != 3)
@@ -709,9 +714,13 @@ int Fade(bvm* vm) {
     std::uint8_t target[4]{};
     unpack(color, m.bpp, target);
     const auto bpp = static_cast<std::size_t>(m.bpp), size = m.size();
+    const unsigned keep = 256U - amount;
     for (std::size_t i = 0; amount && i < size; i += bpp)
-        for (std::size_t c = 0; c < bpp; ++c)
-            m.data[i + c] = blend(m.data[i + c], target[c], amount);
+        for (std::size_t c = 0; c < bpp; ++c) {
+            const unsigned v = m.data[i + c], t = target[c];
+            m.data[i + c] = static_cast<std::uint8_t>(
+                v > t ? t + ((v - t) * keep >> 8) : t - ((t - v) * keep >> 8));
+        }
     be_return_nil(vm);
 }
 

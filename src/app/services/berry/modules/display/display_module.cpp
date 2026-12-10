@@ -156,9 +156,11 @@ int FillRect(bvm* const vm) {
 std::uint16_t source_pixel(const newmota::PixmatBuffer& source, const int x, const int y) {
     if (!source.bpp)
         return source.bit(x, y) ? 0xffffU : 0U;
-    const auto* const p = source.pixel(x, y);
+    const auto* p = source.pixel(x, y);
     if (source.bpp == 2)
         return static_cast<std::uint16_t>((p[0] << 8U) | p[1]);
+    if (source.bpp == 4)
+        ++p; // W R G B: white is ignored
     const std::uint32_t red = p[0];
     const std::uint32_t green = source.bpp == 1 ? p[0] : p[1];
     const std::uint32_t blue = source.bpp == 1 ? p[0] : p[2];

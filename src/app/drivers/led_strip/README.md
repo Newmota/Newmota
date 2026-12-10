@@ -74,7 +74,7 @@ m.set(2, 3, 0x00FF00)                       # x, y, 0xRRGGBB
 strip.show()
 ```
 
-A `pixmat` with bpp 4 packs colors big-endian, so on an RGBW strip they are `0xWWRRGGBB`.
+A `pixmat` with bpp 4 packs colors as `0xWWRRGGBB`, matching the RGBW strip buffer.
 `show()` starts native transmission and returns immediately. `busy()` includes the final
 bit and reset interval. The buffer may be changed at any time, because a frame is sent from a
 separate wire buffer. While busy, another `show()` raises an error; retry after a timer or a
