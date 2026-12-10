@@ -228,10 +228,10 @@ Result open(const Config& c, Handle& out) {
     if (result != Result::success) {
         std::free(pixels);
         std::free(allocation);
-        if (result == Result::failed)
-            states[index] = {c, {token, static_cast<std::uint8_t>(index)}, port, nullptr, nullptr,
-                nullptr, 0U, true};
-        else
+        if (result == Result::failed) {
+            states[index] = {c, {token, static_cast<std::uint8_t>(index)}, port};
+            states[index].faulted = true;
+        } else
             runtime_pins::release(pin_owner(token));
         release_unused();
         return result;
