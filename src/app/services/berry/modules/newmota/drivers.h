@@ -41,7 +41,8 @@ enum class BerryDriverHook : std::uint8_t {
     set_power_handler,
     network_up,
     network_down,
-    audio, ///< Tasmota's audio(cmd, idx, payload): I2S power and rate per direction.
+    audio,               ///< Tasmota's audio(cmd, idx, payload): I2S power and rate per direction.
+    save_before_restart, ///< Once when a restart or deep sleep is accepted, before its delay.
     count,
 };
 

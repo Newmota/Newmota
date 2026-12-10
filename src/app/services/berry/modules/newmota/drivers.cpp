@@ -36,7 +36,7 @@ using newmota::BerryDriverWord;
 constexpr std::size_t kHookCount = static_cast<std::size_t>(BerryDriverHook::count);
 constexpr std::array<const char*, kHookCount> kHookNames{"every_50ms", "every_100ms", "every_250ms",
     "every_second", "any_key", "switch_action", "button_pressed", "button_multi_pressed",
-    "set_power_handler", "network_up", "network_down", "audio"};
+    "set_power_handler", "network_up", "network_down", "audio", "save_before_restart"};
 constexpr std::array<const char*, 5> kWords{"", "power", "rate", "tx", "rx"};
 constexpr std::uint8_t kTickHooks = 0x0FU;
 // One Power event per output for a Power0 burst, plus room for input events.

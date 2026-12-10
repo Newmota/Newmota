@@ -2267,6 +2267,11 @@ void SynchronizeMqttConfiguration() {
             if (settings.flush_power_state(power.state_mask()) == SettingsUpdateResult::failed) {
                 AddLog(LogLevel::error, "CFG: power state save before restart failed");
             }
+#if USE_BERRY_DRIVERS
+            // Tasmota's FUNC_SAVE_BEFORE_RESTART at restart_flag 2: the drivers run a second
+            // before the restart, so a display can still show it.
+            queue_berry_driver_event(BerryDriverHook::save_before_restart, 0U);
+#endif
             restart_power_flushed = true;
         }
 #if USE_DEFER
