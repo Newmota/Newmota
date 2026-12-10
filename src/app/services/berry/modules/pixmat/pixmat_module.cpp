@@ -392,11 +392,13 @@ int Blit(bvm* vm) {
         newmota::pixmat_draw_glyph(m, bits, w, h, stride, dx, dy, color, nullptr);
         be_return_nil(vm);
     }
-    if (argc < 4 || argc > 6)
-        be_raise(vm, "type_error", "blit(pixmat,dx,dy[,brightness[,tint]])");
+    if (argc < 4 || argc > 7 || (argc == 7 && !be_isbool(vm, 7)))
+        be_raise(vm, "type_error", "blit(pixmat,dx,dy[,brightness[,tint[,transparent]]])");
     const auto dx = integer(vm, 3), dy = integer(vm, 4);
-    const int bri = argc >= 5 ? bounded(vm, 5, 0, 255) : 255;
-    const bool tinted = argc == 6;
+    // A nil brightness or tint keeps the colors, as in Tasmota.
+    const int bri = argc >= 5 && !be_isnil(vm, 5) ? bounded(vm, 5, 0, 255) : 255;
+    const bool tinted = argc >= 6 && !be_isnil(vm, 6);
+    const bool transparent = argc == 7 && be_tobool(vm, 7);
     const auto color = tinted ? static_cast<std::uint32_t>(integer(vm, 6)) : 0U;
     const auto dest = matrix(vm, 1, true, true), src = matrix(vm, 2, false);
     if (dest.bpp != src.bpp && (src.bpp > 1 || !dest.bpp))
@@ -411,12 +413,13 @@ int Blit(bvm* vm) {
     const bool reverse_y = alias && r.dy > r.sy;
     const bool reverse_x = alias && r.dy == r.sy && r.dx > r.sx;
     const bool bit_on = bri != 0 && (!tinted || color != 0);
+    const int in_bytes = src.bpp ? src.bpp : 1;
     for (int n = 0; n < r.height; ++n) {
         const int y = reverse_y ? r.height - 1 - n : n;
         const int sy = r.sy + y, ty = r.dy + y;
         const bool source_reversed = src.serpentine && (sy & 1);
         const bool target_reversed = dest.serpentine && (ty & 1);
-        if (dest.bpp && src.bpp == dest.bpp && bri == 255 && !tinted &&
+        if (dest.bpp && src.bpp == dest.bpp && bri == 255 && !tinted && !transparent &&
             source_reversed == target_reversed) {
             auto* out = dest.pixel(r.dx + (target_reversed ? r.width - 1 : 0), ty);
             const auto* in = src.pixel(r.sx + (source_reversed ? r.width - 1 : 0), sy);
@@ -432,7 +435,9 @@ int Blit(bvm* vm) {
         for (int k = 0; k < r.width; ++k) {
             const int x = reverse_x ? r.width - 1 - k : k;
             if (!dest.bpp) {
-                dest.put_bit(r.dx + x, ty, bit_on && src.bit(r.sx + x, sy));
+                const bool on = src.bit(r.sx + x, sy);
+                if (on || !transparent)
+                    dest.put_bit(r.dx + x, ty, bit_on && on);
                 continue;
             }
             std::uint8_t level{};
@@ -441,8 +446,15 @@ int Blit(bvm* vm) {
                 in = src.pixel(r.sx + x, sy);
             else
                 level = src.bit(r.sx + x, sy) ? 255 : 0;
-            if (src.bpp <= 1 && dest.bpp != src.bpp && in[0] == 0)
-                continue;
+            // Black source pixels are transparent when asked and in grayscale or 1-bit
+            // expansion. The test reads the source, before tint and brightness.
+            if (transparent || (src.bpp <= 1 && dest.bpp != src.bpp)) {
+                int c = 0;
+                while (c < in_bytes && in[c] == 0)
+                    ++c;
+                if (c == in_bytes)
+                    continue;
+            }
             for (int c = 0; c < dest.bpp; ++c) {
                 p[c] = in[src.bpp <= 1 ? 0 : c];
                 if (tinted)
