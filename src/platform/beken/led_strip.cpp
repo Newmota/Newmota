@@ -18,6 +18,10 @@ namespace newmota::platform::led_strip {
 // The pinned BDK SPI DMA path adds one clock between bytes, even with
 // interval=0. With 1000/1100 encoding at 3.25 MHz its boundary T0L is 1.23 us,
 // above WS2812B-V6's 1 us limit. No SPI/DMA/mux/timer is touched here.
+Wire wire() {
+    return Wire::symbols;
+}
+
 Result open(PinId, std::size_t, Port&) {
     return Result::unsupported;
 }

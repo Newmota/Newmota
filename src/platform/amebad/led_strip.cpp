@@ -41,8 +41,12 @@ u32 interrupt(void* context) {
 }
 } // namespace
 
-Result open(PinId pin, std::size_t pixels, Port& port) {
-    if (!pixels || pixels > kMaximumPixels)
+Wire wire() {
+    return Wire::symbols;
+}
+
+Result open(PinId pin, std::size_t bytes, Port& port) {
+    if (!bytes || bytes > wire_size(kMaximumPixels, true, Wire::symbols))
         return Result::invalid_argument;
     if (!pin.valid() || !gpio_available(pin))
         return Result::unsupported;
@@ -76,7 +80,7 @@ Result open(PinId pin, std::size_t pixels, Port& port) {
         SSI_SetRole(device, SSI_MASTER);
     SSI_Init(device, &config);
     Pinmux_Config(pad, PINMUX_FUNCTION_SPIM); // Do not mux SCLK/MISO/CS pads.
-    s.capacity = wire_size(pixels, true);
+    s.capacity = bytes;
     s.pin = pin;
     s.active = true;
     return Result::success;

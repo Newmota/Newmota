@@ -19,28 +19,38 @@ brightness, gamma, fade, palette, wakeup, MQTT, browser, and Berry `light.get()`
 over PWM Light; configured PWM outputs then remain available to raw PWM commands.
 SetOption37 bit 128 selects separate RGB/white endpoints for RGBW after restart.
 SetOption68 selects independent component endpoints after restart and takes
-precedence over split grouping. Endpoint power gates steady, manual, and
-animated strip output.
+precedence over split grouping. Endpoint power gates steady, Scheme 14 and
+animated strip output; switching an endpoint off clears its channels in the Scheme 14 pixels.
 RGB strips have no physical color-temperature channels.
 
 The configured Light accepts `Pixels 1..512[,reverse,height,alternate]`,
 `PixelType`, `Led<n>`, `Rotation`, `Width` / `Width1..4`, and `StepPixels`.
 `PixelType` selects GRB (0/default or 1), RGB (2), RBG (3), BRG (4), BGR (5), or
 GBR (6); add 8 for RGBW and 16 for white first. Changing RGB/RGBW channel count
-requires restart. Buffers follow the configured pixel count, on ESP-IDF RMT about
-2.4 KB of internal RAM plus 148 bytes per pixel. Raising `Pixels` above the highest count since the start
+requires restart. Buffers follow the configured pixel count and channel count, on ESP-IDF RMT
+6 bytes per pixel, 8 for RGBW, as its encoder reads the wire bytes directly, plus the Light's
+4-byte frame per pixel. Raising `Pixels` above the highest count since the start
 restarts the strip and reallocates, and the command fails without changing anything if the memory
 is not there. Other changes keep the buffers, including during animation. `Led<n>` uses one-based pixel indices and accepts
-successive blank-separated colors. `Pixels` count changes clear retained manual
-pixels. Pixel buffers and effect samples are not persisted.
+successive blank-separated colors; as in Tasmota, the end of the strip or the first color that
+does not parse ends the list, and the reply is the indexed pixel. `Pixels` count changes clear
+the strip; as in Tasmota, power stays as it was. Tasmota clears on every `Pixels` command. Pixel buffers and effect samples are not persisted.
 
 Schemes 0–4 retain the common Light behavior. Strip schemes are clock (5),
 incandescent (6), RGB (7), Christmas (8), Hanukkah (9), Kwanzaa (10), rainbow (11),
 fire (12), stairs (13), and clear/manual (14). Width, Fade, Speed and StepPixels
 control the pattern. The clock uses Color3–Color6 for seconds, minutes, hours,
 and markers, and SetOption16 for direction; it stays black until time is valid.
-SetOption17 selects decimal color responses. Clear/manual clears on entry and
-retains subsequent pixel edits through power off/on. Network schemes and
+SetOption17 selects decimal color responses. Clear/manual clears on entry and then
+leaves the strip to `Led<n>`. As in Tasmota, `Led<n>` writes pixels at their strip position
+(`Pixels` reverse applies, alternate columns do not) and sends them at once, in any scheme and
+also with the Light off. Dimmer, gamma (`LedTable`) and Fade do not apply, and power, scheme and
+Dimmer stay as they are; nothing is saved. The Light's next frame overwrites the pixels: in
+animated schemes their next step, in schemes 0–4 the next Light change. In Scheme 14 switching
+the Light off (also by `Dimmer 0`) clears them, and so does any Light change while it is off, so
+the strip stays dark after power on until new pixels arrive. Dimmer still switches power as in
+Tasmota: `Scheme 14` and a nonzero `Dimmer` switch the Light on, even with a dark strip.
+`Led<n>` reads the pixel currently sent, in any scheme. Network schemes and
 L1MusicSync are deferred.
 
 With Berry, `USE_BERRY_LED_STRIP` adds the global class
@@ -103,8 +113,9 @@ Waveforms target WS2812B-V6: 4-bit `1000`/`1100` symbols at approximately
 3.2 MHz, with an adapter rate between 3.0 and 3.25 MHz where an integer native
 divider is used. Leading and trailing zero bytes provide at least 300 µs LOW
 reset. SPI adapters must keep the pixel frame continuous; BL602 explicitly
-enables continuous master mode and clears the SDK's interframe delay. RMT and
-PIO emit the same symbol timing. Buffers are bounded and retained until hardware
+enables continuous master mode and clears the SDK's interframe delay. PIO emits
+the same symbol timing; RMT encodes the same timing from the plain wire bytes, with
+one reset symbol of the same LOW length at each end. Buffers are bounded and retained until hardware
 drains; no waveform uses application bit-banging.
 
 Native compilation establishes SDK compatibility. Actual pulse timing,

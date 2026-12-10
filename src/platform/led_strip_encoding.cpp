@@ -17,15 +17,21 @@
 
 namespace newmota::platform::led_strip {
 Result encode(const std::uint8_t* pixels, std::size_t count, Order order, bool reverse,
-    std::uint8_t* output, std::size_t capacity, bool rgbw, bool white_first) {
+    std::uint8_t* output, std::size_t capacity, bool rgbw, bool white_first, Wire format) {
     if (!pixels || !output || !count || count > kMaximumPixels ||
-        unsigned(order) > unsigned(Order::bgr) || capacity < wire_size(count, rgbw))
+        unsigned(order) > unsigned(Order::bgr) || capacity < wire_size(count, rgbw, format))
         return Result::invalid_argument;
     constexpr unsigned channels[6][3] = {
         {0, 1, 2}, {1, 0, 2}, {0, 2, 1}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
-    std::memset(output, 0, wire_size(count, rgbw));
-    auto* cursor = output + kResetBytes;
-    const auto put = [&cursor](const unsigned value) {
+    const bool symbols = format == Wire::symbols;
+    if (symbols)
+        std::memset(output, 0, wire_size(count, rgbw, format));
+    auto* cursor = output + (symbols ? kResetBytes : 0U);
+    const auto put = [&cursor, symbols](const unsigned value) {
+        if (!symbols) {
+            *cursor++ = static_cast<std::uint8_t>(value);
+            return;
+        }
         for (int bit = 7; bit > 0; bit -= 2)
             *cursor++ = static_cast<std::uint8_t>(
                 ((value & (1U << bit) ? 0xc : 0x8) << 4) | (value & (1U << (bit - 1)) ? 0xc : 0x8));

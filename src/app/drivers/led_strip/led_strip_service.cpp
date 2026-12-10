@@ -32,8 +32,9 @@ struct State {
     std::uint8_t* pixels{};
     std::uint8_t* wire{};
     void* allocation{};
-    std::size_t capacity{}; // pixels the port and the wire buffer hold
-    std::size_t bytes{};    // size of the work buffer
+    std::size_t capacity{};   // pixels the port and the wire buffer hold
+    std::size_t bytes{};      // size of the work buffer
+    std::size_t wire_bytes{}; // size of the wire buffer and the port's largest frame
     bool faulted{}, pending{};
     void* fault_context{};
     FaultHandler fault_handler{};
@@ -93,12 +94,15 @@ void store(std::uint8_t* at, const Pixel pixel, const bool rgbw) {
     at[2] = pixel.b;
 }
 
+/** Allocates the work and wire buffers for capacity pixels of the given layout; the wire buffer
+ * holds wire_bytes, the native adapter's frame size for that layout. */
 bool allocate(const std::size_t capacity, const bool rgbw, std::uint8_t*& pixels, void*& allocation,
-    std::uint8_t*& wire) {
+    std::uint8_t*& wire, std::size_t& wire_bytes) {
+    wire_bytes = native::wire_size(capacity, rgbw, native::wire());
     pixels = static_cast<std::uint8_t*>(std::calloc(capacity, native::pixel_size(rgbw)));
     // DMA adapters need at least 32-byte alignment. Keep the original pointer.
     // Extra tail padding also contains cache-line rounding by native cache clean.
-    allocation = std::calloc(1, native::wire_size(capacity, true) + 63);
+    allocation = std::calloc(1, wire_bytes + 63);
     if (!pixels || !allocation) {
         std::free(pixels);
         std::free(allocation);
@@ -114,7 +118,8 @@ bool allocate(const std::size_t capacity, const bool rgbw, std::uint8_t*& pixels
 /** Makes room for count pixels of the given layout. Waits for a running frame and restarts the
  * native port. Any failure other than `failed` leaves the strip working at its old size. */
 Result grow(State& s, const std::size_t count, const bool rgbw) {
-    if (count <= s.capacity && count * native::pixel_size(rgbw) <= s.bytes)
+    if (count <= s.capacity && count * native::pixel_size(rgbw) <= s.bytes &&
+        native::wire_size(count, rgbw, native::wire()) <= s.wire_bytes)
         return Result::success;
     const auto capacity = std::max(count, s.capacity);
     auto idle = readiness(s);
@@ -132,9 +137,10 @@ Result grow(State& s, const std::size_t count, const bool rgbw) {
     std::uint8_t* pixels{};
     void* allocation{};
     std::uint8_t* wire{};
+    std::size_t wire_bytes{};
     native::Port port{};
-    const auto result = allocate(capacity, rgbw, pixels, allocation, wire)
-                            ? native::open(s.config.pin, capacity, port)
+    const auto result = allocate(capacity, rgbw, pixels, allocation, wire, wire_bytes)
+                            ? native::open(s.config.pin, wire_bytes, port)
                             : Result::no_memory;
     if (result == Result::success) {
         const auto bytes = capacity * native::pixel_size(rgbw);
@@ -146,6 +152,7 @@ Result grow(State& s, const std::size_t count, const bool rgbw) {
         s.allocation = allocation;
         s.capacity = capacity;
         s.bytes = bytes;
+        s.wire_bytes = wire_bytes;
         s.port = port;
         return result;
     }
@@ -153,7 +160,7 @@ Result grow(State& s, const std::size_t count, const bool rgbw) {
     std::free(allocation);
     // The old buffers are still here, so the strip carries on at its old size.
     if (result != Result::failed &&
-        native::open(s.config.pin, s.capacity, port) == Result::success) {
+        native::open(s.config.pin, s.wire_bytes, port) == Result::success) {
         s.port = port;
         return result;
     }
@@ -210,13 +217,14 @@ Result open(const Config& c, Handle& out) {
     std::uint8_t* pixels{};
     void* allocation{};
     std::uint8_t* wire{};
-    if (!allocate(c.count, c.rgbw, pixels, allocation, wire)) {
+    std::size_t wire_bytes{};
+    if (!allocate(c.count, c.rgbw, pixels, allocation, wire, wire_bytes)) {
         runtime_pins::release(pin_owner(token));
         release_unused();
         return Result::no_memory;
     }
     native::Port port{};
-    const auto result = native::open(c.pin, c.count, port);
+    const auto result = native::open(c.pin, wire_bytes, port);
     if (result != Result::success) {
         std::free(pixels);
         std::free(allocation);
@@ -229,8 +237,8 @@ Result open(const Config& c, Handle& out) {
         return result;
     }
     out = {token, static_cast<std::uint8_t>(index)};
-    states[index] = {
-        c, out, port, pixels, wire, allocation, c.count, c.count * native::pixel_size(c.rgbw)};
+    states[index] = {c, out, port, pixels, wire, allocation, c.count,
+        c.count * native::pixel_size(c.rgbw), wire_bytes};
     return Result::success;
 }
 
@@ -320,9 +328,10 @@ Result show(Handle h) {
         return Result::invalid_argument;
     if (const auto result = readiness(*s); result != Result::success)
         return result;
-    const auto size = native::wire_size(s->config.count, s->config.rgbw);
+    const auto format = native::wire();
+    const auto size = native::wire_size(s->config.count, s->config.rgbw, format);
     auto result = native::encode(s->pixels, s->config.count, s->config.order, s->config.reverse,
-        s->wire, size, s->config.rgbw, s->config.white_first);
+        s->wire, size, s->config.rgbw, s->config.white_first, format);
     if (result == Result::success)
         result = native::transmit(s->port, s->wire, size);
     if (result == Result::failed)

@@ -71,7 +71,7 @@ class LightService final {
 
     /** @brief Reads one pixel from the current addressable frame. */
     [[nodiscard]] platform::PwmResult pixel(std::size_t index, led_strip::Pixel&) const;
-    /** @brief Writes a bounded run of pixels, copying colors before returning. */
+    /** @brief Writes a bounded run of pixels into the frame and sends it, as Tasmota's Led. */
     [[nodiscard]] platform::PwmResult pixels(
         std::size_t index, const led_strip::Pixel*, std::size_t count);
     /** @brief Starts the selected Light effect at the supplied color. */
@@ -190,29 +190,20 @@ class LightService final {
     [[nodiscard]] led_strip::Config strip_config(const LightSettings&) const;
     [[nodiscard]] platform::PwmResult strip_sample(
         std::uint32_t now, const std::array<std::uint16_t, 16>& perceptual);
-    [[nodiscard]] std::uint8_t manual_power(
-        const LightSettings&, const led_strip::Pixel*, std::size_t) const;
-    [[nodiscard]] platform::PwmResult write_pixels(
-        std::size_t index, const led_strip::Pixel*, std::size_t count);
     static void strip_fault(void*);
     bool strip_steps_complete_{};
     led_strip::Handle strip_{};
     PinId strip_pin_{};
 
-    /** @brief Returns the retained manual frame (Scheme 14, Led, Pixels writes). */
-    [[nodiscard]] led_strip::Pixel* manual_pixels() const { return pixel_buffers_.get(); }
+    /** @brief Returns the frame handed to the strip; Led writes go straight into it. */
+    [[nodiscard]] led_strip::Pixel* strip_frame() const { return frame_.get(); }
 
-    /** @brief Returns the frame rendered and handed to the strip. */
-    [[nodiscard]] led_strip::Pixel* strip_frame() const {
-        return pixel_buffers_.get() + pixel_capacity_;
-    }
-
-    /** @brief Returns the pixels both frames hold for the configured count: zero without them. */
+    /** @brief Returns the pixels the frame holds for the configured count: zero without it. */
     [[nodiscard]] std::size_t frame_pixels() const;
-    /** Manual frame, then render frame, pixel_capacity_ each. Taken when the strip opens, grown
-     * by Pixels before the strip grows, and kept until restart; a strip that does not open
-     * holds none. */
-    std::unique_ptr<led_strip::Pixel[]> pixel_buffers_{};
+    /** One frame of pixel_capacity_ pixels, as Tasmota keeps one strip buffer. Taken when the
+     * strip opens, grown by Pixels before the strip grows, and kept until restart; a strip that
+     * does not open holds none. led_strip::frame() copies it, so it is never in transfer. */
+    std::unique_ptr<led_strip::Pixel[]> frame_{};
     std::size_t pixel_capacity_{};
 #endif
 #if USE_LED_DRIVER

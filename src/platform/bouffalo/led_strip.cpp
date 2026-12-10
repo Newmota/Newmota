@@ -29,7 +29,8 @@ bflb_device_s* spi{};
 bflb_device_s* dma{};
 // SDK divides transfers into 4064-word nodes (last node up to 4095).
 // Its reload writes nodes before checking capacity, so reserve the full worst case.
-constexpr std::size_t descriptor_count = (wire_size(kMaximumPixels, true) + 4063U) / 4064U;
+constexpr std::size_t descriptor_count =
+    (wire_size(kMaximumPixels, true, Wire::symbols) + 4063U) / 4064U;
 bflb_dma_channel_lli_pool_s descriptors[descriptor_count]{};
 std::uint32_t* words{};
 PinId pin{};
@@ -37,8 +38,12 @@ bool active{}, sending{};
 std::size_t capacity{};
 } // namespace
 
-Result open(PinId pad, std::size_t pixels, Port& port) {
-    if (!pixels || pixels > kMaximumPixels)
+Wire wire() {
+    return Wire::symbols;
+}
+
+Result open(PinId pad, std::size_t bytes, Port& port) {
+    if (!bytes || bytes > wire_size(kMaximumPixels, true, Wire::symbols))
         return Result::invalid_argument;
     // BL602's unswapped master MOSI routes are GPIO0/4/8/12/16/20.
     if (!pad.valid() || !gpio_available(pad) || pad.value() > 20 || pad.value() % 4 != 0)
@@ -75,8 +80,7 @@ Result open(PinId pad, std::size_t pixels, Port& port) {
         bflb_spi_deinit(spi);
         return Result::unsupported;
     }
-    words =
-        static_cast<std::uint32_t*>(std::calloc(wire_size(pixels, true), sizeof(std::uint32_t)));
+    words = static_cast<std::uint32_t*>(std::calloc(bytes, sizeof(std::uint32_t)));
     if (!words) {
         bflb_spi_deinit(spi);
         return Result::no_memory;
@@ -95,7 +99,7 @@ Result open(PinId pad, std::size_t pixels, Port& port) {
     bflb_spi_link_txdma(spi, true);
     bflb_gpio_init(bflb_device_get_by_name("gpio"), pad.value(),
         GPIO_FUNC_SPI0 | GPIO_ALTERNATE | GPIO_FLOAT | GPIO_DRV_1);
-    capacity = wire_size(pixels, true);
+    capacity = bytes;
     pin = pad;
     active = true;
     port = 0;

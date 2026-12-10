@@ -60,6 +60,9 @@ std::array<std::uint8_t, 5> color_remap(std::uint8_t option) {
     return remap;
 }
 #endif
+
+#if USE_WS2812
+#endif
 } // namespace
 
 void LightService::initialize(
@@ -120,10 +123,10 @@ void LightService::initialize(
         channel_count_ = (settings.light_settings().strip_type & 8U) != 0U ? 4U : 3U;
         for (std::size_t i = 0U; i < channel_count_; ++i)
             channel_indices_[i] = static_cast<std::uint8_t>(i);
-        // Both frames are taken before the strip claims its pin; they stay until restart.
+        // The frame is taken before the strip claims its pin; it stays until restart.
         const std::size_t count = settings.light_settings().strip_pixels;
-        pixel_buffers_.reset(new (std::nothrow) led_strip::Pixel[2U * count]);
-        if (!pixel_buffers_) {
+        frame_.reset(new (std::nothrow) led_strip::Pixel[count]);
+        if (!frame_) {
             AddLog(LogLevel::error, "LGT: Strip frame allocation failed");
             last_result_ = platform::PwmResult::resource_unavailable;
         } else if (led_strip::open(strip_config(settings.light_settings()), strip_) ==
@@ -131,7 +134,7 @@ void LightService::initialize(
             pixel_capacity_ = count;
             (void)led_strip::set_fault_handler(strip_, this, strip_fault);
         } else {
-            pixel_buffers_.reset();
+            frame_.reset();
             last_result_ = platform::PwmResult::native_failure;
         }
     }
@@ -483,7 +486,9 @@ platform::PwmResult LightService::retarget(
         // so the distance product and the 32-bit interpolation in sample() cannot overflow.
         const auto speed = std::min<std::uint32_t>(intent().speed, kMaximumFadeSpeed);
         // The MCU fades on its own, so it gets the target at once.
-        duration_[i] = (intent().fade && active_scheme_ != 1U && !tuya_)
+        // Led values are not faded, as in Tasmota.
+        duration_[i] = (intent().fade && active_scheme_ != 1U && !tuya_ &&
+                           !(addressable_ && active_scheme_ == 14U))
                            ? (distance * speed * 500U + 65534U) / 65535U
                            : 0U;
         started_[i] = now;
@@ -651,15 +656,15 @@ platform::PwmResult LightService::update(const LightSettings& value, const bool 
         bool use_channel_intent = true;
 #if USE_WS2812
         if (addressable_ && value.scheme == 14U) {
-            const auto manual = active_scheme_ == 14U && value.strip_pixels == intent().strip_pixels
-                                    ? manual_power(value, manual_pixels(), frame_pixels())
-                                    : 0U;
+            // Led values do not follow Dimmer, but Dimmer still sets power, also over a dark
+            // strip, as Tasmota's LightPreparePower and the Scheme command's LightPowerOn.
             for (std::uint8_t endpoint = 1U; endpoint <= endpoint_count(); ++endpoint) {
                 if ((endpoint_channels(endpoint) & selected) == 0U)
                     continue;
                 const auto bit = static_cast<std::uint8_t>(1U << (endpoint - 1U));
+                const auto dimmer = separate_ && endpoint == 2U ? value.white_dimmer : value.dimmer;
                 accepted_power =
-                    static_cast<std::uint8_t>((accepted_power & ~bit) | (manual & bit));
+                    static_cast<std::uint8_t>((accepted_power & ~bit) | (dimmer != 0U ? bit : 0U));
             }
             use_channel_intent = false;
         }
@@ -690,17 +695,16 @@ platform::PwmResult LightService::update(const LightSettings& value, const bool 
     }
 #if USE_WS2812
     const bool strip_count_changed = addressable_ && next.strip_pixels != intent().strip_pixels;
+    // As Tasmota's Pixels and Scheme 14 entry clear the strip, without changing power.
     const bool clear_manual_pixels =
         addressable_ && (strip_count_changed || (next.scheme == 14U && active_scheme_ != 14U));
-    if (clear_manual_pixels && next.scheme == 14U)
-        accepted_power = 0U;
     // Before saving, so a strip that could not grow keeps a count it can drive after a restart. A
     // strip that failed to open has nothing to grow, and a smaller saved count may be its way back.
     // Larger frames are taken first, so a failed allocation leaves the strip as it was.
     std::unique_ptr<led_strip::Pixel[]> grown;
     if (strip_count_changed && led_strip::active(strip_)) {
         if (next.strip_pixels > pixel_capacity_) {
-            grown.reset(new (std::nothrow) led_strip::Pixel[2U * next.strip_pixels]);
+            grown.reset(new (std::nothrow) led_strip::Pixel[next.strip_pixels]);
             if (!grown) {
                 AddLog(LogLevel::error, "LGT: Strip frame allocation failed");
                 return platform::PwmResult::resource_unavailable;
@@ -718,8 +722,8 @@ platform::PwmResult LightService::update(const LightSettings& value, const bool 
         return platform::PwmResult::native_failure;
 #if USE_WS2812
     if (grown) {
-        // The new count clears the manual frame, so nothing is carried over.
-        pixel_buffers_ = std::move(grown);
+        // The new count clears the frame, so nothing is carried over.
+        frame_ = std::move(grown);
         pixel_capacity_ = next.strip_pixels;
     }
 #endif
@@ -736,7 +740,7 @@ platform::PwmResult LightService::update(const LightSettings& value, const bool 
     if (addressable_) {
         strip_steps_complete_ = false;
         if (clear_manual_pixels)
-            std::fill_n(manual_pixels(), pixel_capacity_, led_strip::Pixel{});
+            std::fill_n(strip_frame(), pixel_capacity_, led_strip::Pixel{});
         const auto configured = led_strip::configure(strip_, strip_config(next));
         if (configured != led_strip::Result::success)
             return platform::PwmResult::native_failure;
@@ -1045,59 +1049,6 @@ led_strip::Config LightService::strip_config(const LightSettings& settings) cons
         settings.strip_reverse, channel_count_ == 4U, (settings.strip_type & 16U) != 0U, true};
 }
 
-std::uint8_t LightService::manual_power(
-    const LightSettings& settings, const led_strip::Pixel* pixels, const std::size_t count) const {
-    std::uint8_t power{};
-    for (std::size_t i = 0; i < count; ++i) {
-        const std::uint8_t components[] = {pixels[i].r, pixels[i].g, pixels[i].b, pixels[i].w};
-        for (std::size_t c = 0; c < channel_count_; ++c)
-            if (components[c] != 0U &&
-                (separate_ && c >= 3U ? settings.white_dimmer : settings.dimmer) != 0U)
-                power |= static_cast<std::uint8_t>(1U << endpoint_for_channel(c));
-    }
-    return power;
-}
-
-platform::PwmResult LightService::write_pixels(
-    std::size_t index, const led_strip::Pixel* colors, std::size_t count) {
-    const auto pixels = frame_pixels();
-    if (!available() || !addressable_ || !colors || !count || index >= pixels ||
-        count > pixels - index)
-        return platform::PwmResult::invalid_request;
-    if (last_result_ != platform::PwmResult::success || !led_strip::active(strip_))
-        return platform::PwmResult::native_failure;
-    // Stage raw intent without touching the retained manual frame or DMA bytes.
-    // Entering manual mode has the same clear-on-entry behavior as Scheme 14.
-    if (active_scheme_ == 14U)
-        std::copy_n(manual_pixels(), pixel_capacity_, strip_frame());
-    else
-        std::fill_n(strip_frame(), pixel_capacity_, led_strip::Pixel{});
-    for (std::size_t i = 0; i < count; ++i)
-        strip_frame()[index + i] = colors[i];
-    auto next = intent();
-    next.scheme = 14U;
-    next.desired_power = manual_power(next, strip_frame(), pixels);
-    if (settings_->set_light_settings(next) == SettingsUpdateResult::failed)
-        return platform::PwmResult::native_failure;
-#if USE_POWER_TARGETS
-    PowerService::TargetUpdate target_update(power_, desired_on_ != next.desired_power);
-#endif
-    std::copy_n(strip_frame(), pixel_capacity_, manual_pixels());
-#if USE_POWER_PROVENANCE
-    if (power_ && desired_on_ != next.desired_power)
-        power_->record_source(PowerOperationSource::light);
-#endif
-    desired_on_ = next.desired_power;
-    active_scheme_ = 14U;
-    strip_steps_complete_ = false;
-    transition_mask_ = 0U;
-    target_ = target();
-    for (std::size_t c = 0; c < channel_count_; ++c)
-        duration_[channel_indices_[c]] = 0U;
-    ++revision_;
-    return sample(platform::monotonic_milliseconds(), channel_mask_);
-}
-
 void LightService::strip_fault(void* context) {
     auto& light = *static_cast<LightService*>(context);
     light.last_result_ = platform::PwmResult::native_failure;
@@ -1119,7 +1070,14 @@ platform::PwmResult LightService::strip_sample(
             channel(uniform, c) = static_cast<std::uint8_t>(perceptual[c] / 257U);
         std::fill_n(strip_frame(), count, uniform);
     } else if (scheme == 14U) {
-        std::copy_n(manual_pixels(), count, strip_frame());
+        // The frame holds the Led values and goes out as written, without Dimmer, gamma or
+        // fade (Tasmota's Ws2812SetColor). Switching an endpoint off clears its channels, as
+        // Tasmota's power off clears the strip.
+        for (std::size_t c = 0; c < channel_count_; ++c)
+            if ((desired_on_ & (1U << endpoint_for_channel(c))) == 0U)
+                for (std::size_t i = 0; i < count; ++i)
+                    channel(strip_frame()[i], c) = 0U;
+        return strip_result(led_strip::frame(strip_, strip_frame(), count));
     } else if (scheme == 5U) {
         std::fill_n(strip_frame(), count, StripPixel{});
 #if USE_TIME
@@ -1264,7 +1222,7 @@ platform::PwmResult LightService::pixel(std::size_t index, led_strip::Pixel& out
         return platform::PwmResult::invalid_request;
     if (index >= frame_pixels())
         return platform::PwmResult::native_failure; // The strip did not open.
-    out = manual_pixels()[index];
+    out = strip_frame()[index];
     return platform::PwmResult::success;
 #else
     (void)index;
@@ -1276,7 +1234,17 @@ platform::PwmResult LightService::pixel(std::size_t index, led_strip::Pixel& out
 platform::PwmResult LightService::pixels(
     std::size_t index, const led_strip::Pixel* colors, std::size_t count) {
 #if USE_WS2812
-    return write_pixels(index, colors, count);
+    const auto frame = frame_pixels();
+    if (!available() || !addressable_ || !colors || !count || index >= frame ||
+        count > frame - index)
+        return platform::PwmResult::invalid_request;
+    if (last_result_ != platform::PwmResult::success || !led_strip::active(strip_))
+        return platform::PwmResult::native_failure;
+    // As Tasmota's Ws2812SetColor: the pixels go into the frame at their strip position and out at
+    // once, in any scheme and also with the Light off, without Dimmer, gamma or Fade. Power, scheme
+    // and Dimmer stay and nothing is saved; the Light's next frame overwrites them.
+    std::copy_n(colors, count, strip_frame() + index);
+    return strip_result(led_strip::frame(strip_, strip_frame(), frame));
 #else
     (void)index;
     (void)colors;

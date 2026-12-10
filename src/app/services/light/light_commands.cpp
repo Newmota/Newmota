@@ -500,16 +500,18 @@ CommandStatus dispatch_light(
             return CommandStatus::invalid;
         const auto pixel_index = static_cast<std::size_t>(request.index - 1U);
         if (!request.is_query()) {
+            // As Tasmota's CmndLed: blank-separated colors from the index on. The end of the strip
+            // or the first color that does not parse ends the list, the colors before it are
+            // written, and the reply is the indexed pixel either way.
             auto text = support::trim_ascii(request.payload);
             std::size_t count = 0U;
             const auto remaining = light.pixel_count() - pixel_index;
-            // Colors beyond the end of the strip retain the existing truncation behavior.
             while (!text.empty() && count < remaining) {
                 (void)next_pixel_color(text);
                 ++count;
             }
             if (count == 0U)
-                return CommandStatus::invalid;
+                return pixel_state(light, request.index, output);
             const auto pixels =
                 std::unique_ptr<led_strip::Pixel[]>{new (std::nothrow) led_strip::Pixel[count]};
             if (!pixels) {
@@ -517,13 +519,15 @@ CommandStatus dispatch_light(
                 return result(platform::PwmResult::resource_unavailable, output);
             }
             text = support::trim_ascii(request.payload);
-            for (std::size_t index = 0U; index < count; ++index)
-                if (!parse_pixel_color(
-                        next_pixel_color(text), light.channel_count(), pixels[index]))
-                    return CommandStatus::invalid;
-            const auto applied = light.pixels(pixel_index, pixels.get(), count);
-            if (applied != platform::PwmResult::success)
-                return result(applied, output);
+            std::size_t parsed = 0U;
+            while (parsed < count &&
+                   parse_pixel_color(next_pixel_color(text), light.channel_count(), pixels[parsed]))
+                ++parsed;
+            if (parsed != 0U) {
+                const auto applied = light.pixels(pixel_index, pixels.get(), parsed);
+                if (applied != platform::PwmResult::success)
+                    return result(applied, output);
+            }
         }
         return pixel_state(light, request.index, output);
     }

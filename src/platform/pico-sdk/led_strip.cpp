@@ -37,8 +37,12 @@ struct State {
 std::array<State, 4> states{};
 } // namespace
 
-Result open(PinId pin, std::size_t pixels, Port& port) {
-    if (!pixels || pixels > kMaximumPixels)
+Wire wire() {
+    return Wire::symbols;
+}
+
+Result open(PinId pin, std::size_t bytes, Port& port) {
+    if (!bytes || bytes > wire_size(kMaximumPixels, true, Wire::symbols))
         return Result::invalid_argument;
     if (!pin.valid() || pin.value() >= 32 || !gpio_available(pin))
         return Result::unsupported;
@@ -84,7 +88,7 @@ Result open(PinId pin, std::size_t pixels, Port& port) {
     pio_sm_set_pins_with_mask(pio, sm, 0, 1U << pin.value());
     pio_sm_set_enabled(pio, sm, true);
     states[slot] = {pio, sm, dma, static_cast<unsigned>(offset), pin, false};
-    states[slot].capacity = wire_size(pixels, true);
+    states[slot].capacity = bytes;
     port = static_cast<Port>(slot);
     return Result::success;
 }
