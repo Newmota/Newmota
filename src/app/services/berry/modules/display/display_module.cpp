@@ -32,10 +32,6 @@ extern "C" {
 #include "berry.h"
 }
 
-#if USE_DISPLAY_DRAW
-extern "C" const bclass be_class_draw;
-#endif
-
 namespace {
 
 inline constexpr std::size_t kFillChunkPixels = 256U;
@@ -316,11 +312,6 @@ bool install_display_module(bvm* const vm) {
     be_pushclass(vm, "display", methods);
     be_setglobal(vm, "display");
     be_pop(vm, 1);
-#if USE_DISPLAY_DRAW
-    be_pushntvclass(vm, &be_class_draw);
-    be_setglobal(vm, "draw");
-    be_pop(vm, 1);
-#endif
     return true;
 }
 

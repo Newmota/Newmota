@@ -149,8 +149,8 @@ Standard and Large applications take the `tasmota32` defaults that Newmota imple
 | `USE_DISPLAY` | Off | [Display](../src/app/drivers/display/README.md), [descriptors](hardware/displaydesc/README.md) |
 | `USE_UNIVERSAL_TOUCH` | Off | Selects `USE_DISPLAY`; portable descriptor-driven I2C touch and optional LVGL pointer input. [Touch format and limits](../src/app/drivers/display/README.md#universal-i2c-touch) |
 | `USE_DISPLAY_QSPI` | Off | Explicit four-line QSPI opt-in; selects `USE_DISPLAY`. ESP-IDF, BL616/BL618DG and Pico only. [Routes and format](../src/app/drivers/display/README.md#four-line-qspi) |
-| `USE_DISPLAY_FONTS` | Off | Berry `font` class with embedded Spleen Latin-1 fonts 6x12 and 8x16; selects `USE_DISPLAY`; needs a host C compiler to build. [Fonts](../src/app/services/berry/modules/font/README.md) |
-| `USE_DISPLAY_DRAW` | Off | Berry `draw` class with lines, rectangles, circles and aligned text for a `pixmat`; selects `USE_DISPLAY`. [Drawing](../src/app/drivers/display/README.md#drawing-helpers) |
+| `USE_DISPLAY_FONTS` | Off | Berry `font` class with embedded Spleen Latin-1 fonts 6x12 and 8x16; selects `USE_BERRY_PIXMAT`; needs a host C compiler to build. [Fonts](../src/app/services/berry/modules/font/README.md) |
+| `USE_DISPLAY_DRAW` | Off | Berry `draw` class with lines, rectangles, circles and aligned text for a `pixmat`, such as an LED matrix on a strip buffer; selects `USE_BERRY_PIXMAT`. [Drawing](../src/app/drivers/display/README.md#drawing-helpers) |
 | `USE_DISPLAY_FONT_5X8`, `USE_DISPLAY_FONT_12X24`, `USE_DISPLAY_FONT_16X32` | Off | Add that size to the `font` class; select `USE_DISPLAY_FONTS` |
 | `USE_LVGL` | Off | Selects `USE_DISPLAY`. [LVGL](../src/app/services/berry/modules/lvgl/README.md) |
 | `USE_WS2812` | On for Standard and Large | Not on Beken; on Bouffalo only BL602. [LED strip](../src/app/drivers/led_strip/README.md) |

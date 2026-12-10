@@ -108,6 +108,9 @@ extern "C" {
 }
 extern "C" const bclass be_class_Extensions;
 #endif
+#if USE_DISPLAY_DRAW
+extern "C" const bclass be_class_draw;
+#endif
 
 #include <array>
 #include <cstdint>
@@ -437,6 +440,13 @@ bool BerryService::initialize(CommandProcessor& commands, LightService* const li
 #if USE_DISPLAY_FONTS
     if (modules_ready)
         modules_ready = install_font_module(vm_);
+#endif
+#if USE_DISPLAY_DRAW
+    if (modules_ready) {
+        be_pushntvclass(vm_, &be_class_draw);
+        be_setglobal(vm_, "draw");
+        be_pop(vm_, 1);
+    }
 #endif
 #if USE_DISPLAY
     if (modules_ready)

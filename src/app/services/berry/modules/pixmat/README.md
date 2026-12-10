@@ -1,7 +1,7 @@
 # Berry pixel matrices
 
 The global `pixmat` class is available with Berry and `USE_BERRY_PIXMAT`. The build turns it on
-with `USE_WS2812` or `USE_DISPLAY` (which `USE_LVGL` selects); setting `USE_BERRY_PIXMAT` explicitly
+with `USE_WS2812`, `USE_DISPLAY` (which `USE_LVGL` selects), `USE_DISPLAY_DRAW` or `USE_DISPLAY_FONTS`; setting `USE_BERRY_PIXMAT` explicitly
 overrides that either way. The class works without the strip or display hardware.
 It edits a retained framebuffer in native code. It does not transmit pixels or
 claim hardware. Coordinates are zero based; serpentine matrices reverse odd rows

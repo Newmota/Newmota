@@ -1,5 +1,5 @@
 # A clock page for a small display, in place of Tasmota's DisplayMode 1.
-# Needs USE_DISPLAY_FONTS, USE_DISPLAY_DRAW, USE_BERRY_DRIVERS and USE_TIME.
+# Needs USE_DISPLAY, USE_DISPLAY_FONTS, USE_DISPLAY_DRAW, USE_BERRY_DRIVERS and USE_TIME.
 # Upload it, then run it from autoexec.be with: load("display_clock.be")
 
 class DisplayClock

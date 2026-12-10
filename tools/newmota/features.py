@@ -822,11 +822,11 @@ OPTIONAL_FEATURES = {
             "app/services/berry/modules/font/font_module.cpp",
             "app/services/berry/modules/font/font_tamp.c",
         ),
-        dependencies=("USE_DISPLAY", "USE_BERRY_PIXMAT"),
+        dependencies=("USE_BERRY_PIXMAT",),
     ),
     "USE_DISPLAY_DRAW": FeatureSpec(
         ("app/services/berry/modules/display/draw_class.c",),
-        dependencies=("USE_DISPLAY", "USE_BERRY_PIXMAT"),
+        dependencies=("USE_BERRY_PIXMAT",),
     ),
     "USE_DISPLAY_FONT_5X8": FeatureSpec((), dependencies=("USE_DISPLAY_FONTS",)),
     "USE_DISPLAY_FONT_12X24": FeatureSpec((), dependencies=("USE_DISPLAY_FONTS",)),
@@ -2056,10 +2056,14 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
                     changed = True
         if not changed:
             break
-    # pixmat draws for LED strips and displays, so only those builds get it unless it is set.
+    # pixmat draws for LED strips, displays, fonts and shapes, so only those builds get it unless
+    # it is set.
     if "USE_BERRY_PIXMAT" not in overrides:
         values["USE_BERRY_PIXMAT"] = values["USE_BERRY"] and (
-            values["USE_WS2812"] or values["USE_DISPLAY"]
+            values["USE_WS2812"]
+            or values["USE_DISPLAY"]
+            or values["USE_DISPLAY_DRAW"]
+            or values["USE_DISPLAY_FONTS"]
         )
     # Berry gets the led_strip class wherever strips and pixmat are built, unless it is set.
     if "USE_BERRY_LED_STRIP" not in overrides:

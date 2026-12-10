@@ -1,5 +1,5 @@
 # Tasmota's DisplayText command for scripts and automations written for it.
-# Needs USE_DISPLAY_FONTS, USE_DISPLAY_DRAW and USE_BERRY_DRIVERS; [t] and [T] need USE_TIME.
+# Needs USE_DISPLAY, USE_DISPLAY_FONTS, USE_DISPLAY_DRAW and USE_BERRY_DRIVERS; [t] and [T] need USE_TIME.
 # Upload it and add the command from autoexec.be:
 #   load("display_text.be")  DisplayText().add_command()
 # or build it in with the environment option `solidify` and only add the command.
@@ -14,7 +14,7 @@
 # background, so D2 and D3 only make text transparent on monochrome panels.
 
 #@ solidify:DisplayText
-#@ requires:USE_DISPLAY_FONTS,USE_DISPLAY_DRAW,USE_BERRY_DRIVERS
+#@ requires:USE_DISPLAY,USE_DISPLAY_FONTS,USE_DISPLAY_DRAW,USE_BERRY_DRIVERS
 
 class DisplayText
   static var FONTS = [[5, 8], [6, 12], [8, 16], [12, 24], [16, 32]]
