@@ -151,6 +151,12 @@ class BerryService final {
     // Each call runs in a protected call: from a running script under that script's deadline,
     // otherwise under its own.
 #endif
+    /**
+     * @brief Calls the `newmota.add_fast_loop()` functions as Tasmota does: on every main pass,
+     * and with @p sleeping from the Sleep wait, at most every 5 ms.
+     */
+    void fast_loop(bool sleeping);
+
     /** @brief Dispatches deferred callbacks and timers due on a scheduler tick. */
     void poll(std::uint32_t now, bool timer_tick);
 

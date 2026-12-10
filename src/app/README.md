@@ -27,7 +27,10 @@ settings enable the broker. When Berry and MQTT are both selected, scripts can `
 to publish strings or bytes and subscribe with topic callbacks; filters are restored after
 reconnects. The path also includes NTP, Berry with the global `newmota.cmd()` and
 `newmota.gc()` methods, `millis()`/`time_reached()`, one-shot `set_timer()`/`remove_timer()`
-and `defer()` callbacks, plus `delay([0..50])` and `yield()` execution pauses. When time is selected, `rtc()`, `time_dump()` and `time_str()`
+and `defer()` callbacks, Tasmota's `add_fast_loop()`/`remove_fast_loop()` (every main pass and,
+during the Sleep wait, at least every 5 ms; each function runs in its own protected call under
+the Berry deadline, and unlike Tasmota a function that raises is logged once and removed while
+the others keep running; adding or removing functions from inside one never skips another), plus `delay([0..50])` and `yield()` execution pauses. When time is selected, `rtc()`, `time_dump()` and `time_str()`
 use the shared time owner; `strftime()` and `strptime()` provide bounded portable date
 conversion, and `add_cron()`/`remove_cron()`/`next_cron()` provide cooperative local-time
 recurrence. Cron callbacks share the 16-entry callback limit with timers and deferred work.

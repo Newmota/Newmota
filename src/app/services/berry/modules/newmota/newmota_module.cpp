@@ -339,6 +339,62 @@ int RemoveTimerHandler(bvm* vm) {
     be_return_nil(vm);
 }
 #endif
+/** @brief Functions of `newmota.add_fast_loop()`, rooted natively; nil until the first one. */
+blist* fast_loops{};
+/** @brief Slot of the function running now, -1 between calls; removals at or before it move it
+ * back, so the pass continues with the function after it. */
+int fast_loop_running = -1;
+/** @brief The running function has been removed during its call. */
+bool fast_loop_gone{};
+
+/** @brief Removes one registration, keeping the running slot on the same function. */
+void RemoveFastLoopAt(bvm* vm, int slot) {
+    (void)be_list_remove(vm, fast_loops, slot);
+    fast_loop_gone = fast_loop_gone || slot == fast_loop_running;
+    if (slot <= fast_loop_running)
+        --fast_loop_running;
+}
+
+/** @brief Tasmota's add_fast_loop(): appends a function, as often as it is added. */
+int AddFastLoop(bvm* vm) {
+    // Tasmota's check_not_method(): a method would lose its instance; use a closure.
+    if (be_top(vm) != 1 || !be_isfunction(vm, 1))
+        be_raise(vm, "type_error", "BRY: argument must be a function");
+    const bvalue* const function = be_indexof(vm, 1);
+    if (var_isclosure(function) &&
+        (static_cast<bclosure*>(var_toobj(function))->proto->varg & BE_VA_METHOD) != 0)
+        be_raise(vm, "type_error",
+            "BRY: method not allowed, use a closure like '/ args -> obj.func(args)'");
+    if (!fast_loops) {
+        auto* list = be_list_new(vm);
+        be_pushnil(vm);
+        var_setlist(be_indexof(vm, -1), list);
+        be_gc_fix(vm, reinterpret_cast<bgcobject*>(list));
+        be_pop(vm, 1);
+        fast_loops = list;
+    }
+    (void)be_list_push(vm, fast_loops, be_indexof(vm, 1));
+    be_return_nil(vm);
+}
+
+/** @brief Tasmota's remove_fast_loop(): removes the first registration of that function. */
+int RemoveFastLoop(bvm* vm) {
+    if (be_top(vm) != 1 || !fast_loops)
+        be_return_nil(vm);
+    const bvalue* const wanted = be_indexof(vm, 1);
+    for (int i = 0; i < be_list_count(fast_loops); ++i) {
+        const bvalue* const value = be_list_at(fast_loops, i);
+        if (var_primetype(value) != var_primetype(wanted))
+            continue;
+        if (var_isntvfunc(value) ? var_tontvfunc(value) == var_tontvfunc(wanted)
+                                 : var_toobj(value) == var_toobj(wanted)) {
+            RemoveFastLoopAt(vm, i);
+            break;
+        }
+    }
+    be_return_nil(vm);
+}
+
 #if USE_TIME
 int AddCron(bvm* vm) {
     return Schedule(vm, false, true);
@@ -713,6 +769,8 @@ be_native_module_attr_table(newmota){
     be_native_module_function("set_timer", SetTimer),
     be_native_module_function("remove_timer", RemoveTimer),
     be_native_module_function("defer", Defer),
+    be_native_module_function("add_fast_loop", AddFastLoop),
+    be_native_module_function("remove_fast_loop", RemoveFastLoop),
 #if USE_TIME
     be_native_module_function("add_cron", AddCron),
     be_native_module_function("remove_cron", RemoveCron),
@@ -839,6 +897,32 @@ int dispatch_newmota_callback(bvm* vm) {
     be_return_nil(vm);
 }
 
+std::size_t newmota_fast_loop_count() {
+    return fast_loops ? static_cast<std::size_t>(be_list_count(fast_loops)) : 0U;
+}
+
+bool begin_newmota_fast_loop(std::size_t slot) {
+    fast_loop_gone = false;
+    fast_loop_running = slot < newmota_fast_loop_count() ? static_cast<int>(slot) : -1;
+    return fast_loop_running >= 0;
+}
+
+int dispatch_newmota_fast_loop(bvm* vm) {
+    be_pushnil(vm);
+    var_setval(be_indexof(vm, -1), be_list_at(fast_loops, fast_loop_running));
+    be_call(vm, 0);
+    be_return_nil(vm);
+}
+
+std::size_t end_newmota_fast_loop(bool failed) {
+    // The function may have removed itself or others; the running slot followed those removals.
+    if (failed && !fast_loop_gone)
+        RemoveFastLoopAt(owner_vm, fast_loop_running);
+    const auto next = static_cast<std::size_t>(fast_loop_running + 1);
+    fast_loop_running = -1;
+    return next;
+}
+
 #if USE_TIMERS
 /** @brief Delivers one Timer Action 3 event to the optional Berry handler. */
 int dispatch_newmota_timer_event(bvm* vm) {
@@ -880,6 +964,10 @@ void remove_newmota_module() {
     if (callback_roots)
         be_gc_unfix(owner_vm, reinterpret_cast<bgcobject*>(callback_roots));
     callback_roots = nullptr;
+    if (fast_loops)
+        be_gc_unfix(owner_vm, reinterpret_cast<bgcobject*>(fast_loops));
+    fast_loops = nullptr;
+    fast_loop_running = -1;
     owner_vm = nullptr;
     pending = {};
     registration_sequence = 0;

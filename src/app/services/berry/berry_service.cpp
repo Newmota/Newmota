@@ -128,8 +128,11 @@ constexpr std::size_t kExpressionCapacity = 256;
 constexpr std::size_t kBerryConsoleSourceCapacity = NEWMOTA_WEB_REQUEST_BODY_SIZE;
 constexpr std::string_view kBerryExpressionPrefix{"return ("};
 static_assert(kBerryConsoleBufferOverhead >= kBerryExpressionPrefix.size() + 1U);
+/** Tasmota's USE_BERRY_FAST_LOOP_SLEEP_MS: the fast-loop period during the Sleep wait. */
+constexpr std::uint32_t kFastLoopSleepMilliseconds = 5;
 std::uint32_t execution_deadline = 0;
 bool execution_active = false;
+std::uint32_t fast_loop_called = 0;
 
 /** @brief Tests a wrapping millisecond deadline. */
 [[nodiscard]] bool DeadlineReached(const std::uint32_t now, const std::uint32_t deadline) {
@@ -535,6 +538,31 @@ bool BerryService::memory(std::uint32_t& heap_used_kb, std::uint32_t& objects) c
     heap_used_kb = static_cast<std::uint32_t>(vm_->gc.usage / 1024U);
     objects = vm_->counter_gc_kept;
     return true;
+}
+
+void BerryService::fast_loop(const bool sleeping) {
+    if (!vm_ || execution_active || newmota_fast_loop_count() == 0U)
+        return;
+    const auto now = platform::monotonic_milliseconds();
+    if (sleeping && now - fast_loop_called < kFastLoopSleepMilliseconds)
+        return;
+    fast_loop_called = now;
+    ClearStack(vm_);
+    execution_deadline = now + kExecutionTimeoutMilliseconds;
+    execution_active = true;
+    // One protected call per function. Unlike Tasmota, a function that raises is logged once and
+    // removed, and the others still run.
+    for (std::size_t slot = 0;
+        !DeadlineReached(platform::monotonic_milliseconds(), execution_deadline) &&
+        begin_newmota_fast_loop(slot);) {
+        be_pushntvfunction(vm_, dispatch_newmota_fast_loop);
+        const bool failed = be_pcall(vm_, 0) != BE_OK;
+        if (failed)
+            LogScriptError(vm_, "fast_loop function (removed)");
+        ClearStack(vm_);
+        slot = end_newmota_fast_loop(failed);
+    }
+    execution_active = false;
 }
 
 void BerryService::poll(const std::uint32_t now, const bool timer_tick) {

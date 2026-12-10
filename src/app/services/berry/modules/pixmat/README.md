@@ -54,7 +54,33 @@ Methods:
 | `blit(source,dx,dy[,brightness[,tint[,transparent]]])` | Copies a matrix with clipping. Matching formats copy every pixel, including zero, unless `transparent` is true: then source pixels whose stored bytes are all zero leave the destination unchanged, which suits colour icons on a black background. A nil `brightness` or `tint` keeps the colours, so `blit(icon,x,y,nil,nil,true)` draws an icon unchanged. Grayscale or 1-bit to a different format skips zero pixels and expands nonzero luminance into every destination channel before tint/brightness; a set 1-bit pixel counts as 255. Between 1-bit matrices, brightness 0 or tint 0 clears the copied pixels. Other conversions, including anything into 1-bit from another format, raise an error. |
 | `blit(bits,width,height,dx,dy,color[,stride])` | Draws a packed MSB-first glyph with clipping; set bits write color and zero bits leave the destination unchanged. Default stride is `ceil(width/8)` bytes. Explicit stride must be at least this large. Only the bytes through the last used byte of the final row are required. No expanded glyph buffer is allocated. |
 | `scroll(direction[,source])` | Moves by one pixel: 0 up, 1 left, 2 down, 3 right. Without source, wraps the outgoing edge. With a separate source, takes its opposite edge; dimensions and bpp must match. |
+| `fill(color[,x,y,width,height])` | Writes a packed color into every pixel, or into a rectangle clipped to the matrix. A 1-bit matrix sets pixels for a nonzero color. |
+| `palette(pal,start,step[,brightness])` | RGB and RGBW only. Pixel `i`, counted row by row in logical order, gets palette index `(start + i*step) & 0xFF`. |
+| `palette(pal,index_bytes[,brightness])` | As above, with one index byte per pixel in the same order; the bytes must cover every pixel. |
+| `fade(amount[,color])` | Moves every stored byte toward black, or toward the packed color, by `amount/255`: 0 keeps the matrix, 255 reaches the target. |
+| `blur(amount)` | WLED's blur: each pixel keeps `255-amount` and passes `amount/2` (in 256ths) to each neighbour, along rows and then, with more than one row, along columns. As in WLED, amounts above about 215 make alternating patterns. |
+| `mix(source,alpha[,add])` | Blends a matrix of the same bpp into this one, `alpha` 0–255 being the source share, over the common top-left area. With `add` true it adds the source scaled by `alpha`, saturating at 255. Overlapping views follow the `blit` rule. |
 | `deinit()` | Releases the retained buffer reference. Repeated calls are harmless; drawing raises an error until reinitialized. |
+
+`fade`, `blur` and `mix` work on every stored byte of matrices with 1 to 4 bytes per pixel and
+raise an error on a 1-bit matrix.
+
+Palettes use the format of Tasmota's `rich_palette` and WLED's gradient palettes: 4-byte
+entries of position, red, green and blue, at most 256 of them (more would overflow the tick
+arithmetic, and positions only reach 255). A single entry gives that colour everywhere. Positions run from 0 to 255;
+when the first position is not zero, each position byte is instead the length of its segment
+in ticks, scaled to 0–255, as in Tasmota. Colors between two entries are interpolated linearly
+with Tasmota's rounding; indices are not wrapped between the last and first entry. A nil
+palette selects the HSV wheel (index 0 red, 85 green, 170 blue) at full saturation. Brightness
+scales the result. RGBW matrices receive the color with white 0, as `set` with HSV does.
+`pixmat.color(pal,index[,brightness])` returns the same color as a packed `0xRRGGBB`.
+
+```berry
+fire = bytes("00000000" "40800000" "80FF4000" "C0FFC000" "FFFFFFFF")
+frame.palette(fire, offset, 4)   # a moving gradient, offset advanced by the caller
+frame.blur(64)
+frame.fade(32)
+```
 
 Brightness and tint multiply each channel on a 0–255 scale; 255 preserves the
 channel exactly. Matrix self-blits preserve the source pixels across overlapping

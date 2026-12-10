@@ -75,7 +75,8 @@ void class_check(bvm* vm, int at) {
  *  Reads the bytes members as be_tobytes() does, without its second class check, and reads the
  *  size only when the caller writes.
  */
-const std::uint8_t* bytes(bvm* vm, int at, std::size_t need, bool write) {
+const std::uint8_t* bytes(
+    bvm* vm, int at, std::size_t need, bool write, std::size_t* size = nullptr) {
     if (!be_isbytes(vm, at))
         be_raise(vm, "type_error", "expected bytes buffer");
     at = be_absindex(vm, at);
@@ -95,6 +96,8 @@ const std::uint8_t* bytes(bvm* vm, int at, std::size_t need, bool write) {
         be_raise(vm, "value_error", "operation not allowed on <null> pointer");
     if (length < need)
         be_raise(vm, "value_error", "pixmat buffer too small or closed");
+    if (size)
+        *size = length;
     return data;
 }
 
@@ -170,6 +173,15 @@ void unpack(std::uint32_t color, int bpp, std::uint8_t* out) {
 std::uint8_t scale(std::uint8_t value, int factor) {
     return static_cast<std::uint8_t>(
         (static_cast<unsigned>(value) * static_cast<unsigned>(factor) + 127U) / 255U);
+}
+
+/** @brief Converts a hue of 0..1535 (six 256-step sectors) and saturation to RGB at value v. */
+void hsv_rgb(int h, int sat, std::uint8_t v, std::uint8_t* rgb) {
+    const auto low = scale(v, 255 - sat), q = scale(v, 255 - (sat * (h & 255) / 255));
+    const auto t = scale(v, 255 - (sat * (255 - (h & 255)) / 255));
+    const std::uint8_t table[6][3] = {
+        {v, t, low}, {q, v, low}, {low, v, t}, {low, q, v}, {t, low, v}, {v, low, q}};
+    std::memcpy(rgb, table[h >> 8], 3);
 }
 
 /** @brief Checks whether a logical coordinate lies inside a matrix. */
@@ -313,18 +325,13 @@ int Set(bvm* vm) {
         if (hue < 0)
             hue += 360;
         const int sat = bounded(vm, 5, 0, 255), val = bounded(vm, 6, 0, 255);
-        const int h = static_cast<int>(hue) * 1536 / 360;
         const auto v = static_cast<std::uint8_t>(val);
-        const auto low = scale(v, 255 - sat), q = scale(v, 255 - (sat * (h & 255) / 255));
-        const auto t = scale(v, 255 - (sat * (255 - (h & 255)) / 255));
         if (m.bpp <= 2) {
             p[0] = v;
             p[1] = v;
         } else {
-            const std::uint8_t rgb[6][3] = {
-                {v, t, low}, {q, v, low}, {low, v, t}, {low, q, v}, {t, low, v}, {v, low, q}};
             // RGBW stores white last, initially zero.
-            std::memcpy(p, rgb[h >> 8], 3);
+            hsv_rgb(static_cast<int>(hue) * 1536 / 360, sat, v, p);
         }
     }
     for (int c = 0; c < m.bpp; ++c)
@@ -517,9 +524,266 @@ int Scroll(bvm* vm) {
     be_return_nil(vm);
 }
 
+/** @brief Divides a value of at most 255 * 255 by 255 with rounding, without a division. */
+unsigned div255(unsigned x) {
+    x += 128U;
+    return (x + (x >> 8)) >> 8;
+}
+
+/** @brief Blends one channel from @p a (amount 0) to @p b (amount 255). */
+std::uint8_t blend(unsigned a, unsigned b, unsigned amount) {
+    return static_cast<std::uint8_t>(div255(a * (255U - amount) + b * amount));
+}
+
+/** @brief Raises unless the matrix stores whole bytes per pixel. */
+void byte_format(bvm* vm, const Matrix& m) {
+    if (!m.bpp)
+        be_raise(vm, "value_error", "operation needs a pixmat with bpp 1..4");
+}
+
+/** @brief Tasmota's changeUIntScale() for the small ranges of palettes. */
+unsigned rescale(
+    unsigned num, unsigned from_min, unsigned from_max, unsigned to_min, unsigned to_max) {
+    if (from_min >= from_max)
+        return std::min(to_min, to_max);
+    num = std::min(std::max(num, from_min), from_max);
+    if (to_min > to_max) {
+        num = from_max - num + from_min;
+        std::swap(to_min, to_max);
+    }
+    if (num == from_min)
+        return to_min;
+    if (num == from_max)
+        return to_max;
+    const unsigned span = from_max - from_min, offset = num - from_min;
+    const unsigned out =
+        to_max - to_min > span
+            ? (offset * (to_max - to_min) * 2U / span + 1U) / 2U + to_min
+            : (offset * 2U + 1U) * (to_max - to_min + 1U) / ((span + 1U) * 2U) + to_min;
+    return std::min(out, to_max);
+}
+
+/** @brief A palette argument: 4-byte (position, R, G, B) entries, or none for the HSV wheel. */
+struct Palette {
+    const std::uint8_t* data{};
+    unsigned slots{};
+    unsigned ticks{}; ///< Sum of the tick counts when the first position is not zero.
+};
+
+/** @brief Reads a palette argument: nil or bytes holding whole 4-byte entries. */
+Palette palette_arg(bvm* vm, int at) {
+    Palette pal;
+    if (be_isnil(vm, at))
+        return pal;
+    std::size_t size{};
+    pal.data = bytes(vm, at, 0, false, &size);
+    // 256 entries cover every position and keep tick sums within rescale()'s 32-bit products.
+    if (!size || size % 4 || size > 256 * 4)
+        be_raise(vm, "value_error", "palette needs 1..256 4-byte (position,R,G,B) entries");
+    pal.slots = static_cast<unsigned>(size / 4);
+    // As Tasmota's rich_palette: a nonzero first position makes every position a tick count.
+    for (unsigned i = 0; pal.data[0] && i + 1 < pal.slots; ++i)
+        pal.ticks += pal.data[i * 4];
+    return pal;
+}
+
+/** @brief Looks up palette @p value (0..255) as Tasmota's rich_palette, then scales it. */
+void palette_rgb(const Palette& pal, unsigned value, unsigned bri, std::uint8_t* rgb) {
+    if (!pal.data) {
+        hsv_rgb(static_cast<int>(value) * 6, 255, 255, rgb);
+    } else if (pal.slots == 1) {
+        std::memcpy(rgb, pal.data + 1, 3);
+    } else {
+        // The last segment whose start is at most value; the first one below that.
+        unsigned idx = 0, sum = 0;
+        auto start = [&](unsigned at, unsigned ticks) {
+            return pal.ticks ? rescale(ticks, 0, pal.ticks, 0, 255) : pal.data[at * 4];
+        };
+        unsigned t0 = start(0, 0), t1 = start(1, pal.data[0]);
+        while (idx + 2 < pal.slots && t1 <= value) {
+            sum += pal.data[idx * 4];
+            ++idx;
+            t0 = t1;
+            t1 = start(idx + 1, sum + pal.data[idx * 4]);
+        }
+        const auto* a = pal.data + idx * 4 + 1;
+        for (int c = 0; c < 3; ++c)
+            rgb[c] = static_cast<std::uint8_t>(rescale(value, t0, t1, a[c], a[c + 4]));
+    }
+    if (bri != 255)
+        for (int c = 0; c < 3; ++c)
+            rgb[c] = static_cast<std::uint8_t>(rescale(rgb[c], 0, 255, 0, bri));
+}
+
+/** @brief Fills RGB(W) pixels from a palette, by index progression or per-pixel index bytes. */
+int PaletteFill(bvm* vm) {
+    const int argc = be_top(vm);
+    const bool indexed = argc >= 3 && be_isbytes(vm, 3);
+    if (indexed ? argc > 4 : argc != 4 && argc != 5)
+        be_raise(vm, "type_error",
+            "palette(pal,start,step[,brightness]) or "
+            "palette(pal,index_bytes[,brightness])");
+    const int bri_at = indexed ? 4 : 5;
+    const auto bri = static_cast<unsigned>(argc == bri_at ? bounded(vm, bri_at, 0, 255) : 255);
+    auto index = indexed ? 0U : static_cast<unsigned>(integer(vm, 3));
+    const auto step = indexed ? 0U : static_cast<unsigned>(integer(vm, 4));
+    const auto m = matrix(vm, 1, true, true);
+    if (m.bpp < 3)
+        be_raise(vm, "value_error", "palette needs a pixmat with bpp 3 or 4");
+    const auto pal = palette_arg(vm, 2);
+    const auto* indices =
+        indexed ? bytes(vm, 3, static_cast<std::size_t>(m.width) * m.height, false) : nullptr;
+    std::uint8_t rgb[4]{}; // RGBW keeps white zero, as set() with HSV does
+    for (int y = 0, i = 0; y < m.height; ++y)
+        for (int x = 0; x < m.width; ++x, ++i, index += step) {
+            palette_rgb(pal, indices ? indices[i] : index & 0xFFU, bri, rgb);
+            std::memcpy(m.pixel(x, y), rgb, static_cast<std::size_t>(m.bpp));
+        }
+    be_return_nil(vm);
+}
+
+/** @brief Returns the packed 0xRRGGBB palette color of one index; a static method. */
+int PaletteColor(bvm* vm) {
+    // pixmat.color() passes no receiver; an instance call passes it first.
+    const int base = be_isinstance(vm, 1) && !be_isbytes(vm, 1) ? 2 : 1;
+    const int argc = be_top(vm) - base + 1;
+    if (argc != 2 && argc != 3)
+        be_raise(vm, "type_error", "color(pal,index[,brightness])");
+    const auto pal = palette_arg(vm, base);
+    std::uint8_t rgb[3];
+    palette_rgb(pal, static_cast<unsigned>(bounded(vm, base + 1, 0, 255)),
+        static_cast<unsigned>(argc == 3 ? bounded(vm, base + 2, 0, 255) : 255), rgb);
+    be_pushint(vm, static_cast<bint>(rgb[0] << 16 | rgb[1] << 8 | rgb[2]));
+    be_return(vm);
+}
+
+/** @brief Repeats the first @p unit bytes of @p out over @p total bytes. */
+void repeat(std::uint8_t* out, std::size_t total, std::size_t unit) {
+    for (std::size_t done = unit; done < total;) {
+        const auto n = std::min(done, total - done);
+        std::memcpy(out + done, out, n);
+        done += n;
+    }
+}
+
+/** @brief Fills the whole matrix or a clipped rectangle with a packed color. */
+int Fill(bvm* vm) {
+    const int argc = be_top(vm);
+    if (argc != 2 && argc != 6)
+        be_raise(vm, "type_error", "fill(color[,x,y,width,height])");
+    const auto color = static_cast<std::uint32_t>(integer(vm, 2));
+    const auto m = matrix(vm, 1, true, true);
+    const auto r = argc == 6 ? clip(m, bounded(vm, 5, 0, std::numeric_limits<int>::max()),
+                                   bounded(vm, 6, 0, std::numeric_limits<int>::max()),
+                                   integer(vm, 3), integer(vm, 4))
+                             : clip(m, m.width, m.height, 0, 0);
+    if (!r.width || !r.height)
+        be_return_nil(vm);
+    if (!m.bpp) {
+        for (int y = r.dy; y < r.dy + r.height; ++y)
+            for (int x = r.dx; x < r.dx + r.width; ++x)
+                m.put_bit(x, y, color != 0);
+        be_return_nil(vm);
+    }
+    const auto bpp = static_cast<std::size_t>(m.bpp);
+    // Full-width rows form one span; a serpentine row segment is contiguous either way round.
+    const bool whole = r.width == m.width;
+    for (int y = r.dy; y < r.dy + (whole ? 1 : r.height); ++y) {
+        auto* out = std::min(m.pixel(r.dx, y), m.pixel(r.dx + r.width - 1, y));
+        unpack(color, m.bpp, out);
+        const auto rows = static_cast<std::size_t>(whole ? r.height : 1);
+        repeat(out, bpp * static_cast<std::size_t>(r.width) * rows, bpp);
+    }
+    be_return_nil(vm);
+}
+
+/** @brief Moves every pixel toward black or toward a packed color by amount/255. */
+int Fade(bvm* vm) {
+    const int argc = be_top(vm);
+    if (argc != 2 && argc != 3)
+        be_raise(vm, "type_error", "fade(amount[,color])");
+    const auto amount = static_cast<unsigned>(bounded(vm, 2, 0, 255));
+    const auto color = argc == 3 ? static_cast<std::uint32_t>(integer(vm, 3)) : 0U;
+    const auto m = matrix(vm, 1, true, true);
+    byte_format(vm, m);
+    std::uint8_t target[4]{};
+    unpack(color, m.bpp, target);
+    const auto bpp = static_cast<std::size_t>(m.bpp), size = m.size();
+    for (std::size_t i = 0; amount && i < size; i += bpp)
+        for (std::size_t c = 0; c < bpp; ++c)
+            m.data[i + c] = blend(m.data[i + c], target[c], amount);
+    be_return_nil(vm);
+}
+
+/** @brief Runs WLED's blur kernel along one row or column, in place. */
+template <typename At> void blur_line(int count, int bpp, unsigned keep, unsigned seep, At at) {
+    unsigned carry[4]{};
+    std::uint8_t* previous{};
+    for (int n = 0; n < count; ++n) {
+        auto* p = at(n);
+        for (int c = 0; c < bpp; ++c) {
+            const unsigned part = p[c] * seep >> 8;
+            const unsigned cur = (p[c] * keep >> 8) + carry[c];
+            if (previous)
+                previous[c] = static_cast<std::uint8_t>(std::min(previous[c] + part, 255U));
+            p[c] = static_cast<std::uint8_t>(std::min(cur, 255U));
+            carry[c] = part;
+        }
+        previous = p;
+    }
+}
+
+/** @brief Blurs rows, then columns when there are several rows, as WLED's blur2D. */
+int Blur(bvm* vm) {
+    if (be_top(vm) != 2)
+        be_raise(vm, "type_error", "blur(amount)");
+    const auto amount = static_cast<unsigned>(bounded(vm, 2, 0, 255));
+    const auto m = matrix(vm, 1, true, true);
+    byte_format(vm, m);
+    const unsigned keep = 255U - amount, seep = amount >> 1;
+    for (int y = 0; amount && y < m.height; ++y)
+        blur_line(m.width, m.bpp, keep, seep, [&](int x) { return m.pixel(x, y); });
+    for (int x = 0; amount && m.height > 1 && x < m.width; ++x)
+        blur_line(m.height, m.bpp, keep, seep, [&](int y) { return m.pixel(x, y); });
+    be_return_nil(vm);
+}
+
+/** @brief Blends or adds a same-format matrix, clipped to the common top-left area. */
+int Mix(bvm* vm) {
+    const int argc = be_top(vm);
+    if ((argc != 3 && argc != 4) || (argc == 4 && !be_isbool(vm, 4)))
+        be_raise(vm, "type_error", "mix(pixmat,alpha[,add])");
+    const auto alpha = static_cast<unsigned>(bounded(vm, 3, 0, 255));
+    const bool add = argc == 4 && be_tobool(vm, 4);
+    const auto dest = matrix(vm, 1, true, true), src = matrix(vm, 2, false);
+    byte_format(vm, dest);
+    if (dest.bpp != src.bpp)
+        be_raise(vm, "value_error", "unsupported pixmat bpp conversion");
+    if (overlap(dest, src) && (dest.data != src.data || dest.width != src.width ||
+                                  dest.height != src.height || dest.serpentine != src.serpentine))
+        be_raise(vm, "value_error", "overlapping pixmat views require identical layouts");
+    const int width = std::min(dest.width, src.width), height = std::min(dest.height, src.height);
+    auto mix = [&](std::uint8_t* out, const std::uint8_t* in, std::size_t count) {
+        for (std::size_t i = 0; i < count; ++i)
+            out[i] = add ? static_cast<std::uint8_t>(std::min(out[i] + div255(in[i] * alpha), 255U))
+                         : blend(out[i], in[i], alpha);
+    };
+    const auto bpp = static_cast<std::size_t>(dest.bpp);
+    if (dest.width == src.width && dest.serpentine == src.serpentine)
+        mix(dest.data, src.data,
+            bpp * static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
+    else
+        for (int y = 0; y < height; ++y)
+            for (int x = 0; x < width; ++x)
+                mix(dest.pixel(x, y), src.pixel(x, y), bpp);
+    be_return_nil(vm);
+}
+
 const bnfuncinfo methods[] = {{".buf", nullptr}, {".w", nullptr}, {".h", nullptr}, {"init", Init},
     {"deinit", Deinit}, {"width", Width}, {"height", Height}, {"get", Get}, {"set", Set},
-    {"clear", Clear}, {"blit", Blit}, {"scroll", Scroll}, {"buffer", Buffer}, {nullptr, nullptr}};
+    {"clear", Clear}, {"blit", Blit}, {"scroll", Scroll}, {"buffer", Buffer},
+    {"palette", PaletteFill}, {"color", PaletteColor}, {"fill", Fill}, {"fade", Fade},
+    {"blur", Blur}, {"mix", Mix}, {nullptr, nullptr}};
 } // namespace
 
 namespace newmota {

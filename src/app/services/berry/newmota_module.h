@@ -38,6 +38,18 @@ std::size_t snapshot_newmota_callbacks(
     std::uint32_t now, bool timer_tick, NewmotaPendingCallback* due);
 /** @brief Dispatches a copied callback handle through the protected Berry VM. */
 int dispatch_newmota_callback(bvm* vm);
+/** @brief Returns how many `newmota.add_fast_loop()` registrations exist. */
+std::size_t newmota_fast_loop_count();
+/** @brief Selects the fast-loop function at @p slot for the next dispatch.
+ * @return false when @p slot is past the last registration.
+ */
+bool begin_newmota_fast_loop(std::size_t slot);
+/** @brief Calls the selected fast-loop function; run it in a protected call. */
+int dispatch_newmota_fast_loop(bvm* vm);
+/** @brief Ends the selected call; a function that failed is removed, unless it already was.
+ * @return The slot of the next function; removals during the call never skip one.
+ */
+std::size_t end_newmota_fast_loop(bool failed);
 /** @brief Dispatches one native timer event through the registered Berry handler. */
 int dispatch_newmota_timer_event(bvm* vm);
 

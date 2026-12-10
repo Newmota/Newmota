@@ -2413,6 +2413,7 @@ void SynchronizeMqttConfiguration() {
 #endif
 #endif
         berry.poll(now, has_tick(ticks, ScheduledTick::every_50_ms));
+        berry.fast_loop(false);
 #endif
 #if USE_EDGE_CAPTURE
         edges::poll();
@@ -2507,6 +2508,9 @@ void SynchronizeMqttConfiguration() {
         while (static_cast<std::int32_t>(wait_until - platform::monotonic_milliseconds()) > 0) {
 #ifndef NEWMOTA_IMAGE_SAFEBOOT
             PollInputs(platform::monotonic_milliseconds());
+#endif
+#if USE_BERRY
+            berry.fast_loop(true); // Tasmota's FUNC_SLEEP_LOOP: keeps Sleep for everything else
 #endif
             bool work = console.poll(command_processor);
 #if USE_WEB
