@@ -2,7 +2,7 @@
   "chip": "esp32",
   "flash": {
     "size_kb": 4096,
-    "mode": "dio",
+    "mode": "qio",
     "frequency_mhz": 40
   },
   "psram": {

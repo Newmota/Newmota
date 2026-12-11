@@ -165,9 +165,16 @@ Result open(PinId pad, std::size_t bytes, Port& port) {
     config.gpio_num = static_cast<gpio_num_t>(pad.value());
     config.clk_src = RMT_CLK_SRC_DEFAULT;
     config.resolution_hz = 3200000;
-    config.mem_block_symbols = SOC_RMT_MEM_WORDS_PER_CHANNEL;
     config.trans_queue_depth = 1;
+    // 192 symbols as Tasmota's TasmotaLED: one 64-word block gives the refill ISR only about
+    // 40 us, and Wi-Fi interrupts beyond that corrupt bits. Chips with less RMT memory use one
+    // block.
+    config.mem_block_symbols = 192;
     auto error = rmt_new_tx_channel(&config, &channel);
+    if (error != ESP_OK) {
+        config.mem_block_symbols = SOC_RMT_MEM_WORDS_PER_CHANNEL;
+        error = rmt_new_tx_channel(&config, &channel);
+    }
     if (error != ESP_OK)
         return Result::busy;
     std::uint32_t rate{};

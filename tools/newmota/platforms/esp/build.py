@@ -624,6 +624,11 @@ class EspIdfAdapter(PlatformAdapter):
             settings[f"CONFIG_ESP32P4_REV_MIN_{revision}"] = "y"
         if board.get("cpu_cores") == 1:
             settings["CONFIG_FREERTOS_UNICORE"] = "y"
+        else:
+            # As Tasmota's Arduino loop: the app runs on core 1, Wi-Fi stays on core 0, so the
+            # interrupts the app allocates (RMT LED strip refill and others) are not delayed by
+            # Wi-Fi. Single-core chips have no CPU1 choice; Kconfig keeps CPU0 there.
+            settings["CONFIG_ESP_MAIN_TASK_AFFINITY_CPU1"] = "y"
         return settings
 
     def __init__(self, context: BuildContext) -> None:
