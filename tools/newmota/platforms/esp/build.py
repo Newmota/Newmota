@@ -588,6 +588,9 @@ class EspIdfAdapter(PlatformAdapter):
                     "CONFIG_SPIRAM": "y",
                     f"CONFIG_SPIRAM_MODE_{mode_symbol}": "y",
                     "CONFIG_SPIRAM_BOOT_INIT": "y",
+                    # Modules of the same chip come with and without PSRAM (Ulanzi TC001):
+                    # boot without it instead of aborting in cpu_start.
+                    "CONFIG_SPIRAM_IGNORE_NOTFOUND": "y",
                 }
             )
             psram_frequency = psram.get("frequency_mhz")
