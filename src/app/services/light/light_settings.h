@@ -15,6 +15,9 @@
 
 #pragma once
 #include "newmota_features.h"
+#if USE_WS2812
+#include "drivers/led_strip/led_strip.h"
+#endif
 
 #include <array>
 #include <cstddef>
@@ -43,6 +46,9 @@ struct LightSettings final {
     std::uint8_t strip_type{};
     bool strip_reverse{};
     bool strip_alternate{};
+    // PixelsLimit (0 turns the limiter off) and PixelCurrent (one LED at full white).
+    std::uint16_t strip_limit_milliamps{led_strip::kDefaultLimitMilliamps};
+    std::uint8_t strip_led_milliamps{led_strip::kDefaultLedMilliamps};
     std::array<std::array<std::uint8_t, 5>, 4> strip_clock_colors{{
         {{255U, 0U, 255U, 0U, 0U}},
         {{0U, 255U, 0U, 0U, 0U}},
@@ -50,7 +56,7 @@ struct LightSettings final {
         {{0U, 0U, 0U, 0U, 0U}},
     }};
 #else
-    std::array<std::uint8_t, 35> strip_extension_raw{};
+    std::array<std::uint8_t, 38> strip_extension_raw{};
 #endif
     bool strip_extension_present{};
 
@@ -81,7 +87,10 @@ struct LightSettings final {
             || strip_pixels == 0U || strip_pixels > 512U || strip_rotation >= strip_pixels ||
             strip_step_pixels > 255U || strip_width[0] > 4U || strip_width[1] > 31U ||
             strip_width[2] > 31U || strip_width[3] > 31U || strip_height == 0U ||
-            strip_height > 32768U || strip_type > 31U)
+            strip_height > 32768U || strip_type > 31U ||
+            (strip_limit_milliamps != 0U &&
+                strip_limit_milliamps < led_strip::kMinimumLimitMilliamps) ||
+            strip_led_milliamps == 0U || strip_led_milliamps > led_strip::kMaximumLedMilliamps)
 #else
             || scheme > 4U)
 #endif

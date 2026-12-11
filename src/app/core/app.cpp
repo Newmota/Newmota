@@ -1629,6 +1629,28 @@ void SynchronizeMqttConfiguration() {
 }
 #endif
 
+#if defined(NEWMOTA_IMAGE_APPLICATION)
+/** @brief Restarts into the paired Safeboot once the boot count reaches kBootLoopSafebootCount.
+ *
+ * Safeboot does not count, so the counts are cleared first; otherwise the first application boot
+ * after it would return there at once. Before the filesystem mounts only the retained count is
+ * cleared; the persisted one is then stale, and the warm restart out of Safeboot overrides it.
+ */
+void EnterSafebootOnBootLoop() {
+    if (!boot_guard().reached(kBootLoopSafebootCount))
+        return;
+    const auto result = platform::prepare_boot_partition_toggle(platform::AlternateImage::paired);
+    if (result == platform::BootPartitionSwitchResult::prepared) {
+        boot_guard().clear();
+        AddLog(LogLevel::error, "SYS: boot loop after %u quick restarts; restarting in Safeboot",
+            static_cast<unsigned int>(boot_guard().restart().count));
+        platform::restart();
+    }
+    AddLog(LogLevel::error, "SYS: boot loop; Safeboot unavailable (%u)",
+        static_cast<unsigned int>(result));
+}
+#endif
+
 } // namespace
 
 /**
@@ -1668,30 +1690,9 @@ void SynchronizeMqttConfiguration() {
         platform.chip(), platform.sdk_name(), platform.sdk_version(), platform.build_datetime());
     AddLog(LogLevel::info, "CMD: %s", platform::console_status());
 #if defined(NEWMOTA_IMAGE_APPLICATION)
-    if (boot_guard().reached(kBootLoopSafebootCount)) {
-        // Before the filesystem and settings: Tasmota's last step. Safeboot does not count, so
-        // the count is cleared first; otherwise the first application boot after it would
-        // return there at once.
-        const auto result =
-            platform::prepare_boot_partition_toggle(platform::AlternateImage::paired);
-        if (result == platform::BootPartitionSwitchResult::prepared) {
-            boot_guard().clear();
-            AddLog(LogLevel::error,
-                "SYS: boot loop after %u quick restarts; restarting in Safeboot",
-                static_cast<unsigned int>(boot_guard().restart().count));
-            platform::restart();
-        }
-        AddLog(LogLevel::error, "SYS: boot loop; Safeboot unavailable (%u)",
-            static_cast<unsigned int>(result));
-    }
-    if (boot_guard().reduced())
-        AddLog(LogLevel::error,
-            "SYS: boot loop after %u quick restarts; BLE, Matter, LVGL autostart and autoexec.be "
-            "skipped this boot",
-            static_cast<unsigned int>(boot_guard().restart().count));
-    else if (boot_guard().restart().count > 1U)
-        AddLog(LogLevel::info, "SYS: quick restart %u",
-            static_cast<unsigned int>(boot_guard().restart().count));
+    // Before the filesystem, as Tasmota's last step: a crash or hang while mounting still reaches
+    // Safeboot on the retained count.
+    EnterSafebootOnBootLoop();
 #endif
 #if USE_BERRY_EXTENSIONS
     begin_extension_markers(); // Before any extension runs.
@@ -1754,6 +1755,34 @@ void SynchronizeMqttConfiguration() {
         platform::restart();
         break;
     }
+#if defined(NEWMOTA_IMAGE_APPLICATION)
+    {
+        // After the settings, because SetOption65 decides whether power-on and brownout resets
+        // count; a crash before here counts in the retained count only. The combined count then
+        // decides Safeboot again and every later reduced-boot check.
+        const auto retained = boot_guard().restart().count;
+        std::uint8_t power_cycles_disabled = 0U; // SetOption65, as Tasmota's fast power cycle
+        (void)settings.option(65U, power_cycles_disabled);
+        boot_guard().count_persisted(power_cycles_disabled == 0U);
+        if (boot_guard().restart().count != retained)
+            EnterSafebootOnBootLoop();
+    }
+    if (boot_guard().reduced())
+        AddLog(LogLevel::error,
+            "SYS: boot loop after %u quick restarts; BLE, Matter, LVGL autostart and autoexec.be "
+            "skipped this boot",
+            static_cast<unsigned int>(boot_guard().restart().count));
+    else if (boot_guard().restart().count > 1U)
+        AddLog(LogLevel::info, "SYS: quick restart %u",
+            static_cast<unsigned int>(boot_guard().restart().count));
+#if USE_WS2812
+    // Before any strip opens: a strip that draws the supply down is a likely cause of the loop.
+    if (boot_guard().reduced()) {
+        led_strip::set_dark(true);
+        AddLog(LogLevel::error, "SYS: boot loop; LED strips stay dark this boot");
+    }
+#endif
+#endif
 
 #if USE_STATE_TEXT
     bind_state_text(settings);

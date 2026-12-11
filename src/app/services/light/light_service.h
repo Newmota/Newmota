@@ -49,6 +49,10 @@ class LightService final {
     [[nodiscard]] std::uint8_t option(std::uint16_t index) const;
     /** @brief Changes the addressable pixel type when the configured driver allows it. */
     [[nodiscard]] platform::PwmResult pixel_type(std::uint8_t type);
+    /** @brief Saves and applies the strip power limiter (PixelsLimit, PixelCurrent); it covers
+     * every strip, so it needs no configured Light. */
+    [[nodiscard]] platform::PwmResult strip_power_limit(
+        std::uint16_t limit_milliamps, std::uint8_t led_milliamps);
 
 #if USE_LED_DRIVER
     /** @brief Returns the LED driver chip that owns the Light, or nullptr. */

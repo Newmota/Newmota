@@ -119,7 +119,111 @@ class BootRecordReader final : public RecordSlotReader {
            filesystem::MutationResult::succeeded;
 }
 
+/** The two quick-restart slots; the generation is separate, as the count goes back to 0. */
+constexpr RecordSlots kQuickSlots{"/.newmota/quick.a", "/.newmota/quick.b"};
+constexpr std::array<std::uint8_t, 4> kQuickMagic{'N', 'M', 'Q', 'R'};
+
+/** @brief Encodes one CRC-protected quick-restart record. */
+[[nodiscard]] std::array<std::uint8_t, kRecordSize> encode_quick_record(
+    const std::uint8_t count, const std::uint32_t generation) {
+    std::array<std::uint8_t, kRecordSize> record{};
+    for (std::size_t index = 0; index < kQuickMagic.size(); ++index) {
+        record[index] = kQuickMagic[index];
+    }
+    write_u16(record.data() + 4U, kFormatVersion);
+    record[6] = count;
+    write_u32(record.data() + 8U, generation);
+    const auto raw = support::crc32_update(support::kCrc32InitialState, record.data(), kCrcOffset);
+    write_u32(record.data() + kCrcOffset, support::crc32_finalize(raw));
+    return record;
+}
+
+/** @brief Accepts valid quick-restart records and keeps the count of the newest. */
+class QuickRecordReader final : public RecordSlotReader {
+  public:
+    bool check(const std::uint8_t, const std::uint8_t* const bytes, const std::size_t size,
+        std::uint32_t& generation) override {
+        if (size != kRecordSize || read_u16(bytes + 4U) != kFormatVersion || bytes[7] != 0U) {
+            return false;
+        }
+        for (std::size_t index = 0; index < kQuickMagic.size(); ++index) {
+            if (bytes[index] != kQuickMagic[index]) {
+                return false;
+            }
+        }
+        const auto raw = support::crc32_update(support::kCrc32InitialState, bytes, kCrcOffset);
+        if (support::crc32_finalize(raw) != read_u32(bytes + kCrcOffset)) {
+            return false;
+        }
+        generation = read_u32(bytes + 8U);
+        return true;
+    }
+
+    void keep(const std::uint8_t, const std::uint8_t* const bytes, const std::size_t) override {
+        count = bytes[6];
+    }
+
+    std::uint8_t count{};
+};
+
 } // namespace
+
+bool QuickRestartRecord::load() {
+    available_ = false;
+    count_ = 0U;
+    if (!filesystem::is_mounted() ||
+        filesystem::ensure_directory(kSettingsDirectory) != filesystem::MutationResult::succeeded) {
+        return false;
+    }
+    std::array<std::uint8_t, kRecordSize> buffer{};
+    QuickRecordReader reader;
+    const auto stored = kQuickSlots.load(buffer.data(), buffer.size(), reader);
+    if (!stored.readable()) {
+        return false;
+    }
+    // A damaged record reads as 0: a lost count only delays the fallback.
+    slot_ = stored.slot;
+    generation_ = stored.generation;
+    count_ = stored.loaded() ? reader.count : 0U;
+    available_ = true;
+    return true;
+}
+
+platform::FastRestartInfo QuickRestartRecord::begin(const platform::FastRestartInfo retained,
+    const platform::RestartReason reason, const bool count_power_cycles) {
+    if (!load()) {
+        return retained;
+    }
+    const bool power_cycle =
+        reason == platform::RestartReason::power_on || reason == platform::RestartReason::brownout;
+    if (reason == platform::RestartReason::deep_sleep || (power_cycle && !count_power_cycles)) {
+        clear();
+        return retained;
+    }
+    if (retained.available && !power_cycle) {
+        store(retained.count);
+        return retained;
+    }
+    const auto count = count_ == UINT8_MAX ? count_ : static_cast<std::uint8_t>(count_ + 1U);
+    store(count);
+    // Counted even when the write failed: the next boot then only sees the older count.
+    return {retained.count > count ? retained.count : count, true};
+}
+
+void QuickRestartRecord::store(const std::uint8_t count) {
+    if (!available_ || count == count_) {
+        return;
+    }
+    const auto generation = next_generation(generation_);
+    const auto record = encode_quick_record(count, generation);
+    if (kQuickSlots.write(slot_, record.data(), record.size()) !=
+        filesystem::MutationResult::succeeded) {
+        return;
+    }
+    slot_ = RecordSlots::target(slot_);
+    generation_ = generation;
+    count_ = count;
+}
 
 bool BootCounter::initialize(const bool increment) {
     count_ = 0U;

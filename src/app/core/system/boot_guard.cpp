@@ -37,6 +37,11 @@ void BootGuard::begin(const std::uint32_t now) {
     stable_ = false;
 }
 
+/** @brief Takes the persisted count into this boot's count. */
+void BootGuard::count_persisted(const bool count_power_cycles) {
+    restart_ = persisted_.begin(restart_, platform::restart_reason(), count_power_cycles);
+}
+
 /** @brief Ends quick-restart tracking after the stable window. */
 void BootGuard::poll(const std::uint32_t now) {
     if (stable_ || !DeadlineReached(now, stable_deadline_))
@@ -51,6 +56,7 @@ void BootGuard::clear() {
     // An unbought RP2350 trial image reverts on the first quick restart, so a boot loop that
     // reaches Safeboot never confirms one here.
     platform::mark_boot_stable();
+    persisted_.clear();
     stable_ = true;
 }
 

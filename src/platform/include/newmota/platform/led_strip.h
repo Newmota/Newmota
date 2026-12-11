@@ -67,10 +67,25 @@ inline constexpr std::size_t wire_size(std::size_t pixels, bool rgbw, Wire forma
  * @param rgbw Whether to encode the fourth white channel.
  * @param white_first Whether the white channel precedes RGB channels.
  * @param format Wire format the native adapter takes.
+ * @param scale Brightness applied to every channel on the wire: 255 sends the pixels unchanged,
+ *        0 sends black. @p pixels are never changed.
  * @return The encoding result.
  */
 Result encode(const std::uint8_t*, std::size_t, Order, bool reverse, std::uint8_t*, std::size_t,
-    bool rgbw, bool white_first, Wire format);
+    bool rgbw, bool white_first, Wire format, std::uint8_t scale);
+/** @brief Changes the brightness of an encoded frame in place, as encode() with another scale.
+ *
+ * Works on the wire bytes alone, so a frame can be sent again at a new scale without its pixels.
+ * Values dimmed before lose precision when they are raised again.
+ * @param frame Wire buffer holding a frame encode() wrote.
+ * @param values Channel values in that frame: pixels times pixel_size().
+ * @param format Wire format of the frame.
+ * @param from Scale the frame was encoded or last rescaled with.
+ * @param to New scale.
+ * @return The rescale result.
+ */
+Result rescale(
+    std::uint8_t* frame, std::size_t values, Wire format, std::uint8_t from, std::uint8_t to);
 /** @brief Opens a native port for the application task.
  *
  * SDK and IRQ work must not access VM storage. A `failed` result leaves hardware

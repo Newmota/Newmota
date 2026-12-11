@@ -35,6 +35,13 @@ struct State {
     std::size_t capacity{};   // pixels the port and the wire buffer hold
     std::size_t bytes{};      // size of the work buffer
     std::size_t wire_bytes{}; // size of the wire buffer and the port's largest frame
+    // The newest frame sent: its channel sum, pixels (0 before one) and channels, for its estimate.
+    std::uint32_t sent_sum{};
+    std::size_t sent_pixels{};
+    std::uint8_t sent_channels{};
+    std::uint8_t scale{255U}; // brightness scale the wire buffer holds
+    bool sent{};              // the wire buffer still holds that frame
+    bool rescale{};           // that frame waits to be sent again at a new scale
     bool faulted{}, pending{};
     void* fault_context{};
     FaultHandler fault_handler{};
@@ -44,6 +51,9 @@ struct State {
  * separate allocations owned by each state. */
 support::SlotTable<State, kCapacity> states;
 BufferHook buffer_hook{};
+std::uint16_t limit_milliamps{kDefaultLimitMilliamps};
+std::uint8_t led_milliamps{kDefaultLedMilliamps};
+bool dark_frames{};
 // Never reuse generations within this service.
 std::uint32_t generation{1};
 // The longest frame, with its reset, takes about 21 ms.
@@ -58,6 +68,33 @@ State* state(Handle h) {
         return nullptr;
     auto& s = states[h.slot];
     return s.handle.generation == h.generation ? &s : nullptr;
+}
+
+/** @brief The estimated current of a strip's newest frame; 0 before one. */
+std::uint32_t frame_milliamps(const State& s) {
+    return s.sent_pixels
+               ? estimate_milliamps(s.sent_sum, s.sent_pixels, s.sent_channels, led_milliamps)
+               : 0U;
+}
+
+/** @brief The scale for every strip: WLED's global ABL over the newest frame of each strip,
+ * with @p frame taking the place of @p replaced's. */
+std::uint8_t budget_scale(const State* const replaced, const std::uint32_t frame) {
+    if (dark_frames)
+        return 0U;
+    std::uint32_t milliamps = frame;
+    for (const auto& s : states)
+        if (&s != replaced && s.handle.generation && !s.faulted)
+            milliamps += frame_milliamps(s);
+    return limit_scale(milliamps, limit_milliamps);
+}
+
+/** @brief Marks every strip whose wire buffer holds a frame at another scale than @p scale for
+ * sending again; @p except has just been sent. */
+void mark_rescale(const State* const except, const std::uint8_t scale) {
+    for (auto& s : states)
+        if (&s != except && s.handle.generation && !s.faulted && s.sent && s.scale != scale)
+            s.rescale = true;
 }
 
 void release_unused() {
@@ -149,6 +186,9 @@ Result grow(State& s, const std::size_t count, const bool rgbw) {
         std::free(s.allocation);
         s.pixels = pixels;
         s.wire = wire;
+        // The new wire buffer holds no frame; the estimate stays until the next one.
+        s.sent = false;
+        s.rescale = false;
         s.allocation = allocation;
         s.capacity = capacity;
         s.bytes = bytes;
@@ -330,20 +370,76 @@ Result show(Handle h) {
         return result;
     const auto format = native::wire();
     const auto size = native::wire_size(s->config.count, s->config.rgbw, format);
+    // WLED's global ABL: one scale from this frame and the newest frame of every other strip.
+    const auto channels = native::pixel_size(s->config.rgbw);
+    const auto sum = channel_sum(s->pixels, s->config.count * channels);
+    const auto scale =
+        budget_scale(s, estimate_milliamps(sum, s->config.count, channels, led_milliamps));
     auto result = native::encode(s->pixels, s->config.count, s->config.order, s->config.reverse,
-        s->wire, size, s->config.rgbw, s->config.white_first, format);
+        s->wire, size, s->config.rgbw, s->config.white_first, format, scale);
     if (result == Result::success)
         result = native::transmit(s->port, s->wire, size);
     if (result == Result::failed)
         fault(*s);
-    if (result == Result::success)
+    if (result == Result::success) {
         s->pending = false;
+        s->rescale = false;
+        s->sent = true;
+        s->sent_sum = sum;
+        s->sent_pixels = s->config.count;
+        s->sent_channels = static_cast<std::uint8_t>(channels);
+        s->scale = scale;
+        // Only a new frame marks the others; a resend marks nobody, so nothing ping-pongs.
+        mark_rescale(s, scale);
+    }
     return result;
 }
 
+void set_power_limit(const std::uint16_t limit, const std::uint8_t led) {
+    if (limit == limit_milliamps && led == led_milliamps)
+        return;
+    limit_milliamps = limit;
+    led_milliamps = led;
+    mark_rescale(nullptr, budget_scale(nullptr, 0U));
+}
+
+void set_dark(const bool dark) {
+    if (dark == dark_frames)
+        return;
+    dark_frames = dark;
+    mark_rescale(nullptr, budget_scale(nullptr, 0U));
+}
+
+/** @brief Sends a strip's last frame again at the current scale from the wire buffer alone, as
+ * the work buffer may be half drawn. Nothing is estimated and no other strip is marked. */
+void resend(State& s) {
+    s.rescale = false;
+    const auto scale = budget_scale(nullptr, 0U);
+    if (!s.sent || scale == s.scale)
+        return;
+    const auto format = native::wire();
+    const auto values = s.sent_pixels * s.sent_channels;
+    const auto size =
+        format == native::Wire::bytes ? values : values * 4U + 2U * native::kResetBytes;
+    auto result = native::rescale(s.wire, values, format, s.scale, scale);
+    if (result == Result::success) {
+        s.scale = scale;
+        result = native::transmit(s.port, s.wire, size);
+    }
+    if (result == Result::failed)
+        fault(s);
+}
+
 void poll() {
-    for (auto& s : states)
-        if (s.handle.generation && s.pending && !s.faulted && readiness(s) == Result::success)
+    for (auto& s : states) {
+        if (!s.handle.generation || s.faulted || !(s.pending || s.rescale) ||
+            readiness(s) != Result::success)
+            continue;
+        // A queued frame is new and takes the current scale itself.
+        if (s.pending)
             (void)show(s.handle);
+        else
+            resend(s);
+    }
 }
 } // namespace newmota::led_strip

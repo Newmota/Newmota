@@ -122,9 +122,13 @@ constexpr std::uint16_t kOtaUpdateSize = 1 + Settings::kOtaUrlCapacity + 1;
 constexpr std::uint16_t kLightTag = 14;
 // A build without WS2812 writes V1 until it has strip fields to keep; V2 adds them.
 constexpr std::uint16_t kLightV1Size = 4 + 2 + 32 + 5 + 2 + 5 + 1 + 64 + 40 + 5 + 2;
-constexpr std::uint16_t kLightV2ExtensionSize = 6 + 4 + 2 + 1 + 2 + (4 * 5);
+constexpr std::uint16_t kLightV2ExtensionSize = 6 + 4 + 2 + 1 + 2 + (4 * 5) + 3;
 constexpr std::uint16_t kLightV2Size = kLightV1Size + kLightV2ExtensionSize;
 constexpr std::uint16_t kLightSize = kLightV2Size;
+#if !USE_WS2812
+static_assert(
+    std::tuple_size_v<decltype(LightSettings::strip_extension_raw)> == kLightV2ExtensionSize);
+#endif
 #if USE_SENSOR_SETTINGS
 constexpr std::uint16_t kSensorsSize = SensorSettings::kMaximumDriverId / 8;
 constexpr RecordSlots kSensorSlots{"/.newmota/sensors.a", "/.newmota/sensors.b"};
@@ -738,6 +742,9 @@ class SensorSettingsReader final : public RecordSlotReader {
         for (const auto& color : data.light.strip_clock_colors)
             for (const auto channel : color)
                 output[position++] = channel;
+        write_u16(output.data() + position, data.light.strip_limit_milliamps);
+        position += 2;
+        output[position++] = data.light.strip_led_milliamps;
 #else
         std::copy(data.light.strip_extension_raw.begin(), data.light.strip_extension_raw.end(),
             output.begin() + position);
@@ -1638,6 +1645,9 @@ void canonicalize_hardware(HardwareConfiguration& configuration) {
                 for (auto& color : light.strip_clock_colors)
                     for (auto& channel : color)
                         channel = input[position++];
+                light.strip_limit_milliamps = read_u16(input + position);
+                position += 2;
+                light.strip_led_milliamps = input[position++];
 #else
                 std::copy_n(
                     input + position, kLightV2ExtensionSize, light.strip_extension_raw.begin());
@@ -3610,6 +3620,8 @@ SettingsUpdateResult Settings::set_light_settings(
         old.strip_height == value.strip_height && old.strip_type == value.strip_type &&
         old.strip_reverse == value.strip_reverse && old.strip_alternate == value.strip_alternate &&
         old.strip_clock_colors == value.strip_clock_colors &&
+        old.strip_limit_milliamps == value.strip_limit_milliamps &&
+        old.strip_led_milliamps == value.strip_led_milliamps &&
 #else
         old.strip_extension_raw == value.strip_extension_raw &&
 #endif

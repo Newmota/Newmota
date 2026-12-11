@@ -36,6 +36,22 @@ successive blank-separated colors; as in Tasmota, the end of the strip or the fi
 does not parse ends the list, and the reply is the indexed pixel. `Pixels` count changes clear
 the strip; as in Tasmota, power stays as it was. Tasmota clears on every `Pixels` command. Pixel buffers and effect samples are not persisted.
 
+A power limiter, WLED's automatic brightness limiter, covers every strip: the Light, Berry
+`led_strip` and extensions. `PixelsLimit <mA>` sets the supply budget (default 850, `0` turns
+it off; as in WLED, a nonzero value below 250 becomes 250) and `PixelCurrent <mA>` the current of
+one LED at full white (1–100, default 55 for WS2812B). Both are saved with the Light settings, need
+no configured Light, and reply like the other scalar commands (`{"PixelsLimit":850}`). As WLED's
+global limit, each frame's current is estimated as the sum of its channel bytes times
+`PixelCurrent / (channels * 255)` plus 1 mA standby per LED; the controller's own 120 mA (WLED's
+`MA_FOR_ESP` for ESP32, one value for every platform) comes off the limit, and the rest is shared
+by all strips from the newest estimate of each. Over budget, the frame is scaled by
+`budget * 255 / estimate + 1` while it is encoded into the wire buffer; the work buffer, which
+Berry reads back, is never changed. Each new frame then sends the other strips' last frames again
+at the new scale, rescaled on the wire bytes alone, so a buffer a script is still drawing is never
+sent; only new frames estimate current and trigger these resends, so they settle at once.
+`PixelsLimit` and `PixelCurrent` changes resend every strip the same way. In a reduced boot after a boot loop every strip stays dark: frames are
+sent black, because a strip that draws the supply down restarts the device early in every boot.
+
 Schemes 0–4 retain the common Light behavior. Strip schemes are clock (5),
 incandescent (6), RGB (7), Christmas (8), Hanukkah (9), Kwanzaa (10), rainbow (11),
 fire (12), stairs (13), and clear/manual (14). Width, Fade, Speed and StepPixels

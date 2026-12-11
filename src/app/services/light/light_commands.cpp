@@ -563,6 +563,38 @@ CommandStatus dispatch_light(
         }
         return scalar(output, "PixelType", light.intent().strip_type);
     }
+    // WLED's automatic brightness limiter; it covers Berry strips too, so no Light is needed.
+    if (support::ascii_iequals(request.name, "pixelslimit")) {
+        if (!scalar_index(request))
+            return CommandStatus::invalid;
+        if (!request.is_query()) {
+            std::uint32_t value = 0U;
+            if (!number(request, UINT16_MAX, value))
+                return CommandStatus::invalid;
+            // As WLED: a nonzero limit below the minimum is raised to it.
+            if (value != 0U && value < led_strip::kMinimumLimitMilliamps)
+                value = led_strip::kMinimumLimitMilliamps;
+            const auto applied = light.strip_power_limit(
+                static_cast<std::uint16_t>(value), light.intent().strip_led_milliamps);
+            if (applied != platform::PwmResult::success)
+                return result(applied, output);
+        }
+        return scalar(output, "PixelsLimit", light.intent().strip_limit_milliamps);
+    }
+    if (support::ascii_iequals(request.name, "pixelcurrent")) {
+        if (!scalar_index(request))
+            return CommandStatus::invalid;
+        if (!request.is_query()) {
+            std::uint32_t value = 0U;
+            if (!number(request, led_strip::kMaximumLedMilliamps, value) || value == 0U)
+                return CommandStatus::invalid;
+            const auto applied = light.strip_power_limit(
+                light.intent().strip_limit_milliamps, static_cast<std::uint8_t>(value));
+            if (applied != platform::PwmResult::success)
+                return result(applied, output);
+        }
+        return scalar(output, "PixelCurrent", light.intent().strip_led_milliamps);
+    }
     if (support::ascii_iequals(request.name, "rotation")) {
         if (!light.addressable() || !scalar_index(request))
             return CommandStatus::invalid;

@@ -113,6 +113,9 @@ void LightService::initialize(
     }
 #endif
 #if USE_WS2812
+    // Before any strip opens; Berry strips without a configured Light share the limit.
+    led_strip::set_power_limit(settings.light_settings().strip_limit_milliamps,
+        settings.light_settings().strip_led_milliamps);
     if (const auto* binding = tuya_ ? nullptr : hardware.find_function(PinRole::led_strip, 1U);
         chip && binding) {
         AddLog(LogLevel::error, "LGT: LED driver chip and WS2812 both assigned, Light disabled");
@@ -1276,6 +1279,26 @@ platform::PwmResult LightService::pixel_type(const std::uint8_t type) {
     return result;
 #else
     (void)type;
+    return platform::PwmResult::unsupported_route;
+#endif
+}
+
+platform::PwmResult LightService::strip_power_limit(
+    const std::uint16_t limit_milliamps, const std::uint8_t led_milliamps) {
+#if USE_WS2812
+    auto next = intent();
+    next.strip_limit_milliamps = limit_milliamps;
+    next.strip_led_milliamps = led_milliamps;
+    const auto saved = settings_->set_light_settings(next);
+    if (saved == SettingsUpdateResult::invalid)
+        return platform::PwmResult::invalid_request;
+    if (saved == SettingsUpdateResult::failed)
+        return platform::PwmResult::native_failure;
+    led_strip::set_power_limit(limit_milliamps, led_milliamps);
+    return platform::PwmResult::success;
+#else
+    (void)limit_milliamps;
+    (void)led_milliamps;
     return platform::PwmResult::unsupported_route;
 #endif
 }

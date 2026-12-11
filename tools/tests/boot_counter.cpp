@@ -32,6 +32,11 @@ using newmota::test_support::FakeSlot;
     return value;
 }
 
+/** @brief Returns the quick-restart count stored in a slot, or 0xFF for a missing slot. */
+[[nodiscard]] unsigned quick_count_of(const FakeSlot& file) {
+    return file.present && file.size == 16U ? file.bytes[6] : 0xFFU;
+}
+
 /** @brief Clears the fixed filesystem fixture. */
 void clear_files() {
     fake_filesystem().reset("/.newmota/boot.a", "/.newmota/boot.b");
@@ -87,6 +92,79 @@ int main() {
     BootCounter rejected;
     expect(!rejected.initialize() && !rejected.status().available,
         "corrupt sole record is rejected without inventing a count", failures);
+
+    // The quick-restart record: one write per counted boot, one when the boot is stable.
+    using platform::FastRestartInfo;
+    using platform::RestartReason;
+    constexpr FastRestartInfo kNone{};          // no retained count (Beken, Bouffalo, ...)
+    constexpr FastRestartInfo kFresh{1U, true}; // retained count after a power-on reset
+    const auto total_writes = [&files] { return files[0].writes + files[1].writes; };
+    fake_filesystem().reset("/.newmota/quick.a", "/.newmota/quick.b");
+    QuickRestartRecord quick;
+    auto info = quick.begin(kFresh, RestartReason::power_on, true);
+    expect(
+        info.count == 1U && info.available && quick_count_of(files[0]) == 1U && !files[1].present,
+        "first power-on stores one in slot A", failures);
+    QuickRestartRecord power_loss;
+    info = power_loss.begin(kFresh, RestartReason::brownout, true);
+    expect(info.count == 2U && info.available && quick_count_of(files[1]) == 2U,
+        "a brownout before the stable window counts on over the retained one", failures);
+    power_loss.clear();
+    expect(quick_count_of(files[0]) == 0U && files[0].writes == 2U,
+        "the stable boot stores zero in the older slot", failures);
+    power_loss.clear();
+    expect(
+        files[0].writes == 2U && files[1].writes == 1U, "a second clear writes nothing", failures);
+
+    QuickRestartRecord unknown;
+    info = unknown.begin(kNone, RestartReason::unknown, true);
+    expect(info.count == 1U && info.available && quick_count_of(files[1]) == 1U,
+        "without a retained count every boot counts", failures);
+    QuickRestartRecord warm;
+    info = warm.begin({3U, true}, RestartReason::software, true);
+    expect(info.count == 3U && quick_count_of(files[0]) == 3U,
+        "a warm restart keeps the retained count and stores it", failures);
+    QuickRestartRecord after_safeboot;
+    info = after_safeboot.begin(kFresh, RestartReason::software, true);
+    expect(info.count == 1U && quick_count_of(files[1]) == 1U,
+        "a warm restart out of Safeboot overrides a stale record", failures);
+    QuickRestartRecord same;
+    auto writes = total_writes();
+    info = same.begin(kFresh, RestartReason::panic, true);
+    expect(info.count == 1U && total_writes() == writes, "storing the stored count writes nothing",
+        failures);
+
+    QuickRestartRecord disabled;
+    info = disabled.begin(kFresh, RestartReason::power_on, false);
+    expect(info.count == 1U && quick_count_of(files[0]) == 0U,
+        "SetOption65 1: a power-on reset is not counted and clears the record", failures);
+    QuickRestartRecord disabled_unretained;
+    info = disabled_unretained.begin(kNone, RestartReason::power_on, false);
+    expect(!info.available && info.count == 0U,
+        "SetOption65 1 without a retained count leaves no count", failures);
+
+    QuickRestartRecord counted;
+    (void)counted.begin(kNone, RestartReason::unknown, true);
+    QuickRestartRecord wake;
+    info = wake.begin(kFresh, RestartReason::deep_sleep, true);
+    expect(info.count == 1U && info.available && quick_count_of(files[0]) == 0U,
+        "a deep-sleep wake keeps the retained count and clears the record", failures);
+    QuickRestartRecord wake_unretained;
+    writes = total_writes();
+    info = wake_unretained.begin(kNone, RestartReason::deep_sleep, true);
+    expect(!info.available && total_writes() == writes,
+        "a wake without a retained count reports none and writes nothing", failures);
+
+    files[0].bytes[0] ^= 0x01U;
+    files[1].bytes[0] ^= 0x01U;
+    QuickRestartRecord damaged;
+    info = damaged.begin(kNone, RestartReason::unknown, true);
+    expect(info.count == 1U && info.available, "damaged records count from zero", failures);
+    fake_filesystem().available = false;
+    QuickRestartRecord unmounted;
+    info = unmounted.begin({2U, true}, RestartReason::power_on, true);
+    expect(info.count == 2U && info.available, "without the filesystem the retained count stays",
+        failures);
 
     if (failures == 0) {
         std::puts("Boot counter tests passed");

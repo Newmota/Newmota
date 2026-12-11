@@ -329,7 +329,7 @@ void begin_extension_markers() {
     active_marker = 0U;
 }
 
-/** @brief Skipped after a boot loop, as autoexec.be; without a retained boot count it runs. */
+/** @brief Skipped after a boot loop, as autoexec.be; without a kept boot count it runs. */
 void ExtensionService::poll() {
     if (done_) {
         return;

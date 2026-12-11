@@ -15,6 +15,9 @@
 #pragma once
 #include "newmota/platform/led_strip.h"
 
+#include <cstddef>
+#include <cstdint>
+
 namespace newmota::led_strip {
 using platform::led_strip::Order;
 using platform::led_strip::Result;
@@ -92,4 +95,76 @@ Result buffer(Handle, Buffer&);
 Result show(Handle);
 /** @brief Sends frames queued while a transfer was running and reports faults. */
 void poll();
+
+/** @brief Default PixelsLimit in mA, WLED's ABL_MILLIAMPS_DEFAULT. */
+inline constexpr std::uint16_t kDefaultLimitMilliamps = 850U;
+/** @brief Smallest nonzero PixelsLimit in mA; WLED raises lower limits to it. */
+inline constexpr std::uint16_t kMinimumLimitMilliamps = 250U;
+/** @brief Default PixelCurrent in mA per LED at full white, WLED's LED_MILLIAMPS_DEFAULT
+ * (WS2812B). */
+inline constexpr std::uint8_t kDefaultLedMilliamps = 55U;
+/** @brief Largest PixelCurrent in mA, as WLED's LED_MILLIAMPS_DEFAULT range. */
+inline constexpr std::uint8_t kMaximumLedMilliamps = 100U;
+/** @brief Current of the controller itself, taken from PixelsLimit before the strips share it.
+ *
+ * WLED's MA_FOR_ESP for ESP32 (120 mA). One value for every platform: the ESP8266 figure (80 mA)
+ * has no target here, and the other chips draw less, so the strips stay below the limit.
+ */
+inline constexpr std::uint32_t kControllerMilliamps = 120U;
+
+/** @brief Sums the channel bytes of a frame, the input of estimate_milliamps().
+ * @param pixels Work buffer.
+ * @param bytes Its size: pixels times pixel size.
+ */
+[[nodiscard]] inline std::uint32_t channel_sum(
+    const std::uint8_t* const pixels, const std::size_t bytes) {
+    std::uint32_t sum = 0U;
+    for (std::size_t i = 0U; i < bytes; ++i)
+        sum += pixels[i];
+    return sum;
+}
+
+/** @brief Estimates one frame's current as WLED's BusDigital::estimateCurrent.
+ *
+ * Every channel at 255 draws @p led_milliamps per LED; each LED adds 1 mA standby.
+ * @param sum channel_sum() of the frame.
+ * @param count Pixels in the frame.
+ * @param pixel_size Channels per pixel, 3 or 4.
+ * @return Estimated current in mA.
+ */
+[[nodiscard]] inline std::uint32_t estimate_milliamps(const std::uint32_t sum,
+    const std::size_t count, const std::size_t pixel_size, const std::uint8_t led_milliamps) {
+    // At most 512 * 4 * 255 * 100, well inside 32 bits.
+    return static_cast<std::uint32_t>(sum * led_milliamps / (pixel_size * 255U) + count);
+}
+
+/** @brief The brightness scale that keeps @p milliamps within @p limit_milliamps, as WLED's
+ * BusManager::applyABL with a global limit.
+ * @param milliamps Estimated current of all strips.
+ * @param limit_milliamps PixelsLimit; 0 turns the limiter off.
+ * @return 255 within the budget, otherwise budget * 255 / estimate + 1 (at least 1).
+ */
+[[nodiscard]] inline std::uint8_t limit_scale(
+    const std::uint32_t milliamps, const std::uint16_t limit_milliamps) {
+    if (limit_milliamps == 0U)
+        return 255U;
+    const std::uint32_t budget =
+        limit_milliamps > kControllerMilliamps ? limit_milliamps - kControllerMilliamps : 1U;
+    if (milliamps <= budget)
+        return 255U;
+    return static_cast<std::uint8_t>(budget * 255U / milliamps + 1U);
+}
+
+/** @brief Sets the power limiter (PixelsLimit, PixelCurrent) for every strip.
+ *
+ * The limit is shared by all open strips: each frame is scaled while it is encoded, from the sum
+ * of the newest estimate of every strip. Each show() then sends the other strips' last frames
+ * again at the new scale, rescaled on the wire, so a script drawing into its buffer is never
+ * sent half drawn. A change here does the same for every strip.
+ * @param limit_milliamps Supply budget in mA including the controller; 0 turns it off.
+ * @param led_milliamps Current of one LED at full white in mA.
+ */
+void set_power_limit(std::uint16_t limit_milliamps, std::uint8_t led_milliamps);
+/** @brief Keeps every strip dark (black frames) while @p dark, as in a reduced boot. */
+void set_dark(bool dark);
 } // namespace newmota::led_strip

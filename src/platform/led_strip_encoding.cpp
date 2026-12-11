@@ -16,8 +16,32 @@
 #include <cstring>
 
 namespace newmota::platform::led_strip {
+namespace {
+/** @brief Writes one channel value in @p format and advances @p cursor. */
+void put(std::uint8_t*& cursor, const unsigned value, const bool symbols) {
+    if (!symbols) {
+        *cursor++ = static_cast<std::uint8_t>(value);
+        return;
+    }
+    for (int bit = 7; bit > 0; bit -= 2)
+        *cursor++ = static_cast<std::uint8_t>(
+            ((value & (1U << bit) ? 0xc : 0x8) << 4) | (value & (1U << (bit - 1)) ? 0xc : 0x8));
+}
+
+/** @brief Reads one channel value written by put(). */
+unsigned get(const std::uint8_t* cursor, const bool symbols) {
+    if (!symbols)
+        return *cursor;
+    unsigned value = 0U;
+    for (unsigned byte = 0U; byte < 4U; ++byte, ++cursor)
+        value = (value << 2U) | ((*cursor & 0x40U) ? 2U : 0U) | ((*cursor & 0x04U) ? 1U : 0U);
+    return value;
+}
+} // namespace
+
 Result encode(const std::uint8_t* pixels, std::size_t count, Order order, bool reverse,
-    std::uint8_t* output, std::size_t capacity, bool rgbw, bool white_first, Wire format) {
+    std::uint8_t* output, std::size_t capacity, bool rgbw, bool white_first, Wire format,
+    const std::uint8_t scale) {
     if (!pixels || !output || !count || count > kMaximumPixels ||
         unsigned(order) > unsigned(Order::bgr) || capacity < wire_size(count, rgbw, format))
         return Result::invalid_argument;
@@ -27,26 +51,35 @@ Result encode(const std::uint8_t* pixels, std::size_t count, Order order, bool r
     if (symbols)
         std::memset(output, 0, wire_size(count, rgbw, format));
     auto* cursor = output + (symbols ? kResetBytes : 0U);
-    const auto put = [&cursor, symbols](const unsigned value) {
-        if (!symbols) {
-            *cursor++ = static_cast<std::uint8_t>(value);
-            return;
-        }
-        for (int bit = 7; bit > 0; bit -= 2)
-            *cursor++ = static_cast<std::uint8_t>(
-                ((value & (1U << bit) ? 0xc : 0x8) << 4) | (value & (1U << (bit - 1)) ? 0xc : 0x8));
-    };
+    // (value * (scale + 1)) >> 8 keeps 255 exact and makes 0 black.
+    const unsigned factor = scale + 1U;
     const auto size = pixel_size(rgbw);
     for (std::size_t i = 0; i < count; ++i) {
         // RGBW pixels hold W first, then R G B, as in Tasmota's work buffer.
         const auto* p = pixels + (reverse ? count - 1 - i : i) * size;
         const auto* rgb = p + (rgbw ? 1 : 0);
         if (rgbw && white_first)
-            put(p[0]);
+            put(cursor, (p[0] * factor) >> 8U, symbols);
         for (unsigned c = 0; c < 3U; ++c)
-            put(rgb[channels[unsigned(order)][c]]);
+            put(cursor, (rgb[channels[unsigned(order)][c]] * factor) >> 8U, symbols);
         if (rgbw && !white_first)
-            put(p[0]);
+            put(cursor, (p[0] * factor) >> 8U, symbols);
+    }
+    return Result::success;
+}
+
+Result rescale(std::uint8_t* frame, const std::size_t values, const Wire format,
+    const std::uint8_t from, const std::uint8_t to) {
+    if (!frame || !values || values > kMaximumPixels * pixel_size(true))
+        return Result::invalid_argument;
+    if (from == to)
+        return Result::success;
+    const bool symbols = format == Wire::symbols;
+    auto* cursor = frame + (symbols ? kResetBytes : 0U);
+    for (std::size_t i = 0; i < values; ++i) {
+        // For from = 255 this is encode()'s own rounding; otherwise within one step of it.
+        const unsigned value = get(cursor, symbols) * (to + 1U) / (from + 1U);
+        put(cursor, value > 255U ? 255U : value, symbols);
     }
     return Result::success;
 }

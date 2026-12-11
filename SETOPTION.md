@@ -44,6 +44,7 @@ Unless otherwise stated, boolean defaults are `0`.
 | 42 | 90 | Primary energy overtemperature threshold in Celsius (`0..255`), when `USE_ENERGY_OVERTEMP` and an opted-in driver are enabled. |
 | 52 | 0 | Append the timezone offset to valid formatted `Time` command responses. |
 | 60 | 0 | Select normal loop sleep instead of dynamic sleep. |
+| 65 | 0 | Keep power-on and brownout resets out of the boot-loop count (Tasmota: disable quick power cycle detection). Takes effect at the next boot. |
 | 68 | 0 | Give each Light channel an independent Power endpoint. Takes effect after restart. |
 | 72 | 0 | Enable the primary hardware-total reference policy when `USE_ENERGY_HARDWARE_TOTAL` is enabled. |
 | 73 | 0 | Decouple button actions from their local Power outputs. |
