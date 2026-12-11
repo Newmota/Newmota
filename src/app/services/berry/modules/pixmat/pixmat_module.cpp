@@ -421,6 +421,8 @@ int Blit(bvm* vm) {
     const bool reverse_x = alias && r.dy == r.sy && r.dx > r.sx;
     const bool bit_on = bri != 0 && (!tinted || color != 0);
     const int in_bytes = src.bpp ? src.bpp : 1;
+    // Grayscale or 1-bit into RGBW leaves white zero, as set() with HSV, unless a tint sets it.
+    const int first = dest.bpp == 4 && src.bpp <= 1 && !tinted ? 1 : 0;
     for (int n = 0; n < r.height; ++n) {
         const int y = reverse_y ? r.height - 1 - n : n;
         const int sy = r.sy + y, ty = r.dy + y;
@@ -462,7 +464,7 @@ int Blit(bvm* vm) {
                 if (c == in_bytes)
                     continue;
             }
-            for (int c = 0; c < dest.bpp; ++c) {
+            for (int c = first; c < dest.bpp; ++c) {
                 p[c] = in[src.bpp <= 1 ? 0 : c];
                 if (tinted)
                     p[c] = scale(p[c], tint[c]);
@@ -701,7 +703,8 @@ int Fill(bvm* vm) {
  *
  *  Each channel keeps (256-amount)/256 of its distance to the target, rounded toward the target,
  *  so repeated fades reach it and 255 reaches it at once. Toward black this is WLED's
- *  color_fade(c, 255-amount), and fadeToBlackBy(f) is amount f+1.
+ *  color_fade(c, 255-amount). WLED's fadeToBlackBy(f) scales by 255-f, which is amount f+1 for
+ *  f from 1 to 254; f 0 and 255 are amount 0 and 255.
  */
 int Fade(bvm* vm) {
     const int argc = be_top(vm);
