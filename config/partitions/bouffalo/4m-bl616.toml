@@ -30,10 +30,10 @@ name = "FW"
 device = 0
 # Slot 0: Standard application image.
 address0 = 0x10000
-size0 = 0x260000
+size0 = 0x2A0000
 # Slot 1: Safeboot recovery image.
-address1 = 0x270000
-size1 = 0x140000
+address1 = 0x2B0000
+size1 = 0x100000
 len = 0
 
 [[pt_entry]]
