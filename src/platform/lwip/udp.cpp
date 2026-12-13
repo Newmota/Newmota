@@ -179,7 +179,7 @@ NetworkResult udp_poll(std::uint8_t* response, const std::size_t capacity, std::
         std::memcpy(response, exchange.response.data(), size);
         if (peer_ipv4 != nullptr) {
             *peer_ipv4 = {};
-            if (IP_IS_V4(&exchange.address))
+            if (IP_IS_V4_VAL(exchange.address))
                 std::memcpy(peer_ipv4->data(), ip_2_ip4(&exchange.address), peer_ipv4->size());
         }
     }

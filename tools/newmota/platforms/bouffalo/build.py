@@ -569,6 +569,10 @@ def native_requirements(
             # Retain the shipped archive's ten-link pools and 32 KiB exchange
             # RAM even though the adapter admits only one connection at a time.
             native_settings["CONFIG_BTBLECONTROLLER_LIB"] = '"ble1m10s1bredr0"'
+    if values.get("USE_MATTER", False) and environment.sdk_target in {"bl616", "bl618dg"}:
+        # The SDK's own IPv6 option: the Wi-Fi6 lwIP options and adapter build with it.
+        # BL602 gets LWIP_IPV6 from native/CMakeLists.txt; its Wi-Fi4 port has no such option.
+        native_settings["CONFIG_IPV6"] = "y"
     if values.get("USE_PWM", False) or values.get("USE_WS2812", False):
         sources.append("platform/bouffalo/pwm.cpp")
         if environment.sdk_target == "bl616":

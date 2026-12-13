@@ -58,6 +58,16 @@ template <typename Predicate> netif* find_link(Predicate accept) {
     return nullptr;
 }
 
+/** @brief ip_addr_ismulticast for a value; the dual-stack macro also tests its pointer for NULL. */
+bool is_multicast(const ip_addr_t& address) {
+#if LWIP_IPV4 && LWIP_IPV6
+    return IP_IS_V6_VAL(address) ? ip6_addr_ismulticast(ip_2_ip6(&address))
+                                 : ip4_addr_ismulticast(ip_2_ip4(&address));
+#else
+    return ip_addr_ismulticast(&address);
+#endif
+}
+
 bool link_up(const netif* const link) {
     return netif_is_up(link) && netif_is_link_up(link);
 }
@@ -101,7 +111,7 @@ void received(void* const argument, udp_pcb*, pbuf* const packet, const ip_addr_
     auto& socket = *static_cast<UdpSocket*>(argument);
     const auto size = packet->tot_len;
     if (size != 0U && size <= socket.received_data.size() && socket.received_size.load() == 0U &&
-        (socket.joined_link == nullptr || !ip_addr_ismulticast(ip_current_dest_addr()) ||
+        (socket.joined_link == nullptr || !is_multicast(*ip_current_dest_addr()) ||
             (ip_current_input_netif() == socket.joined_link &&
                 ip_addr_cmp(ip_current_dest_addr(), &socket.group))) &&
         pbuf_copy_partial(packet, socket.received_data.data(), size, 0) == size) {
@@ -148,7 +158,7 @@ void bind_on_core(void* const argument) {
         if (link == nullptr)
             return;
 #if defined(LWIP_IPV6_SCOPES) && LWIP_IPV6_SCOPES
-        if (IP_IS_V6(&job.address))
+        if (IP_IS_V6_VAL(job.address))
             ip6_addr_assign_zone(ip_2_ip6(&job.address), IP6_MULTICAST, link);
 #endif
     }
@@ -159,8 +169,13 @@ void bind_on_core(void* const argument) {
     // Share ports with other sockets (Matter's mDNS, a second udp()) as Arduino's WiFiUDP does.
     ip_set_option(pcb, SOF_BROADCAST | SOF_REUSEADDR);
     ip_addr_t local = job.address;
-    if (job.multicast)
-        ip_addr_set_any(IP_IS_V6(&local), &local);
+    if (job.multicast) {
+#if LWIP_IPV4 && LWIP_IPV6
+        local = IP_IS_V6_VAL(job.address) ? *IP6_ADDR_ANY : *IP4_ADDR_ANY;
+#else
+        local = *IP_ADDR_ANY;
+#endif
+    }
     if (udp_bind(pcb, &local, job.port) != ERR_OK ||
         (job.multicast && !group_membership(link, job.address, true))) {
         udp_remove(pcb);
@@ -211,8 +226,8 @@ void send_on_core(void* const argument) {
             return;
     }
 #if LWIP_IPV6
-    if (link == nullptr && IP_IS_V6(&job.address) && ip6_addr_islinklocal(ip_2_ip6(&job.address)) &&
-        ip_addr_isany(&socket.pcb->local_ip)) {
+    if (link == nullptr && IP_IS_V6_VAL(job.address) &&
+        ip6_addr_islinklocal(ip_2_ip6(&job.address)) && ip_addr_isany_val(socket.pcb->local_ip)) {
         link = find_link([](const netif* candidate) {
             return link_up(candidate) && ip6_addr_isvalid(netif_ip6_addr_state(candidate, 0));
         });
@@ -241,7 +256,7 @@ bool udp_socket_begin(
         return false;
     Bind bind{*socket, *IP_ANY_TYPE, port, multicast};
     if ((host[0] == '\0' || resolve_host(host, bind.address)) &&
-        (!multicast || ip_addr_ismulticast(&bind.address))) {
+        (!multicast || is_multicast(bind.address))) {
         on_core(bind_on_core, &bind);
         if (bind.bound)
             return true;

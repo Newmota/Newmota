@@ -104,6 +104,17 @@ if(CHIP STREQUAL "bl616" AND NEWMOTA_USE_BLE)
   sdk_add_compile_definitions(LWIP_HEAP_SIZE=32768)
 endif()
 
+# Matter needs IPv6. BL616 and BL618DG enable it through the SDK's CONFIG_IPV6; BL602's Wi-Fi4
+# lwIP options leave LWIP_IPV6 undefined, so it is set here for every source. Each address joins a
+# solicited-node group and DNS-SD adds ff02::fb, so the default four MLD groups leave no margin.
+# Matter messages fit the IPv6 minimum MTU, so reassembly stays off.
+if(NEWMOTA_USE_MATTER)
+  if(CHIP STREQUAL "bl602")
+    sdk_add_compile_definitions(LWIP_IPV6=1)
+  endif()
+  sdk_add_compile_definitions(MEMP_NUM_MLD6_GROUP=6 LWIP_IPV6_REASS=0)
+endif()
+
 # Berry TCP scripts use up to six connections. The Wi-Fi6 lwIP port keeps lwIP's default of five
 # PCBs for all services; BL602 already has ten.
 if(NEWMOTA_USE_BERRY_TCP AND (CHIP STREQUAL "bl616" OR CHIP STREQUAL "bl618dg"))

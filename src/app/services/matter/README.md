@@ -1,8 +1,10 @@
 # Matter
 
-Work in progress, and not yet tested beyond a first commissioning. `USE_MATTER` runs on ESP-IDF,
-Beken and RP2350; RP2040 has no hardware entropy, and other families give a build error. Whether
-the image fits is decided by the image-size checks of each build. Standard and Large builds
+Work in progress, and not yet tested beyond a first commissioning. `USE_MATTER` builds on every family
+with Wi-Fi except RP2040, which has no hardware entropy. Bouffalo (BL602, BL616, BL618DG) and AmebaD
+(BW16) build it but have not run it yet. AmebaD has no hardware entropy either and uses its SDK's own
+generator, as Realtek's Matter port does; it has at most a 32-bit seed. Whether the image fits is decided by the image-size checks of
+each build. Standard and Large builds
 select it where it runs. Elsewhere, enable it in a
 [user configuration](../../../../user_config/README.md):
 

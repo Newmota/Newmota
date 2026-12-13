@@ -671,6 +671,12 @@ def _prepare_project(
     _configure_web_tls_certificate_writers(project, context.features.enabled("USE_WEB_HTTPS"))
     _enable_stack_high_water_api(project / "inc" / "inc_hp" / "FreeRTOSConfig.h")
     _stage_ota_checksum_tool(project, sdk)
+    if context.features.enabled("USE_MATTER"):
+        lwip_options = sdk.source / "component/common/api/network/include/lwipopts.h"
+        if "#ifndef LWIP_IPV6\n" not in lwip_options.read_text(encoding="utf-8"):
+            raise BuildError(
+                "USE_MATTER needs an AmebaD SDK whose lwipopts.h lets the build set LWIP_IPV6"
+            )
     for core in ("lp", "hp"):
         main_header = project / "inc" / f"inc_{core}" / "main.h"
         if not main_header.is_file():
@@ -683,6 +689,10 @@ def _prepare_project(
             raise BuildError(f"AmebaD vendor platform header is missing: {platform_header}")
         platform_header_text = platform_header.read_text(encoding="utf-8")
         platform_header_text = _disable_vendor_fast_reconnect_platform_options(platform_header_text)
+        if core == "hp":
+            platform_header_text = _select_matter_lwip_options(
+                platform_header_text, context.features.enabled("USE_MATTER")
+            )
         write_if_changed(platform_header, platform_header_text, encoding="utf-8")
     source = project / "src" / "src_hp"
     include = source / "include"
@@ -865,6 +875,38 @@ def _disable_vendor_fast_reconnect_platform_options(platform_text: str) -> str:
         "#define CONFIG_FAST_DHCP\t0\n"
     )
     return platform_text[:guard_end] + newmota_override + platform_text[guard_end:]
+
+
+MATTER_LWIP_MARKER = "/* Newmota Matter lwIP options. */"
+
+
+def _select_matter_lwip_options(platform_text: str, enabled: bool) -> str:
+    """Turn on lwIP IPv6 for Matter through the header every lwIP option file includes.
+
+    lwipopts.h includes platform_opts.h before it defaults LWIP_IPV6, so every SDK and Newmota
+    source sees one struct netif layout, and header dependencies rebuild them when it changes.
+    Each address joins a solicited-node group and DNS-SD adds ff02::fb, so the default four MLD
+    groups leave no margin. Matter messages fit the IPv6 minimum MTU, so reassembly stays off.
+    Sockets sharing a port each receive a copy of a multicast datagram, as on the other families.
+    """
+    platform_text = re.sub(
+        rf"\n\n{re.escape(MATTER_LWIP_MARKER)}\n(?:#define [A-Z0-9_]+ [0-9]+\n)+",
+        "",
+        platform_text,
+    )
+    if not enabled:
+        return platform_text
+    guard_end = platform_text.rfind("\n#endif")
+    if guard_end < 0:
+        raise BuildError("AmebaD SDK platform_opts.h has no include guard terminator")
+    options = (
+        f"\n\n{MATTER_LWIP_MARKER}\n"
+        "#define LWIP_IPV6 1\n"
+        "#define MEMP_NUM_MLD6_GROUP 6\n"
+        "#define LWIP_IPV6_REASS 0\n"
+        "#define SO_REUSE_RXTOALL 1\n"
+    )
+    return platform_text[:guard_end] + options + platform_text[guard_end:]
 
 
 def _claim_loguart_from_vendor_shell(main_text: str) -> str:

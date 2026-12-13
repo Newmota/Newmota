@@ -28,7 +28,13 @@ extern "C" {
 #include "lwip/tcpip.h"
 #include "task.h"
 #include "wifi_mgmr_ext.h"
-#if !defined(BL602)
+#if defined(BL602)
+#include "bl60x_fw_api.h"
+#if USE_MATTER
+#include "lwip/ethip6.h"
+#endif
+#else
+#include "macsw.h"
 #include "fhost.h"
 #include "fhost_api.h"
 #include "wifi_mgmr.h"
@@ -71,6 +77,7 @@ std::array<char, 33> access_point_ssid{};
 std::array<char, 65> access_point_password{};
 std::atomic<WifiState> state{WifiState::disabled};
 std::atomic<AccessPointState> ap_state{AccessPointState::disabled};
+std::atomic<bool> auth_failed{};
 std::atomic<bool> scan_active{};
 std::atomic<bool> scan_done{};
 #if defined(NEWMOTA_IMAGE_SAFEBOOT)
@@ -193,17 +200,61 @@ void copy_scan_item(void*, void* argument, wifi_mgmr_ap_item_t* const item) {
     ++*count;
 }
 
+/** @brief Tells whether a disconnect status means the AP refused the credentials. */
+bool credential_refusal(const unsigned long status) {
+    // A wrong WPA2 password has no status of its own on some APs: the handshake times out.
+    switch (status) {
+    case WLAN_FW_AUTHENTICATION_FAIILURE:
+    case WLAN_FW_4WAY_HANDSHAKE_ERROR_PSK_TIMEOUT_FAILURE:
+#if defined(WLAN_FW_DEAUTH_IN_4WAY)
+    case WLAN_FW_DEAUTH_IN_4WAY:
+#endif
+        return true;
+    default:
+        return false;
+    }
+}
+
+#if USE_MATTER && defined(BL602)
+/** @brief Gives the station a link-local IPv6 address for Matter, on the lwIP core.
+ *
+ * The Wi-Fi4 driver prepares IPv6 only with BL602_MATTER_SUPPORT, which also pulls in SDK
+ * sources this build does not have.
+ */
+void start_station_ipv6(void*) {
+    netif* const station = wifi_mgmr_sta_netif_get();
+    if (station == nullptr)
+        return;
+    station->output_ip6 = ethip6_output;
+    netif_set_flags(station, NETIF_FLAG_MLD6);
+    netif_create_ip6_linklocal_address(station, 1);
+    // Router-advertised prefixes add addresses, as autoconfiguration does on ESP-IDF and RP2350.
+    netif_set_ip6_autoconfig_enabled(station, 1);
+}
+#endif
+
 /** @brief Tracks the BL602 Wi-Fi manager and DHCP lifecycle. */
 void wifi_event(async_input_event_t event, void*) {
     switch (event->code) {
     case CODE_WIFI_ON_INIT_DONE:
         (void)wifi_mgmr_task_start();
         break;
-    case CODE_WIFI_ON_MGMR_DONE:
     case CODE_WIFI_ON_DISCONNECT:
+        // The value is the firmware's WLAN_FW status of the ended connection.
+        if (credential_refusal(event->value))
+            auth_failed.store(true);
+        state.store(WifiState::idle);
+        break;
+    case CODE_WIFI_ON_MGMR_DONE:
         state.store(WifiState::idle);
         break;
     case CODE_WIFI_ON_CONNECTED:
+#if USE_MATTER && defined(BL602)
+        (void)tcpip_callback(start_station_ipv6, nullptr);
+#elif USE_MATTER
+        // Link-local address, MLD and the SDK's stateless DHCPv6, once per association.
+        (void)wifi_sta_ipv6_enable(1);
+#endif
         state.store(WifiState::connecting);
         break;
     case CODE_WIFI_ON_GOT_IP:
@@ -281,6 +332,7 @@ NetworkResult connect_wifi(
     }
     copy_field(station_ssid, ssid);
     copy_field(station_password, password);
+    auth_failed.store(false);
 #if defined(BL602)
     auto* interface = static_cast<wifi_interface_t*>(wifi_mgmr_sta_enable());
     if (interface == nullptr)
@@ -378,6 +430,11 @@ NetworkResult wifi_scan_cancel() {
 /** @brief Returns the latest BL602 station/DHCP event state. */
 WifiState wifi_state() {
     return state.load();
+}
+
+/** @brief Reports a credential refusal since the last connect. */
+bool wifi_auth_failed() {
+    return auth_failed.load();
 }
 
 /** @brief Returns BL602 station/AP manager state independently. */

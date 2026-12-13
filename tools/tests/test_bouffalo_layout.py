@@ -138,7 +138,8 @@ class BouffaloLayoutTest(unittest.TestCase):
                 validate_installed_layout(table, environment)
                 if environment.sdk_target in {"bl616", "bl618dg"}:
                     previous_entries = {key: dict(fields) for key, fields in entries.items()}
-                    previous_entries["FW"].update(size0=0x2A0000, address1=0x2B0000, size1=0x100000)
+                    # The map before the Safeboot slot shrank to 1 MiB.
+                    previous_entries["FW"].update(size0=0x260000, address1=0x270000, size1=0x140000)
                     previous = {
                         "entries": [
                             dict(name=key, **fields) for key, fields in previous_entries.items()

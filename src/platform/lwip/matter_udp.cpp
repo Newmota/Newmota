@@ -40,6 +40,8 @@ extern "C" {
 #include <cstring>
 #include <new>
 
+// malloc and free stay unqualified: the AmebaD SDK defines them as macros for its heap.
+
 namespace newmota::platform {
 namespace {
 constexpr std::uint16_t kMatterPort = 5540;
@@ -110,7 +112,7 @@ void received(void* const context, udp_pcb*, pbuf* const input, const ip_addr_t*
         pbuf_free(input);
         return;
     }
-    auto* const datagram = static_cast<UdpDatagram*>(std::malloc(sizeof(UdpDatagram) + size));
+    auto* const datagram = static_cast<UdpDatagram*>(malloc(sizeof(UdpDatagram) + size));
     if (datagram == nullptr) {
         pbuf_free(input);
         return;
@@ -242,7 +244,7 @@ void send_on_core(void* const context) {
             pbuf_free(output);
         }
     }
-    std::free(job);
+    free(job);
 }
 
 /** @brief Copies a datagram and hands it to the lwIP core. */
@@ -250,7 +252,7 @@ bool queue_send(
     const UdpPeer* const peer, const void* const data, const std::size_t size, const bool mdns) {
     if (!socket_ready.load() || size == 0U || size > kMaxMatterDatagram)
         return false;
-    auto* const job = static_cast<SendJob*>(std::malloc(sizeof(SendJob) + size));
+    auto* const job = static_cast<SendJob*>(malloc(sizeof(SendJob) + size));
     if (job == nullptr)
         return false;
     new (job) SendJob{};
@@ -265,7 +267,7 @@ bool queue_send(
         job->port = peer->port;
     }
     if (!on_core(send_on_core, job)) {
-        std::free(job);
+        free(job);
         return false;
     }
     return true;
@@ -300,7 +302,7 @@ UdpDatagram* matter_udp_receive() {
 }
 
 void matter_udp_release(UdpDatagram* const datagram) {
-    std::free(datagram);
+    free(datagram);
 }
 
 bool matter_udp_send(const UdpPeer& peer, const void* const data, const std::size_t size) {

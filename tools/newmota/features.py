@@ -865,7 +865,6 @@ OPTIONAL_FEATURES = {
         ("app/services/ble/ble_commands.cpp", "app/services/ble/ble_advertisements.cpp"),
         platforms=("esp", "bouffalo", "amebad", "pico"),
     ),
-    # Bouffalo and AmebaD follow once their network prerequisites exist.
     "USE_MATTER": FeatureSpec(
         (
             "app/services/matter/berry/matter_module.cpp",
@@ -877,7 +876,7 @@ OPTIONAL_FEATURES = {
             "platform/lwip/matter_udp.cpp",
         ),
         dependencies=("USE_BERRY", "USE_WIFI"),
-        platforms=("esp", "pico", "beken"),
+        platforms=("esp", "pico", "beken", "bouffalo", "amebad"),
         crypto=("AES", "CCM"),
         settings=(
             FeatureSetting(
@@ -909,12 +908,12 @@ OPTIONAL_FEATURES = {
             "app/services/matter/matter_btp.cpp",
         ),
         dependencies=("USE_MATTER", "USE_BLE"),
-        platforms=("esp", "pico"),
+        platforms=("esp", "pico", "bouffalo", "amebad"),
     ),
     "USE_MATTER_BRIDGE": FeatureSpec(
         (),
         dependencies=("USE_MATTER", "USE_MQTT"),
-        platforms=("esp", "pico"),
+        platforms=("esp", "pico", "bouffalo", "amebad"),
         profiles=STANDARD_PROFILES,
     ),
     "USE_MATTER_ENERGY": FeatureSpec((), dependencies=("USE_MATTER", "USE_ENERGY")),
@@ -1662,6 +1661,11 @@ def crypto_selection(
             if environment.platform == "bouffalo"
             and values is not None
             and values.get("USE_WIFI", False)
+            # Matter accepts AmebaD's own generator; the other users wait for a stronger source.
+            else ("src/platform/amebad/crypto_random.cpp",)
+            if environment.platform == "amebad"
+            and values is not None
+            and values.get("USE_MATTER", False)
             else ("src/platform/crypto_random_unavailable.cpp",)
         )
     return flags, tuple(sorted(set(sources)))

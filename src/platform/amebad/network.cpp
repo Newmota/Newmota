@@ -10,12 +10,16 @@
 */
 
 #include "newmota/platform/network.h"
+#include "newmota_features.h"
 
 extern "C" {
 #include "FreeRTOS.h"
 #include "lwip/err.h"
 #include "lwip/dns.h"
 #include "lwip/netif.h"
+#if USE_MATTER
+#include "lwip/tcpip.h"
+#endif
 #include "dhcp/dhcps.h"
 #include "lwip_netconf.h"
 #include "task.h"
@@ -40,6 +44,7 @@ std::array<char, 33> access_point_ssid{};
 std::array<char, 65> access_point_password{};
 std::atomic<WifiState> state{WifiState::disabled};
 std::atomic<AccessPointState> ap_state{AccessPointState::disabled};
+std::atomic<bool> auth_failed{};
 std::atomic<bool> scan_active{};
 std::atomic<bool> scan_done{};
 std::atomic<bool> scan_start_done{};
@@ -138,14 +143,27 @@ void apply_configured_hostname() {
 
 /** @brief Assigns Newmota's fixed setup address to the AmebaD AP netif. */
 void configure_access_point_ipv4() {
-    struct ip_addr address{};
-    struct ip_addr netmask{};
-    struct ip_addr gateway{};
+    ip4_addr_t address{};
+    ip4_addr_t netmask{};
+    ip4_addr_t gateway{};
     IP4_ADDR(&address, 192, 168, 4, 1);
     IP4_ADDR(&netmask, 255, 255, 255, 0);
     IP4_ADDR(&gateway, 192, 168, 4, 1);
     netif_set_addr(&xnetif[1], &address, &netmask, &gateway);
 }
+
+#if USE_MATTER
+/** @brief Gives the station a link-local IPv6 address for Matter, on the lwIP core. */
+void start_station_ipv6(void*) {
+    auto& station = xnetif[0];
+    // The SDK's netif setup enables IGMP only. With MLD the address states join their
+    // solicited-node groups, and Matter's DNS-SD can join ff02::fb.
+    station.flags |= NETIF_FLAG_MLD6;
+    netif_create_ip6_linklocal_address(&station, 1);
+    // Router-advertised prefixes add addresses, as autoconfiguration does on ESP-IDF and RP2350.
+    station.ip6_autoconfig_enabled = 1;
+}
+#endif
 
 /** @brief Joins the selected AP and acquires an address without blocking Newmota. */
 void connect_task(void*) {
@@ -155,9 +173,17 @@ void connect_task(void*) {
         static_cast<int>(std::strlen(station_ssid.data())),
         static_cast<int>(std::strlen(station_password.data())), -1, nullptr);
     if (result == RTW_SUCCESS) {
+#if USE_MATTER
+        (void)tcpip_callback(start_station_ipv6, nullptr);
+#endif
         const auto dhcp_result = LwIP_DHCP(0, DHCP_START);
         state.store(dhcp_result == DHCP_ADDRESS_ASSIGNED ? WifiState::connected : WifiState::idle);
     } else {
+        // A wrong WPA2 password can also end in a handshake timeout.
+        const auto error = wifi_get_last_error();
+        if (error == RTW_WRONG_PASSWORD || error == RTW_4WAY_HANDSHAKE_TIMEOUT ||
+            error == RTW_AUTH_FAIL)
+            auth_failed.store(true);
         state.store(WifiState::idle);
     }
     vTaskDelete(nullptr);
@@ -217,6 +243,7 @@ NetworkResult connect_wifi(
     (void)wifi_disconnect();
     copy_field(station_ssid, ssid);
     copy_field(station_password, password);
+    auth_failed.store(false);
     state.store(WifiState::connecting);
     if (xTaskCreate(connect_task, "wifi-connect", kConnectTaskStackDepth, nullptr,
             tskIDLE_PRIORITY + 1, nullptr) != pdPASS) {
@@ -307,6 +334,11 @@ WifiState wifi_state() {
         state.store(WifiState::idle);
     }
     return state.load();
+}
+
+/** @brief Reports a credential refusal of the last connect. */
+bool wifi_auth_failed() {
+    return auth_failed.load();
 }
 
 /** @brief Returns AmebaD station and SoftAP lifecycle independently. */
