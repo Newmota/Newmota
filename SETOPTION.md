@@ -53,7 +53,7 @@ Unless otherwise stated, boolean defaults are `0`.
 | 90 | 0 | Publish only JSON Power results over MQTT; enabling it also disables Power retain. |
 | 104 | 0 | Disable retained MQTT publications. |
 | 105 | 0 | White blend on PWM RGBW and RGBCW Lights: while white is off, the common part of RGB moves to the white channels at the `RGBWWTable` white level; RGBCW splits it by CT. A fifth `RGBWWTable` value of 0 sets this option at the next restart, as in Tasmota. Applies with the next Light change. |
-| 115 | 1 | Start or stop BLE when included in the build. |
+| 115 | 0 | Start or stop BLE when included in the build. |
 | 127 | 0 | Disable Wi-Fi power saving where supported. Platform and Bluetooth coexistence limits apply. |
 | 129 | 0 | Select phase arrays instead of phase sums for primary legacy ENERGY output; a single channel remains scalar. |
 | 132 | 0 | With `MqttTLS 1` (`USE_MQTT_TLS`), select `1` to authenticate the broker by `MqttFingerprint1`/`2`. `0` selects CA mode, which is not implemented yet: the connection fails. Applies without restart. |
