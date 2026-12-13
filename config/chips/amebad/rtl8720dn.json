@@ -1,6 +1,7 @@
 {
   "sdk_target": "rtl8721d",
   "capability_overrides": {
-    "wifi": true
+    "wifi": true,
+    "ble": true
   }
 }

@@ -253,7 +253,6 @@ void initialize_default_data(Settings::Data& data) {
     data.power = {};
     data.light = {};
     data.flags[0] |= 1U << 15U; // Tasmota defaults PWM outputs to Light ownership.
-    data.flags[3] |= 1U << 1U;  // SetOption115: BLE runs when the image includes it.
 
     auto& hardware = data.hardware;
     hardware.architecture_storage.fill('\0');

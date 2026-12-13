@@ -269,6 +269,10 @@ class FeatureSpec:
     energy: EnergySpec | None = None
     crypto: tuple[str, ...] = ()  # C crypto primitives this module calls natively.
     settings: tuple[FeatureSetting, ...] = ()
+    # The profile default applies only where the chip has this capability (catalog CAPABILITIES)
+    # and, when listed, only on these SDK targets. Explicit selections are checked by the adapters.
+    capability: str | None = None
+    targets: tuple[str, ...] = ()
 
 
 # Platforms whose HTTPS key, certificate and server (platform/web_tls_socket.cpp) run on BearSSL.
@@ -860,10 +864,12 @@ OPTIONAL_FEATURES = {
     "USE_SERIAL": FeatureSpec(
         ("app/drivers/serial/serial_service.cpp",), profiles=STANDARD_PROFILES
     ),
-    # No profile selects BLE until its footprint is measured and qualified.
+    # Compiled in on Standard and Large, off at runtime until SetOption115 1.
     "USE_BLE": FeatureSpec(
         ("app/services/ble/ble_commands.cpp", "app/services/ble/ble_advertisements.cpp"),
         platforms=("esp", "bouffalo", "amebad", "pico"),
+        profiles=STANDARD_PROFILES,
+        capability="ble",
     ),
     "USE_MATTER": FeatureSpec(
         (
@@ -909,6 +915,8 @@ OPTIONAL_FEATURES = {
         ),
         dependencies=("USE_MATTER", "USE_BLE"),
         platforms=("esp", "pico", "bouffalo", "amebad"),
+        profiles=STANDARD_PROFILES,
+        capability="ble",
     ),
     "USE_MATTER_BRIDGE": FeatureSpec(
         (),
@@ -979,6 +987,9 @@ OPTIONAL_FEATURES = {
         ("app/services/berry/modules/ulp/ulp_module.cpp",),
         dependencies=("USE_BERRY",),
         platforms=("esp",),
+        profiles=STANDARD_PROFILES,
+        # The targets of ULP_COPROCESSORS in platforms/esp/build.py.
+        targets=("esp32", "esp32s2", "esp32s3", "esp32c5", "esp32c6", "esp32p4", "esp32s31"),
     ),
     # Tasmota-style add_driver hooks, Driver class and add_cmd commands; no Rules engine.
     "USE_BERRY_DRIVERS": FeatureSpec(
@@ -1464,6 +1475,8 @@ OPTIONAL_FEATURES = {
         dependencies=("USE_BLE",),
         platforms=("esp", "bouffalo", "amebad", "pico"),
         crypto=("AES", "CCM"),
+        profiles=STANDARD_PROFILES,
+        capability="ble",
     ),
 }
 FEATURE_DEPENDENCIES.update({name: spec.dependencies for name, spec in OPTIONAL_FEATURES.items()})
@@ -1963,6 +1976,8 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
             name: environment.profile in spec.profiles
             and environment.role in spec.roles
             and environment.platform in spec.platforms
+            and (spec.capability is None or environment.capabilities.get(spec.capability) is True)
+            and (not spec.targets or environment.sdk_target in spec.targets)
             and (use_wifi or name not in ("USE_WEB_HTTPS", "USE_BERRY_TCP"))
             for name, spec in OPTIONAL_FEATURES.items()
         }
