@@ -26,6 +26,7 @@
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
+#include <new>
 
 extern "C" {
 #include "semphr.h"
@@ -164,13 +165,25 @@ struct Server {
     std::uint8_t ad[31], response[31], ad_length, response_length;
 };
 
+/** @brief Scan settings, which commands may change while BLE is off; a start applies them. */
+struct Config {
+    std::atomic<unsigned> consumers{};
+    std::atomic<bool> scan_dirty{}; ///< Parameters changed; restart a running scan.
+    BleScanParameters scan_parameters{kBleScanDefaults};
+    bt_addr_le_t watched[kWatchLimit]{};
+    std::uint8_t watch_count{};
+};
+
+/** @brief Working state, allocated by the first ble_start() and kept until reboot.
+ *
+ * The job and scan tasks, created once, poll it for the firmware's lifetime, so a stop
+ * cannot release it.
+ */
 struct State {
     std::atomic<bool> started{}, failed{}, ready{}, opened{}, running{}, completed{},
         close_requested{};
     std::atomic<bool> draining{}, connecting{};
     std::atomic<bool> scan_running{}, scan_transition{}, hold{}, linked{}, notified{}, securing{};
-    std::atomic<bool> scan_dirty{}; ///< Parameters changed; restart a running scan.
-    std::atomic<unsigned> consumers{};
     std::atomic<std::uint32_t> scan_dropped{}, event_dropped{};
     std::atomic<std::uint32_t> cache_generation{}; ///< Advanced when cached handles may be stale.
     std::atomic<std::uint16_t> service_changed{};  ///< Its handle while indicated to us, or 0.
@@ -186,9 +199,6 @@ struct State {
     BleAdvertisement advertisement{};
     bool advertisement_present{}, advertisement_waiting{};
     TickType_t advertisement_time{};
-    bt_addr_le_t watched[kWatchLimit]{};
-    std::uint8_t watch_count{};
-    BleScanParameters scan_parameters{kBleScanDefaults};
     Server* server{};
     Subscription subscriptions[kSubscriptionLimit]{};
     std::uint32_t pin{};
@@ -209,19 +219,23 @@ struct State {
     std::size_t used{}, capacity{};
 };
 
-State st;
+Config config;
+State* st{};
 constexpr bt_addr_le_t kAnyAddress{};
 
-/** @brief Serializes synchronous configuration against worker-side radio control. */
+/** @brief Serializes synchronous configuration against worker-side radio control.
+ *  Never locked before the first start.
+ */
 struct ControlGuard {
     bool locked;
 
     explicit ControlGuard(TickType_t timeout = 0)
-        : locked(st.control != nullptr && xSemaphoreTake(st.control, timeout) == pdTRUE) {}
+        : locked(st != nullptr && st->control != nullptr &&
+                 xSemaphoreTake(st->control, timeout) == pdTRUE) {}
 
     ~ControlGuard() {
         if (locked)
-            xSemaphoreGive(st.control);
+            xSemaphoreGive(st->control);
     }
 };
 
@@ -230,42 +244,42 @@ bt_conn_auth_cb authentication_callbacks{};
 
 void post(std::uint8_t operation, std::uint16_t uuid = 0, std::uint16_t handle = 0,
     const void* data = nullptr, std::size_t length = 0) {
-    if (!st.opened)
+    if (!st->opened)
         return;
-    if (length > 255 || st.events == nullptr) {
-        ++st.event_dropped;
+    if (length > 255 || st->events == nullptr) {
+        ++st->event_dropped;
         return;
     }
     EventItem item{{0, operation, uuid, handle, static_cast<std::uint16_t>(length)}, {}};
     if (length != 0)
         std::memcpy(item.data, data, length);
-    if (xQueueSend(st.events, &item, 0) != pdTRUE)
-        ++st.event_dropped;
+    if (xQueueSend(st->events, &item, 0) != pdTRUE)
+        ++st->event_dropped;
 }
 
 void finish(int status) {
-    st.status = status;
-    xSemaphoreGive(st.signal);
+    st->status = status;
+    xSemaphoreGive(st->signal);
 }
 
 void begin() {
-    (void)xSemaphoreTake(st.signal, 0);
-    st.found = false;
-    st.found_ccc = 0;
+    (void)xSemaphoreTake(st->signal, 0);
+    st->found = false;
+    st->found_ccc = 0;
 }
 
 int await(TickType_t timeout = kProcedureTimeout) {
-    return xSemaphoreTake(st.signal, timeout) == pdTRUE ? st.status : -1;
+    return xSemaphoreTake(st->signal, timeout) == pdTRUE ? st->status : -1;
 }
 
 void append(const void* data, std::size_t length) {
-    if (length > st.capacity - std::min(st.used, st.capacity)) {
-        st.overflow = true;
+    if (length > st->capacity - std::min(st->used, st->capacity)) {
+        st->overflow = true;
         return;
     }
     if (length != 0)
-        std::memcpy(st.output + st.used, data, length);
-    st.used += length;
+        std::memcpy(st->output + st->used, data, length);
+    st->used += length;
 }
 
 void append(std::uint8_t byte) {
@@ -292,13 +306,13 @@ void append_uuid(const bt_uuid* uuid) {
 /** @brief Takes a reference without exposing the callback-owned reference to the worker. */
 bt_conn* connection_ref() {
     Guard guard;
-    return st.connection == nullptr ? nullptr : bt_conn_ref(st.connection);
+    return st->connection == nullptr ? nullptr : bt_conn_ref(st->connection);
 }
 
 /** @brief A link came or went: nothing learned about the previous peer's database still holds. */
 void link_changed() {
-    st.service_changed = 0;
-    ++st.cache_generation;
+    st->service_changed = 0;
+    ++st->cache_generation;
 }
 
 /** @brief Same-SDK bond envelope rejects records from other hosts or ABI configurations. */
@@ -330,7 +344,7 @@ constexpr std::uint8_t bond_options() {
 void pairing_complete(bt_conn* conn, bool bonded) {
     {
         Guard guard;
-        if (conn != st.connection)
+        if (conn != st->connection)
             return;
     }
     if (!bonded)
@@ -371,10 +385,10 @@ void pairing_complete(bt_conn* conn, bool bonded) {
 #endif
     {
         Guard guard;
-        st.connection_info.bonded = true;
-        st.connection_info.has_irk = (keys->keys & BT_KEYS_IRK) != 0;
-        if (st.connection_info.has_irk)
-            std::memcpy(st.connection_info.irk, keys->irk.val, 16);
+        st->connection_info.bonded = true;
+        st->connection_info.has_irk = (keys->keys & BT_KEYS_IRK) != 0;
+        if (st->connection_info.has_irk)
+            std::memcpy(st->connection_info.irk, keys->irk.val, 16);
     }
     post(230, 0, 0, &record, sizeof(record));
 }
@@ -382,10 +396,10 @@ void pairing_complete(bt_conn* conn, bool bonded) {
 void passkey_entry(bt_conn* conn) {
     {
         Guard guard;
-        if (conn != st.connection)
+        if (conn != st->connection)
             return;
     }
-    (void)bt_conn_auth_passkey_entry(conn, st.pin);
+    (void)bt_conn_auth_passkey_entry(conn, st->pin);
 }
 
 void pairing_cancel(bt_conn*) {}
@@ -393,22 +407,22 @@ void pairing_cancel(bt_conn*) {}
 void pairing_failed(bt_conn* conn, bt_security_err error) {
     {
         Guard guard;
-        if (conn != st.connection)
+        if (conn != st->connection)
             return;
     }
-    if (st.securing)
+    if (st->securing)
         finish(static_cast<int>(error) + 1);
 }
 
 void security_changed(bt_conn* conn, bt_security_t level, bt_security_err error) {
     {
         Guard guard;
-        if (conn != st.connection)
+        if (conn != st->connection)
             return;
-        st.connection_info.encrypted = level >= BT_SECURITY_L2;
-        st.connection_info.authenticated = level >= BT_SECURITY_L3;
+        st->connection_info.encrypted = level >= BT_SECURITY_L2;
+        st->connection_info.authenticated = level >= BT_SECURITY_L3;
     }
-    if (st.securing)
+    if (st->securing)
         finish(error == 0 ? 0 : static_cast<int>(error) + 1);
 }
 
@@ -416,7 +430,7 @@ void connected(bt_conn* conn, std::uint8_t error) {
     bool occupied;
     {
         Guard guard;
-        occupied = st.connection != nullptr && st.connection != conn;
+        occupied = st->connection != nullptr && st->connection != conn;
     }
     // BL616's controller supports more links than this adapter owns.
     // An unexpected second link must not replace or complete the active job.
@@ -425,12 +439,12 @@ void connected(bt_conn* conn, std::uint8_t error) {
             (void)bt_conn_disconnect(conn, BT_HCI_ERR_CONN_LIMIT_EXCEEDED);
         return;
     }
-    st.connecting = false;
-    st.draining = false;
+    st->connecting = false;
+    st->draining = false;
     if (error != 0) {
-        if (st.server != nullptr)
-            st.server->advertising = false;
-        if (st.running)
+        if (st->server != nullptr)
+            st->server->advertising = false;
+        if (st->running)
             finish(error);
         return;
     }
@@ -439,27 +453,27 @@ void connected(bt_conn* conn, std::uint8_t error) {
     const bool master = native.role == BT_CONN_ROLE_MASTER;
     {
         Guard guard;
-        if (st.connection == nullptr)
-            st.connection = bt_conn_ref(conn);
-        st.master = master;
-        st.connection_info = {};
-        st.connection_info.present = true;
-        st.connection_info.master = master;
-        st.connection_info.mtu = bt_gatt_get_mtu(conn);
+        if (st->connection == nullptr)
+            st->connection = bt_conn_ref(conn);
+        st->master = master;
+        st->connection_info = {};
+        st->connection_info.present = true;
+        st->connection_info.master = master;
+        st->connection_info.mtu = bt_gatt_get_mtu(conn);
         if (auto* keys = bt_keys_find_addr(native.id, bt_conn_get_dst(conn))) {
-            st.connection_info.bonded = keys->keys != 0;
-            st.connection_info.has_irk = (keys->keys & BT_KEYS_IRK) != 0;
-            if (st.connection_info.has_irk)
-                std::memcpy(st.connection_info.irk, keys->irk.val, 16);
+            st->connection_info.bonded = keys->keys != 0;
+            st->connection_info.has_irk = (keys->keys & BT_KEYS_IRK) != 0;
+            if (st->connection_info.has_irk)
+                std::memcpy(st->connection_info.irk, keys->irk.val, 16);
         }
-        reverse_address(bt_conn_get_dst(conn)->a.val, st.connection_info.peer_address);
-        reverse_address(bt_conn_get_dst(conn)->a.val, st.connection_info.peer_id_address);
-        st.linked = true;
-        if (st.server != nullptr)
-            st.server->advertising = false;
+        reverse_address(bt_conn_get_dst(conn)->a.val, st->connection_info.peer_address);
+        reverse_address(bt_conn_get_dst(conn)->a.val, st->connection_info.peer_id_address);
+        st->linked = true;
+        if (st->server != nullptr)
+            st->server->advertising = false;
     }
     link_changed();
-    if (master && st.running)
+    if (master && st->running)
         finish(0);
     else
         post(227, 0, 0, bt_conn_get_dst(conn)->a.val, 6);
@@ -467,40 +481,40 @@ void connected(bt_conn* conn, std::uint8_t error) {
 
 void mtu_changed(bt_conn* conn, int mtu) {
     Guard guard;
-    if (conn == st.connection)
-        st.connection_info.mtu = static_cast<std::uint16_t>(mtu);
+    if (conn == st->connection)
+        st->connection_info.mtu = static_cast<std::uint16_t>(mtu);
 }
 
 void identity_resolved(bt_conn* conn, const bt_addr_le_t*, const bt_addr_le_t* identity) {
     Guard guard;
-    if (conn == st.connection)
-        reverse_address(identity->a.val, st.connection_info.peer_id_address);
+    if (conn == st->connection)
+        reverse_address(identity->a.val, st->connection_info.peer_id_address);
 }
 
 void disconnected(bt_conn* conn, std::uint8_t reason) {
     bool master;
     {
         Guard guard;
-        if (conn != st.connection)
+        if (conn != st->connection)
             return;
-        master = st.master;
-        if (st.connection == conn) {
-            bt_conn_unref(st.connection);
-            st.connection = nullptr;
+        master = st->master;
+        if (st->connection == conn) {
+            bt_conn_unref(st->connection);
+            st->connection = nullptr;
         }
-        st.connection_info = {};
-        st.linked = false;
+        st->connection_info = {};
+        st->linked = false;
     }
     link_changed();
     if (!master)
         post(228);
-    else if (!st.running && st.opened && st.events != nullptr) {
+    else if (!st->running && st->opened && st->events != nullptr) {
         EventItem item{{reason, 5, 0, 0, 0}, {}};
-        if (xQueueSend(st.events, &item, 0) != pdTRUE)
-            ++st.event_dropped;
+        if (xQueueSend(st->events, &item, 0) != pdTRUE)
+            ++st->event_dropped;
     }
-    st.draining = false;
-    if (st.running)
+    st->draining = false;
+    if (st->running)
         finish(-2);
 }
 
@@ -508,52 +522,52 @@ void disconnected(bt_conn* conn, std::uint8_t reason) {
 void report(
     const bt_addr_le_t* address, std::int8_t rssi, std::uint8_t type, net_buf_simple* buffer) {
     Guard guard;
-    if (st.consumers.load() == 0)
+    if (config.consumers.load() == 0)
         return;
-    bool watched = st.watch_count == 0;
-    for (unsigned i = 0; i < st.watch_count; ++i)
-        if (bt_addr_le_cmp(address, &st.watched[i]) == 0)
+    bool watched = config.watch_count == 0;
+    for (unsigned i = 0; i < config.watch_count; ++i)
+        if (bt_addr_le_cmp(address, &config.watched[i]) == 0)
             watched = true;
     if (!watched)
         return;
     std::uint8_t display[6];
     reverse_address(address->a.val, display);
-    if (type == BT_LE_ADV_SCAN_RSP && st.advertisement_present && st.advertisement_waiting &&
-        st.advertisement.address_type == address->type &&
-        std::memcmp(display, st.advertisement.address, 6) == 0) {
-        const auto length = std::min<std::size_t>(buffer->len, 62 - st.advertisement.length);
-        std::memcpy(st.advertisement.payload + st.advertisement.length, buffer->data, length);
-        st.advertisement.length += static_cast<std::uint8_t>(length);
-        st.advertisement_waiting = false;
+    if (type == BT_LE_ADV_SCAN_RSP && st->advertisement_present && st->advertisement_waiting &&
+        st->advertisement.address_type == address->type &&
+        std::memcmp(display, st->advertisement.address, 6) == 0) {
+        const auto length = std::min<std::size_t>(buffer->len, 62 - st->advertisement.length);
+        std::memcpy(st->advertisement.payload + st->advertisement.length, buffer->data, length);
+        st->advertisement.length += static_cast<std::uint8_t>(length);
+        st->advertisement_waiting = false;
         return;
     }
-    if (st.advertisement_present) {
-        ++st.scan_dropped;
+    if (st->advertisement_present) {
+        ++st->scan_dropped;
         return;
     }
     // A response without its advertisement is still useful raw advertising data.
-    std::memcpy(st.advertisement.address, display, 6);
-    st.advertisement.address_type = address->type;
-    st.advertisement.rssi = rssi;
-    st.advertisement.length = static_cast<std::uint8_t>(std::min<std::size_t>(buffer->len, 31));
-    std::memcpy(st.advertisement.payload, buffer->data, st.advertisement.length);
-    st.advertisement_time = xTaskGetTickCount();
-    st.advertisement_waiting =
-        st.scan_parameters.active && (type == BT_LE_ADV_IND || type == BT_LE_ADV_SCAN_IND);
-    st.advertisement_present = true;
+    std::memcpy(st->advertisement.address, display, 6);
+    st->advertisement.address_type = address->type;
+    st->advertisement.rssi = rssi;
+    st->advertisement.length = static_cast<std::uint8_t>(std::min<std::size_t>(buffer->len, 31));
+    std::memcpy(st->advertisement.payload, buffer->data, st->advertisement.length);
+    st->advertisement_time = xTaskGetTickCount();
+    st->advertisement_waiting =
+        config.scan_parameters.active && (type == BT_LE_ADV_IND || type == BT_LE_ADV_SCAN_IND);
+    st->advertisement_present = true;
 }
 
 void scan_task(void*) {
     for (;;) {
-        st.scan_transition = true;
-        const bool wanted = st.ready && st.consumers.load() != 0 && !st.hold && !st.linked &&
-                            !st.connecting && !st.draining;
-        if (wanted && !st.scan_running) {
+        st->scan_transition = true;
+        const bool wanted = st->ready && config.consumers.load() != 0 && !st->hold && !st->linked &&
+                            !st->connecting && !st->draining;
+        if (wanted && !st->scan_running) {
             BleScanParameters scan;
             {
                 Guard guard;
-                scan = st.scan_parameters;
-                st.scan_dirty = false;
+                scan = config.scan_parameters;
+                config.scan_dirty = false;
             }
             bt_le_scan_param parameters{};
             parameters.type = scan.active ? BT_HCI_LE_SCAN_ACTIVE : BT_HCI_LE_SCAN_PASSIVE;
@@ -561,36 +575,36 @@ void scan_task(void*) {
             parameters.interval = scan.interval;
             parameters.window = scan.window;
             if (bt_le_scan_start(&parameters, report) == 0)
-                st.scan_running = true;
-        } else if ((!wanted || st.scan_dirty) && st.scan_running) {
+                st->scan_running = true;
+        } else if ((!wanted || config.scan_dirty) && st->scan_running) {
             if (bt_le_scan_stop() == 0)
-                st.scan_running = false;
+                st->scan_running = false;
         }
-        st.scan_transition = false;
+        st->scan_transition = false;
         vTaskDelay(pdMS_TO_TICKS(20));
     }
 }
 
 bool hold_scan() {
-    st.hold = true;
-    for (unsigned i = 0; i < 100 && (st.scan_running || st.scan_transition); ++i)
+    st->hold = true;
+    for (unsigned i = 0; i < 100 && (st->scan_running || st->scan_transition); ++i)
         vTaskDelay(pdMS_TO_TICKS(10));
-    return !st.scan_running && !st.scan_transition;
+    return !st->scan_running && !st->scan_transition;
 }
 
 /** @brief Cancels the exact request before reusable callback storage can be released. */
 template <typename Params, typename Start>
 bool procedure(bt_conn* conn, Params& parameters, Start start) {
     const Params initial_parameters = parameters;
-    const auto initial_used = st.used;
-    const auto initial_count = st.count;
-    const bool initial_overflow = st.overflow;
+    const auto initial_used = st->used;
+    const auto initial_count = st->count;
+    const bool initial_overflow = st->overflow;
     for (unsigned attempt = 0; attempt < 2; ++attempt) {
         if (attempt != 0) {
             parameters = initial_parameters;
-            st.used = initial_used;
-            st.count = initial_count;
-            st.overflow = initial_overflow;
+            st->used = initial_used;
+            st->count = initial_count;
+            st->overflow = initial_overflow;
         }
         begin();
         if (start() != 0)
@@ -602,23 +616,23 @@ bool procedure(bt_conn* conn, Params& parameters, Start start) {
             // Cancellation detaches this exact ATT request. Do not admit another
             // job while the link can still deliver its old disconnect callback.
             bt_gatt_cancel(conn, &parameters);
-            st.draining = st.linked.load() || st.connecting.load();
+            st->draining = st->linked.load() || st->connecting.load();
             begin();
             if (bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN) == 0)
                 (void)await();
             return false;
         }
-        if (attempt != 0 || st.watching ||
+        if (attempt != 0 || st->watching ||
             (status != BT_ATT_ERR_AUTHENTICATION && status != BT_ATT_ERR_AUTHORIZATION &&
                 status != BT_ATT_ERR_INSUFFICIENT_ENCRYPTION))
             return false;
         if (bt_conn_get_security(conn) >= BT_SECURITY_L3)
             return false; // no new security transition would produce a callback
         begin();
-        st.securing = true;
+        st->securing = true;
         const bool secured =
             bt_conn_set_security(conn, BT_SECURITY_L3) == 0 && await(pdMS_TO_TICKS(30000)) == 0;
-        st.securing = false;
+        st->securing = false;
         if (!secured)
             return false;
     }
@@ -636,39 +650,39 @@ std::uint8_t discovered(bt_conn*, const bt_gatt_attr* attribute, bt_gatt_discove
     }
     if (params->type == BT_GATT_DISCOVER_PRIMARY) {
         auto* service = static_cast<bt_gatt_service_val*>(attribute->user_data);
-        if (st.listing) {
-            if (st.count == 255)
-                st.overflow = true;
+        if (st->listing) {
+            if (st->count == 255)
+                st->overflow = true;
             else {
                 append_uuid(service->uuid);
-                ++st.count;
+                ++st->count;
             }
-        } else if (!st.found) {
-            st.found = true;
-            st.found_start = attribute->handle;
-            st.found_end = service->end_handle;
+        } else if (!st->found) {
+            st->found = true;
+            st->found_start = attribute->handle;
+            st->found_end = service->end_handle;
         }
     } else if (params->type == BT_GATT_DISCOVER_CHARACTERISTIC) {
         auto* characteristic = static_cast<bt_gatt_chrc*>(attribute->user_data);
-        if (st.listing) {
-            if (st.count == 255)
-                st.overflow = true;
+        if (st->listing) {
+            if (st->count == 255)
+                st->overflow = true;
             else {
                 append_uuid(characteristic->uuid);
                 append(characteristic->properties);
                 append(&characteristic->value_handle, 2);
-                ++st.count;
+                ++st->count;
             }
-        } else if (!st.found) {
-            st.found = true;
-            st.found_start = attribute->handle;
-            st.found_handle = characteristic->value_handle;
-            st.properties = characteristic->properties;
+        } else if (!st->found) {
+            st->found = true;
+            st->found_start = attribute->handle;
+            st->found_handle = characteristic->value_handle;
+            st->properties = characteristic->properties;
         }
     } else if (params->type == BT_GATT_DISCOVER_DESCRIPTOR) {
-        if (bt_uuid_cmp(attribute->uuid, BT_UUID_GATT_CCC) == 0 && !st.found) {
-            st.found = true;
-            st.found_ccc = attribute->handle;
+        if (bt_uuid_cmp(attribute->uuid, BT_UUID_GATT_CCC) == 0 && !st->found) {
+            st->found = true;
+            st->found_ccc = attribute->handle;
         }
     }
     return BT_GATT_ITER_CONTINUE;
@@ -676,17 +690,17 @@ std::uint8_t discovered(bt_conn*, const bt_gatt_attr* attribute, bt_gatt_discove
 
 bool discover(bt_conn* conn, std::uint8_t type, std::uint16_t start, std::uint16_t end,
     const std::uint8_t* uuid = nullptr, bool listing = false) {
-    st.discovery = {};
-    st.discovery.type = type;
-    st.discovery.start_handle = start;
-    st.discovery.end_handle = end;
-    st.discovery.func = discovered;
+    st->discovery = {};
+    st->discovery.type = type;
+    st->discovery.start_handle = start;
+    st->discovery.end_handle = end;
+    st->discovery.func = discovered;
     if (uuid != nullptr) {
-        st.filter = make_uuid(uuid);
-        st.discovery.uuid = &st.filter.uuid;
+        st->filter = make_uuid(uuid);
+        st->discovery.uuid = &st->filter.uuid;
     }
-    st.listing = listing;
-    return procedure(conn, st.discovery, [&] { return bt_gatt_discover(conn, &st.discovery); });
+    st->listing = listing;
+    return procedure(conn, st->discovery, [&] { return bt_gatt_discover(conn, &st->discovery); });
 }
 
 std::uint8_t read_result(
@@ -708,11 +722,11 @@ void exchanged(bt_conn*, std::uint8_t error, bt_gatt_exchange_params*) {
 }
 
 bool read_value(bt_conn* conn, std::uint16_t handle) {
-    st.read = {};
-    st.read.func = read_result;
-    st.read.handle_count = 1;
-    st.read.single.handle = handle;
-    return procedure(conn, st.read, [&] { return bt_gatt_read(conn, &st.read); });
+    st->read = {};
+    st->read.func = read_result;
+    st->read.handle_count = 1;
+    st->read.single.handle = handle;
+    return procedure(conn, st->read, [&] { return bt_gatt_read(conn, &st->read); });
 }
 
 /** @brief The SDK's all-notifications hook avoids its unacknowledged subscription API. */
@@ -721,7 +735,7 @@ void notification(bt_conn*, std::uint16_t handle, const void* data, std::uint16_
     bool selected = false;
     {
         Guard guard;
-        for (const auto& subscription : st.subscriptions)
+        for (const auto& subscription : st->subscriptions)
             if (subscription.used && subscription.handle == handle) {
                 uuid = subscription.uuid;
                 selected = true;
@@ -729,10 +743,10 @@ void notification(bt_conn*, std::uint16_t handle, const void* data, std::uint16_
     }
     // The hook does not tell indications from notifications. Service Changed may also arrive
     // on a configuration the peer kept from an earlier bond; forgetting costs one rediscovery.
-    if (handle == st.service_changed || !selected || uuid == cache::kServiceChangedUuid)
-        ++st.cache_generation;
+    if (handle == st->service_changed || !selected || uuid == cache::kServiceChangedUuid)
+        ++st->cache_generation;
     if (selected) {
-        st.notified = true;
+        st->notified = true;
         post(103, uuid, handle, data, length);
     }
 }
@@ -746,67 +760,67 @@ bool discover_ccc(bt_conn* conn, const Target& target);
 
 /** @brief Empties the cache when the link changed since it was filled, or on request. */
 void cache_forget(bool always = false) {
-    st.cache.forget(st.cache_generation, always);
+    st->cache.forget(st->cache_generation, always);
 }
 
 /** @brief Makes the peer indicate database changes to us, unless its database is fixed.
  *  Never pairs.
  */
 cache::Watch watch_database(bt_conn* conn) {
-    if (st.service_changed != 0)
+    if (st->service_changed != 0)
         return cache::Watch::valid;
     std::uint8_t uuid[16]{};
     std::memcpy(uuid, kBaseUuid, sizeof(kBaseUuid));
     uuid[12] = static_cast<std::uint8_t>(cache::kServiceChangedUuid);
     uuid[13] = static_cast<std::uint8_t>(cache::kServiceChangedUuid >> 8);
-    st.watching = true;
+    st->watching = true;
     auto watch = cache::Watch::failed;
     if (discover(conn, BT_GATT_DISCOVER_CHARACTERISTIC, 1, 65535, uuid)) {
-        if (!st.found) {
+        if (!st->found) {
             watch = cache::Watch::valid;
         } else {
             // Its CCC follows the value directly; a short range keeps the search to one exchange.
-            const auto end = static_cast<std::uint16_t>(std::min(0xFFFF, st.found_handle + 8));
-            const Target target{st.found_handle, end, cache::kServiceChangedUuid, st.properties};
+            const auto end = static_cast<std::uint16_t>(std::min(0xFFFF, st->found_handle + 8));
+            const Target target{st->found_handle, end, cache::kServiceChangedUuid, st->properties};
             if (discover_ccc(conn, target)) {
                 static const std::uint16_t indications = BT_GATT_CCC_INDICATE;
                 // Set before the write: the first indication may follow at once.
-                st.service_changed = target.handle;
-                st.write = {};
-                st.write.func = write_result;
-                st.write.handle = st.found_ccc;
-                st.write.data = &indications;
-                st.write.length = 2;
-                if (procedure(conn, st.write, [&] { return bt_gatt_write(conn, &st.write); }))
+                st->service_changed = target.handle;
+                st->write = {};
+                st->write.func = write_result;
+                st->write.handle = st->found_ccc;
+                st->write.data = &indications;
+                st->write.length = 2;
+                if (procedure(conn, st->write, [&] { return bt_gatt_write(conn, &st->write); }))
                     watch = cache::Watch::rediscover;
                 else
-                    st.service_changed = 0;
+                    st->service_changed = 0;
             }
         }
     }
-    st.watching = false;
+    st->watching = false;
     return watch;
 }
 
 /** @brief Settles once per link whether cached entries may be used; drops them if not. */
 void cache_check(bt_conn* conn) {
     cache_forget();
-    if (!st.cache.unchecked())
+    if (!st->cache.unchecked())
         return;
     const auto watch = watch_database(conn);
     cache_forget(); // a change during the check leaves an empty, unchecked cache
-    st.cache.settle(watch);
+    st->cache.settle(watch);
 }
 
 /** @brief Finds a service, asking the peer only on a cache miss. @return Its index, or -1. */
 int find_service(bt_conn* conn, const std::uint8_t* uuid) {
     cache_check(conn);
-    const int index = st.cache.find_service(uuid);
+    const int index = st->cache.find_service(uuid);
     if (index >= 0)
         return index;
-    if (!discover(conn, BT_GATT_DISCOVER_PRIMARY, 1, 65535, uuid) || !st.found)
+    if (!discover(conn, BT_GATT_DISCOVER_PRIMARY, 1, 65535, uuid) || !st->found)
         return -1;
-    return st.cache.add_service(uuid, {st.found_start, st.found_end});
+    return st->cache.add_service(uuid, {st->found_start, st->found_end});
 }
 
 BleError resolve_once(bt_conn* conn, const BleRequest& request, Target& target) {
@@ -814,17 +828,17 @@ BleError resolve_once(bt_conn* conn, const BleRequest& request, Target& target) 
         if (request.arg1 < 2 || request.arg1 > 65535)
             return BleError::no_characteristic;
         std::uint8_t declaration[19];
-        auto* output = st.output;
-        const auto capacity = st.capacity;
-        st.output = declaration;
-        st.capacity = sizeof(declaration);
-        st.used = 0;
+        auto* output = st->output;
+        const auto capacity = st->capacity;
+        st->output = declaration;
+        st->capacity = sizeof(declaration);
+        st->used = 0;
         const bool ok = read_value(conn, static_cast<std::uint16_t>(request.arg1 - 1));
-        const auto used = st.used;
-        st.output = output;
-        st.capacity = capacity;
-        st.used = 0;
-        if (!ok || st.overflow || (used != 5 && used != 19) ||
+        const auto used = st->used;
+        st->output = output;
+        st->capacity = capacity;
+        st->used = 0;
+        if (!ok || st->overflow || (used != 5 && used != 19) ||
             (declaration[1] | declaration[2] << 8) != request.arg1)
             return BleError::no_characteristic;
         target.handle = static_cast<std::uint16_t>(request.arg1);
@@ -838,21 +852,21 @@ BleError resolve_once(bt_conn* conn, const BleRequest& request, Target& target) 
     const int index = find_service(conn, request.service);
     if (index < 0)
         return BleError::no_service;
-    const auto range = st.cache.services[index].range;
+    const auto range = st->cache.services[index].range;
     target.end = range.end;
     target.uuid = short_uuid(request.characteristic);
-    if (const auto* cached = st.cache.find_characteristic(index, request.characteristic)) {
+    if (const auto* cached = st->cache.find_characteristic(index, request.characteristic)) {
         target.handle = cached->handle;
         target.properties = cached->properties;
         return BleError::none;
     }
     if (!discover(conn, BT_GATT_DISCOVER_CHARACTERISTIC, range.start, range.end,
             request.characteristic) ||
-        !st.found)
+        !st->found)
         return BleError::no_characteristic;
-    target.handle = st.found_handle;
-    target.properties = st.properties;
-    st.cache.add_characteristic(index, request.characteristic, {target.handle, target.properties});
+    target.handle = st->found_handle;
+    target.properties = st->properties;
+    st->cache.add_characteristic(index, request.characteristic, {target.handle, target.properties});
     return BleError::none;
 }
 
@@ -869,40 +883,40 @@ bool discover_ccc(bt_conn* conn, const Target& target) {
     auto last = target.end;
     if (!discover(conn, BT_GATT_DISCOVER_CHARACTERISTIC, first, last))
         return false;
-    if (st.found) {
-        if (st.found_start <= first || st.found_start > last)
+    if (st->found) {
+        if (st->found_start <= first || st->found_start > last)
             return false; // No descriptor range, or an invalid declaration handle.
-        last = static_cast<std::uint16_t>(st.found_start - 1);
+        last = static_cast<std::uint16_t>(st->found_start - 1);
     }
-    return discover(conn, BT_GATT_DISCOVER_DESCRIPTOR, first, last) && st.found;
+    return discover(conn, BT_GATT_DISCOVER_DESCRIPTOR, first, last) && st->found;
 }
 
 /** @brief Resolves the staged characteristic with handles that held throughout the lookup. */
 BleError resolve(bt_conn* conn, const BleRequest& request, Target& target) {
-    return cache::settled([] { return st.cache_generation.load(); },
+    return cache::settled([] { return st->cache_generation.load(); },
         [&] { return resolve_once(conn, request, target); });
 }
 
 /** @brief Op 7 once, discarding any reply from an earlier attempt. */
 BleError list_characteristics_once(bt_conn* conn, const BleRequest& request) {
-    st.used = 0;
-    st.count = 0;
-    st.overflow = false;
+    st->used = 0;
+    st->count = 0;
+    st->overflow = false;
     const int index = find_service(conn, request.service);
     if (index < 0)
         return BleError::no_service;
-    const auto range = st.cache.services[index].range;
+    const auto range = st->cache.services[index].range;
     append(0);
     const bool ok =
         discover(conn, BT_GATT_DISCOVER_CHARACTERISTIC, range.start, range.end, nullptr, true);
-    if (st.capacity != 0)
-        st.output[0] = st.count;
+    if (st->capacity != 0)
+        st->output[0] = st->count;
     return ok ? BleError::none : BleError::no_characteristic;
 }
 
 /** @brief Op 7: a change announced during discovery retries with a fresh range and reply. */
 BleError list_characteristics(bt_conn* conn, const BleRequest& request) {
-    return cache::settled([] { return st.cache_generation.load(); },
+    return cache::settled([] { return st->cache_generation.load(); },
         [&] { return list_characteristics_once(conn, request); });
 }
 
@@ -918,12 +932,12 @@ BleError access(bt_conn* conn, const BleRequest& request, const Target& target) 
         if (!confirmed && !unconfirmed)
             return BleError::cannot_write;
         if ((request.confirm && confirmed) || !unconfirmed) {
-            st.write = {};
-            st.write.func = write_result;
-            st.write.handle = target.handle;
-            st.write.data = request.data;
-            st.write.length = request.length;
-            return procedure(conn, st.write, [&] { return bt_gatt_write(conn, &st.write); })
+            st->write = {};
+            st->write.func = write_result;
+            st->write.handle = target.handle;
+            st->write.data = request.data;
+            st->write.length = request.length;
+            return procedure(conn, st->write, [&] { return bt_gatt_write(conn, &st->write); })
                        ? BleError::none
                        : BleError::write_failed;
         }
@@ -933,21 +947,21 @@ BleError access(bt_conn* conn, const BleRequest& request, const Target& target) 
                    : BleError::write_failed;
     }
     Subscription* slot = nullptr;
-    for (auto& subscription : st.subscriptions)
+    for (auto& subscription : st->subscriptions)
         if (subscription.used && subscription.handle == target.handle)
             slot = &subscription;
     const bool enable = request.operation == 3;
     if (!enable && slot == nullptr)
         return BleError::cannot_notify;
     if (slot == nullptr)
-        for (auto& subscription : st.subscriptions)
+        for (auto& subscription : st->subscriptions)
             if (!subscription.used) {
                 slot = &subscription;
                 break;
             }
     if (slot == nullptr || (target.properties & (BT_GATT_CHRC_NOTIFY | BT_GATT_CHRC_INDICATE)) == 0)
         return BleError::cannot_notify;
-    if (!enable && target.handle == st.service_changed) {
+    if (!enable && target.handle == st->service_changed) {
         // Unsubscribing from the Service Changed we watch only ends delivery to the script.
         {
             Guard guard;
@@ -969,16 +983,16 @@ BleError access(bt_conn* conn, const BleRequest& request, const Target& target) 
         slot->uuid = target.uuid;
         slot->used = enable;
     }
-    st.notified = false;
-    st.write = {};
-    st.write.func = write_result;
-    st.write.handle = st.found_ccc;
-    st.write.data = &value;
-    st.write.length = 2;
+    st->notified = false;
+    st->write = {};
+    st->write.func = write_result;
+    st->write.handle = st->found_ccc;
+    st->write.data = &value;
+    st->write.length = 2;
     const bool written =
         request.confirm
-            ? procedure(conn, st.write, [&] { return bt_gatt_write(conn, &st.write); })
-            : bt_gatt_write_without_response(conn, st.write.handle, &value, 2, false) == 0;
+            ? procedure(conn, st->write, [&] { return bt_gatt_write(conn, &st->write); })
+            : bt_gatt_write_without_response(conn, st->write.handle, &value, 2, false) == 0;
     if (!written) {
         Guard guard;
         slot->used = false;
@@ -992,15 +1006,15 @@ BleError access(bt_conn* conn, const BleRequest& request, const Target& target) 
 // ---- Local GATT server
 
 Server* ensure_server() {
-    if (st.server == nullptr) {
+    if (st->server == nullptr) {
         auto* server = static_cast<Server*>(std::calloc(1, sizeof(Server)));
         if (server != nullptr) {
             server->mode = 2;
             Guard guard;
-            st.server = server;
+            st->server = server;
         }
     }
-    return st.server;
+    return st->server;
 }
 
 ssize_t server_read(bt_conn* conn, const bt_gatt_attr* attribute, void* buffer,
@@ -1037,9 +1051,9 @@ ssize_t server_write(bt_conn*, const bt_gatt_attr* attribute, const void* value,
 }
 
 void ccc_changed(const bt_gatt_attr* attribute, std::uint16_t value) {
-    if (st.server == nullptr)
+    if (st->server == nullptr)
         return;
-    for (auto& characteristic : st.server->characteristics)
+    for (auto& characteristic : st->server->characteristics)
         if (&characteristic.ccc == attribute->user_data) {
             post(static_cast<std::uint8_t>(223 + (value & 3)), short_uuid(characteristic.bytes),
                 characteristic.value_attr->handle);
@@ -1083,7 +1097,7 @@ std::uint8_t permissions(std::uint16_t flags) {
 std::uint16_t characteristic_flags[kCharacteristicLimit]{};
 
 bool register_services() {
-    auto& server = *st.server;
+    auto& server = *st->server;
     std::size_t next = 0;
     for (unsigned s = 0; s < server.service_count; ++s) {
         auto& service = server.services[s];
@@ -1152,8 +1166,8 @@ bool parse_ad(const std::uint8_t* bytes, std::size_t length, bt_data* fields, st
 }
 
 bool advertise() {
-    auto* server = st.server;
-    if (server == nullptr || !server->enabled || server->advertising || st.linked || !st.opened)
+    auto* server = st->server;
+    if (server == nullptr || !server->enabled || server->advertising || st->linked || !st->opened)
         return true;
     bt_data advertisement[15], response[15];
     std::size_t advertisement_count, response_count;
@@ -1307,12 +1321,12 @@ BleError server_characteristic(const BleRequest& request, BleEvent& event) {
 // ---- Worker and lifecycle
 
 bool disconnect(bt_conn* conn) {
-    st.draining = st.linked.load() || st.connecting.load();
+    st->draining = st->linked.load() || st->connecting.load();
     begin();
     if (bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN) != 0)
-        return !st.linked;
+        return !st->linked;
     (void)await();
-    return !st.linked;
+    return !st->linked;
 }
 
 bt_conn* connect(const BleRequest& request) {
@@ -1324,7 +1338,7 @@ bt_conn* connect(const BleRequest& request) {
         bool master;
         {
             Guard guard;
-            master = st.master;
+            master = st->master;
         }
         if (bt_addr_le_cmp(bt_conn_get_dst(conn), &peer) == 0)
             return conn;
@@ -1338,31 +1352,31 @@ bt_conn* connect(const BleRequest& request) {
         }
         bt_conn_unref(conn);
     }
-    if (st.server != nullptr && st.server->advertising) {
+    if (st->server != nullptr && st->server->advertising) {
         if (bt_le_adv_stop() != 0)
             return nullptr;
-        st.server->advertising = false;
+        st->server->advertising = false;
     }
     if (!hold_scan()) {
-        st.hold = false;
+        st->hold = false;
         return nullptr;
     }
     // All earlier callbacks and subscription nodes are gone after disconnect.
     {
         Guard guard;
-        std::memset(st.subscriptions, 0, sizeof(st.subscriptions));
+        std::memset(st->subscriptions, 0, sizeof(st->subscriptions));
     }
     bt_le_conn_param parameters{};
     parameters.interval_min = 8;
     parameters.interval_max = 16;
     parameters.timeout = 400;
     begin();
-    st.connecting = true;
+    st->connecting = true;
     conn = bt_conn_create_le(&peer, &parameters);
     if (conn == nullptr)
-        st.connecting = false;
-    const bool ok = conn != nullptr && await(pdMS_TO_TICKS(11000)) == 0 && st.linked;
-    st.hold = false;
+        st->connecting = false;
+    const bool ok = conn != nullptr && await(pdMS_TO_TICKS(11000)) == 0 && st->linked;
+    st->hold = false;
     if (!ok) {
         if (conn != nullptr) {
             (void)disconnect(conn);
@@ -1370,26 +1384,26 @@ bt_conn* connect(const BleRequest& request) {
         }
         return nullptr;
     }
-    st.exchange = {};
-    st.exchange.func = exchanged;
-    if (!procedure(conn, st.exchange, [&] { return bt_gatt_exchange_mtu(conn, &st.exchange); })) {
+    st->exchange = {};
+    st->exchange.func = exchanged;
+    if (!procedure(conn, st->exchange, [&] { return bt_gatt_exchange_mtu(conn, &st->exchange); })) {
         (void)disconnect(conn);
         bt_conn_unref(conn);
         return nullptr;
     }
     {
         Guard guard;
-        st.connection_info.mtu = bt_gatt_get_mtu(conn);
+        st->connection_info.mtu = bt_gatt_get_mtu(conn);
     }
     return conn;
 }
 
 void run(const BleRequest& request) {
-    st.output = request.reply;
-    st.capacity = request.reply_capacity;
-    st.used = 0;
-    st.overflow = false;
-    st.pin = request.pin <= 999999 ? request.pin : 0;
+    st->output = request.reply;
+    st->capacity = request.reply_capacity;
+    st->used = 0;
+    st->overflow = false;
+    st->pin = request.pin <= 999999 ? request.pin : 0;
     BleEvent event{0, request.operation, 0, 0, 0};
     BleError error = BleError::none;
     if (request.operation == 201 || request.operation == 202)
@@ -1409,12 +1423,12 @@ void run(const BleRequest& request) {
             error = BleError::no_connect;
         else {
             if (request.operation == 6) {
-                st.count = 0;
+                st->count = 0;
                 append(0);
                 if (!discover(conn, BT_GATT_DISCOVER_PRIMARY, 1, 65535, nullptr, true))
                     error = BleError::no_service;
-                if (st.capacity != 0)
-                    st.output[0] = st.count;
+                if (st->capacity != 0)
+                    st->output[0] = st->count;
             } else if (request.operation == 7) {
                 error = list_characteristics(conn, request);
             } else {
@@ -1430,38 +1444,38 @@ void run(const BleRequest& request) {
                 cache_forget(true); // a changed peer database must not fail the next job too
             if (error == BleError::none && request.one_shot && request.operation == 3) {
                 for (unsigned waited = 0;
-                    waited < 15000 && !st.notified && st.linked && !st.close_requested;
+                    waited < 15000 && !st->notified && st->linked && !st->close_requested;
                     waited += 20)
                     vTaskDelay(pdMS_TO_TICKS(20));
-                if (!st.notified)
+                if (!st->notified)
                     error = BleError::notify_timeout;
             }
-            if (request.one_shot && (st.server == nullptr || !st.server->registered))
+            if (request.one_shot && (st->server == nullptr || !st->server->registered))
                 (void)disconnect(conn);
-            if (!st.linked && error != BleError::none)
+            if (!st->linked && error != BleError::none)
                 error = BleError::disconnected;
             bt_conn_unref(conn);
         }
     }
-    if (st.overflow)
+    if (st->overflow)
         error = BleError::buffer_too_small;
     event.error = static_cast<std::uint16_t>(error);
-    event.length = error == BleError::none ? static_cast<std::uint16_t>(st.used) : 0;
+    event.length = error == BleError::none ? static_cast<std::uint16_t>(st->used) : 0;
     Guard guard;
-    st.completion = event;
-    st.last_operation = event.operation;
-    st.last_error = event.error;
-    st.completed = true;
-    st.running = false;
+    st->completion = event;
+    st->last_operation = event.operation;
+    st->last_error = event.error;
+    st->completed = true;
+    st->running = false;
 }
 
 void close_connection() {
-    st.opened = false;
-    if (st.server != nullptr) {
-        st.server->enabled = false;
-        if (st.server->advertising) {
+    st->opened = false;
+    if (st->server != nullptr) {
+        st->server->enabled = false;
+        if (st->server->advertising) {
             (void)bt_le_adv_stop();
-            st.server->advertising = false;
+            st->server->advertising = false;
         }
     }
     auto* conn = connection_ref();
@@ -1471,29 +1485,29 @@ void close_connection() {
         if (!closed)
             return; // retry, retaining callback-visible database and value storage
     }
-    if (st.server != nullptr) {
+    if (st->server != nullptr) {
         Guard guard;
-        for (const auto& characteristic : st.server->characteristics)
+        for (const auto& characteristic : st->server->characteristics)
             if (characteristic.notifying != 0 || characteristic.indicating)
                 return; // a delayed SDK workqueue callback still owns this storage
     }
-    if (st.server != nullptr && st.server->registered) {
-        for (unsigned s = 0; s < st.server->service_count; ++s)
-            if (st.server->services[s].native.attr_count != 0) {
-                if (bt_gatt_service_unregister(&st.server->services[s].native) != 0)
+    if (st->server != nullptr && st->server->registered) {
+        for (unsigned s = 0; s < st->server->service_count; ++s)
+            if (st->server->services[s].native.attr_count != 0) {
+                if (bt_gatt_service_unregister(&st->server->services[s].native) != 0)
                     return;
-                st.server->services[s].native.attr_count = 0;
+                st->server->services[s].native.attr_count = 0;
             }
     }
-    if (st.server != nullptr) {
+    if (st->server != nullptr) {
         // Do not free callback-visible storage. Reopening starts a fresh database.
         Guard guard;
-        std::memset(st.server, 0, sizeof(Server));
-        st.server->mode = 2;
+        std::memset(st->server, 0, sizeof(Server));
+        st->server->mode = 2;
     }
-    st.completed = false;
-    xQueueReset(st.events);
-    st.close_requested = false;
+    st->completed = false;
+    xQueueReset(st->events);
+    st->close_requested = false;
 }
 
 void worker_task(void*) {
@@ -1502,24 +1516,24 @@ void worker_task(void*) {
         ControlGuard control(portMAX_DELAY);
         if (!control.locked)
             continue;
-        if (st.running)
-            run(st.request);
-        if (st.close_requested)
+        if (st->running)
+            run(st->request);
+        if (st->close_requested)
             close_connection();
-        else if (st.draining) {
+        else if (st->draining) {
             auto* conn = connection_ref();
             if (conn != nullptr) {
                 (void)disconnect(conn);
                 bt_conn_unref(conn);
             }
-        } else if (st.ready && st.opened)
+        } else if (st->ready && st->opened)
             (void)advertise();
     }
 }
 
 void enabled(int error) {
     if (error != 0) {
-        st.failed = true;
+        st->failed = true;
         return;
     }
     connection_callbacks.connected = connected;
@@ -1532,13 +1546,13 @@ void enabled(int error) {
     authentication_callbacks.pairing_complete = pairing_complete;
     authentication_callbacks.pairing_failed = pairing_failed;
     if (bt_conn_auth_cb_register(&authentication_callbacks) != 0) {
-        st.failed = true;
+        st->failed = true;
         return;
     }
     bt_gatt_register_notification_callback(notification);
     bt_gatt_register_mtu_callback(mtu_changed);
     (void)bt_set_name("newmota");
-    st.ready = true;
+    st->ready = true;
 }
 
 void start_task(void*) {
@@ -1550,33 +1564,38 @@ void start_task(void*) {
 #endif
         hci_driver_init();
         if (bt_enable(enabled) != 0)
-            st.failed = true;
+            st->failed = true;
     } else
-        st.failed = true;
+        st->failed = true;
     vTaskDelete(nullptr);
 }
 } // namespace
 
 bool ble_start() {
-    if (st.started)
-        return !st.failed;
-    if (st.signal == nullptr)
-        st.signal = xSemaphoreCreateBinary();
-    if (st.events == nullptr)
-        st.events = xQueueCreate(4, sizeof(EventItem));
-    if (st.control == nullptr)
-        st.control = xSemaphoreCreateMutex();
-    if (st.signal == nullptr || st.events == nullptr || st.control == nullptr)
+    if (st == nullptr) {
+        st = new (std::nothrow) State;
+        if (st == nullptr)
+            return false;
+    }
+    if (st->started)
+        return !st->failed;
+    if (st->signal == nullptr)
+        st->signal = xSemaphoreCreateBinary();
+    if (st->events == nullptr)
+        st->events = xQueueCreate(4, sizeof(EventItem));
+    if (st->control == nullptr)
+        st->control = xSemaphoreCreateMutex();
+    if (st->signal == nullptr || st->events == nullptr || st->control == nullptr)
         return false;
-    if (st.worker == nullptr &&
-        xTaskCreate(worker_task, "ble-job", 1536, nullptr, 5, &st.worker) != pdPASS)
+    if (st->worker == nullptr &&
+        xTaskCreate(worker_task, "ble-job", 1536, nullptr, 5, &st->worker) != pdPASS)
         return false;
-    if (st.scanner == nullptr &&
-        xTaskCreate(scan_task, "ble-scan", 768, nullptr, 5, &st.scanner) != pdPASS)
+    if (st->scanner == nullptr &&
+        xTaskCreate(scan_task, "ble-scan", 768, nullptr, 5, &st->scanner) != pdPASS)
         return false;
-    st.started = true;
+    st->started = true;
     if (xTaskCreate(start_task, "ble-init", 1024, nullptr, 10, nullptr) != pdPASS) {
-        st.started = false;
+        st->started = false;
         return false;
     }
     return true;
@@ -1586,13 +1605,13 @@ bool ble_start() {
  *  advertisement is active; Wi-Fi keeps the shared RF initialization.
  */
 bool ble_stop() {
-    if (!st.started)
+    if (st == nullptr || !st->started)
         return true;
-    if (!st.ready && !st.failed)
+    if (!st->ready && !st->failed)
         return false; // still starting; bt_enable() would complete after the stop
     ble_connection_close();
     const auto since = xTaskGetTickCount();
-    while (st.close_requested || st.running || st.draining) {
+    while (st->close_requested || st->running || st->draining) {
         if (xTaskGetTickCount() - since >= pdMS_TO_TICKS(8000))
             return false;
         vTaskDelay(pdMS_TO_TICKS(10));
@@ -1601,42 +1620,42 @@ bool ble_stop() {
     ControlGuard control(portMAX_DELAY);
     const int error = held && control.locked ? bt_disable() : -1;
     if (error != 0 && error != -EALREADY) {
-        st.hold = false;
+        st->hold = false;
         return false;
     }
-    st.ready = false; // before releasing the hold, so the scan task stays away
-    st.hold = false;
-    st.failed = false;
-    st.linked = false;
-    st.connecting = false;
-    st.started = false;
+    st->ready = false; // before releasing the hold, so the scan task stays away
+    st->hold = false;
+    st->failed = false;
+    st->linked = false;
+    st->connecting = false;
+    st->started = false;
     return true;
 }
 
 bool ble_ready() {
-    return st.ready;
+    return st != nullptr && st->ready;
 }
 
 void ble_scan_set(BleScanConsumer consumer, bool on) {
     const auto mask = static_cast<unsigned>(consumer);
     if (on)
-        st.consumers.fetch_or(mask);
+        config.consumers.fetch_or(mask);
     else
-        st.consumers.fetch_and(~mask);
+        config.consumers.fetch_and(~mask);
 }
 
 bool ble_scan_configure(const BleScanParameters& parameters) {
     if (!ble_scan_valid(parameters))
         return false;
     Guard guard;
-    st.scan_parameters = parameters;
-    st.scan_dirty = true;
+    config.scan_parameters = parameters;
+    config.scan_dirty = true;
     return true;
 }
 
 BleScanParameters ble_scan_parameters() {
     Guard guard;
-    return st.scan_parameters;
+    return config.scan_parameters;
 }
 
 bool ble_scan_watch(const std::uint8_t* address, std::uint8_t type) {
@@ -1646,27 +1665,27 @@ bool ble_scan_watch(const std::uint8_t* address, std::uint8_t type) {
     peer.type = type;
     reverse_address(address, peer.a.val);
     Guard guard;
-    for (unsigned i = 0; i < st.watch_count; ++i)
-        if (bt_addr_le_cmp(&peer, &st.watched[i]) == 0)
+    for (unsigned i = 0; i < config.watch_count; ++i)
+        if (bt_addr_le_cmp(&peer, &config.watched[i]) == 0)
             return true;
-    if (st.watch_count == kWatchLimit)
+    if (config.watch_count == kWatchLimit)
         return false;
-    st.watched[st.watch_count++] = peer;
+    config.watched[config.watch_count++] = peer;
     return true;
 }
 
 void ble_scan_unwatch() {
     Guard guard;
-    st.watch_count = 0;
+    config.watch_count = 0;
 }
 
 bool ble_scan_watched(std::size_t index, std::uint8_t* address, std::uint8_t& address_type) {
     bt_addr_le_t entry{};
     {
         Guard guard;
-        if (index >= st.watch_count)
+        if (index >= config.watch_count)
             return false;
-        entry = st.watched[index];
+        entry = config.watched[index];
     }
     reverse_address(entry.a.val, address);
     address_type = entry.type;
@@ -1674,49 +1693,55 @@ bool ble_scan_watched(std::size_t index, std::uint8_t* address, std::uint8_t& ad
 }
 
 bool ble_scan_pending() {
+    if (st == nullptr)
+        return false;
     Guard guard;
-    return st.advertisement_present &&
-           (!st.advertisement_waiting ||
-               xTaskGetTickCount() - st.advertisement_time >= pdMS_TO_TICKS(50));
+    return st->advertisement_present &&
+           (!st->advertisement_waiting ||
+               xTaskGetTickCount() - st->advertisement_time >= pdMS_TO_TICKS(50));
 }
 
 bool ble_scan_take(BleAdvertisement& advertisement) {
-    Guard guard;
-    if (!st.advertisement_present ||
-        (st.advertisement_waiting &&
-            xTaskGetTickCount() - st.advertisement_time < pdMS_TO_TICKS(50)))
+    if (st == nullptr)
         return false;
-    advertisement = st.advertisement;
-    st.advertisement_present = false;
+    Guard guard;
+    if (!st->advertisement_present ||
+        (st->advertisement_waiting &&
+            xTaskGetTickCount() - st->advertisement_time < pdMS_TO_TICKS(50)))
+        return false;
+    advertisement = st->advertisement;
+    st->advertisement_present = false;
     return true;
 }
 
 std::uint32_t ble_scan_dropped() {
-    return st.scan_dropped;
+    return st == nullptr ? 0 : st->scan_dropped.load();
 }
 
 bool ble_connection_open() {
-    if (!st.started || st.failed || st.close_requested)
+    if (st == nullptr || !st->started || st->failed || st->close_requested)
         return false;
-    st.opened = true;
+    st->opened = true;
     return true;
 }
 
 void ble_connection_close() {
     ble_scan_set(BleScanConsumer::berry, false);
-    st.opened = false;
-    if (st.worker != nullptr) {
-        st.close_requested = true;
-        xTaskNotifyGive(st.worker);
+    if (st == nullptr)
+        return;
+    st->opened = false;
+    if (st->worker != nullptr) {
+        st->close_requested = true;
+        xTaskNotifyGive(st->worker);
     }
 }
 
 bool ble_connection_busy() {
-    return st.running || st.completed || st.close_requested || st.draining;
+    return st != nullptr && (st->running || st->completed || st->close_requested || st->draining);
 }
 
 bool ble_connection_request(const BleRequest& request) {
-    if (!st.opened || !st.ready || ble_connection_busy())
+    if (st == nullptr || !st->opened || !st->ready || ble_connection_busy())
         return false;
     if ((request.operation < 1 || request.operation > 7) && request.operation != 201 &&
         request.operation != 202 && request.operation != 211)
@@ -1724,27 +1749,31 @@ bool ble_connection_request(const BleRequest& request) {
     if ((request.data == nullptr && request.length != 0) ||
         (request.reply == nullptr && request.reply_capacity != 0) || request.address_type > 1)
         return false;
-    st.request = request;
-    st.running = true;
-    xTaskNotifyGive(st.worker);
+    st->request = request;
+    st->running = true;
+    xTaskNotifyGive(st->worker);
     return true;
 }
 
 bool ble_connection_pending() {
-    return st.completed ||
-           (!st.running && st.events != nullptr && uxQueueMessagesWaiting(st.events) != 0);
+    if (st == nullptr)
+        return false;
+    return st->completed ||
+           (!st->running && st->events != nullptr && uxQueueMessagesWaiting(st->events) != 0);
 }
 
 bool ble_connection_poll(BleEvent& event, std::uint8_t* payload, std::size_t capacity) {
-    if (st.completed) {
-        event = st.completion;
-        st.completed = false;
+    if (st == nullptr)
+        return false;
+    if (st->completed) {
+        event = st->completion;
+        st->completed = false;
         return true;
     }
-    if (st.running || st.events == nullptr)
+    if (st->running || st->events == nullptr)
         return false;
     EventItem item;
-    if (xQueueReceive(st.events, &item, 0) != pdTRUE)
+    if (xQueueReceive(st->events, &item, 0) != pdTRUE)
         return false;
     event = item.event;
     if (event.length > capacity) {
@@ -1756,12 +1785,12 @@ bool ble_connection_poll(BleEvent& event, std::uint8_t* payload, std::size_t cap
 }
 
 std::uint32_t ble_connection_dropped() {
-    return st.event_dropped;
+    return st == nullptr ? 0 : st->event_dropped.load();
 }
 
 bool ble_configure(const BleRequest& request) {
     ControlGuard control;
-    if (!control.locked || !st.ready || ble_connection_busy())
+    if (!control.locked || !st->ready || ble_connection_busy())
         return false;
     if (request.operation == 233) {
         if (request.length == 0 || request.length > CONFIG_BT_DEVICE_NAME_MAX ||
@@ -1773,7 +1802,7 @@ bool ble_configure(const BleRequest& request) {
     }
     // Address replacement changes the controller identity and bond association.
     // The SDK offers no safe live identity-reset contract for this controller.
-    if (request.operation != 232 || request.length != 5 || st.linked ||
+    if (request.operation != 232 || request.length != 5 || st->linked ||
         (request.data[0] != 0 && request.data[0] != 2))
         return false;
     auto* server = ensure_server();
@@ -1796,8 +1825,8 @@ bool ble_configure(const BleRequest& request) {
 
 bool ble_store_bond(const std::uint8_t* bytes, std::size_t size) {
     ControlGuard control;
-    if (!control.locked || !st.ready || ble_connection_busy() || st.linked || st.connecting ||
-        (st.server != nullptr && st.server->advertising) || bytes == nullptr ||
+    if (!control.locked || !st->ready || ble_connection_busy() || st->linked || st->connecting ||
+        (st->server != nullptr && st->server->advertising) || bytes == nullptr ||
         size != sizeof(BondRecord))
         return false;
     BondRecord record{};
@@ -1856,37 +1885,42 @@ bool ble_store_bond(const std::uint8_t* bytes, std::size_t size) {
 
 void ble_info(BleInfo& info) {
     info = {};
+    info.version = 4;
+    info.mtu = 23;
+    if (st == nullptr)
+        return;
     {
         Guard guard;
-        info.connection = st.connection_info;
-        if (st.server != nullptr) {
-            if (st.server->registered)
+        info.connection = st->connection_info;
+        if (st->server != nullptr) {
+            if (st->server->registered)
                 info.roles |= 4;
-            if (st.server->advertising)
+            if (st->server->advertising)
                 info.roles |= 8;
         }
     }
-    if (st.scan_running)
+    if (st->scan_running)
         info.roles |= 1;
     if (info.connection.present && info.connection.master)
         info.roles |= 2;
-    info.version = 4;
-    info.mtu = info.connection.present ? info.connection.mtu : 23;
-    info.ready = st.ready;
+    if (info.connection.present)
+        info.mtu = info.connection.mtu;
+    info.ready = st->ready;
     info.pending = ble_connection_busy();
-    info.last_operation = st.last_operation;
-    info.last_error = st.last_error;
-    info.dropped_events = st.event_dropped;
-    info.dropped_advertisements = st.scan_dropped;
-    info.scan_stack_free = st.scanner == nullptr
-                               ? 0
-                               : static_cast<std::uint16_t>(
-                                     uxTaskGetStackHighWaterMark(st.scanner) * sizeof(StackType_t));
+    info.last_operation = st->last_operation;
+    info.last_error = st->last_error;
+    info.dropped_events = st->event_dropped;
+    info.dropped_advertisements = st->scan_dropped;
+    info.scan_stack_free =
+        st->scanner == nullptr
+            ? 0
+            : static_cast<std::uint16_t>(
+                  uxTaskGetStackHighWaterMark(st->scanner) * sizeof(StackType_t));
     info.connection_stack_free =
-        st.worker == nullptr ? 0
-                             : static_cast<std::uint16_t>(
-                                   uxTaskGetStackHighWaterMark(st.worker) * sizeof(StackType_t));
-    if (st.ready) {
+        st->worker == nullptr ? 0
+                              : static_cast<std::uint16_t>(
+                                    uxTaskGetStackHighWaterMark(st->worker) * sizeof(StackType_t));
+    if (st->ready) {
         bt_addr_le_t address{};
         if (bt_get_local_public_address(&address) == 0)
             reverse_address(address.a.val, info.local_address);
