@@ -494,6 +494,13 @@ Transfer write(Port port, const std::uint8_t* data, std::size_t size) {
     return {Result::success, count};
 }
 
+/** @brief write() queues everything it accepts; nothing waits outside the ring. */
+Result flush_pending(Port port) {
+    return port >= states.size() || !states[port].active || !states[port].config.dout.valid()
+               ? Result::invalid_argument
+               : Result::success;
+}
+
 Status status(Port port) {
     if (port >= states.size() || !states[port].active)
         return {};
@@ -501,6 +508,4 @@ Status status(Port port) {
     return {s.received, s.transmitted, s.overruns.load(std::memory_order_relaxed),
         s.underruns.load(std::memory_order_relaxed), s.actual_rate};
 }
-
-void poll() {}
 } // namespace newmota::platform::i2s

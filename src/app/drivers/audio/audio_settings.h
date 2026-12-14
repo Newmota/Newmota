@@ -79,13 +79,20 @@ struct I2sProfileSettings final {
     }
 };
 
-/** @brief Persisted `I2SConfig` defaults for both directions. */
+/** @brief Persisted `I2SConfig` defaults for both directions and the HTTPS stream pins. */
 struct AudioSettings final {
     static constexpr std::size_t kProfileEncodedSize = 23;
-    static constexpr std::size_t kRecordSize = 2 * kProfileEncodedSize;
+    static constexpr std::size_t kFingerprintCount = 2;
+    static constexpr std::size_t kFingerprintSize = 32;
+    static constexpr std::size_t kRecordSize =
+        2 * kProfileEncodedSize + kFingerprintCount * kFingerprintSize;
 
     I2sProfileSettings transmit{};
     I2sProfileSettings receive{receive_defaults()};
+    /** @brief I2SFingerprint1/2: SHA-256 of an HTTPS stream server's SubjectPublicKeyInfo, as
+     * MqttFingerprint1/2 for the broker; an all-zero slot is empty.
+     */
+    std::array<std::array<std::uint8_t, kFingerprintSize>, kFingerprintCount> tls_fingerprints{};
 
     static constexpr I2sProfileSettings receive_defaults() {
         I2sProfileSettings p{};
@@ -100,7 +107,8 @@ struct AudioSettings final {
     }
 
     [[nodiscard]] constexpr bool operator==(const AudioSettings& other) const {
-        return transmit == other.transmit && receive == other.receive;
+        return transmit == other.transmit && receive == other.receive &&
+               tls_fingerprints == other.tls_fingerprints;
     }
 };
 } // namespace newmota

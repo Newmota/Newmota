@@ -125,7 +125,13 @@ esp_err_t send(State& s, const std::uint8_t* data, std::size_t size, std::size_t
     return err;
 }
 
-/** @brief Flushes a previously normalized short TX block without waiting. */
+/** @brief Flushes a previously normalized short TX block without waiting.
+ * The TX reorder cache belongs to the port's writer alone: write(), flush_pending() and tx_idle()
+ * pump it, on the playback feed task or on the application loop, whichever writes that port. A
+ * second context must never pump it: IDF's nonblocking i2s_channel_write() fails a concurrent
+ * writer with ESP_ERR_INVALID_STATE ("The channel is not enabled"), and both would move
+ * tx_offset/tx_size. A cache left behind by a full DMA queue waits for the writer's next call.
+ */
 esp_err_t pump(State& s) {
     if (s.tx_offset == s.tx_size)
         return ESP_OK;
@@ -652,6 +658,19 @@ Transfer write(Port port, const std::uint8_t* data, std::size_t size) {
 #endif
 }
 
+Result flush_pending(Port port) {
+#if SOC_I2S_SUPPORTED
+    if (port >= states.size() || !states[port].occupied || !states[port].tx)
+        return Result::invalid_argument;
+    auto& s = states[port];
+    // Only the normalized cache is pushed; an odd trailing mono sample waits for its pair.
+    return s.swap_mono || s.packed24 ? translate(pump(s)) : Result::success;
+#else
+    (void)port;
+    return Result::unsupported;
+#endif
+}
+
 Status status(Port port) {
 #if SOC_I2S_SUPPORTED
     if (port < states.size() && states[port].occupied) {
@@ -667,11 +686,4 @@ Status status(Port port) {
     return {};
 }
 
-void poll() {
-#if SOC_I2S_SUPPORTED
-    for (auto& s : states)
-        if (s.occupied && s.tx_enabled && (s.swap_mono || s.packed24))
-            pump(s);
-#endif
-}
 } // namespace newmota::platform::i2s

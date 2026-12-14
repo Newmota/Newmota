@@ -41,9 +41,11 @@ Transfer write(Port, const std::uint8_t*, std::size_t) {
     return {Result::unsupported, 0};
 }
 
+Result flush_pending(Port) {
+    return Result::unsupported;
+}
+
 Status status(Port) {
     return {};
 }
-
-void poll() {}
 } // namespace newmota::platform::i2s

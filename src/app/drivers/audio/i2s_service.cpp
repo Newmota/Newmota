@@ -334,6 +334,13 @@ Transfer write(Handle h, const std::uint8_t* data, std::size_t size) {
     return size ? native::write(s->port, data, size) : Transfer{};
 }
 
+Result flush_pending(Handle h) {
+    auto* s = state(h);
+    if (!s || !s->native_open || !s->config.dout.valid())
+        return Result::invalid_argument;
+    return native::flush_pending(s->port);
+}
+
 Status status(Handle h) {
     auto* s = state(h);
     return s && s->native_open ? native::status(s->port) : Status{};
@@ -352,7 +359,4 @@ Activity activity() {
     return a;
 }
 
-void poll() {
-    native::poll();
-}
 } // namespace newmota::i2s

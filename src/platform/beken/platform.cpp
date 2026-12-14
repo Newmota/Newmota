@@ -15,6 +15,7 @@
 #include "newmota/platform/beken/update_config.h"
 #include "image_size.h"
 
+#include <cstdlib>
 #include <cstdint>
 #include <string_view>
 
@@ -163,6 +164,14 @@ HardwareInfo hardware_info() {
 }
 
 /** @brief Collects the running Beken image, heap, stack, and flash measurements. */
+void* allocate_large(const std::size_t bytes) {
+    return std::malloc(bytes); // no PSRAM on this family
+}
+
+void free_large(void* const data) {
+    std::free(data);
+}
+
 MemoryInfo memory_info() {
     MemoryInfo memory{};
     memory.heap_free_bytes = static_cast<std::uint32_t>(xPortGetFreeHeapSize());

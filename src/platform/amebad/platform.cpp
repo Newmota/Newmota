@@ -236,6 +236,14 @@ HardwareInfo hardware_info() {
 }
 
 /** @brief Collects the running AmebaD image, heap, stack, and flash measurements. */
+void* allocate_large(const std::size_t bytes) {
+    return malloc(bytes); // no PSRAM; the SDK maps malloc to its FreeRTOS heap
+}
+
+void free_large(void* const data) {
+    free(data);
+}
+
 MemoryInfo memory_info() {
     MemoryInfo memory{};
     memory.heap_free_bytes = static_cast<std::uint32_t>(xPortGetFreeHeapSize());

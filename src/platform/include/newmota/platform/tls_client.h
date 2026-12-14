@@ -94,6 +94,13 @@ class TlsClient final {
      */
     [[nodiscard]] bool receive_pending() const;
 
+    /**
+     * @brief Counts the encrypted bytes taken from the stream, wrapping.
+     *
+     * A change shows transport progress while read() still waits for a complete record.
+     */
+    [[nodiscard]] std::uint32_t received() const;
+
     /** @brief Returns the BearSSL error that ended the session, or 0. */
     [[nodiscard]] int last_error() const;
 

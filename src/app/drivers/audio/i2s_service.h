@@ -58,6 +58,8 @@ bool active(Handle);
 Transfer read(Handle, std::uint8_t*, std::size_t);
 /** @brief Enqueues complete frames without waiting. */
 Transfer write(Handle, const std::uint8_t*, std::size_t);
+/** @brief Pushes frames an earlier write() left buffered, while the writer's stream idles. */
+Result flush_pending(Handle);
 /** @brief Returns native transport counters and negotiated rate. */
 Status status(Handle);
 
@@ -68,9 +70,8 @@ struct Activity {
 };
 
 /** @brief Reports which directions run now, for the Berry `audio` driver events. Audio sessions
- * close their output channels when output ends, so `tx` lasts from output start to its end.
+ * close their output channels when output ends or pauses, so `tx` lasts from output start (or
+ * resume) to its end (or pause).
  */
 Activity activity();
-/** @brief Runs bounded cooperative backend maintenance. */
-void poll();
 } // namespace newmota::i2s

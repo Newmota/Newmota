@@ -214,6 +214,15 @@ HardwareInfo hardware_info() {
 }
 
 /** @brief Collects available ESP-IDF program, flash, heap, stack, and PSRAM data. */
+void* allocate_large(const std::size_t bytes) {
+    return heap_caps_malloc_prefer(
+        bytes, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+}
+
+void free_large(void* const data) {
+    heap_caps_free(data);
+}
+
 MemoryInfo memory_info() {
     MemoryInfo memory{};
 

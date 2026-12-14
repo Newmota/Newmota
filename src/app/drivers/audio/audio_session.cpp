@@ -15,6 +15,7 @@
 #include "core/storage/filesystem.h"
 #include "drivers/audio/audio_ring.h"
 #include "drivers/audio/audio_settings.h"
+#include "newmota/log.h"
 #include "newmota/platform/platform.h"
 #include "newmota/platform/audio_worker.h"
 #include <algorithm>
@@ -76,9 +77,9 @@ struct Playback {
     platform::audio_worker::Worker worker{};
     Ring ring{};
     std::atomic<Result> result{Result::success};
-    std::atomic<bool> producer_done{false}, drained{false}, paused{false};
+    std::atomic<bool> producer_done{false}, drained{false};
     std::atomic<std::uint32_t> output_bytes{0};
-    /** Feed task only. */
+    /** Feed task only, or the application while the feed task is joined (pause). */
     std::uint32_t drain_started{};
     bool started{}, draining{};
 };
@@ -147,7 +148,9 @@ bool same_clock(const i2s::Config& a, const i2s::Config& b) {
 void stop_playback(Session& s) {
     if (!s.playback)
         return;
-    s.status.worker_stack_free_bytes = platform::audio_worker::stack_free_bytes(s.playback->worker);
+    if (s.playback->worker.native) // a pause has already joined it and kept its reading
+        s.status.worker_stack_free_bytes =
+            platform::audio_worker::stack_free_bytes(s.playback->worker);
     s.status.output_bytes = s.playback->output_bytes.load(std::memory_order_relaxed);
     platform::audio_worker::stop(s.playback->worker);
     s.playback.reset();
@@ -189,6 +192,7 @@ Result release(Session& s, bool retain_lease = false) {
 }
 
 void fail(Session& s, Result reason) {
+    AddLog(LogLevel::error, "I2S: session failed: %s", result_name(reason));
     s.status.state = State::failed;
     s.status.result = reason;
     (void)release(s);
@@ -411,6 +415,16 @@ Result note_stalled(Session& s, const Step& step) {
     return Result::success;
 }
 
+/** @brief Lets an idle I2S writer push frames that an earlier short write left buffered (the
+ * ESP32 mono and 24-bit reorder cache). Without it a stalled live stream would keep that block
+ * until input resumes and play it late. Writer context only, as write().
+ */
+Result flush_output(Session& s) {
+    if (s.config.sink != Sink::output || !s.output.generation)
+        return Result::success;
+    return hardware(i2s::flush_pending(s.output));
+}
+
 /** @brief Feed task: moves queued PCM to the I2S driver and detects the TX drain.
  * Runs on the RTOS task (or cooperatively on Pico core 0). It never touches the session
  * state owned by the application loop, and never joins itself.
@@ -427,26 +441,31 @@ void feed_step(void* context) {
             return;
         p.started = true;
     }
-    if (!p.paused.load(std::memory_order_relaxed)) {
-        const auto frame = platform::i2s::frame_bytes(s.config.output);
-        for (unsigned pass = 0; pass < kMaximumFeedWritesPerWake; ++pass) {
-            const auto span = p.ring.peek(kBlockBytes);
-            const auto amount = span.size / frame * frame;
-            if (!amount)
-                break;
-            const auto written = i2s::write(s.output, span.data, amount);
-            if (written.result != i2s::Result::success || written.count > amount) {
-                p.result.store(written.result == i2s::Result::success ? Result::io_error
-                                                                      : hardware(written.result),
-                    std::memory_order_release);
+    const auto frame = platform::i2s::frame_bytes(s.config.output);
+    for (unsigned pass = 0; pass < kMaximumFeedWritesPerWake; ++pass) {
+        const auto span = p.ring.peek(kBlockBytes);
+        const auto amount = span.size / frame * frame;
+        if (!amount) {
+            // A completed stream drains through tx_idle() below; a stalled one flushes here.
+            const auto flushed = done ? Result::success : flush_output(s);
+            if (flushed != Result::success) {
+                p.result.store(flushed, std::memory_order_release);
                 return;
             }
-            p.ring.consume(written.count);
-            p.output_bytes.fetch_add(
-                static_cast<std::uint32_t>(written.count), std::memory_order_relaxed);
-            if (written.count < amount)
-                break;
+            break;
         }
+        const auto written = i2s::write(s.output, span.data, amount);
+        if (written.result != i2s::Result::success || written.count > amount) {
+            p.result.store(written.result == i2s::Result::success ? Result::io_error
+                                                                  : hardware(written.result),
+                std::memory_order_release);
+            return;
+        }
+        p.ring.consume(written.count);
+        p.output_bytes.fetch_add(
+            static_cast<std::uint32_t>(written.count), std::memory_order_relaxed);
+        if (written.count < amount)
+            break;
     }
     if (!done || !p.ring.empty())
         return;
@@ -463,6 +482,18 @@ void feed_step(void* context) {
         p.result.store(Result::hardware_error, std::memory_order_release);
 }
 
+/** @brief Starts the feed task on the open TX channel, waking once per DMA page. */
+Result start_feed(Session& s) {
+    const auto page_ms =
+        std::uint64_t{s.config.output.dma_frames} * 1000U / s.config.output.sample_rate;
+    const auto period_ms = static_cast<std::uint32_t>(
+        std::clamp<std::uint64_t>(page_ms, 1U, kFeedMaximumPeriodMilliseconds));
+    return platform::audio_worker::start(
+               s.playback->worker, feed_step, &s, kCaptureTaskStackBytes, period_ms)
+               ? Result::success
+               : Result::no_memory;
+}
+
 /** @brief Opens TX at the decoded format and starts the feed task. */
 Result start_playback(Session& s, std::uint32_t rate, std::uint8_t channels) {
     auto result = open_output(s, rate, channels);
@@ -471,14 +502,34 @@ Result start_playback(Session& s, std::uint32_t rate, std::uint8_t channels) {
     s.playback.reset(new (std::nothrow) Playback());
     if (!s.playback || !s.playback->ring.allocate(kPlaybackRingBytes))
         return Result::no_memory;
-    s.playback->paused.store(s.paused, std::memory_order_relaxed);
-    const auto page_ms = std::uint64_t{s.config.output.dma_frames} * 1000U / rate;
-    const auto period_ms = static_cast<std::uint32_t>(
-        std::clamp<std::uint64_t>(page_ms, 1U, kFeedMaximumPeriodMilliseconds));
-    if (!platform::audio_worker::start(
-            s.playback->worker, feed_step, &s, kCaptureTaskStackBytes, period_ms))
-        return Result::no_memory;
-    return Result::success;
+    return start_feed(s);
+}
+
+/** @brief Pauses output as Tasmota's I2SPause does: its decoder task stops TX and
+ * I2SAudioPower(false) follows. The feed task joins and the native channels close, so
+ * i2s::activity() reports TX off and amplifier power follows. Decoded PCM stays queued in the
+ * ring; samples already in the DMA are dropped, as Tasmota's stopTx() drops them.
+ */
+Result suspend_output(Session& s) {
+    if (!s.playback || !s.playback->worker.native)
+        return Result::success; // nothing decoded yet, or already paused
+    s.status.worker_stack_free_bytes = platform::audio_worker::stack_free_bytes(s.playback->worker);
+    platform::audio_worker::stop(s.playback->worker);
+    return end_output(s);
+}
+
+/** @brief Resumes as Tasmota does: TX opens (and power follows) before data is fed, then the
+ * feed task continues with the queued PCM. Native counters restart with the new channel.
+ */
+Result resume_output(Session& s) {
+    if (!s.playback || s.playback->worker.native)
+        return Result::success;
+    const auto opened = open_output(s, s.config.output.sample_rate,
+        static_cast<std::uint8_t>(platform::i2s::channel_count(s.config.output)));
+    if (opened != Result::success)
+        return opened;
+    s.playback->draining = false; // the closed channel dropped what was draining
+    return start_feed(s);
 }
 
 /** @brief Applies the software gain to little-endian signed 16-bit PCM in place. */
@@ -604,6 +655,13 @@ void advance(Session& s) {
         return;
     }
     s.output_offset = s.output_size = 0;
+    if (!s.finished) {
+        const auto flushed = flush_output(s); // the source may stall before the next block
+        if (flushed != Result::success) {
+            fail(s, flushed);
+            return;
+        }
+    }
     if (s.finished) {
         if (s.config.loop && s.has_data) {
             if (filesystem::seek(s.reader, 0) != filesystem::ReadResult::succeeded ||
@@ -687,8 +745,14 @@ void advance_capture(Session& s) {
     for (unsigned pass = 0; pass < kMaximumSinkWritesPerPoll; ++pass) {
         const auto span = capture.ring.peek(kBlockBytes);
         const auto amount = span.size / frame * frame;
-        if (!amount)
+        if (!amount) {
+            const auto flushed = flush_output(s); // live input between blocks
+            if (flushed != Result::success) {
+                fail(s, flushed);
+                return;
+            }
             break;
+        }
         const auto transferred = write(s, span.data, amount);
         if (transferred.result != Result::success || transferred.count > amount) {
             fail(s, transferred.result == Result::success ? Result::io_error : transferred.result);
@@ -930,9 +994,10 @@ Result pause(Handle h, bool paused) {
         s->config.sink != Sink::output || !s->codec.process)
         return Result::unsupported;
     s->paused = paused;
-    if (s->playback)
-        s->playback->paused.store(paused, std::memory_order_relaxed);
-    return Result::success;
+    const auto result = paused ? suspend_output(*s) : resume_output(*s);
+    if (result != Result::success)
+        fail(*s, result);
+    return result;
 }
 
 Result stop(Handle h) {
@@ -1082,6 +1147,12 @@ const char* result_name(Result result) {
         return "HardwareError";
     case Result::overrun:
         return "Overrun";
+    case Result::redirect_limit:
+        return "RedirectLimit";
+    case Result::playlist_empty:
+        return "PlaylistEmpty";
+    case Result::tls_error:
+        return "TlsError";
     }
     return "Failed";
 }

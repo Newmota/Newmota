@@ -20,6 +20,7 @@
 #include "services/time/time_service.h"
 #include "support/number.h"
 #include "support/text.h"
+#include "support/tls_fingerprint.h"
 #include <algorithm>
 
 namespace newmota::commands {
@@ -420,7 +421,9 @@ CommandStatus configure(const CommandRequest& request, CommandOutput& output) {
         StagedProfile rx{defaults.input, audio::input_gain()};
         bool tx_touched{}, rx_touched{};
         if (support::ascii_iequals(payload, "reset")) {
-            if (!audio::store_settings({}))
+            AudioSettings reset{}; // the profiles only; the HTTPS stream pins stay
+            reset.tls_fingerprints = stored.tls_fingerprints;
+            if (!audio::store_settings(reset))
                 return CommandStatus::failed;
             (void)i2s::configured_config(defaults.input, platform::i2s::Direction::receive);
             (void)i2s::configured_config(defaults.output, platform::i2s::Direction::transmit);
@@ -600,9 +603,39 @@ void apply_audio_settings(const AudioSettings& stored) {
     audio::set_input_gain(stored.receive.present ? stored.receive.gain : kUnityInputGain);
 }
 
+#if USE_BERRY_WEBCLIENT_TLS || USE_MQTT_TLS
+namespace {
+/** @brief I2SFingerprint1/2: the HTTPS stream key pins, set and shown as MqttFingerprint1/2.
+ * Each takes 64 hex digits (spaces, colons and dashes ignored); all zeros empties a slot.
+ */
+CommandStatus fingerprint(const CommandRequest& request, CommandOutput& output) {
+    if (request.index < 1U || request.index > AudioSettings::kFingerprintCount)
+        return CommandStatus::invalid;
+    auto stored = audio::stored_settings();
+    auto& slot = stored.tls_fingerprints[request.index - 1U];
+    if (!request.is_query()) {
+        support::Fingerprint value{};
+        if (!support::parse_fingerprint(support::trim_ascii(request.payload), value))
+            return CommandStatus::invalid;
+        slot = value;
+        if (!audio::store_settings(stored))
+            return CommandStatus::failed;
+    }
+    return output.format("{\"I2SFingerprint%u\":\"%s\"}", unsigned(request.index),
+               support::fingerprint_text(slot).data())
+               ? CommandStatus::handled
+               : CommandStatus::failed;
+}
+} // namespace
+#endif
+
 CommandStatus dispatch_audio(const CommandRequest& request, CommandOutput& output) {
     if (support::ascii_iequals(request.name, "I2SConfig"))
         return configure(request, output);
+#if USE_BERRY_WEBCLIENT_TLS || USE_MQTT_TLS
+    if (support::ascii_iequals(request.name, "I2SFingerprint"))
+        return fingerprint(request, output);
+#endif
     const bool wr = support::ascii_iequals(request.name, "I2SWr");
     const bool play = support::ascii_iequals(request.name, "I2SPlay");
     const bool record = support::ascii_iequals(request.name, "I2SRec");
@@ -666,8 +699,10 @@ CommandStatus dispatch_audio(const CommandRequest& request, CommandOutput& outpu
     if (payload == "?") {
         const auto status = audio::command_status();
         return output.format(
-                   "{\"%s\":{\"State\":%u,\"InputBytes\":%lu,\"OutputBytes\":%lu,\"Loops\":%lu}}",
-                   name, unsigned(status.state), static_cast<unsigned long>(status.input_bytes),
+                   "{\"%s\":{\"State\":%u,\"Result\":\"%s\",\"InputBytes\":%lu,\"OutputBytes\":%"
+                   "lu,\"Loops\":%lu}}",
+                   name, unsigned(status.state), audio::result_name(status.result),
+                   static_cast<unsigned long>(status.input_bytes),
                    static_cast<unsigned long>(status.output_bytes),
                    static_cast<unsigned long>(status.loops))
                    ? CommandStatus::handled

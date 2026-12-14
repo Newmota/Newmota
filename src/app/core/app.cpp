@@ -2186,7 +2186,6 @@ void EnterSafebootOnBootLoop() {
         audio::poll_network();
 #endif
         audio::poll();
-        i2s::poll();
 #endif
 #if defined(NEWMOTA_IMAGE_APPLICATION)
         boot_guard().poll(now);

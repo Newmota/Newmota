@@ -9,9 +9,11 @@
   (at your option) any later version.
 */
 /** @file audio_store.cpp
- * @brief Fixed little-endian payload of two 23-byte profiles, transmit first.
+ * @brief Fixed little-endian payload of two 23-byte profiles, transmit first, then the two
+ * 32-byte HTTPS stream fingerprints.
  */
 #include "drivers/audio/audio_store.h"
+#include <algorithm>
 
 namespace newmota::audio {
 namespace {
@@ -78,6 +80,11 @@ bool decode(const std::uint8_t* payload, AudioSettings& settings) {
         !decode_profile(payload + AudioSettings::kProfileEncodedSize, decoded.receive) ||
         !decoded.valid())
         return false;
+    const auto* pins = payload + 2 * AudioSettings::kProfileEncodedSize;
+    for (auto& slot : decoded.tls_fingerprints) {
+        std::copy_n(pins, slot.size(), slot.begin());
+        pins += slot.size();
+    }
     settings = decoded;
     return true;
 }
@@ -89,12 +96,17 @@ bool valid_payload(const std::uint8_t* payload) {
 }
 
 constexpr DriverSettingsSpec kSpec{{"/.newmota/audio.a", "/.newmota/audio.b"}, {'N', 'M', 'A', 'U'},
-    2, AudioSettings::kRecordSize, valid_payload};
+    3, AudioSettings::kRecordSize, valid_payload};
 
 Payload encode(const AudioSettings& settings) {
     Payload payload{};
     encode_profile(payload.data(), settings.transmit);
     encode_profile(payload.data() + AudioSettings::kProfileEncodedSize, settings.receive);
+    auto* pins = payload.data() + 2 * AudioSettings::kProfileEncodedSize;
+    for (const auto& slot : settings.tls_fingerprints) {
+        std::copy_n(slot.begin(), slot.size(), pins);
+        pins += slot.size();
+    }
     return payload;
 }
 

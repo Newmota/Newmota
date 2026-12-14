@@ -145,6 +145,13 @@ class PlatformInfo final {
 [[nodiscard]] const PlatformInfo& info();
 /** @brief Collects the memory measurements supported by the platform. */
 [[nodiscard]] MemoryInfo memory_info();
+/** @brief Allocates a large working buffer in PSRAM when the target has it, else in internal
+ * RAM, as Tasmota's special_malloc(). Not for DMA or ISR access. Release it with free_large().
+ * @return Null when neither memory can hold @p bytes.
+ */
+[[nodiscard]] void* allocate_large(std::size_t bytes);
+/** @brief Releases a buffer from allocate_large(); null is ignored. */
+void free_large(void* data);
 /**
  * @brief Collects clock and flash identity; zero or null marks what the platform cannot report.
  * Reads the flash chip, so it serves on-demand status rather than frequent snapshots.

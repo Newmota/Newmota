@@ -12,6 +12,7 @@
  * @brief Carries encoded or PCM bytes between an audio worker and the application loop.
  */
 #pragma once
+#include "newmota/platform/platform.h"
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
@@ -30,6 +31,8 @@ struct RingSpan {
 /** @brief Lock-free byte ring for exactly one producer and one consumer.
  * Capacity is a power of two so the free-running 32-bit counters stay consistent when
  * they wrap. Producers copy with write(); consumers read peek() and then consume().
+ * Storage lives only while its session runs, in PSRAM when present (as Tasmota's audio
+ * buffers), else in internal RAM, so the feed and capture task stacks keep internal RAM.
  */
 class Ring {
   public:
@@ -37,7 +40,7 @@ class Ring {
     bool allocate(std::size_t capacity) {
         if (!capacity || (capacity & (capacity - 1U)) || capacity > (std::size_t{1} << 31U))
             return false;
-        storage_.reset(new (std::nothrow) std::uint8_t[capacity]);
+        storage_.reset(static_cast<std::uint8_t*>(platform::allocate_large(capacity)));
         capacity_ = storage_ ? capacity : 0;
         head_.store(0, std::memory_order_relaxed);
         tail_.store(0, std::memory_order_relaxed);
@@ -88,7 +91,11 @@ class Ring {
     }
 
   private:
-    std::unique_ptr<std::uint8_t[]> storage_{};
+    struct Release {
+        void operator()(std::uint8_t* data) const { platform::free_large(data); }
+    };
+
+    std::unique_ptr<std::uint8_t, Release> storage_{};
     std::size_t capacity_{};
     std::atomic<std::uint32_t> head_{0}, tail_{0};
 };

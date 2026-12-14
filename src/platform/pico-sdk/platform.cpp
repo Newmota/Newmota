@@ -43,6 +43,7 @@
 #include "pico/bootrom.h"
 #endif
 
+#include <cstdlib>
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -354,6 +355,14 @@ HardwareInfo hardware_info() {
 }
 
 /** @brief Collects Pico linker image, allocator heap, stack, and flash data. */
+void* allocate_large(const std::size_t bytes) {
+    return std::malloc(bytes); // no PSRAM on this family
+}
+
+void free_large(void* const data) {
+    std::free(data);
+}
+
 MemoryInfo memory_info() {
     pico_detail::initialize_stack_watermark();
 

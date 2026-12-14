@@ -47,8 +47,9 @@ power-down pin `TAS5805M(5)`. Registered with `newmota.add_driver()`, they follo
 driver hook `audio` (see the [application README](../../README.md#berry-drivers-and-commands)):
 the ES8311 amplifier, TAS58xx deep sleep and PCM5122 standby follow the output, and the ES8311
 and ES7210 clocks follow the stream rate. As in Tasmota, `audio("power", 0, "tx")` follows
-every end of output: played out, stopped or failed, for commands, Berry sessions and tones. The hook arrives in the next Berry poll, so an
-amplifier switched on by it may miss the first milliseconds of a stream.
+every end of output: played out, stopped or failed, for commands, Berry sessions and tones, and
+every pause; a resume sends `audio("power", 1, "tx")` again. The hook arrives in the next Berry poll, so an
+amplifier switched on by it may miss the first milliseconds of a stream or of a resume.
 
 Codecs allocate their bounded working state when opened. File input streams through
 the common filesystem reader; loops seek to the beginning and reset the decoder.
@@ -142,15 +143,17 @@ The default preserves each SoC's SDK behavior. It is unrelated to serial LSB ord
 
 ## Playback
 
-The application loop reads and decodes ahead into a 16 KiB PCM ring; a separate feed
+The application loop reads and decodes ahead into a 16 KiB PCM ring (in PSRAM when present,
+as Tasmota's audio buffers, else internal RAM; allocated only while playback runs); a separate feed
 task (cooperative on Pico) is the only writer of I2S TX. Playback waits for 8 KiB of
 PCM before starting, and a stalled application loop underruns only once the ring
 drains. Compressed input is topped up only when it runs low, so a decode step does not
 move the input buffer. `I2SGain` scales decoded PCM (0-100 percent, until the next restart or
 `I2SConfig` save) within the
-ring depth; raw live routes are unscaled. `I2SPause` stops decoding and feeding of a
-file and a bare `I2SPlay`/`I2SLoop` resumes it. After a pause the DMA drains and then
-stays silent where the backend clears TX on underrun (verified in code for ESP-IDF only).
+ring depth; raw live routes are unscaled. `I2SPause` stops decoding and, as in Tasmota, the
+output: the feed task stops and TX closes, so output power follows. Samples already in the DMA
+are dropped; the decoded ring is kept. A bare `I2SPlay`/`I2SLoop` resumes it: TX reopens and
+feeding continues from the ring, and the native counters in `status()` restart.
 
 ## Speech
 
@@ -350,27 +353,53 @@ I2S pins through the GPIO configuration before using the command defaults.
 | `I2SRecN /file` | Records microphone input to a compressed file |
 | `I2SRec` | Requests recording finalization; reports `Stopping` |
 | `I2SRec -?` | Reports elapsed recording seconds |
-| `I2SWrN URL` | Starts HTTP/ICY network playback on Wi-Fi builds; replies `{"I2SWr":{"Url":"…","Codec":"MP3"}}` |
+| `I2SWrN URL` | Starts HTTP/HTTPS/ICY network playback (or a station's M3U/PLS list) on Wi-Fi builds; replies `{"I2SWr":{"Url":"…","Codec":"MP3"}}` |
+| `I2SFingerprint1` / `2` `<hex>` | Shows or sets an HTTPS stream key pin, as `MqttFingerprint1/2`; builds with TLS |
 | `I2SWr` | Stops the command session |
 | `I2SSay text` | Speaks up to 254 characters with SAM (mono, 22.05 kHz) |
 | `I2STime` | Speaks the local 12-hour time ("the time is three forty five p m") with SAM; fails with `Time not set` while the clock is invalid |
 | `I2SStop` | Stops the command session (Tasmota name) |
 | `I2SGain` / `I2SGain 0..100` | Reads or sets decoded playback volume |
-| `I2SPause` | Pauses file playback; bare `I2SPlay`/`I2SLoop` resumes |
+| `I2SPause` | Pauses file playback and powers output off; bare `I2SPlay`/`I2SLoop` resumes |
 | `I2SStream 0` / `1` | Controls the port-81 microphone HTTP listener on Wi-Fi builds |
 
 Playback selector `N` follows Tasmota: 0 AAC, 1 MP3, 2 Opus. Recording selectors are 1 MP3
 and 2 Opus. Without a selector a command runs as selector 1, the index every command gets
 without one.
-`?` reports command-session status. Selecting an uncompiled codec returns
+`?` reports command-session status, with `Result` naming why a failed session (`State` 3) stopped; every failure is also logged as `I2S: session failed: <Result>`. Selecting an uncompiled codec returns
 `Unsupported`. Wi-Fi builds provide a dedicated outbound audio TCP connection and a separate
 one-client port-81 microphone listener. They own their sockets and rings independently
-of MQTT and OTA. Webradio accepts plaintext `http://` URLs, HTTP 200 and ICY 200
+of MQTT and OTA. Webradio accepts `http://` and `https://` URLs, HTTP 200 and ICY 200
 responses, content-length/connection-close/chunked bodies, and ICY metadata intervals. The
 `icy-name` header and the latest `StreamTitle` (from the first 256 bytes of each metadata
-block, cut to 127 bytes) are kept for the web player card.
-HTTPS and redirects are not implemented; they fail explicitly, without a downgrade.
-A stalled source or client expires after 15 seconds.
+block, cut to 127 bytes) are kept for the web player card. Its working state (about 7 KB) is
+allocated, PSRAM first, only while a stream runs.
+
+As Tasmota's stream (HTTPClient's forced redirects), 301, 302, 303, 307 and 308 responses are
+followed to their `Location`, which may be relative. A station list is followed to its first
+stream URL: M3U (`audio/x-mpegurl`, `audio/mpegurl`, `application/vnd.apple.mpegurl`,
+`application/x-mpegurl`; the first non-comment line) and PLS (`audio/x-scpls`; the first
+`FileN=` entry), recognized by Content-Type or, for a non-audio type, by a `.m3u`, `.m3u8` or
+`.pls` path. Lists are read one bounded line at a time, up to 16 KiB, in the response header
+buffer. Redirects and list entries together are limited to 10 per URL, HTTPClient's default
+(`RedirectLimit`); a list without a stream URL fails with `PlaylistEmpty`; an HLS list
+(`#EXT-X-` tags) fails with `Unsupported`. An HTTPS stream never continues over HTTP.
+
+HTTPS uses the TLS client of builds that have one (Berry webclient or MQTT TLS): TLS 1.2 with
+ECDHE and AES-128-GCM, authenticated as the MQTT broker is, by a SHA-256 pin of the server's
+SubjectPublicKeyInfo in `I2SFingerprint1` or `I2SFingerprint2` (64 hex digits; spaces, colons
+and dashes ignored; all zeros empties a slot). No chain, date or name is checked, and there is
+no unauthenticated mode. Each handshake logs `I2S: Server fingerprint: …`; a key matching no pin
+fails with `TlsError` and logs `I2S: TLS fingerprint mismatch, server fingerprint: …`, the
+value to pin. The pins are saved in the audio settings file; `I2SConfig reset` keeps them. The
+TLS session (about 22 KB with its full-size record buffer) exists only while an HTTPS stream
+runs. Builds without a TLS client fail `https://` URLs with `Unsupported`.
+
+As in Tasmota, once a webradio stream has started playing, a connection that closes, fails or
+delivers no data for 2 seconds reopens the configured URL, following its redirects and lists
+again, up to 5 times in a row; the decoder resynchronizes on the new data. A stream that never starts its body, or whose reconnects all
+fail, fails with `IoError`. Connecting, headers and a stalled microphone client expire after
+15 seconds.
 
 Enable `I2SStream 1` and request `/stream.mp3` (or `/stream.m3a`) for MP3, or
 `/stream.webm` for Opus/WebM. The selected encoder and microphone input must be

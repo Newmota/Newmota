@@ -431,6 +431,12 @@ bool tx_idle(Port port) {
     return idle;
 }
 
+/** @brief write() queues everything it accepts; nothing waits outside the queue. */
+Result flush_pending(Port port) {
+    return port || !state.active || !state.config.dout.valid() ? Result::invalid_argument
+                                                               : Result::success;
+}
+
 /** @brief Reports native queue and hardware loss counters. */
 Status status(Port port) {
     if (port || !state.active)
@@ -438,7 +444,4 @@ Status status(Port port) {
     return {state.received.load(), state.transmitted.load(), state.overruns.load(),
         state.underruns.load(), state.config.sample_rate};
 }
-
-/** @brief Integrated DMA pages are serviced entirely by the bounded native ISR. */
-void poll() {}
 } // namespace newmota::platform::i2s

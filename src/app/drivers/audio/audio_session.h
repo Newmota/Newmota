@@ -35,10 +35,17 @@ enum class Result : std::uint8_t {
     io_error,
     codec_error,
     hardware_error,
-    overrun
+    overrun,
+    /** A network source followed more redirects and playlist entries than it allows. */
+    redirect_limit,
+    /** A station playlist (M3U or PLS) ended without a stream URL. */
+    playlist_empty,
+    /** The TLS handshake failed, including a server key that matches no pin. */
+    tls_error
 };
 /** @brief `ended` and `failed` sessions have closed their output (and a paired input) native
  * channels, so TX power follows the end of output; an ended session keeps its lease until stop.
+ * A paused playback is still `running` with its output channel closed.
  * A microphone-only session keeps its input open until stop, as before.
  */
 enum class State : std::uint8_t { closed, running, ended, failed };
@@ -136,7 +143,9 @@ Result start(const Config&, Handle&);
 Result configure(Handle, const Config&);
 /** @brief Requests capture stop and encoder finalization; app polling drains pending output. */
 Result finish(Handle);
-/** @brief Pauses or resumes decoded file playback; the DMA drains and then stays silent.
+/** @brief Pauses or resumes decoded file playback. As in Tasmota, a pause stops TX: the feed
+ * task joins and the output channels close, so output power follows; decoded PCM stays queued.
+ * Resume reopens TX before feeding continues. A failed close or reopen fails the session.
  * @return Unsupported unless the session decodes a file to I2S, InvalidArgument if it is
  * not running.
  */

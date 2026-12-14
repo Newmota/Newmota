@@ -204,9 +204,10 @@ constexpr br_x509_class kPinValidator = {sizeof(PinValidator), PinValidator::sta
     PinValidator::start_cert, PinValidator::append, PinValidator::end_cert, PinValidator::end_chain,
     PinValidator::get_key};
 
-/** @brief Pumps encrypted bytes until the engine can accept or deliver application data. */
-TcpStreamIoState advance(
-    br_ssl_engine_context& engine, const TcpStream& stream, unsigned wanted, const bool sending) {
+/** @brief Pumps encrypted bytes until the engine can accept or deliver application data;
+ * @p received counts the encrypted bytes taken from the stream. */
+TcpStreamIoState advance(br_ssl_engine_context& engine, const TcpStream& stream, unsigned wanted,
+    const bool sending, std::uint32_t& received) {
     for (unsigned count = 0U; count < 8U; ++count) {
         const unsigned state = br_ssl_engine_current_state(&engine);
         if (state & BR_SSL_CLOSED)
@@ -231,6 +232,7 @@ TcpStreamIoState advance(
                 return result.state == TcpStreamIoState::would_block ? result.state
                                                                      : TcpStreamIoState::failed;
             br_ssl_engine_recvrec_ack(&engine, result.size);
+            received += static_cast<std::uint32_t>(result.size);
         } else {
             return TcpStreamIoState::failed;
         }
@@ -281,6 +283,7 @@ struct TlsClient::Session {
     br_ssl_client_context client{};
     PinValidator validator{};
     RecordBuffer record{};
+    std::uint32_t received{};
 };
 
 TlsClient::TlsClient() = default;
@@ -325,12 +328,13 @@ TlsStartResult TlsClient::start(const TcpStream stream, const char* host, const 
 }
 
 TcpStreamIoState TlsClient::handshake() {
-    return advance(session_->client.eng, session_->stream, BR_SSL_SENDAPP, false);
+    return advance(
+        session_->client.eng, session_->stream, BR_SSL_SENDAPP, false, session_->received);
 }
 
 TcpStreamIoResult TlsClient::read(std::uint8_t* output, const std::size_t capacity) {
     auto& engine = session_->client.eng;
-    const auto state = advance(engine, session_->stream, BR_SSL_RECVAPP, false);
+    const auto state = advance(engine, session_->stream, BR_SSL_RECVAPP, false, session_->received);
     if (state != TcpStreamIoState::progressed)
         return {state, 0U};
     std::size_t size{};
@@ -343,7 +347,7 @@ TcpStreamIoResult TlsClient::read(std::uint8_t* output, const std::size_t capaci
 
 TcpStreamIoResult TlsClient::write(const std::uint8_t* input, const std::size_t size) {
     auto& engine = session_->client.eng;
-    const auto state = advance(engine, session_->stream, BR_SSL_SENDAPP, true);
+    const auto state = advance(engine, session_->stream, BR_SSL_SENDAPP, true, session_->received);
     if (state != TcpStreamIoState::progressed)
         return {state, 0U};
     std::size_t capacity{};
@@ -357,7 +361,12 @@ TcpStreamIoResult TlsClient::write(const std::uint8_t* input, const std::size_t 
 TcpStreamIoState TlsClient::flush() {
     auto& engine = session_->client.eng;
     br_ssl_engine_flush(&engine, 0);
-    return advance(engine, session_->stream, BR_SSL_SENDAPP | BR_SSL_RECVREC, true);
+    return advance(
+        engine, session_->stream, BR_SSL_SENDAPP | BR_SSL_RECVREC, true, session_->received);
+}
+
+std::uint32_t TlsClient::received() const {
+    return session_->received;
 }
 
 bool TlsClient::receive_pending() const {

@@ -40,6 +40,7 @@ extern "C" {
 #include "support/crc32.h"
 #include "boot_header.h"
 
+#include <cstdlib>
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -248,6 +249,14 @@ HardwareInfo hardware_info() {
 }
 
 /** @brief Collects the running Bouffalo image, heap, stack, and flash measurements. */
+void* allocate_large(const std::size_t bytes) {
+    return std::malloc(bytes); // no PSRAM on this family
+}
+
+void free_large(void* const data) {
+    std::free(data);
+}
+
 MemoryInfo memory_info() {
     MemoryInfo memory{};
     memory.heap_free_bytes = static_cast<std::uint32_t>(kfree_size(0U));

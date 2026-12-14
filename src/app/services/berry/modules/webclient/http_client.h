@@ -14,6 +14,8 @@
  */
 #pragma once
 
+#include "support/http_url.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -78,7 +80,7 @@ class Client final {
     bool follow_redirects{};
 
   private:
-    struct Url;
+    using Url = support::HttpUrl;
     struct Exchange;
 
     struct Header {

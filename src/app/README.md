@@ -452,7 +452,7 @@ Tasmota's: an instance with one variable per hook, so `d = Driver()`, `d.every_s
 | `button_multi_pressed` | Completed one to five presses; not a `SetOption13` immediate press | `count<<8 \| index` |
 | `set_power_handler` | Each Power command, interlock step or group write, changed or not, as Tasmota's SetDevicePower | Bit mask of all Power states after it, bit 0 Power1 |
 | `network_up`, `network_down` | Station or Ethernet address gained or lost | 0 |
-| `audio` | With `USE_I2S`: an I2S direction starts, changes its rate or stops; output stops when it ends, played out, stopped or failed. `cmd` `"rate"` comes first on a start or rate change, then `"power"`; `payload` is `"tx"` or `"rx"` | The sample rate for `rate`; 1 on start, 0 on stop for `power` |
+| `audio` | With `USE_I2S`: an I2S direction starts, changes its rate or stops; output stops when it ends, played out, stopped or failed, and while paused. `cmd` `"rate"` comes first on a start or rate change, then `"power"`; `payload` is `"tx"` or `"rx"` | The sample rate for `rate`; 1 on start, 0 on stop for `power` |
 | `save_before_restart` | Once when a restart or deep sleep is accepted (`Restart 1` and `3`, `Reset`, web and URL updates, restarts after settings changes, `DeepSleepTime`), about a second before it, as Tasmota; not for `Restart 99` | 0 |
 
 As in Tasmota, a method that returns true ends that event's dispatch: the drivers after it do

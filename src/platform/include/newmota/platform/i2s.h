@@ -187,14 +187,23 @@ Capabilities capabilities();
 Result open(const Config&, Port&);
 /** @brief Aborts queued output, stops capture and detaches pins before success. */
 Result close(Port);
-/** @brief Reports when every accepted TX frame has left the native DMA pipeline. */
+/** @brief Reports when every accepted TX frame has left the native DMA pipeline. Like write(),
+ * it may push buffered TX, so it runs in the port's writer context.
+ */
 bool tx_idle(Port);
 /** @brief Copies currently captured whole frames without waiting. */
 Transfer read(Port, std::uint8_t*, std::size_t);
-/** @brief Accepts complete frames without waiting; caller retries short writes. */
+/** @brief Accepts complete frames without waiting; caller retries short writes. One context
+ * writes a port (the application task or one audio worker); close() follows only after that
+ * worker has been joined.
+ */
 Transfer write(Port, const std::uint8_t*, std::size_t);
+/** @brief Pushes TX frames that an earlier write() buffered without waiting, for a writer whose
+ * stream is idle but not ended. Unlike tx_idle(), it never completes a partial frame group, so
+ * no silence enters a running stream. Writer context only; backends without such a buffer
+ * report success.
+ */
+Result flush_pending(Port);
 /** @brief Returns cumulative byte and loss counters plus negotiated sample rate. */
 Status status(Port);
-/** @brief Performs optional cooperative native maintenance without blocking. */
-void poll();
 } // namespace newmota::platform::i2s

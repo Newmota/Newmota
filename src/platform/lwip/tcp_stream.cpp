@@ -120,12 +120,11 @@ struct Adapter final {
 /** @brief One callback/ring context per native connection owner. */
 template <unsigned Slot> struct Implementation {
     static inline Adapter adapter{};
-#if USE_BERRY_WEBCLIENT
-    // Only the HTTP slot can retain a receive chain larger than its application ring.
+    // A receive chain larger than the ring: lwIP joins queued out-of-order segments up to its
+    // receive window, which can exceed kReceiveCapacity. It drains as the application reads.
     static inline pbuf* held_receive{};
     static inline std::uint16_t held_offset{};
     static inline std::atomic<bool> held_data{false};
-#endif
 
     /** @brief The rings: static in Safeboot, otherwise the block open() allocated. */
     [[nodiscard]] static Adapter::Rings& rings() {
@@ -165,7 +164,6 @@ template <unsigned Slot> struct Implementation {
         }
     }
 
-#if USE_BERRY_WEBCLIENT
     /** @brief Releases the retained chain in the native network context. */
     static void release_held_receive() {
         if (held_receive)
@@ -191,7 +189,6 @@ template <unsigned Slot> struct Implementation {
         if (held_offset == held_receive->tot_len)
             release_held_receive();
     }
-#endif
 
     /** @brief Copies one bounded application fragment from the receive ring. */
     static void copy_to_application(
@@ -217,10 +214,7 @@ template <unsigned Slot> struct Implementation {
 
     /** @brief Detaches callbacks and aborts one raw-lwIP PCB on the lwIP core. */
     static void abort_pcb() {
-#if USE_BERRY_WEBCLIENT
-        if constexpr (Slot == 3U)
-            release_held_receive();
-#endif
+        release_held_receive();
         auto* pcb = adapter.pcb;
         if (pcb == nullptr)
             return;
@@ -334,10 +328,7 @@ template <unsigned Slot> struct Implementation {
             return;
         }
         acknowledge_received_on_core();
-#if USE_BERRY_WEBCLIENT
-        if constexpr (Slot == 3U)
-            copy_held_receive();
-#endif
+        copy_held_receive();
         flush_transmit_on_core();
     }
 
@@ -425,24 +416,13 @@ template <unsigned Slot> struct Implementation {
         const auto tail = adapter.rx_tail.load();
         const auto total = static_cast<std::size_t>(packet->tot_len);
         const auto used = ring_size(head, tail);
-#if USE_BERRY_WEBCLIENT
-        if constexpr (Slot == 3U) {
-            if (held_receive)
-                return ERR_MEM;
-            if (total > kReceiveCapacity) {
-                held_receive = packet;
-                held_data.store(true);
-                copy_held_receive();
-                return ERR_OK;
-            }
-        }
-#endif
+        if (held_receive)
+            return ERR_MEM;
         if (total > kReceiveCapacity) {
-            // A single pbuf chain larger than the bounded ring cannot make
-            // progress. Fail the attempt rather than retaining it forever.
-            pbuf_free(packet);
-            fail_on_core();
-            return ERR_ABRT;
+            held_receive = packet;
+            held_data.store(true);
+            copy_held_receive();
+            return ERR_OK;
         }
         if (total > kReceiveCapacity - used) {
             // Keep the pbuf owned by lwIP. Application reads will return window
@@ -468,10 +448,9 @@ template <unsigned Slot> struct Implementation {
     /** @brief Marks a native error after lwIP has released its PCB. */
     static void error_on_core(void*, err_t) {
         adapter.pcb = nullptr;
+        release_held_receive();
 #if USE_BERRY_WEBCLIENT
-        if constexpr (Slot == 3U)
-            release_held_receive();
-        else
+        if constexpr (Slot != 3U)
 #endif
             adapter.remote_closed.store(true);
         adapter.phase.store(Phase::failed);
@@ -671,14 +650,15 @@ template <unsigned Slot> struct Implementation {
         if constexpr (Slot == 3U) {
             if (adapter.phase.load() == Phase::failed)
                 return {TcpStreamIoState::failed, 0U};
-            if (held_data.load()) {
-                (void)schedule_core();
-                return {TcpStreamIoState::would_block, 0U};
-            }
-            if (adapter.rx_head.load() != head)
-                return {TcpStreamIoState::would_block, 0U};
         }
 #endif
+        if (held_data.load()) {
+            (void)schedule_core();
+            return {TcpStreamIoState::would_block, 0U};
+        }
+        // The core may have drained a held chain into the ring after head was loaded.
+        if (adapter.rx_head.load() != head)
+            return {TcpStreamIoState::would_block, 0U};
         if (remote_closed) {
             return {TcpStreamIoState::closed, 0U};
         }
