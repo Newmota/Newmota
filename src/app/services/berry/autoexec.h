@@ -38,6 +38,13 @@ class AutoexecService final {
      */
     void initialize(bool disabled);
 
+    /**
+     * @brief Runs /preinit.be once, at boot after I2C and the Berry VM and before SD, I2S, camera
+     * and display, for power rails and IO expanders. A missing file is silent and errors are
+     * logged. A reduced boot skips it as it skips autoexec.be; SetOption153 does not.
+     */
+    void run_preinit();
+
     /** @brief Executes autoexec.be once. */
     void poll();
 

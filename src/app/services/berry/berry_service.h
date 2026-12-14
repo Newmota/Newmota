@@ -75,6 +75,9 @@ class BerryService final {
         BerryMqttBridge* mqtt = nullptr, TimeService* time = nullptr,
         const Hardware* hardware = nullptr, TimerService* timers = nullptr);
 
+    /** @brief Runs LVGL's autostart once the display is up; nothing without LVGL or a panel. */
+    void autostart_lvgl();
+
     /**
      * @brief Executes one Tasmota-compatible Br command in the persistent VM.
      * @return The command status after writing its JSON response.

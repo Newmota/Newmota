@@ -7,7 +7,12 @@ not contain serial, HTTP, or MQTT code.
 
 ## Current behavior
 
-- Names are case-insensitive and may carry a decimal index, such as `Power1`.
+- Names are case-insensitive and may carry a decimal index, such as `Power1`. A name without
+  one runs as index 1, as in Tasmota, so `Power` is `Power1` and `PulseTime 10` sets
+  `PulseTime1`. As with Tasmota's `usridx`, only `SSId`, `NtpServer`, `IPAddress`,
+  `StateText`, `SwitchText`, `PulseTime`, `SetOption`, `GPIO` and `EnergyExportActive` tell
+  the two apart: they list all entries, or act on all, without an index. `Status0` reports
+  everything and any other `Status` index is ignored, as in Tasmota.
 - Queries use an empty payload or `?` where the command supports querying.
 - `ON`, `OFF`, `TOGGLE`, `TRUE`, and `FALSE` are accepted where the command expects a state.
 - A line contains at most 16 synchronous commands separated by semicolons.
@@ -197,7 +202,7 @@ Like Tasmota, the application counts consecutive quick restarts: boots that end 
 restart, watchdog, or panic before they have run for 10 seconds. Power-on, brownout, and
 deep-sleep wakes start the count again. From the fourth quick restart, that
 boot skips the BLE start (SetOption115), Matter (SetOption151), LVGL autostart
-(SetOption135), and `autoexec.be`. From the fifth, it also ignores the user GPIO
+(SetOption135), `preinit.be` and `autoexec.be`. From the fifth, it also ignores the user GPIO
 assignments made with `GPIO` (the module and template pins still apply), and `GPIO` keeps
 reporting the saved ones. Nothing is written to the settings: the next boot that is not a
 boot loop starts everything again. From the tenth, the application clears the count and
@@ -213,7 +218,7 @@ AmebaD have no retained count, so they never reduce a boot and always run `autoe
 ## Energy Status 9
 
 Optional `USE_ENERGY_STATUS9` reports primary retained PowerDelta and the six
-P/V/I threshold vectors in `Status 9`, indexed `Status9`, and aggregate `Status 0`.
+P/V/I threshold vectors in `Status 9` and aggregate `Status 0`.
 One phase is scalar; multiple phases are arrays irrespective of SO129. The five
 MaxPower/MaxEnergy fields appear only with their selected protection owners; this query does
 not provide cutoff behavior. See the [energy guide](../../drivers/energy/README.md#primary-status-9-reporting-settings).

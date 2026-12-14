@@ -1769,8 +1769,8 @@ void EnterSafebootOnBootLoop() {
     }
     if (boot_guard().reduced())
         AddLog(LogLevel::error,
-            "SYS: boot loop after %u quick restarts; BLE, Matter, LVGL autostart and autoexec.be "
-            "skipped this boot",
+            "SYS: boot loop after %u quick restarts; BLE, Matter, LVGL autostart, preinit.be and "
+            "autoexec.be skipped this boot",
             static_cast<unsigned int>(boot_guard().restart().count));
     else if (boot_guard().restart().count > 1U)
         AddLog(LogLevel::info, "SYS: quick restart %u",
@@ -1798,6 +1798,43 @@ void EnterSafebootOnBootLoop() {
     // Before the network starts: a wake with sleep left over goes straight back to sleep.
     deep_sleep::initialize(hardware_runtime.hardware());
 #endif
+#if USE_I2C
+    // Before Berry: /preinit.be reaches a power chip over I2C. The webcam's SCCB takes a free bus.
+    initialize_i2c(hardware_runtime.hardware());
+#endif
+#if USE_BERRY
+    (void)berry.initialize(command_processor,
+#if USE_PWM || USE_WS2812
+        &light,
+#else
+        nullptr,
+#endif
+#if USE_MQTT
+        &berry_mqtt,
+#else
+        nullptr,
+#endif
+#if USE_TIME
+        &time_service,
+#else
+        nullptr,
+#endif
+        &hardware_runtime.hardware()
+#if USE_TIMERS
+            ,
+        &timers
+#endif
+    );
+    restart.set_before_restart_callback(save_application_state_before_restart, &berry);
+#if USE_BERRY_ULP
+    install_ulp_module(restart);
+#endif
+    std::uint8_t autoexec_disabled = 0U;
+    (void)settings.option(153U, autoexec_disabled);
+    autoexec.initialize(autoexec_disabled != 0U);
+    // Power rails and IO expanders (plan 51) come up before the hardware they supply.
+    autoexec.run_preinit();
+#endif
 #if USE_SDCARD
 #if USE_TIME
     filesystem::set_sd_clock(
@@ -1809,7 +1846,7 @@ void EnterSafebootOnBootLoop() {
         },
         &time_service);
 #endif
-    // As Tasmota, right after GPIO init: Berry and autoexec.be can reach /sd from the start.
+    // After /preinit.be, which may switch on the card's supply; autoexec.be reaches /sd.
     mount_sd_card(hardware_runtime.hardware());
 #endif
 #if defined(NEWMOTA_IMAGE_APPLICATION)
@@ -1959,9 +1996,6 @@ void EnterSafebootOnBootLoop() {
     audio::initialize_network();
 #endif
 #endif
-#if USE_I2C
-    initialize_i2c(hardware_runtime.hardware());
-#endif
 #if USE_CAMERA
     camera::initialize(hardware_runtime.hardware());
 #endif
@@ -1979,6 +2013,9 @@ void EnterSafebootOnBootLoop() {
     // Explicitly configured I2C owners (energy, RTC, touch) claim their addresses before the
     // sensor scan, so a scanning sensor driver never takes a configured device.
     (void)initialize_display_from_filesystem(hardware_runtime.hardware());
+#if USE_BERRY
+    berry.autostart_lvgl(); // LVGL's autostart needs the panel, so it follows the display.
+#endif
 #endif
 #if USE_COUNTER
     counter::bind(settings, time_service);
@@ -2111,38 +2148,6 @@ void EnterSafebootOnBootLoop() {
         AddLog(LogLevel::error,
             "CFG: unsupported or invalid record; settings writes locked until explicit Reset");
     }
-
-#if USE_BERRY
-    (void)berry.initialize(command_processor,
-#if USE_PWM || USE_WS2812
-        &light,
-#else
-        nullptr,
-#endif
-#if USE_MQTT
-        &berry_mqtt,
-#else
-        nullptr,
-#endif
-#if USE_TIME
-        &time_service,
-#else
-        nullptr,
-#endif
-        &hardware_runtime.hardware()
-#if USE_TIMERS
-            ,
-        &timers
-#endif
-    );
-    restart.set_before_restart_callback(save_application_state_before_restart, &berry);
-#if USE_BERRY_ULP
-    install_ulp_module(restart);
-#endif
-    std::uint8_t autoexec_disabled = 0U;
-    (void)settings.option(153U, autoexec_disabled);
-    autoexec.initialize(autoexec_disabled != 0U);
-#endif
 
 #if (USE_ENERGY || USE_COUNTER || USE_SDCARD) && !USE_BERRY
     restart.set_before_restart_callback(save_application_state_before_restart, nullptr);

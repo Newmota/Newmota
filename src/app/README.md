@@ -452,7 +452,7 @@ Tasmota's: an instance with one variable per hook, so `d = Driver()`, `d.every_s
 | `button_multi_pressed` | Completed one to five presses; not a `SetOption13` immediate press | `count<<8 \| index` |
 | `set_power_handler` | Each Power command, interlock step or group write, changed or not, as Tasmota's SetDevicePower | Bit mask of all Power states after it, bit 0 Power1 |
 | `network_up`, `network_down` | Station or Ethernet address gained or lost | 0 |
-| `audio` | With `USE_I2S`: an I2S direction starts, changes its rate or stops. `cmd` `"rate"` comes first on a start or rate change, then `"power"`; `payload` is `"tx"` or `"rx"` | The sample rate for `rate`; 1 on start, 0 on stop for `power` |
+| `audio` | With `USE_I2S`: an I2S direction starts, changes its rate or stops; output stops when it ends, played out, stopped or failed. `cmd` `"rate"` comes first on a start or rate change, then `"power"`; `payload` is `"tx"` or `"rx"` | The sample rate for `rate`; 1 on start, 0 on stop for `power` |
 | `save_before_restart` | Once when a restart or deep sleep is accepted (`Restart 1` and `3`, `Reset`, web and URL updates, restarts after settings changes, `DeepSleepTime`), about a second before it, as Tasmota; not for `Restart 99` | 0 |
 
 As in Tasmota, a method that returns true ends that event's dispatch: the drivers after it do
@@ -476,6 +476,11 @@ Tasmota's `load()`. A missing leading `/` and `.be` are added. It returns true, 
 file is missing or fails, and logs the failure. Berry compiles a whole file before running it, so
 `autoexec.be` loads drivers first and the script using their classes last. Tasmota's `.bec` and
 `.tapp` files are not supported.
+
+`/preinit.be` runs once at boot, as Tasmota's: after I2C and the Berry VM start and before the SD
+card, I2S, camera and display, so a board script can switch on power rails or IO expanders
+first. A missing file is silent and errors are logged. A boot loop skips it as it skips
+`autoexec.be`; SetOption153 does not.
 
 `newmota.add_cmd(name, f)` adds a command, as Tasmota's `tasmota.add_cmd()`. It runs only when
 no native command has the name, from any source (console, web, MQTT, `newmota.cmd()`), and

@@ -384,45 +384,48 @@ int InitializeBindings(bvm* vm) {
     be_pop(vm, 1);
     InstallFonts(vm);
     be_pop(vm, 1);
-#if USE_DISPLAY
-    if (platform::display::info() != nullptr) {
-        constexpr char query[] = "return newmota.cmd('SetOption135')['SetOption135'] == 'OFF'";
-        result = be_loadbuffer(vm, "lvgl_autostart", query, sizeof(query) - 1U);
-        if (result == BE_OK)
-            result = be_pcall(vm, 0);
-        if (result != BE_OK)
-            be_throw(vm, result);
-        // A boot loop skips the autostart; an explicit lv.start() still opens the panel.
-        const bool automatic = be_tobool(vm, -1) && !boot_guard().reduced();
-        be_pop(vm, 1);
-        if (automatic) {
-            be_pushntvfunction(vm, Start);
-            result = be_pcall(vm, 0);
-            if (result != BE_OK)
-                be_throw(vm, result);
-            be_pop(vm, 1);
-            if (panel_display != nullptr) {
-                splash = lv_obj_create(lv_layer_top());
-                lv_obj_set_size(splash, LV_PCT(100), LV_PCT(100));
-                lv_obj_set_style_bg_color(splash, lv_color_black(), 0);
-                lv_obj_set_style_bg_opa(splash, LV_OPA_COVER, 0);
-                lv_obj_set_style_border_width(splash, 0, 0);
-                lv_obj_t* label = lv_label_create(splash);
-                lv_label_set_text(label, "Newmota");
-                lv_obj_set_style_text_color(label, lv_color_white(), 0);
-                lv_obj_center(label);
-                // Deleting the display or its top layer must also forget the overlay.
-                lv_obj_add_event_cb(
-                    splash, [](lv_event_t*) { splash = nullptr; }, LV_EVENT_DELETE, nullptr);
-                splash_timer = lv_timer_create(ExpireSplash, 5000, nullptr);
-                if (splash_timer == nullptr)
-                    RemoveSplash();
-            }
-        }
-    }
-#endif
     be_return_nil(vm);
 }
+
+#if USE_DISPLAY
+/** @brief Starts LVGL on the panel unless SetOption135 or the boot guard says otherwise. */
+int Autostart(bvm* vm) {
+    constexpr char query[] = "return newmota.cmd('SetOption135')['SetOption135'] == 'OFF'";
+    int result = be_loadbuffer(vm, "lvgl_autostart", query, sizeof(query) - 1U);
+    if (result == BE_OK)
+        result = be_pcall(vm, 0);
+    if (result != BE_OK)
+        be_throw(vm, result);
+    // A boot loop skips the autostart; an explicit lv.start() still opens the panel.
+    const bool automatic = be_tobool(vm, -1) && !boot_guard().reduced();
+    be_pop(vm, 1);
+    if (automatic) {
+        be_pushntvfunction(vm, Start);
+        result = be_pcall(vm, 0);
+        if (result != BE_OK)
+            be_throw(vm, result);
+        be_pop(vm, 1);
+        if (panel_display != nullptr) {
+            splash = lv_obj_create(lv_layer_top());
+            lv_obj_set_size(splash, LV_PCT(100), LV_PCT(100));
+            lv_obj_set_style_bg_color(splash, lv_color_black(), 0);
+            lv_obj_set_style_bg_opa(splash, LV_OPA_COVER, 0);
+            lv_obj_set_style_border_width(splash, 0, 0);
+            lv_obj_t* label = lv_label_create(splash);
+            lv_label_set_text(label, "Newmota");
+            lv_obj_set_style_text_color(label, lv_color_white(), 0);
+            lv_obj_center(label);
+            // Deleting the display or its top layer must also forget the overlay.
+            lv_obj_add_event_cb(
+                splash, [](lv_event_t*) { splash = nullptr; }, LV_EVENT_DELETE, nullptr);
+            splash_timer = lv_timer_create(ExpireSplash, 5000, nullptr);
+            if (splash_timer == nullptr)
+                RemoveSplash();
+        }
+    }
+    be_return_nil(vm);
+}
+#endif
 
 } // namespace
 
@@ -443,6 +446,25 @@ bool install_lvgl_runtime(bvm* vm) {
         return false;
     owner = vm;
     return true;
+}
+
+void autostart_lvgl_runtime(bvm* vm) {
+#if USE_DISPLAY
+    // A script that already ran lv.start(), such as preinit.be, keeps its own setup.
+    if (owner != vm || started || platform::display::info() == nullptr)
+        return;
+    be_pushntvfunction(vm, Autostart);
+    const int result = be_pcall(vm, 0);
+    if (result != BE_OK) {
+        const char* message = be_isstring(vm, -1) ? be_tostring(vm, -1) : "autostart failed";
+        AddLog(LogLevel::error, "LVG: %s", message);
+        if (started)
+            StopCore(vm);
+    }
+    be_pop(vm, be_top(vm));
+#else
+    (void)vm;
+#endif
 }
 
 int poll_lvgl_runtime(bvm* vm) {

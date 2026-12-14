@@ -532,6 +532,16 @@ bool BerryService::initialize(CommandProcessor& commands, LightService* const li
     return true;
 }
 
+void BerryService::autostart_lvgl() {
+#if defined(USE_LVGL) && USE_LVGL
+    if (vm_ == nullptr)
+        return;
+    ClearStack(vm_);
+    autostart_lvgl_runtime(vm_);
+    ClearStack(vm_);
+#endif
+}
+
 bool BerryService::memory(std::uint32_t& heap_used_kb, std::uint32_t& objects) const {
     if (vm_ == nullptr)
         return false;

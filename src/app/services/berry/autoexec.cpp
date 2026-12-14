@@ -20,6 +20,7 @@ namespace newmota {
 namespace {
 
 constexpr char kAutoexecPath[] = "/autoexec.be";
+constexpr char kPreinitPath[] = "/preinit.be";
 
 } // namespace
 
@@ -29,6 +30,18 @@ void AutoexecService::initialize(const bool disabled) {
     fast_restart_count_ = restart.count;
     state_ = AutoexecState::waiting;
     disabled_ = disabled;
+}
+
+/** @brief Streams preinit.be once unless the boot guard reports a loop. */
+void AutoexecService::run_preinit() {
+    if (!filesystem::is_mounted())
+        return;
+    if (boot_guard().reduced()) {
+        AddLog(LogLevel::error, "BRY: preinit.be skipped after %u fast boots",
+            static_cast<unsigned int>(fast_restart_count_));
+        return;
+    }
+    (void)berry_.execute_file(kPreinitPath);
 }
 
 /** @brief Runs autoexec.be once unless disabled or the boot guard reports a loop. */
