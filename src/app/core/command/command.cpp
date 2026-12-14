@@ -925,8 +925,7 @@ CommandStatus CommandProcessor::dispatch(const CommandRequest& request, CommandO
 #endif
 #if USE_MQTT
     if (support::ascii_iequals(request.name, "publish")) {
-        if (request.is_query() ||
-            (request.has_index && request.index != 1U && request.index != 2U) || !mqtt_publisher_)
+        if (request.is_query() || (request.index != 1U && request.index != 2U) || !mqtt_publisher_)
             return CommandStatus::invalid;
         const auto separator = request.payload.find(' ');
         const auto topic = request.payload.substr(0U, separator);
@@ -1319,8 +1318,10 @@ CommandResult CommandProcessor::execute_impl(std::string_view line, const Comman
     while (digit_start > 0 && name[digit_start - 1] >= '0' && name[digit_start - 1] <= '9') {
         --digit_start;
     }
+    // As Tasmota's XdrvMailbox: a command without digits runs as index 1, and has_index (usridx)
+    // tells the few commands that list all entries without an index whether digits were typed.
     const bool has_index = digit_start < name.size();
-    std::uint16_t command_index = 0;
+    std::uint16_t command_index = 1U;
     if (has_index) {
         if (digit_start == 0) {
             CommandOutput discarded{discard_output, nullptr};

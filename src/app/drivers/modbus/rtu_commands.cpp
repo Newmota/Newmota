@@ -24,7 +24,7 @@ namespace newmota::modbus {
 CommandStatus dispatch(const CommandRequest& request, CommandOutput& output) {
     if (!support::ascii_iequals(request.name, "ModbusBus"))
         return CommandStatus::unknown;
-    const std::size_t index = request.has_index ? request.index : 1;
+    const std::size_t index = request.index;
     if (!index || index > kMaximumBuses)
         return CommandStatus::invalid;
     if (request.is_query()) {

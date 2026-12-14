@@ -101,8 +101,8 @@ int dispatch_berry_command(bvm* const vm) {
     be_pushnil(vm);
     var_setval(be_indexof(vm, -1), be_list_at(command_roots, call->command * 2 + 1));
     be_pushnstring(vm, name.data(), name.size());
-    // Tasmota's index defaults to 1 without digits; the payload is "" without arguments.
-    be_pushint(vm, request.has_index ? request.index : 1);
+    // The index is 1 without digits, as Tasmota's; the payload is "" without arguments.
+    be_pushint(vm, request.index);
     be_pushnstring(vm, request.payload.data(), request.payload.size());
     const int base = be_top(vm);
     if (be_getmodule(vm, "json") && be_getmember(vm, -1, "load")) {

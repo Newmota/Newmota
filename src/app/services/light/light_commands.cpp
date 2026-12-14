@@ -71,7 +71,7 @@ bool number(const CommandRequest& request, const std::uint32_t max, std::uint32_
 }
 
 bool scalar_index(const CommandRequest& request) {
-    return !request.has_index || request.index == 1U;
+    return request.index == 1U;
 }
 
 CommandStatus scalar(CommandOutput& output, const char* name, const std::uint32_t value) {
@@ -495,8 +495,7 @@ CommandStatus dispatch_light(
 #endif
 #if USE_WS2812
     if (support::ascii_iequals(request.name, "led")) {
-        if (!light.addressable() || !request.has_index || request.index == 0U ||
-            request.index > light.pixel_count())
+        if (!light.addressable() || request.index == 0U || request.index > light.pixel_count())
             return CommandStatus::invalid;
         const auto pixel_index = static_cast<std::size_t>(request.index - 1U);
         if (!request.is_query()) {
@@ -626,7 +625,7 @@ CommandStatus dispatch_light(
         return scalar(output, "StepPixels", light.intent().strip_step_pixels);
     }
     if (support::ascii_iequals(request.name, "width")) {
-        const auto index = request.has_index ? request.index : 1U;
+        const auto index = request.index;
         if (!light.addressable() || index == 0U || index > 4U)
             return CommandStatus::invalid;
         if (!request.is_query()) {
@@ -643,7 +642,7 @@ CommandStatus dispatch_light(
         constexpr std::array<const char*, 4> names{{"Width", "Width2", "Width3", "Width4"}};
         return scalar(output, names[index - 1U], light.intent().strip_width[index - 1U]);
     }
-    if (support::ascii_iequals(request.name, "color") && request.has_index && request.index >= 3U &&
+    if (support::ascii_iequals(request.name, "color") && request.index >= 3U &&
         request.index <= 6U) {
         if (!light.addressable())
             return CommandStatus::invalid;
@@ -664,7 +663,7 @@ CommandStatus dispatch_light(
 #endif
 #if USE_PWM
     if (support::ascii_iequals(request.name, "pwm")) {
-        const auto index = request.has_index ? request.index : 1U;
+        const auto index = request.index;
         if (index == 0U || index > 16U || !light.outputs().configured(index - 1U))
             return CommandStatus::invalid;
         if (light.owns(index - 1U))
@@ -942,7 +941,7 @@ CommandStatus dispatch_light(
         return CommandStatus::invalid;
     if (white) {
         const auto count = light.channel_count();
-        if ((request.has_index && request.index != 1U) || light.independent() ||
+        if (request.index != 1U || light.independent() ||
             (count != 2U && count != 4U && count != 5U))
             return CommandStatus::invalid;
         if (!request.is_query()) {
@@ -969,7 +968,7 @@ CommandStatus dispatch_light(
     if (channel) {
         // Tasmota's Channel index starts at the first Light power device index.
         const auto first = light.endpoints().index(PowerOwner::light, 1U);
-        const auto index = request.has_index ? request.index : 1U;
+        const auto index = request.index;
         if (index < first || index >= first + light.channel_count())
             return CommandStatus::invalid;
         const auto local = static_cast<std::uint8_t>(index - first);
@@ -1022,8 +1021,7 @@ CommandStatus dispatch_light(
                    : CommandStatus::failed;
     }
     if (color) {
-        if (light.channel_count() < 2U ||
-            (request.has_index && request.index != 1U && request.index != 2U))
+        if (light.channel_count() < 2U || (request.index != 1U && request.index != 2U))
             return CommandStatus::invalid;
         if (!request.is_query()) {
             const auto text = support::trim_ascii(request.payload);
@@ -1053,13 +1051,13 @@ CommandStatus dispatch_light(
             std::uint8_t peak = 0U;
             for (std::size_t i = 0U; i < light.channel_count(); ++i)
                 peak = std::max(peak, next.channels[i]);
-            if (!request.has_index || request.index == 1U)
+            if (request.index == 1U)
                 next.dimmer = static_cast<std::uint8_t>((peak * 100U + 127U) / 255U);
             if (peak != 0U)
                 for (std::size_t i = 0U; i < light.channel_count(); ++i)
                     next.channels[i] = static_cast<std::uint8_t>(
                         (static_cast<unsigned>(next.channels[i]) * 255U + peak / 2U) / peak);
-            if (light.separate() && (!request.has_index || request.index == 1U))
+            if (light.separate() && request.index == 1U)
                 next.white_dimmer = next.dimmer;
             derive_ct(light, next);
             const auto applied = light.update(next, true);
@@ -1070,7 +1068,7 @@ CommandStatus dispatch_light(
         return color_state(light, output);
     }
     if (hsb) {
-        if ((request.has_index && (request.index == 0U || request.index > 3U)) ||
+        if (request.index == 0U || request.index > 3U ||
             (light.independent() && !light.addressable()) || light.channel_count() < 3U)
             return CommandStatus::invalid;
         if (request.is_query())
@@ -1083,11 +1081,12 @@ CommandStatus dispatch_light(
         values[2] = static_cast<std::uint16_t>(std::min<std::uint32_t>(
             100U, (static_cast<std::uint32_t>(rgb_peak) * next.dimmer + 127U) / 255U));
 
-        if (request.has_index) {
+        // As CmndHsbColor: HsbColor2 and HsbColor3 set one component, HsbColor and HsbColor1
+        // take the hue,saturation,brightness list.
+        if (request.index == 2U || request.index == 3U) {
             std::uint32_t value = 0U;
             const auto component = static_cast<std::size_t>(request.index - 1U);
-            const auto maximum = component == 0U ? 360U : 100U;
-            if (!number(request, maximum, value))
+            if (!number(request, 100U, value))
                 return CommandStatus::invalid;
             values[component] = static_cast<std::uint16_t>(value);
         } else {
@@ -1113,8 +1112,7 @@ CommandStatus dispatch_light(
             return result(applied, output);
         return light_state(light, output);
     }
-    const bool white_dimmer =
-        dimmer && light.separate() && request.has_index && request.index == 2U;
+    const bool white_dimmer = dimmer && light.separate() && request.index == 2U;
     if (!white_dimmer && !scalar_index(request))
         return CommandStatus::invalid;
     if (ct) {

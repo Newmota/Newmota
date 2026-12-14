@@ -37,6 +37,10 @@ enum class Result : std::uint8_t {
     hardware_error,
     overrun
 };
+/** @brief `ended` and `failed` sessions have closed their output (and a paired input) native
+ * channels, so TX power follows the end of output; an ended session keeps its lease until stop.
+ * A microphone-only session keeps its input open until stop, as before.
+ */
 enum class State : std::uint8_t { closed, running, ended, failed };
 
 struct Handle {
@@ -63,6 +67,7 @@ struct Status {
     State state{State::closed};
     Result result{Result::success};
     std::uint32_t input_bytes{}, output_bytes{}, loops{}, elapsed_seconds{};
+    /** @brief Native counters; an ended session reports the values its channels closed with. */
     platform::i2s::Status input{}, output{};
     std::uint32_t worker_stack_free_bytes{};
     /** @brief Sample format of the open I2S side: decoded playback, else microphone capture.

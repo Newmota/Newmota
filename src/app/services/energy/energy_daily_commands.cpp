@@ -212,7 +212,7 @@ CommandStatus dispatch_daily(const CommandRequest& request, CommandOutput& outpu
     auto& owner = service();
     if (request.is_query())
         owner.poll(platform::monotonic_milliseconds());
-    else if (!owner.seed_daily(request.has_index ? request.index : 1, yesterday, request.payload))
+    else if (!owner.seed_daily(request.index, yesterday, request.payload))
         return CommandStatus::failed;
     return owner.write_daily(output, today ? "EnergyToday" : "EnergyYesterday")
                ? CommandStatus::handled

@@ -83,7 +83,7 @@ CommandStatus dispatch_leds(
     const CommandRequest& request, Settings& settings, PowerService& power, CommandOutput& output) {
     auto& leds = power.leds();
     if (support::ascii_iequals(request.name, "LedPower")) {
-        const auto index = request.has_index ? request.index : 1U;
+        const auto index = request.index;
         if (index < 1U || index > kMaximumLeds)
             return CommandStatus::invalid;
         auto state = settings.power_settings().led_state;
@@ -109,7 +109,7 @@ CommandStatus dispatch_leds(
                    : CommandStatus::failed;
     }
     if (support::ascii_iequals(request.name, "LedPwmMode")) {
-        const auto requested = request.has_index ? request.index : 1U;
+        const auto requested = request.index;
         if (requested < 1U || requested > kMaximumLeds)
             return CommandStatus::invalid;
         const auto index = leds.has_link_led() ? requested : 1U;

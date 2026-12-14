@@ -27,9 +27,6 @@ namespace {
 /** @brief Preserves the public codec selector values accepted by Tasmota commands. */
 enum class TasmotaCodecIndex : std::uint32_t { aac = 0, mp3 = 1, opus = 2 };
 
-constexpr TasmotaCodecIndex kDefaultPlaybackCodec = TasmotaCodecIndex::aac;
-constexpr TasmotaCodecIndex kDefaultRecordingCodec = TasmotaCodecIndex::mp3;
-
 bool parse_codec_index(std::uint32_t raw, TasmotaCodecIndex& codec) {
     switch (raw) {
     case static_cast<std::uint32_t>(TasmotaCodecIndex::aac):
@@ -702,12 +699,20 @@ CommandStatus dispatch_audio(const CommandRequest& request, CommandOutput& outpu
         config.codec = audio::Codec::sam;
         return response(output, name, audio::start_command(config), "Started");
     }
-    auto selected_codec = record ? kDefaultRecordingCodec : kDefaultPlaybackCodec;
-    if (request.has_index && !parse_codec_index(request.index, selected_codec))
+    TasmotaCodecIndex selected_codec{};
+    if (!parse_codec_index(request.index, selected_codec) ||
+        !audio_codec(selected_codec, record, config.codec))
         return CommandStatus::invalid;
-    if (!audio_codec(selected_codec, record, config.codec))
-        return CommandStatus::invalid;
-    return response(output, name, audio::start_command(config), "Started");
+    const auto started = audio::start_command(config);
+    if (!wr || started != audio::Result::success)
+        return response(output, name, started, "Started");
+    // Webradio echoes what it plays: the URL and the selected decoder.
+    static constexpr std::array<const char*, 3> kCodecNames{"AAC", "MP3", "Opus"};
+    return output.write("{\"I2SWr\":{\"Url\":") && output.json_string(payload) &&
+                   output.format(
+                       ",\"Codec\":\"%s\"}}", kCodecNames[static_cast<std::size_t>(selected_codec)])
+               ? CommandStatus::handled
+               : CommandStatus::failed;
 }
 
 CommandStatus dispatch_audio_say_time(

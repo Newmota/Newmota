@@ -121,8 +121,7 @@ CommandStatus dispatch(const CommandRequest& request, CommandOutput& output) {
                               support::ascii_iequals(request.payload.substr(0, 6), "range=");
 #if USE_ENERGY_TARIFF
     if (support::ascii_iequals(request.name, "Tariff")) {
-        if (!request.is_query() &&
-            !service().configure_tariff(request.has_index ? request.index : 1, request.payload))
+        if (!request.is_query() && !service().configure_tariff(request.index, request.payload))
             return CommandStatus::failed;
         return service().write_tariff(output) ? CommandStatus::handled : CommandStatus::failed;
     }
@@ -136,7 +135,7 @@ CommandStatus dispatch(const CommandRequest& request, CommandOutput& output) {
         return dummy;
 #endif
     // Tasmota command indices select a phase of the provider, never a meter.
-    const std::size_t phase = request.has_index ? request.index : 1;
+    const std::size_t phase = request.index;
     if (primary_cal || primary_set) {
         const auto field =
             (primary_power_cal || primary_power_set)       ? CalibrationField::power

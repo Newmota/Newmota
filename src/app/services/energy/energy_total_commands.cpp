@@ -82,7 +82,7 @@ CommandStatus dispatch_total(const CommandRequest& request, CommandOutput& outpu
     auto& owner = service();
     if (request.is_query())
         owner.poll(platform::monotonic_milliseconds());
-    else if (!owner.seed_total(request.has_index ? request.index : 1, request.payload))
+    else if (!owner.seed_total(request.index, request.payload))
         return CommandStatus::failed;
     return owner.write_daily(output, "EnergyTotal") ? CommandStatus::handled
                                                     : CommandStatus::failed;

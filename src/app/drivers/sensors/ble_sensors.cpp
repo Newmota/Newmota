@@ -1606,7 +1606,7 @@ CommandStatus key_command(const CommandRequest& request, CommandOutput& output) 
 }
 
 CommandStatus name_command(const CommandRequest& request, CommandOutput& output) {
-    const std::size_t slot = request.has_index ? request.index : 1U; // Tasmota's default index
+    const std::size_t slot = request.index;
     if (slot >= device_count)
         return CommandStatus::invalid;
     auto& device = devices[slot];
@@ -1620,7 +1620,7 @@ CommandStatus name_command(const CommandRequest& request, CommandOutput& output)
 }
 
 CommandStatus option_command(const CommandRequest& request, CommandOutput& output) {
-    const unsigned index = request.has_index ? request.index : 0U;
+    const unsigned index = request.index;
     bool* option = nullptr;
     switch (index) {
     case 0:

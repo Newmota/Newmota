@@ -194,6 +194,23 @@ void fail(Session& s, Result reason) {
     (void)release(s);
 }
 
+/** @brief Closes the native channels once output has ended, as Tasmota stops TX and calls
+ * I2SAudioPower(false), so i2s::activity() reports TX off and amplifier power follows. The
+ * lease keeps its pads and controller for a restart, and status() keeps the end counters.
+ * A paired route shares one native port, so its input closes with it.
+ */
+Result end_output(Session& s) {
+    if (!s.output.generation)
+        return Result::success;
+    s.status.output = i2s::status(s.output);
+    if (s.input.generation)
+        s.status.input = i2s::status(s.input);
+    const auto result = hardware(i2s::deactivate(s.lease));
+    if (result == Result::success)
+        s.input = s.output = {};
+    return result;
+}
+
 Result open_output(Session& s, std::uint32_t rate, std::uint8_t channels) {
     auto config = s.config.output;
     config.din = {};
@@ -491,6 +508,11 @@ void advance_playback(Session& s) {
         }
         if (s.playback->drained.load(std::memory_order_acquire)) {
             stop_playback(s);
+            const auto closed = end_output(s);
+            if (closed != Result::success) {
+                fail(s, closed);
+                return;
+            }
             s.status.state = State::ended;
             return;
         }
@@ -606,6 +628,12 @@ void advance(Session& s) {
             // Retain the endpoint lease until the owner explicitly closes the session.
             if (s.writer.native && !filesystem::close(s.writer)) {
                 fail(s, Result::io_error);
+                return;
+            }
+            // Output power follows the end of output; microphone-only capture keeps RX open.
+            const auto closed = end_output(s);
+            if (closed != Result::success) {
+                fail(s, closed);
                 return;
             }
             s.status.state = State::ended;

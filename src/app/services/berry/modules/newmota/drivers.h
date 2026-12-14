@@ -80,7 +80,9 @@ void observe_berry_drivers(std::uint8_t ticks, std::uint32_t power, bool online)
 void report_berry_driver_power(std::uint32_t power);
 /** @brief Queues `audio` events for I2S changes since the last pass: on start of a direction
  * `audio("rate", rate, dir)` then `audio("power", 1, dir)`, on a rate change `rate`, on stop
- * `audio("power", 0, dir)`, with `dir` "tx" or "rx".
+ * `audio("power", 0, dir)`, with `dir` "tx" or "rx". Output stops when it ends, however it
+ * ends (played out, stopped, failed), as Tasmota's I2SAudioPower(false); a stop and restart
+ * within one pass keeps power on.
  * @param tx Whether an output endpoint is open; @p tx_rate is its sample rate.
  * @param rx Whether an input endpoint is open; @p rx_rate is its sample rate.
  */

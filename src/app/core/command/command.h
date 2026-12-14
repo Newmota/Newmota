@@ -69,7 +69,10 @@ struct CommandRequest final {
     CommandSource source;
     std::string_view name;
     std::string_view payload;
+    /** @brief The digits after the name; 1 when none were typed, as Tasmota's index. */
     std::uint16_t index;
+    /** @brief Digits were typed, as Tasmota's usridx: for commands that list all entries without
+     * an index or refuse one. */
     bool has_index;
     bool has_payload;
 

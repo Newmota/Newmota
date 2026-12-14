@@ -125,9 +125,7 @@ CommandStatus number(const CommandRequest& request, CommandOutput& output, const
 CommandStatus ip_command(
     const CommandRequest& request, CommandOutput& output, std::size_t slot, const bool dns) {
     if (dns) {
-        const auto index = request.has_index && request.index >= 1U && request.index <= 2U
-                               ? request.index
-                               : 1U; // Tasmota treats other indexes as 1
+        const auto index = request.index == 2U ? 2U : 1U; // Tasmota treats other indexes as 1
         slot += index - 1U;
     } else if (request.has_index) {
         return CommandStatus::invalid;

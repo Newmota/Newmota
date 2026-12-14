@@ -36,7 +36,7 @@ CommandStatus Service::max_power_command(const CommandRequest& request, CommandO
         return CommandStatus::unknown;
     auto& primary = provider_;
     const auto count = primary.configuration.channels;
-    const std::size_t index = request.has_index ? request.index : 1;
+    const std::size_t index = request.index;
     if (!primary.channels || !count || index > count)
         return CommandStatus::invalid;
     std::uint32_t value{};

@@ -89,7 +89,7 @@ const char* PingService::state_name() const {
 }
 
 CommandStatus PingService::command(const CommandRequest& request, CommandOutput& output) {
-    if (request.has_index && request.index > 8)
+    if (request.index > 8)
         return CommandStatus::invalid;
     if (request.is_query()) {
         return output.format("{\"Ping\":{\"State\":\"%s\",\"Destination\":", state_name()) &&
@@ -125,8 +125,8 @@ CommandStatus PingService::command(const CommandRequest& request, CommandOutput&
     // A changing campaign token also distinguishes replies across sequence reuse and clock wrap.
     token_ += 0x9e3779b9U;
     token_ ^= started_at_;
-    fast_ = request.has_index && request.index == 0;
-    limit_ = fast_ ? 4 : static_cast<std::uint8_t>(request.has_index ? request.index : 1);
+    fast_ = request.index == 0;
+    limit_ = fast_ ? 4 : static_cast<std::uint8_t>(request.index);
     sent_ = success_ = timeout_ = 0;
     minimum_ = maximum_ = total_ = 0;
     sending_ = console_pending_ = message_pending_ = has_result_ = false;

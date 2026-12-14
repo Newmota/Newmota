@@ -67,7 +67,9 @@ struct Activity {
     std::uint32_t tx_rate{}, rx_rate{};
 };
 
-/** @brief Reports which directions run now, for the Berry `audio` driver events. */
+/** @brief Reports which directions run now, for the Berry `audio` driver events. Audio sessions
+ * close their output channels when output ends, so `tx` lasts from output start to its end.
+ */
 Activity activity();
 /** @brief Runs bounded cooperative backend maintenance. */
 void poll();

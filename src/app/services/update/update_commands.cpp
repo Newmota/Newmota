@@ -26,10 +26,7 @@ namespace newmota::commands {
 
     bool start = false;
     if (request.has_index) {
-        if (request.index != 1U || request.has_payload) {
-            return CommandStatus::invalid;
-        }
-        start = true;
+        return CommandStatus::invalid;
     } else if (request.is_query()) {
         return output.format("{\"Upgrade\":\"%s\",\"Progress\":%u,"
                              "\"Received\":%lu,\"Total\":%lu,\"Error\":",

@@ -1616,7 +1616,7 @@ CommandStatus tuya_mcu_command(
 }
 
 CommandStatus tuya_send_command(const CommandRequest& request, CommandOutput& output) {
-    const unsigned index = request.has_index ? request.index : 1U;
+    const unsigned index = request.index;
     if (index == 0U) {
         driver->suspend_topic = true;
         driver->topic_resume_at = platform::monotonic_milliseconds() + 1000U;
@@ -1688,7 +1688,7 @@ CommandStatus tuya_send_command(const CommandRequest& request, CommandOutput& ou
  * differs from the last one; without a value lists every mapped enum, as Tasmota.
  */
 CommandStatus tuya_enum_command(const CommandRequest& request, CommandOutput& output) {
-    const unsigned index = request.has_index ? request.index : 1U;
+    const unsigned index = request.index;
     const auto& tuya = driver->settings->tuya_settings();
     if (index < 1U || index > kEnumCount)
         return CommandStatus::invalid;
@@ -1796,7 +1796,7 @@ CommandStatus tuya_rgb_command(const CommandRequest& request, CommandOutput& out
  * Tasmota it is not saved.
  */
 CommandStatus tuya_dim_delay_command(const CommandRequest& request, CommandOutput& output) {
-    if (request.has_index && request.index != 1U)
+    if (request.index != 1U)
         return CommandStatus::invalid;
     if (request.is_query())
         return output.format("{\"TuyaDimDelay\":{\"dimdelay\":%d}}", driver->default_dim_delay_ms)

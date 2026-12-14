@@ -209,7 +209,7 @@ bool write_timers_overview(CommandOutput& output, const Settings& settings, cons
 CommandStatus dispatch_timers(
     const CommandRequest& request, Settings& settings, PowerService& power, CommandOutput& output) {
     if (support::ascii_iequals(request.name, "timer")) {
-        if (!request.has_index || request.index < 1 || request.index > TimerSettings::kCount)
+        if (request.index < 1 || request.index > TimerSettings::kCount)
             return CommandStatus::invalid;
         if (!request.is_query()) {
             auto candidate = settings.timer_settings();

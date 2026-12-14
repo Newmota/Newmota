@@ -841,14 +841,13 @@ CommandStatus dispatch_status(const CommandRequest& request, const Settings& set
         return CommandStatus::unknown;
     }
 
+    // As CmndStatus: Status0 reports everything, any other index is ignored.
     std::uint8_t section = 0;
-    bool all = false;
-    if (request.has_index) {
-        if (!request.is_query() || request.index > kMaximumStatus) {
+    bool all = request.index == 0U;
+    if (all) {
+        if (!request.is_query()) {
             return CommandStatus::invalid;
         }
-        section = static_cast<std::uint8_t>(request.index);
-        all = section == 0;
     } else if (!request.is_query()) {
         std::uint32_t parsed = 0;
         if (!support::parse_unsigned_decimal(request.payload, kMaximumStatus, parsed)) {

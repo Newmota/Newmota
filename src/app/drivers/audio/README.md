@@ -46,7 +46,8 @@ the ES8311 amplifier enable `ES8311(53)`, the PCM5122 soft-mute `PCM5122(4)` or 
 power-down pin `TAS5805M(5)`. Registered with `newmota.add_driver()`, they follow the Berry
 driver hook `audio` (see the [application README](../../README.md#berry-drivers-and-commands)):
 the ES8311 amplifier, TAS58xx deep sleep and PCM5122 standby follow the output, and the ES8311
-and ES7210 clocks follow the stream rate. The hook arrives in the next Berry poll, so an
+and ES7210 clocks follow the stream rate. As in Tasmota, `audio("power", 0, "tx")` follows
+every end of output: played out, stopped or failed, for commands, Berry sessions and tones. The hook arrives in the next Berry poll, so an
 amplifier switched on by it may miss the first milliseconds of a stream.
 
 Codecs allocate their bounded working state when opened. File input streams through
@@ -76,6 +77,9 @@ channels are disabled/deleted before the new mode opens. Compatible Standard/TDM
 profiles can use paired full duplex; incompatible Standard/PDM profiles alternate.
 An unrelated session cannot take over these resources. Failed native teardown retains
 the lease until cleanup succeeds; `close()` releases ownership after successful cleanup.
+When output ends, the session closes its native channels (a paired input with them) and keeps
+only the lease, so the TX direction stops and output power can follow. A microphone-only
+session keeps its input open until it is closed.
 
 For commands, `I2SConfig` reads the separate defaults. Set one named field, or several
 fields atomically as JSON:
@@ -325,7 +329,8 @@ subject to native hardware and pin ownership; a conflict reports `Busy`.
 `status()` also reports input/output byte counts, elapsed seconds, loop count,
 and native overrun/underrun counters. A playback session reports `ended` after
 native output drains; missing external clocks expire that drain after two seconds.
-A stopped/completed session retains its hardware lease until explicitly closed.
+A completed session retains its hardware lease until explicitly closed; its output channels
+close when output ends, and `status()` keeps the counters they ended with.
 After it reaches `ended`, `s.configure({...})` updates its next operation; absent fields
 retain their values. For example, change `source`, `sink`, `codec`, and `location` to
 switch from playback to recording, then call `start()` again. Retained profiles can
@@ -345,7 +350,7 @@ I2S pins through the GPIO configuration before using the command defaults.
 | `I2SRecN /file` | Records microphone input to a compressed file |
 | `I2SRec` | Requests recording finalization; reports `Stopping` |
 | `I2SRec -?` | Reports elapsed recording seconds |
-| `I2SWrN URL` | Starts HTTP/ICY network playback on Wi-Fi builds |
+| `I2SWrN URL` | Starts HTTP/ICY network playback on Wi-Fi builds; replies `{"I2SWr":{"Url":"…","Codec":"MP3"}}` |
 | `I2SWr` | Stops the command session |
 | `I2SSay text` | Speaks up to 254 characters with SAM (mono, 22.05 kHz) |
 | `I2STime` | Speaks the local 12-hour time ("the time is three forty five p m") with SAM; fails with `Time not set` while the clock is invalid |
@@ -354,8 +359,9 @@ I2S pins through the GPIO configuration before using the command defaults.
 | `I2SPause` | Pauses file playback; bare `I2SPlay`/`I2SLoop` resumes |
 | `I2SStream 0` / `1` | Controls the port-81 microphone HTTP listener on Wi-Fi builds |
 
-Playback selector `N` follows Tasmota: 0 AAC, 1 MP3, 2 Opus; an omitted selector
-is 0. Recording selectors are 1 MP3 and 2 Opus; an omitted selector is 1.
+Playback selector `N` follows Tasmota: 0 AAC, 1 MP3, 2 Opus. Recording selectors are 1 MP3
+and 2 Opus. Without a selector a command runs as selector 1, the index every command gets
+without one.
 `?` reports command-session status. Selecting an uncompiled codec returns
 `Unsupported`. Wi-Fi builds provide a dedicated outbound audio TCP connection and a separate
 one-client port-81 microphone listener. They own their sockets and rings independently

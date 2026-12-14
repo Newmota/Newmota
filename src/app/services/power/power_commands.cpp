@@ -125,10 +125,10 @@ CommandStatus dispatch_power(
     if (!support::ascii_iequals(request.name, "power")) {
         return CommandStatus::unknown;
     }
-    if (request.has_index && request.index > BasicIoDriver::kMaximumRelays) {
+    if (request.index > BasicIoDriver::kMaximumRelays) {
         return CommandStatus::invalid;
     }
-    const std::uint8_t instance = request.has_index ? static_cast<std::uint8_t>(request.index) : 1U;
+    const auto instance = static_cast<std::uint8_t>(request.index);
     if (instance == 0U) {
         if (power.endpoint_count() == 0U) {
             return CommandStatus::invalid;

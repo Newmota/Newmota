@@ -338,11 +338,11 @@ CommandStatus ssid_command(
  */
 CommandStatus password_command(
     const CommandRequest& request, Settings& settings, CommandOutput& output) {
-    if (request.has_index && (request.index == 0 || request.index > Settings::kWifiSlotCount)) {
+    if (request.index == 0 || request.index > Settings::kWifiSlotCount) {
         return CommandStatus::invalid;
     }
 
-    const auto slot = static_cast<std::uint8_t>(request.has_index ? request.index - 1U : 0U);
+    const auto slot = static_cast<std::uint8_t>(request.index - 1U);
     if (!request.is_query()) {
         const auto value = wifi_credential_value(request.payload, slot, true);
         const auto status = update_status(settings.set_password(slot, value, true));
@@ -560,7 +560,7 @@ CommandStatus mqtt_command(
         key = "MqttFingerprint";
     else
         return CommandStatus::unknown;
-    const auto index = request.has_index ? request.index : 1U;
+    const auto index = request.index;
     if ((prefix && (index < 1U || index > 3U)) ||
         (group && (index < 1U || index > MqttSettings::kGroupCount)) ||
         (fingerprint && (index < 1U || index > MqttSettings::kFingerprintCount)) ||
@@ -955,7 +955,7 @@ CommandStatus pulse_time_command(
         return write_all_pulse_times(output, settings, power, now) ? CommandStatus::handled
                                                                    : CommandStatus::failed;
     }
-    const std::uint16_t command_index = request.has_index ? request.index : 1U;
+    const std::uint16_t command_index = request.index;
     if (command_index == 0U || command_index > kMaximumPowerOutputs) {
         return CommandStatus::invalid;
     }
@@ -1256,7 +1256,7 @@ CommandStatus switch_debounce_command(
 /** @brief Handles SwitchMode<x> 0..16; SwitchMode0 reads or sets all, as in Tasmota. */
 CommandStatus switch_mode_command(
     const CommandRequest& request, Settings& settings, CommandOutput& output) {
-    const std::size_t index = request.has_index ? request.index : 1U;
+    const std::size_t index = request.index;
     if (index > Settings::kSwitchCount)
         return CommandStatus::invalid;
     if (!request.is_query()) {
@@ -1297,7 +1297,7 @@ CommandStatus switch_text_command(
                 return CommandStatus::failed;
         return output.write("}") ? CommandStatus::handled : CommandStatus::failed;
     }
-    const std::size_t index = request.has_index ? request.index : 1U;
+    const std::size_t index = request.index;
     if (index == 0U || index > Settings::kSwitchTextCount)
         return CommandStatus::invalid;
     if (!request.is_query()) {

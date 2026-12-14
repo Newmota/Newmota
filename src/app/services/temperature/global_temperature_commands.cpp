@@ -75,7 +75,7 @@ CommandStatus dispatch_global_temperature(
     if (!support::ascii_iequals(request.name, "GlobalTemp"))
         return CommandStatus::unknown;
     auto& owner = global_temperature();
-    if (request.has_index && request.index == 2) {
+    if (request.index == 2) {
         if (!request.is_query()) {
             std::uint32_t selector{};
             if (support::parse_unsigned_decimal(request.payload, 250, selector)) {

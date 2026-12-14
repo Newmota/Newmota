@@ -341,7 +341,7 @@ CommandStatus Service::dummy_config_command(const CommandRequest& request, Comma
             return CommandStatus::failed;
         if (set && request.payload.find(',') != std::string_view::npos)
             return CommandStatus::unknown; // Existing shared resistive-load paired Set path.
-        const std::size_t channel = request.has_index ? request.index : 1;
+        const std::size_t channel = request.index;
         if (channel > primary.configuration.channels || (cal && !channel))
             return CommandStatus::invalid;
         std::uint32_t value{};

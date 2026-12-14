@@ -33,7 +33,7 @@ CommandStatus Service::margin_command(const CommandRequest& request, CommandOutp
             continue;
         auto& primary = provider_;
         const auto count = primary.configuration.channels;
-        const std::size_t index = request.has_index ? request.index : 0;
+        const std::size_t index = request.index; // 0 sets and reports every channel
         if (!count || !primary.channels || index > count)
             return CommandStatus::invalid;
         std::uint32_t value{};

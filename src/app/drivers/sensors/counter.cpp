@@ -432,7 +432,7 @@ CommandStatus command(const CommandRequest& request, CommandOutput& output) {
     const bool type = support::ascii_iequals(request.name, "CounterType");
     if (!type && !support::ascii_iequals(request.name, "Counter"))
         return CommandStatus::unknown;
-    const std::size_t number = request.has_index ? request.index : 1U;
+    const std::size_t number = request.index;
     if (number < 1 || number > kCounters)
         return CommandStatus::invalid;
     return type ? type_command(request, number - 1, output)

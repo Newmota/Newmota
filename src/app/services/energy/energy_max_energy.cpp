@@ -61,7 +61,7 @@ CommandStatus Service::max_energy_command(const CommandRequest& request, Command
     update_max_energy_clock(false);
     auto& primary = provider_;
     const auto count = primary.configuration.channels;
-    const std::size_t index = request.has_index ? request.index : 1;
+    const std::size_t index = request.index;
     if (!count || !primary.channels || index > count)
         return CommandStatus::invalid;
     if (!max_energy_phases_)

@@ -214,12 +214,12 @@ template <std::size_t N> class JsonBuilder final {
     return "Not Started";
 }
 
-/** @brief Writes a canonical WifiTest response with its optional index. */
-[[nodiscard]] bool write_wifi_test_status(
-    const CommandRequest& request, CommandOutput& output, const std::string_view value) {
+/** @brief Writes a WifiTest response; as Tasmota, only a started test names its index. */
+[[nodiscard]] bool write_wifi_test_status(CommandOutput& output, const bool indexed,
+    const std::uint16_t index, const std::string_view value) {
     JsonBuilder<96> response;
     if (!response.append("{\"WifiTest") ||
-        (request.has_index && !response.format("%d", static_cast<int>(request.index))) ||
+        (indexed && !response.format("%u", static_cast<unsigned>(index))) ||
         !response.append("\":") || !response.json_string(value) || !response.append("}")) {
         return false;
     }
@@ -306,11 +306,11 @@ CommandStatus dispatch_wifi_commands(
                                                              : CommandStatus::failed;
     }
 
-    if (request.has_index && request.index > 3U) {
+    if (request.index > 3U) {
         return CommandStatus::invalid;
     }
     if (request.is_query()) {
-        return write_wifi_test_status(request, output,
+        return write_wifi_test_status(output, false, 0U,
                    provisioning_status(network.wifi_test_state(), network.wifi_test_failure()))
                    ? CommandStatus::handled
                    : CommandStatus::failed;
@@ -325,15 +325,16 @@ CommandStatus dispatch_wifi_commands(
         password.find('\0') != std::string_view::npos) {
         return CommandStatus::invalid;
     }
-    const auto index = request.has_index ? request.index : static_cast<std::uint16_t>(1U);
     const auto result =
-        network.start_wifi_test(ssid, password, index, platform::monotonic_milliseconds());
+        network.start_wifi_test(ssid, password, request.index, platform::monotonic_milliseconds());
     const auto value = result == platform::NetworkResult::success       ? "Testing"
                        : result == platform::NetworkResult::busy        ? "Busy"
                        : result == platform::NetworkResult::unavailable ? "Connect failed"
                                                                         : "Connect failed";
-    return write_wifi_test_status(request, output, value) ? CommandStatus::handled
-                                                          : CommandStatus::failed;
+    return write_wifi_test_status(
+               output, result == platform::NetworkResult::success, request.index, value)
+               ? CommandStatus::handled
+               : CommandStatus::failed;
 }
 
 } // namespace newmota::commands

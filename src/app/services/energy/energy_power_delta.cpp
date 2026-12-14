@@ -35,7 +35,7 @@ void Service::bind_power_delta(bool (*event)(void*, std::string_view, std::strin
 CommandStatus Service::power_delta_command(const CommandRequest& request, CommandOutput& output) {
     auto& instance = provider_;
     const auto count = instance.configuration.channels;
-    const std::size_t index = request.has_index ? request.index : 0;
+    const std::size_t index = request.index; // 0 sets and reports every channel
     if (!count || !instance.channels || index > count)
         return CommandStatus::invalid;
     std::uint32_t value{};
