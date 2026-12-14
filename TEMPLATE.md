@@ -14,7 +14,7 @@ A personal build can start with a template, so it needs no commands. Paste the J
 `user_config/<id>.yaml`; the build checks it against the board:
 
 ```yaml
-template: {"NAME":"ESP32 GPIO2 LED","GPIO":[1,1,288,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]}
+template: {"NAME":"ESP32 GPIO2 LED","GPIO":[1,1,288,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]}
 ```
 
 It is the device's default: a device with no saved settings starts with it, and `Reset 1` or
@@ -24,11 +24,12 @@ its template until then, and `Template` still replaces it at any time.
 ## ESP-IDF: classic ESP32 development board
 
 For a classic ESP32 development board with a discrete LED on physical GPIO2, use the `esp32`
-architecture's 40-slot array:
+architecture's 36-slot array. It follows Tasmota's order: GPIO0-5, 9, 10, 12-27, then 6-8,
+11 and 32-39:
 
 ```text
 Module 0
-Template {"NAME":"ESP32 GPIO2 LED","ARCH":"esp32","GPIO":[1,1,288,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"FLAG":0,"BASE":0}
+Template {"NAME":"ESP32 GPIO2 LED","ARCH":"esp32","GPIO":[1,1,288,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"FLAG":0,"BASE":0}
 Restart 1
 ```
 
