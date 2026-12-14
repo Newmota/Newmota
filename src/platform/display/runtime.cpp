@@ -478,6 +478,9 @@ Result initialize(Owner& o) {
             device.mode = 3;
             device.spics_io_num = -1;
             device.queue_size = 1;
+            // The display only transmits; full duplex would cap GPIO-matrix pins at the
+            // classic ESP32 read limit (26.6 MHz) for a MISO phase it never uses.
+            device.flags = SPI_DEVICE_HALFDUPLEX;
             result = native(spi_bus_add_device(host, &device, &o.spi));
             if (result != Result::success)
                 return result;
