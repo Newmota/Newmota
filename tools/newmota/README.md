@@ -80,6 +80,10 @@ The package manifest, hashes, target, flash capacity, and write bounds are check
 device is opened. With one likely USB or UART device the port is chosen automatically;
 otherwise a prompt lists the candidates. `PORT` and `MONITOR_PORT` select them explicitly.
 
+The monitor echoes typed input on its own line below the device output and sends it on
+Enter, with line editing and an in-memory history (`newmota/line_input.py`; ESP keeps
+esp-idf-monitor with its address decoding and menu). Ctrl+] leaves it.
+
 `flash` writes the factory package. `update` writes only the application region over the
 wire; it is not network OTA.
 

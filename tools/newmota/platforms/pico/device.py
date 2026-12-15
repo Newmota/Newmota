@@ -15,6 +15,7 @@ from pathlib import Path
 from newmota.device import DeviceAdapter, DeviceError, ProbeResult, discover_ports
 from newmota.factory_package import FactoryPackage
 from newmota.host import SdkVersionError, load_sdk_version, run
+from newmota.line_input import line_miniterm
 from newmota.model import ROOT, WORK_DIR, ApplicationUpdate, Environment
 from newmota.package import FirmwarePackage, LayoutFacts, PackageError
 from newmota.platforms.pico.images import (
@@ -85,14 +86,21 @@ class _PicoMiniterm:
     the same CDC endpoint after enumeration.
     """
 
-    def __init__(self, serial_instance: object, miniterm: object, serial_module: object):
+    def __init__(
+        self,
+        serial_instance: object,
+        miniterm: object,
+        serial_module: object,
+        history: list[str],
+    ):
         self._serial_module = serial_module
         self.disconnected = False
 
         # pyserial's Miniterm is intentionally duck-typed here.  Keeping the
         # subclass local avoids importing pyserial during ordinary build and
-        # flash commands on hosts that only use picotool.
-        parent = miniterm.Miniterm
+        # flash commands on hosts that only use picotool.  The base adds the
+        # shared line input; its history outlives each USB reconnect.
+        parent = line_miniterm(miniterm, history)
 
         class ReconnectingMiniterm(parent):
             def reader(inner_self):  # type: ignore[no-untyped-def]
@@ -353,7 +361,7 @@ class PicoFlasher(DeviceAdapter):
         )
 
     @staticmethod
-    def _run_monitor_session(port: str, baud: int) -> bool:
+    def _run_monitor_session(port: str, baud: int, history: list[str]) -> bool:
         """Run one miniterm session and report whether USB disappeared."""
 
         try:
@@ -383,7 +391,7 @@ class PicoFlasher(DeviceAdapter):
                 f"could not open Pico monitor port {port!r}: {error}"
             ) from error
 
-        return _PicoMiniterm(serial_instance, miniterm, serial).run()
+        return _PicoMiniterm(serial_instance, miniterm, serial, history).run()
 
     def monitor(
         self,
@@ -398,9 +406,10 @@ class PicoFlasher(DeviceAdapter):
         del environment, package, after_flash
         monitor_baud = baud or self.default_monitor_baud
         current_port = port
+        history: list[str] = []
         while True:
             try:
-                disconnected = self._run_monitor_session(current_port, monitor_baud)
+                disconnected = self._run_monitor_session(current_port, monitor_baud, history)
             except PicoMonitorOpenError:
                 # A reset can happen in the short gap between port discovery
                 # and opening it.  Treat that exactly like a reader disconnect

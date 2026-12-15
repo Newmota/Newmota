@@ -195,9 +195,14 @@ def resolve_port(requested: str | None) -> str:
 
 def common_monitor(port: str, baud: int) -> None:
     environment = os.environ.copy()
+    tools = str(Path(__file__).resolve().parent.parent)
+    environment["PYTHONPATH"] = os.pathsep.join(
+        filter(None, (tools, environment.get("PYTHONPATH")))
+    )
     run(
+        # pyserial's miniterm with local echo, line editing and history (newmota.line_input).
         # "direct" hands escape sequences to the terminal; the default filter prints them as ␛.
-        [sys.executable, "-m", "serial.tools.miniterm", "--filter", "direct", port, str(baud)],
+        [sys.executable, "-m", "newmota.line_input", "--filter", "direct", port, str(baud)],
         environment=environment,
     )
 

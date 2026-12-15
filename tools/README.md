@@ -58,7 +58,7 @@ Each platform owns these files:
 | `device.py` | Programmer protocol, write bounds, verification, monitoring |
 
 Larger specialist code stays in its own file: Beken has `bdk.py`, `codec.py`, and
-`profile.py`; AmebaD has `uploader.py` and `compiler_gate.c`; ESP has `usb_monitor.py`. The
+`profile.py`; AmebaD has `uploader.py` and `compiler_gate.c`; ESP has `monitor.py`. The
 Beken profile is shared by the builder and image code and must not depend on either.
 
 ## Dependency rules
@@ -113,9 +113,10 @@ setup path must not import optional dependencies at import time; SDK pins are re
 small standard-library parser in `host.py`.
 
 `record_compile.py` runs as a standalone subprocess with absolute paths, because native
-compilers run from different working directories. ESP's USB monitor runs as a separate script
-in the ESP Python environment. AmebaD's uploader is integrity-pinned in
-`config/sdk/amebad.toml`; update that hash with every reviewed change to the uploader.
+compilers run from different working directories. ESP's monitor runs as a separate script in
+the ESP Python environment; of newmota it imports only the standard-library `line_input.py`.
+AmebaD's uploader is integrity-pinned in `config/sdk/amebad.toml`; update that hash with every
+reviewed change to the uploader.
 
 ## C/C++ formatting
 

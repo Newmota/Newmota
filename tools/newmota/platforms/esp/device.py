@@ -826,14 +826,9 @@ class EspIdfFlasher(DeviceAdapter):
             monitor_data.get("toolchain_prefix", monitor_data.get("monitor_toolprefix", ""))
         )
         on_chip_usb = environment.console in {"usb-cdc", "usb-serial-jtag"}
-        monitor = (
-            Path(__file__).with_name("usb_monitor.py")
-            if on_chip_usb
-            else sdk.source / "tools" / "idf_monitor.py"
-        )
         command = [
             str(python),
-            str(monitor),
+            str(Path(__file__).with_name("monitor.py")),
             "--port",
             port,
             "--baud",
@@ -842,7 +837,7 @@ class EspIdfFlasher(DeviceAdapter):
             environment.sdk_target,
         ]
         if on_chip_usb:
-            command.append("--no-reset")
+            command.extend(("--on-chip-usb", "--no-reset"))
         if after_flash:
             # Flashing already reset the target. Wait for USB re-enumeration or
             # a slower external serial adapter instead of racing its return.
