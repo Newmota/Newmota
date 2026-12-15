@@ -47,6 +47,13 @@ DOWNLOAD_MODE_HINT = "hold BOOT, press and release RESET/EN, then release BOOT"
 PARTITION_ENTRY = struct.Struct("<2sBBII16sI")
 PARTITION_MAGIC = b"\xaa\x50"
 PARTITION_MD5 = b"\xeb\xeb" + b"\xff" * 14
+# Stub operations flash at this baud unless BAUD overrides it (the ESP-IDF and
+# PlatformIO/Tasmota default). The no-stub probe is capped at the ROM's 115200:
+# it moves almost no data, and a ROM baud-change quirk must not abort a flash
+# that the stub would carry out. A lower requested baud is still honored, so a
+# connection that cannot sync at 115200 can be reached with e.g. BAUD=57600.
+DEFAULT_UPLOAD_BAUD = 460_800
+PROBE_BAUD = 115200
 
 
 def _flash_size_name(size: int) -> str:
@@ -325,8 +332,13 @@ class EspIdfFlasher(DeviceAdapter):
             "--port",
             port,
         ]
-        if baud is not None:
-            invocation.extend(("--baud", str(baud)))
+        # Always pass --baud explicitly: the probe is capped at PROBE_BAUD (a
+        # lower requested baud is honored, and no ambient ESPTOOL_BAUD can leak
+        # in), while stub operations use the requested baud or the default.
+        effective_baud = (
+            min(baud or PROBE_BAUD, PROBE_BAUD) if no_stub else baud or DEFAULT_UPLOAD_BAUD
+        )
+        invocation.extend(("--baud", str(effective_baud)))
         if no_stub:
             invocation.append("--no-stub")
         normalized_arguments = tuple(

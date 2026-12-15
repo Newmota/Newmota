@@ -108,9 +108,11 @@ Existing packages without the factory NET initialization policy must be rebuilt.
 | AmebaD | 230400 | 115200 |
 | Beken | 1500000 | 115200 |
 | Bouffalo | 500000 | 2000000 |
-| ESP-IDF, Pico SDK | Programmer default | 115200 |
+| ESP-IDF | 460800 | 115200 |
+| Pico SDK | Programmer default | 115200 |
 
-Override them with `BAUD` and `MONITOR_BAUD`.
+Override them with `BAUD` and `MONITOR_BAUD`. On ESP-IDF the no-stub probe
+never exceeds 115200; a lower `BAUD` is honored there too.
 
 ### Platform notes
 
