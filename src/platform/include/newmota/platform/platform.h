@@ -12,6 +12,7 @@
 #pragma once
 
 #include <cstdint>
+#include <new>
 #include <string_view>
 
 namespace newmota::platform {
@@ -152,6 +153,30 @@ class PlatformInfo final {
 [[nodiscard]] void* allocate_large(std::size_t bytes);
 /** @brief Releases a buffer from allocate_large(); null is ignored. */
 void free_large(void* data);
+
+/** @brief Value-constructs a T in allocate_large() memory (PSRAM first), with the same limits.
+ * @return Null when memory is short. Release it with delete_large() or DeleteLarge.
+ */
+template <typename T> [[nodiscard]] T* new_large() {
+    auto* const memory = allocate_large(sizeof(T));
+    return memory ? new (memory) T() : nullptr;
+}
+
+/** @brief Destroys and frees an object from new_large() or a buffer from allocate_large();
+ * null is ignored.
+ */
+template <typename T> void delete_large(T* object) {
+    if (!object)
+        return;
+    object->~T();
+    free_large(object);
+}
+
+/** @brief std::unique_ptr deleter for new_large() objects and allocate_large() buffers. */
+struct DeleteLarge {
+    template <typename T> void operator()(T* object) const { delete_large(object); }
+};
+
 /**
  * @brief Collects clock and flash identity; zero or null marks what the platform cannot report.
  * Reads the flash chip, so it serves on-demand status rather than frequent snapshots.

@@ -95,6 +95,8 @@ struct Io {
 /** @brief Optional native network/BLE/processing endpoint. Callbacks never retain buffers.
  * close is required and must release only this endpoint's resources. An open failure
  * must unwind its own partial allocations. Input read and output write are nonblocking.
+ * Callbacks run inside poll() and release(), so they never call start(), stop(), finish() or
+ * pause(): stop() would free the session's work block under the running callback.
  */
 struct Endpoint {
     void* context{};

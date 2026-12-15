@@ -23,6 +23,8 @@
 #include "driver/i2s_tdm.h"
 #include "driver/i2s_pdm.h"
 #include "esp_attr.h"
+#include "esp_heap_caps.h"
+#include <new>
 #if !defined(SOC_I2S_NUM)
 #include "hal/i2s_ll.h"
 #define SOC_I2S_NUM I2S_LL_GET(INST_NUM)
@@ -47,6 +49,9 @@ constexpr std::uint32_t kNonblockingTimeoutTicks = 0;
 constexpr std::int32_t kFirstController = 0;
 constexpr std::int32_t kNoController = -1;
 
+/** @brief One open port. The channel ISR callbacks take it as their context, so it lives in
+ * internal RAM from open() until both channels are deleted; a quarantined port keeps it.
+ */
 struct State {
     i2s_chan_handle_t tx{}, rx{};
     int controller{kNoController};
@@ -62,10 +67,29 @@ struct State {
         rx_cache[kSampleCacheBytes]{};
     std::size_t tx_size{}, tx_offset{}, rx_size{}, rx_offset{};
     std::atomic<std::uint32_t> received{}, transmitted{};
-    bool occupied{}, tx_enabled{}, rx_enabled{};
+    bool tx_enabled{}, rx_enabled{};
 };
 
-std::array<State, SOC_I2S_NUM * kChannelsPerController> states{};
+/** @brief Open ports; null slots are free. */
+std::array<State*, SOC_I2S_NUM * kChannelsPerController> states{};
+
+/** @brief Allocates a cleared port state in internal RAM, reachable from the channel ISRs. */
+State* allocate_state() {
+    void* const memory = heap_caps_malloc(sizeof(State), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    return memory ? new (memory) State() : nullptr;
+}
+
+/** @brief Frees a port whose channels are deleted, so no ISR can reach its state any more. */
+void free_state(std::size_t index) {
+    states[index]->~State();
+    heap_caps_free(states[index]);
+    states[index] = nullptr;
+}
+
+/** @brief The open port's state, or null for a free or out-of-range port. */
+State* find(Port port) {
+    return port < states.size() ? states[port] : nullptr;
+}
 
 /** @brief Maps SDK validation/allocation failures without discarding ownership. */
 Result translate(esp_err_t err) {
@@ -383,28 +407,21 @@ Result open(const Config& c, Port& port) {
             return Result::unsupported;
     }
     std::size_t index{};
-    while (index < states.size() && states[index].occupied)
+    while (index < states.size() && states[index])
         ++index;
     if (index == states.size())
         return Result::busy;
-    auto& s = states[index];
+    states[index] = allocate_state();
+    if (!states[index])
+        return Result::no_memory;
+    auto& s = *states[index];
     s.config = c;
-    s.overruns = 0;
-    s.underruns = 0;
-    s.received = 0;
-    s.transmitted = 0;
-    s.sent_pages = 0;
-    s.written = false;
-    s.swap_mono = false;
     s.packed24 = c.sample_bits == SampleWidth::bits24;
 #if CONFIG_IDF_TARGET_ESP32
     s.swap_mono = c.mode == Mode::standard && c.sample_bits == SampleWidth::bits16 &&
                   channel_count(c) == kMonoChannelCount;
     s.packed24 = false;
 #endif
-    s.tx_odd = false;
-    s.tx_size = s.tx_offset = s.rx_size = s.rx_offset = 0;
-    s.occupied = true;
     port = static_cast<Port>(index);
     using NativeId = decltype(i2s_chan_config_t{}.id);
     const auto role = c.role == Role::controller ? I2S_ROLE_MASTER : I2S_ROLE_SLAVE;
@@ -420,7 +437,7 @@ Result open(const Config& c, Port& port) {
             ((cfg.dma_frame_num + kPcm24DmaFrameAlignment - 1) / kPcm24DmaFrameAlignment) *
             kPcm24DmaFrameAlignment;
     if (cfg.dma_frame_num * frame_bytes(c) > kMaximumDmaPayloadBytes) {
-        s.occupied = false;
+        free_state(index);
         return Result::invalid_argument;
     }
     cfg.auto_clear_after_cb = true;
@@ -434,9 +451,9 @@ Result open(const Config& c, Port& port) {
         if (c.mode == Mode::pdm && c.pdm_pcm && candidate != kFirstController)
             continue;
         bool conflict{};
-        for (const auto& other : states)
-            if (&other != &s && other.occupied && other.controller == int(candidate) &&
-                (other.config.mclk.valid() || c.mclk.valid()))
+        for (const auto* other : states)
+            if (other && other != &s && other->controller == int(candidate) &&
+                (other->config.mclk.valid() || c.mclk.valid()))
                 conflict = true;
         // A controller exposes one external MCLK binding. PDM initialization
         // also rebinds it internally, even with no MCLK pad. Retain the complete
@@ -483,7 +500,7 @@ Result open(const Config& c, Port& port) {
     const auto result = translate(err);
     if (!release(s))
         return Result::failed;
-    s.occupied = false;
+    free_state(index);
     // Native peripheral errors with successful rollback do not quarantine pads.
     return result == Result::failed ? Result::unsupported : result;
 #else
@@ -495,9 +512,10 @@ Result open(const Config& c, Port& port) {
 
 Result close(Port port) {
 #if SOC_I2S_SUPPORTED
-    if (port >= states.size() || !states[port].occupied)
+    auto* const state = find(port);
+    if (!state)
         return Result::invalid_argument;
-    auto& s = states[port];
+    auto& s = *state;
     if (!release(s))
         return Result::failed;
     for (auto p : {s.config.mode == Mode::pdm ? pdm_clock_pin(s.config) : s.config.bclk,
@@ -505,7 +523,7 @@ Result close(Port port) {
              s.config.mode == Mode::pdm ? PinId{} : s.config.mclk})
         if (p.valid() && gpio_configure_input(p, GpioPull::none) != GpioResult::success)
             return Result::failed;
-    s.occupied = false;
+    free_state(port);
     return Result::success;
 #else
     (void)port;
@@ -515,9 +533,10 @@ Result close(Port port) {
 
 bool tx_idle(Port port) {
 #if SOC_I2S_SUPPORTED
-    if (port >= states.size() || !states[port].occupied)
+    auto* const state = find(port);
+    if (!state)
         return false;
-    auto& s = states[port];
+    auto& s = *state;
     if ((s.swap_mono || s.packed24) && s.tx) {
         if (pump(s) != ESP_OK || s.tx_offset != s.tx_size)
             return false;
@@ -546,9 +565,10 @@ bool tx_idle(Port port) {
 
 Transfer read(Port port, std::uint8_t* data, std::size_t size) {
 #if SOC_I2S_SUPPORTED
-    if (port >= states.size() || !states[port].occupied || !states[port].rx)
+    auto* const state = find(port);
+    if (!state || !state->rx)
         return {Result::invalid_argument, 0};
-    auto& s = states[port];
+    auto& s = *state;
     if (s.swap_mono || s.packed24) {
         std::size_t count{};
         auto err = ESP_OK;
@@ -601,9 +621,10 @@ Transfer read(Port port, std::uint8_t* data, std::size_t size) {
 
 Transfer write(Port port, const std::uint8_t* data, std::size_t size) {
 #if SOC_I2S_SUPPORTED
-    if (port >= states.size() || !states[port].occupied || !states[port].tx)
+    auto* const state = find(port);
+    if (!state || !state->tx)
         return {Result::invalid_argument, 0};
-    auto& s = states[port];
+    auto& s = *state;
     if (s.packed24) {
         auto err = pump(s);
         if (err != ESP_OK)
@@ -660,9 +681,10 @@ Transfer write(Port port, const std::uint8_t* data, std::size_t size) {
 
 Result flush_pending(Port port) {
 #if SOC_I2S_SUPPORTED
-    if (port >= states.size() || !states[port].occupied || !states[port].tx)
+    auto* const state = find(port);
+    if (!state || !state->tx)
         return Result::invalid_argument;
-    auto& s = states[port];
+    auto& s = *state;
     // Only the normalized cache is pushed; an odd trailing mono sample waits for its pair.
     return s.swap_mono || s.packed24 ? translate(pump(s)) : Result::success;
 #else
@@ -673,8 +695,8 @@ Result flush_pending(Port port) {
 
 Status status(Port port) {
 #if SOC_I2S_SUPPORTED
-    if (port < states.size() && states[port].occupied) {
-        const auto& s = states[port];
+    if (const auto* const state = find(port)) {
+        const auto& s = *state;
         return {s.received.load(std::memory_order_relaxed),
             s.transmitted.load(std::memory_order_relaxed),
             s.overruns.load(std::memory_order_relaxed), s.underruns.load(std::memory_order_relaxed),

@@ -17,7 +17,6 @@
 #include <array>
 #include <cctype>
 #include <cstring>
-#include <new>
 extern "C" {
 #include "reciter.h"
 #include "sam.h"
@@ -47,7 +46,7 @@ struct Sam {
 
     ~Sam() {
         for (auto* chunk : chunks)
-            delete[] chunk;
+            platform::free_large(chunk);
     }
 
     void append(std::uint8_t sample) {
@@ -57,7 +56,7 @@ struct Sam {
             return;
         }
         if (!chunks[index]) {
-            chunks[index] = new (std::nothrow) std::uint8_t[kChunkBytes];
+            chunks[index] = static_cast<std::uint8_t*>(platform::allocate_large(kChunkBytes));
             if (!chunks[index]) {
                 truncated = true;
                 return;
@@ -96,7 +95,7 @@ Step sam_process(void* context, const std::uint8_t*, std::size_t, bool, std::uin
 }
 
 void sam_close(void* context) {
-    delete static_cast<Sam*>(context);
+    platform::delete_large(static_cast<Sam*>(context));
 }
 } // namespace
 
@@ -109,12 +108,12 @@ Result open_sam(const Config& config, bool encode, Stage& stage) {
     for (std::size_t i = 0; i < text.size(); ++i)
         input[i] = static_cast<char>(std::toupper(static_cast<unsigned char>(text[i])));
     input[text.size()] = '[';
-    auto* sam = new (std::nothrow) Sam();
+    auto* sam = platform::new_large<Sam>();
     // The carried synthesizer keeps its working tables behind one global pointer.
-    samdata = new (std::nothrow) SamData();
+    samdata = platform::new_large<SamData>();
     if (!sam || !samdata) {
-        delete sam;
-        delete samdata;
+        platform::delete_large(sam);
+        platform::delete_large(samdata);
         samdata = nullptr;
         return Result::no_memory;
     }
@@ -127,14 +126,14 @@ Result open_sam(const Config& config, bool encode, Stage& stage) {
         if (!SAMMain(emit, sam))
             result = Result::codec_error;
     }
-    delete samdata;
+    platform::delete_large(samdata);
     samdata = nullptr;
     if (result == Result::success && sam->truncated)
         result = Result::no_memory;
     if (result == Result::success && !sam->size)
         result = Result::codec_error;
     if (result != Result::success) {
-        delete sam;
+        platform::delete_large(sam);
         return result;
     }
     stage = {sam, sam_process, nullptr, sam_close};

@@ -34,7 +34,6 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
-#include <new>
 #include <string_view>
 
 namespace newmota::audio {
@@ -755,15 +754,17 @@ void radio_close(void*) {
     if (!radio)
         return;
     close_transport(*radio);
-    radio->~Radio();
-    platform::free_large(radio);
+    platform::delete_large(radio);
     radio = nullptr;
 }
 
+/** @brief One listener client's working state, allocated (PSRAM first) when the client
+ * connects and freed once its connection and capture session have closed.
+ */
 struct Server {
-    enum class Phase : std::uint8_t { waiting, request, response, streaming, closing };
+    enum class Phase : std::uint8_t { request, response, streaming, closing };
     TcpStream stream{};
-    Phase phase{Phase::waiting};
+    Phase phase{Phase::request};
     Handle session{};
     std::array<char, kMaximumHeaderBytes> request{};
     std::array<char, kServerResponseBytes> response{};
@@ -775,11 +776,16 @@ struct Server {
     bool attaching{}, attached{}, finishing{};
 };
 
-Server server;
+Server* server{};
+
+/** @brief Frees the client state; its capture session has already stopped. */
+void free_server() {
+    platform::delete_large(server);
+    server = nullptr;
+}
 
 /** @brief Sends the pending chunk; returns false only on a socket failure. */
-bool flush_chunk() {
-    auto& s = server;
+bool flush_chunk(Server& s) {
     if (s.chunk_offset == s.chunk_size)
         return true;
     const auto sent = s.stream.write(
@@ -795,11 +801,11 @@ bool flush_chunk() {
 /** @brief Frames caller bytes as one HTTP chunk and sends it with a single write.
  * The payload is copied, so the caller's buffer is never retained.
  */
-Io stream_write(void*, const std::uint8_t* bytes, std::size_t size) {
-    auto& s = server;
+Io stream_write(void* context, const std::uint8_t* bytes, std::size_t size) {
+    auto& s = *static_cast<Server*>(context);
     if (s.phase != Server::Phase::streaming)
         return {};
-    if (s.stream.state(s.stream.context) != TcpStreamState::connected || !flush_chunk())
+    if (s.stream.state(s.stream.context) != TcpStreamState::connected || !flush_chunk(s))
         return {Result::io_error};
     if (s.chunk_offset != s.chunk_size || !size)
         return {};
@@ -813,13 +819,13 @@ Io stream_write(void*, const std::uint8_t* bytes, std::size_t size) {
     s.chunk[length + amount + 1U] = '\n';
     s.chunk_size = static_cast<std::size_t>(length) + amount + kHttpCrlf.size();
     s.chunk_offset = 0;
-    if (!flush_chunk())
+    if (!flush_chunk(s))
         return {Result::io_error};
     return {Result::success, amount};
 }
 
-void stream_close(void*) {
-    server.attached = false;
+void stream_close(void* context) {
+    static_cast<Server*>(context)->attached = false;
 }
 
 Result endpoint(const Config& config, bool input, Endpoint& opened) {
@@ -828,10 +834,9 @@ Result endpoint(const Config& config, bool input, Endpoint& opened) {
         if (radio)
             return Result::busy;
         // The working state exists only while a stream runs, in PSRAM when there is some.
-        auto* memory = platform::allocate_large(sizeof(Radio));
-        if (!memory)
+        radio = platform::new_large<Radio>();
+        if (!radio)
             return Result::no_memory;
-        radio = new (memory) Radio();
         auto& r = *radio;
         std::copy_n(config.location.data(), r.origin.size(), r.origin.data());
         r.origin.back() = '\0';
@@ -847,40 +852,45 @@ Result endpoint(const Config& config, bool input, Endpoint& opened) {
         opened = {radio, radio_read, nullptr, radio_close};
         return Result::success;
     }
-    if (!input && config.sink == Sink::network && server.attaching && !server.attached) {
-        server.attached = true;
-        opened = {&server, nullptr, stream_write, stream_close};
+    if (!input && config.sink == Sink::network && server && server->attaching &&
+        !server->attached) {
+        server->attached = true;
+        opened = {server, nullptr, stream_write, stream_close};
         return Result::success;
     }
     return Result::unsupported;
 }
 
 Result control(bool enabled) {
-    if (!enabled) {
-        const auto stopped = stop(server.session);
+    if (!enabled && server) {
+        const auto stopped = stop(server->session);
         if (stopped != Result::success)
             return stopped;
-        server = {};
+        free_server();
     }
     return platform::audio_listen(enabled) ? Result::success : Result::io_error;
 }
 
+/** @brief Stops the client's session and closes its connection; a session that fails to
+ * stop keeps the client state, which retries from the closing phase.
+ */
 void close_server() {
-    const auto released = stop(server.session);
-    if (server.stream.close)
-        server.stream.close(server.stream.context);
+    auto& s = *server;
+    const auto released = stop(s.session);
+    if (s.stream.close)
+        s.stream.close(s.stream.context);
     if (released != Result::success) {
-        server.phase = Server::Phase::closing;
+        s.phase = Server::Phase::closing;
         return;
     }
-    server = {};
+    free_server();
 }
 
 /** @brief Sends as much of the pending response as the socket accepts.
  * @return False if the connection failed.
  */
 bool send_response() {
-    auto& s = server;
+    auto& s = *server;
     const auto sent = s.stream.write(s.stream.context,
         reinterpret_cast<const std::uint8_t*>(s.response.data()) + s.response_offset,
         s.response_size - s.response_offset);
@@ -898,7 +908,7 @@ bool send_response() {
  * The response goes out in the same pass, so audio chunks follow the headers at once.
  */
 void serve_request() {
-    auto& s = server;
+    auto& s = *server;
     const std::string_view request{s.request.data(), s.request_size};
     const auto end = request.find("\r\n");
     const auto line = request.substr(0, end);
@@ -964,17 +974,22 @@ void poll_network() {
     }
     if (listener != platform::AudioListenerState::listening)
         return;
-    auto& s = server;
-    if (!s.stream.state)
-        s.stream = platform::audio_listener_stream();
-    const auto connected = s.stream.state(s.stream.context);
-    if (s.phase == Server::Phase::waiting) {
-        if (connected == TcpStreamState::connected) {
-            s.phase = Server::Phase::request;
-            s.progress = platform::monotonic_milliseconds();
-        } else
+    if (!server) {
+        const auto stream = platform::audio_listener_stream();
+        if (stream.state(stream.context) != TcpStreamState::connected)
             return;
+        // The client state exists only while a client is connected, in PSRAM when there is some.
+        server = platform::new_large<Server>();
+        if (!server) {
+            AddLog(LogLevel::error, "I2S: no memory for a stream client");
+            stream.close(stream.context);
+            return;
+        }
+        server->stream = stream;
+        server->progress = platform::monotonic_milliseconds();
     }
+    auto& s = *server;
+    const auto connected = s.stream.state(s.stream.context);
     if (connected != TcpStreamState::connected) {
         close_server();
         return;
@@ -1019,7 +1034,7 @@ void poll_network() {
             // Capture is normally indefinite; native finish requests produce a terminal chunk
             // after the last data chunk has been sent.
             constexpr std::uint8_t end[] = {'0', '\r', '\n', '\r', '\n'};
-            if (!flush_chunk()) {
+            if (!flush_chunk(s)) {
                 close_server();
                 return;
             }

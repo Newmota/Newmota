@@ -21,6 +21,7 @@
  * full scale (a full-scale sine reads -3 dB), like the level meter.
  */
 #include "drivers/audio/audio_spectrum.h"
+#include "newmota/platform/platform.h"
 #include "newmota_features.h"
 #if USE_ESP_DSP || USE_CMSIS_DSP
 #include "newmota/platform/fft.h"
@@ -30,7 +31,6 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
-#include <new>
 #include <string_view>
 
 namespace newmota::audio {
@@ -69,8 +69,10 @@ struct Analyzer {
     std::size_t frame_bytes{}, size{}, position{}, filled{}, since{};
     unsigned channels{};
     std::uint32_t rate{};
-    /** @brief Ring, interleaved complex frame, window and twiddle table; freed on close. */
-    std::unique_ptr<float[]> memory;
+    /** @brief Ring, interleaved complex frame, window and twiddle table, PSRAM first; freed on
+     * close.
+     */
+    std::unique_ptr<float, platform::DeleteLarge> memory;
     float *ring{}, *data{}, *window{}, *twiddle{};
     float scale{}, sample_scale{};
     std::array<Band, kSpectrumMaximumBands> bands{};
@@ -101,11 +103,14 @@ void clear_statistics(Analyzer& a) {
 
 bool allocate(Analyzer& a) {
     const auto n = a.size;
-    // The aligned operator new reaches libstdc++'s throwing allocator, which aborts on ESP-IDF
-    // and links the unwinder elsewhere; the plain nothrow form returns null, so align by hand.
-    a.memory.reset(new (std::nothrow) float[n * (4U + kTwiddleFloatsPerPoint) + kAlignmentSlack]);
-    if (!a.memory)
+    // allocate_large() guarantees only the heap's own alignment, so align by hand.
+    const auto count = n * (4U + kTwiddleFloatsPerPoint) + kAlignmentSlack;
+    auto* const floats = static_cast<float*>(platform::allocate_large(count * sizeof(float)));
+    if (!floats)
         return false;
+    // Starts the floats' lifetime in the raw block; like new float[], it leaves them unset.
+    std::uninitialized_default_construct_n(floats, count);
+    a.memory.reset(floats);
     const auto address = reinterpret_cast<std::uintptr_t>(a.memory.get());
     a.ring = a.memory.get() +
              (kBufferAlignment - address % kBufferAlignment) % kBufferAlignment / sizeof(float);

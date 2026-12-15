@@ -12,6 +12,7 @@
  * @brief Preserves Tasmota-carried codec cores and bounds decoded frame handoff.
  */
 #include "drivers/audio/audio_codecs.h"
+#include "newmota/platform/platform.h"
 #include "newmota_features.h"
 #include <algorithm>
 #include <cstring>
@@ -198,7 +199,7 @@ Step shine_process(void* context, const std::uint8_t* input, std::size_t size, b
 }
 
 void shine_close_stage(void* context) {
-    delete static_cast<Shine*>(context);
+    platform::delete_large(static_cast<Shine*>(context));
 }
 
 Result open_mp3(const Config& config, bool encode, Stage& stage) {
@@ -221,17 +222,17 @@ Result open_mp3(const Config& config, bool encode, Stage& stage) {
                                                                           : kStandardMp3BitrateKbps;
     if (shine_check_config(options.wave.samplerate, options.mpeg.bitr) < 0)
         return Result::unsupported;
-    auto* s = new (std::nothrow) Shine();
+    auto* s = platform::new_large<Shine>();
     if (!s)
         return Result::no_memory;
     s->encoder = shine_initialise(&options);
     if (!s->encoder) {
-        delete s;
+        platform::delete_large(s);
         return Result::no_memory;
     }
     s->needed = static_cast<std::size_t>(shine_samples_per_pass(s->encoder)) * channels;
     if (s->needed > s->pcm.size()) {
-        delete s;
+        platform::delete_large(s);
         return Result::codec_error;
     }
     stage = {s, shine_process, nullptr, shine_close_stage,
@@ -338,18 +339,18 @@ Result aac_reset(void* context) {
 }
 
 void aac_close(void* context) {
-    delete static_cast<Aac*>(context);
+    platform::delete_large(static_cast<Aac*>(context));
 }
 
 Result open_aac(bool encode, Stage& stage) {
     if (encode)
         return Result::unsupported;
-    auto* a = new (std::nothrow) Aac();
+    auto* a = platform::new_large<Aac>();
     if (!a)
         return Result::no_memory;
     a->decoder = AACInitDecoder();
     if (!a->decoder) {
-        delete a;
+        platform::delete_large(a);
         return Result::no_memory;
     }
     stage = {a, aac_process, aac_reset, aac_close};

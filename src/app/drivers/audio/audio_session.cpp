@@ -22,7 +22,6 @@
 #include <atomic>
 #include <limits>
 #include <memory>
-#include <new>
 #include <cstring>
 
 namespace newmota::audio {
@@ -84,21 +83,36 @@ struct Playback {
     bool started{}, draining{};
 };
 
-struct Session {
-    Config config{};
-    Status status{};
-    std::uint32_t generation{}, started_at{}, drain_started{};
-    i2s::Handle input{}, output{}, lease{};
+/** @brief Working state of one open session: staging blocks, endpoints, codec and workers.
+ * start() allocates it as one block before any endpoint (and so any TLS session) opens, and
+ * release() frees it after the workers have joined, so an idle session holds no work memory.
+ * It, the capture and playback blocks and their rings are in PSRAM when present.
+ */
+struct Work {
+    std::uint32_t drain_started{};
     filesystem::FileReader reader{};
     filesystem::FileWriter writer{};
     Endpoint source{}, sink{};
     Stage codec{};
-    std::unique_ptr<Capture> capture{};
-    std::unique_ptr<Playback> playback{};
+    std::unique_ptr<Capture, platform::DeleteLarge> capture{};
+    std::unique_ptr<Playback, platform::DeleteLarge> playback{};
     std::array<std::uint8_t, kBlockBytes> incoming{}, outgoing{};
     /** Unconsumed compressed input is incoming[input_offset, input_size). */
     std::size_t input_size{}, input_offset{}, output_size{}, output_offset{};
-    bool eof{}, finished{}, paired{}, has_data{}, draining{}, starved{}, paused{};
+    bool eof{}, finished{}, has_data{}, draining{}, starved{};
+};
+
+/** @brief Session control state stays static: an ended or failed session still reports its
+ * status, and the generation rejects stale handles. `work` exists from start() to release(),
+ * so a running session always has it.
+ */
+struct Session {
+    Config config{};
+    Status status{};
+    std::uint32_t generation{}, started_at{};
+    i2s::Handle input{}, output{}, lease{};
+    std::unique_ptr<Work, platform::DeleteLarge> work{};
+    bool paired{}, paused{};
 };
 
 std::array<Session, kSessionCount> sessions{};
@@ -146,25 +160,32 @@ bool same_clock(const i2s::Config& a, const i2s::Config& b) {
 
 /** @brief Joins the playback feed task; no callback runs after this returns. */
 void stop_playback(Session& s) {
-    if (!s.playback)
+    auto& w = *s.work;
+    if (!w.playback)
         return;
-    if (s.playback->worker.native) // a pause has already joined it and kept its reading
+    if (w.playback->worker.native) // a pause has already joined it and kept its reading
         s.status.worker_stack_free_bytes =
-            platform::audio_worker::stack_free_bytes(s.playback->worker);
-    s.status.output_bytes = s.playback->output_bytes.load(std::memory_order_relaxed);
-    platform::audio_worker::stop(s.playback->worker);
-    s.playback.reset();
+            platform::audio_worker::stack_free_bytes(w.playback->worker);
+    s.status.output_bytes = w.playback->output_bytes.load(std::memory_order_relaxed);
+    platform::audio_worker::stop(w.playback->worker);
+    w.playback.reset();
 }
 
+/** @brief Joins the workers, closes the lease (or only its channels) and the endpoints, then
+ * frees the work block. File closes clear their handles even when they fail, so the block
+ * always goes; a lease that fails to close stays with the session for a later stop().
+ */
 Result release(Session& s, bool retain_lease = false) {
+    auto* const w = s.work.get();
     // Joining is mandatory before freeing buffers, the codec, or the I2S lease.
-    if (s.capture) {
+    if (w && w->capture) {
         s.status.worker_stack_free_bytes =
-            platform::audio_worker::stack_free_bytes(s.capture->worker);
-        platform::audio_worker::stop(s.capture->worker);
-        s.capture.reset();
+            platform::audio_worker::stack_free_bytes(w->capture->worker);
+        platform::audio_worker::stop(w->capture->worker);
+        w->capture.reset();
     }
-    stop_playback(s);
+    if (w)
+        stop_playback(s);
     bool good = true;
     if (s.lease.generation) {
         const auto result = retain_lease ? i2s::deactivate(s.lease) : i2s::close(s.lease);
@@ -175,19 +196,19 @@ Result release(Session& s, bool retain_lease = false) {
         } else
             good = false;
     }
-    if (s.reader.native)
-        good = filesystem::close(s.reader) && good;
-    if (s.writer.native)
-        good = filesystem::close(s.writer) && good;
-    if (s.source.close)
-        s.source.close(s.source.context);
-    if (s.sink.close)
-        s.sink.close(s.sink.context);
-    if (s.codec.close)
-        s.codec.close(s.codec.context);
-    s.source = {};
-    s.sink = {};
-    s.codec = {};
+    if (!w)
+        return good ? Result::success : Result::hardware_error;
+    if (w->reader.native)
+        good = filesystem::close(w->reader) && good;
+    if (w->writer.native)
+        good = filesystem::close(w->writer) && good;
+    if (w->source.close)
+        w->source.close(w->source.context);
+    if (w->sink.close)
+        w->sink.close(w->sink.context);
+    if (w->codec.close)
+        w->codec.close(w->codec.context);
+    s.work.reset();
     return good ? Result::success : Result::hardware_error;
 }
 
@@ -257,11 +278,12 @@ Io read(Session& s, std::uint8_t* bytes, std::size_t capacity) {
         return {Result::success, 0, s.config.codec != Codec::tone};
     if (s.config.source == Source::file) {
         std::size_t size{};
-        if (filesystem::read(s.reader, bytes, capacity, size) != filesystem::ReadResult::succeeded)
+        if (filesystem::read(s.work->reader, bytes, capacity, size) !=
+            filesystem::ReadResult::succeeded)
             return {Result::io_error};
         return {Result::success, size, size == 0U};
     }
-    return s.source.read(s.source.context, bytes, capacity);
+    return s.work->source.read(s.work->source.context, bytes, capacity);
 }
 
 Io write(Session& s, const std::uint8_t* bytes, std::size_t size) {
@@ -270,11 +292,11 @@ Io write(Session& s, const std::uint8_t* bytes, std::size_t size) {
         return {hardware(r.result), r.count};
     }
     if (s.config.sink == Sink::file) {
-        if (filesystem::write(s.writer, bytes, size) != filesystem::MutationResult::succeeded)
+        if (filesystem::write(s.work->writer, bytes, size) != filesystem::MutationResult::succeeded)
             return {Result::io_error};
         return {Result::success, size};
     }
-    return s.sink.write(s.sink.context, bytes, size);
+    return s.work->sink.write(s.work->sink.context, bytes, size);
 }
 
 /** @brief Scales 16-bit microphone samples by a Q12.4 gain, clipping at full scale. */
@@ -307,17 +329,18 @@ std::uint32_t capture_period_milliseconds(const Config& config, const Stage& cod
  */
 void capture_step(void* context) {
     auto& s = *static_cast<Session*>(context);
-    auto& capture = *s.capture;
+    auto& w = *s.work;
+    auto& capture = *w.capture;
     if (capture.result.load(std::memory_order_relaxed) != Result::success ||
         capture.finished.load(std::memory_order_relaxed))
         return;
     for (unsigned pass = 0; pass < kMaximumCaptureStepsPerWake; ++pass) {
         const bool eof = capture.finishing.load(std::memory_order_acquire);
         std::size_t received{};
-        if (!eof && s.input_size < s.incoming.size()) {
+        if (!eof && w.input_size < w.incoming.size()) {
             const auto frame = platform::i2s::frame_bytes(s.config.input);
-            const auto capacity = (s.incoming.size() - s.input_size) / frame * frame;
-            const auto input = i2s::read(s.input, s.incoming.data() + s.input_size, capacity);
+            const auto capacity = (w.incoming.size() - w.input_size) / frame * frame;
+            const auto input = i2s::read(s.input, w.incoming.data() + w.input_size, capacity);
             if (input.result != i2s::Result::success || input.count > capacity) {
                 capture.result.store(input.result == i2s::Result::success ? Result::hardware_error
                                                                           : hardware(input.result),
@@ -327,23 +350,23 @@ void capture_step(void* context) {
             received = input.count;
             // Encoders take 16-bit PCM only, so the gain never meets wider or raw PDM samples.
             const auto gain = input_gain_q12_4.load(std::memory_order_relaxed);
-            if (s.codec.process && gain != kUnityInputGain)
-                scale_input(s.incoming.data() + s.input_size, received, gain);
-            s.input_size += received;
+            if (w.codec.process && gain != kUnityInputGain)
+                scale_input(w.incoming.data() + w.input_size, received, gain);
+            w.input_size += received;
             capture.input_bytes.fetch_add(received, std::memory_order_relaxed);
         }
         Step step{};
-        const std::uint8_t* produced = s.outgoing.data();
-        if (s.codec.process)
-            step = s.codec.process(s.codec.context, s.incoming.data(), s.input_size, eof,
-                s.outgoing.data(), s.outgoing.size());
+        const std::uint8_t* produced = w.outgoing.data();
+        if (w.codec.process)
+            step = w.codec.process(w.codec.context, w.incoming.data(), w.input_size, eof,
+                w.outgoing.data(), w.outgoing.size());
         else {
-            produced = s.incoming.data();
-            step.consumed = step.produced = s.input_size;
+            produced = w.incoming.data();
+            step.consumed = step.produced = w.input_size;
             step.finished = eof;
         }
-        if (step.result != Result::success || step.consumed > s.input_size ||
-            step.produced > s.outgoing.size()) {
+        if (step.result != Result::success || step.consumed > w.input_size ||
+            step.produced > w.outgoing.size()) {
             capture.result.store(step.result == Result::success ? Result::codec_error : step.result,
                 std::memory_order_release);
             return;
@@ -356,15 +379,15 @@ void capture_step(void* context) {
             capture.ring.write(produced, step.produced);
         }
         // The raw route aliases `incoming`, so shift it only after the ring copy.
-        s.input_size -= step.consumed;
-        if (s.input_size)
-            std::memmove(s.incoming.data(), s.incoming.data() + step.consumed, s.input_size);
+        w.input_size -= step.consumed;
+        if (w.input_size)
+            std::memmove(w.incoming.data(), w.incoming.data() + step.consumed, w.input_size);
         if (step.finished) {
             capture.finished.store(true, std::memory_order_release);
             return;
         }
         if (!received && !step.consumed && !step.produced) {
-            if (eof || s.input_size == s.incoming.size())
+            if (eof || w.input_size == w.incoming.size())
                 capture.result.store(Result::codec_error, std::memory_order_release);
             return;
         }
@@ -373,9 +396,10 @@ void capture_step(void* context) {
 
 /** @brief Releases consumed compressed input; an empty buffer rewinds without copying. */
 void consume_input(Session& s, std::size_t count) {
-    s.input_offset += count;
-    if (s.input_offset == s.input_size)
-        s.input_offset = s.input_size = 0;
+    auto& w = *s.work;
+    w.input_offset += count;
+    if (w.input_offset == w.input_size)
+        w.input_offset = w.input_size = 0;
 }
 
 /** @brief Tops up compressed input once it runs low or the codec reports starvation.
@@ -383,35 +407,37 @@ void consume_input(Session& s, std::size_t count) {
  * @return The failure to report, or Success.
  */
 Result refill_input(Session& s) {
-    const auto remaining = s.input_size - s.input_offset;
-    if (s.eof || (!s.starved && remaining >= kRefillLowWaterBytes))
+    auto& w = *s.work;
+    const auto remaining = w.input_size - w.input_offset;
+    if (w.eof || (!w.starved && remaining >= kRefillLowWaterBytes))
         return Result::success;
-    if (s.input_offset) {
-        std::memmove(s.incoming.data(), s.incoming.data() + s.input_offset, remaining);
-        s.input_offset = 0;
-        s.input_size = remaining;
+    if (w.input_offset) {
+        std::memmove(w.incoming.data(), w.incoming.data() + w.input_offset, remaining);
+        w.input_offset = 0;
+        w.input_size = remaining;
     }
-    s.starved = false;
-    const auto capacity = s.incoming.size() - s.input_size;
+    w.starved = false;
+    const auto capacity = w.incoming.size() - w.input_size;
     if (!capacity)
         return Result::success;
-    const auto r = read(s, s.incoming.data() + s.input_size, capacity);
+    const auto r = read(s, w.incoming.data() + w.input_size, capacity);
     if (r.result != Result::success || r.count > capacity)
         return r.result == Result::success ? Result::io_error : r.result;
-    s.input_size += r.count;
+    w.input_size += r.count;
     s.status.input_bytes += static_cast<std::uint32_t>(r.count);
-    s.has_data = s.has_data || r.count != 0U;
-    s.eof = r.eof;
+    w.has_data = w.has_data || r.count != 0U;
+    w.eof = r.eof;
     return Result::success;
 }
 
 /** @brief Records that a codec step stalled; fails only when more input cannot help. */
 Result note_stalled(Session& s, const Step& step) {
+    auto& w = *s.work;
     if (step.consumed || step.produced || step.finished)
         return Result::success;
-    if (s.eof || (s.input_offset == 0 && s.input_size == s.incoming.size()))
+    if (w.eof || (w.input_offset == 0 && w.input_size == w.incoming.size()))
         return Result::codec_error;
-    s.starved = true;
+    w.starved = true;
     return Result::success;
 }
 
@@ -431,7 +457,7 @@ Result flush_output(Session& s) {
  */
 void feed_step(void* context) {
     auto& s = *static_cast<Session*>(context);
-    auto& p = *s.playback;
+    auto& p = *s.work->playback;
     if (p.result.load(std::memory_order_relaxed) != Result::success ||
         p.drained.load(std::memory_order_relaxed))
         return;
@@ -489,18 +515,19 @@ Result start_feed(Session& s) {
     const auto period_ms = static_cast<std::uint32_t>(
         std::clamp<std::uint64_t>(page_ms, 1U, kFeedMaximumPeriodMilliseconds));
     return platform::audio_worker::start(
-               s.playback->worker, feed_step, &s, kCaptureTaskStackBytes, period_ms)
+               s.work->playback->worker, feed_step, &s, kCaptureTaskStackBytes, period_ms)
                ? Result::success
                : Result::no_memory;
 }
 
 /** @brief Opens TX at the decoded format and starts the feed task. */
 Result start_playback(Session& s, std::uint32_t rate, std::uint8_t channels) {
+    auto& w = *s.work;
     auto result = open_output(s, rate, channels);
     if (result != Result::success)
         return result;
-    s.playback.reset(new (std::nothrow) Playback());
-    if (!s.playback || !s.playback->ring.allocate(kPlaybackRingBytes))
+    w.playback.reset(platform::new_large<Playback>());
+    if (!w.playback || !w.playback->ring.allocate(kPlaybackRingBytes))
         return Result::no_memory;
     return start_feed(s);
 }
@@ -511,10 +538,11 @@ Result start_playback(Session& s, std::uint32_t rate, std::uint8_t channels) {
  * ring; samples already in the DMA are dropped, as Tasmota's stopTx() drops them.
  */
 Result suspend_output(Session& s) {
-    if (!s.playback || !s.playback->worker.native)
+    auto& w = *s.work;
+    if (!w.playback || !w.playback->worker.native)
         return Result::success; // nothing decoded yet, or already paused
-    s.status.worker_stack_free_bytes = platform::audio_worker::stack_free_bytes(s.playback->worker);
-    platform::audio_worker::stop(s.playback->worker);
+    s.status.worker_stack_free_bytes = platform::audio_worker::stack_free_bytes(w.playback->worker);
+    platform::audio_worker::stop(w.playback->worker);
     return end_output(s);
 }
 
@@ -522,13 +550,14 @@ Result suspend_output(Session& s) {
  * feed task continues with the queued PCM. Native counters restart with the new channel.
  */
 Result resume_output(Session& s) {
-    if (!s.playback || s.playback->worker.native)
+    auto& w = *s.work;
+    if (!w.playback || w.playback->worker.native)
         return Result::success;
     const auto opened = open_output(s, s.config.output.sample_rate,
         static_cast<std::uint8_t>(platform::i2s::channel_count(s.config.output)));
     if (opened != Result::success)
         return opened;
-    s.playback->draining = false; // the closed channel dropped what was draining
+    w.playback->draining = false; // the closed channel dropped what was draining
     return start_feed(s);
 }
 
@@ -548,16 +577,17 @@ void apply_gain(std::uint8_t* pcm, std::size_t size) {
 
 /** @brief Decodes ahead of the feed task on the serialized application owner. */
 void advance_playback(Session& s) {
+    auto& w = *s.work;
     s.status.elapsed_seconds = (platform::monotonic_milliseconds() - s.started_at) / 1000U;
-    if (s.playback) {
-        platform::audio_worker::poll(s.playback->worker);
-        s.status.output_bytes = s.playback->output_bytes.load(std::memory_order_relaxed);
-        const auto result = s.playback->result.load(std::memory_order_acquire);
+    if (w.playback) {
+        platform::audio_worker::poll(w.playback->worker);
+        s.status.output_bytes = w.playback->output_bytes.load(std::memory_order_relaxed);
+        const auto result = w.playback->result.load(std::memory_order_acquire);
         if (result != Result::success) {
             fail(s, result);
             return;
         }
-        if (s.playback->drained.load(std::memory_order_acquire)) {
+        if (w.playback->drained.load(std::memory_order_acquire)) {
             stop_playback(s);
             const auto closed = end_output(s);
             if (closed != Result::success) {
@@ -571,26 +601,26 @@ void advance_playback(Session& s) {
     if (s.paused)
         return;
     for (unsigned pass = 0; pass < kMaximumDecodeStepsPerPoll; ++pass) {
-        if (s.finished) {
-            if (s.config.loop && s.has_data) {
-                if (filesystem::seek(s.reader, 0) != filesystem::ReadResult::succeeded ||
-                    !s.codec.reset || s.codec.reset(s.codec.context) != Result::success) {
+        if (w.finished) {
+            if (s.config.loop && w.has_data) {
+                if (filesystem::seek(w.reader, 0) != filesystem::ReadResult::succeeded ||
+                    !w.codec.reset || w.codec.reset(w.codec.context) != Result::success) {
                     fail(s, Result::io_error);
                     return;
                 }
-                s.finished = s.eof = s.has_data = s.starved = false;
-                s.input_offset = s.input_size = 0;
+                w.finished = w.eof = w.has_data = w.starved = false;
+                w.input_offset = w.input_size = 0;
                 ++s.status.loops;
                 continue;
             }
-            if (!s.playback)
+            if (!w.playback)
                 s.status.state = State::ended; // Nothing was ever decoded or queued.
             else
-                s.playback->producer_done.store(true, std::memory_order_release);
+                w.playback->producer_done.store(true, std::memory_order_release);
             return;
         }
-        const auto space = s.playback ? s.playback->ring.free() : kPlaybackRingBytes;
-        const auto capacity = std::min(s.outgoing.size(), space) & ~std::size_t{7};
+        const auto space = w.playback ? w.playback->ring.free() : kPlaybackRingBytes;
+        const auto capacity = std::min(w.outgoing.size(), space) & ~std::size_t{7};
         if (capacity < kMinimumDecodeSpaceBytes)
             return;
         const auto refilled = refill_input(s);
@@ -598,9 +628,9 @@ void advance_playback(Session& s) {
             fail(s, refilled);
             return;
         }
-        const auto step = s.codec.process(s.codec.context, s.incoming.data() + s.input_offset,
-            s.input_size - s.input_offset, s.eof, s.outgoing.data(), capacity);
-        if (step.result != Result::success || step.consumed > s.input_size - s.input_offset ||
+        const auto step = w.codec.process(w.codec.context, w.incoming.data() + w.input_offset,
+            w.input_size - w.input_offset, w.eof, w.outgoing.data(), capacity);
+        if (step.result != Result::success || step.consumed > w.input_size - w.input_offset ||
             step.produced > capacity) {
             fail(s, step.result == Result::success ? Result::codec_error : step.result);
             return;
@@ -610,7 +640,7 @@ void advance_playback(Session& s) {
                 fail(s, Result::codec_error);
                 return;
             }
-            if (!s.playback) {
+            if (!w.playback) {
                 const auto opened = start_playback(s, step.sample_rate, step.channels);
                 if (opened != Result::success) {
                     fail(s, opened);
@@ -626,11 +656,11 @@ void advance_playback(Session& s) {
                 fail(s, Result::codec_error);
                 return;
             }
-            apply_gain(s.outgoing.data(), step.produced);
-            s.playback->ring.write(s.outgoing.data(), step.produced);
+            apply_gain(w.outgoing.data(), step.produced);
+            w.playback->ring.write(w.outgoing.data(), step.produced);
         }
         consume_input(s, step.consumed);
-        s.finished = step.finished;
+        w.finished = step.finished;
         const auto stalled = note_stalled(s, step);
         if (stalled != Result::success) {
             fail(s, stalled);
@@ -642,49 +672,50 @@ void advance_playback(Session& s) {
 }
 
 void advance(Session& s) {
+    auto& w = *s.work;
     s.status.elapsed_seconds = (platform::monotonic_milliseconds() - s.started_at) / 1000U;
-    if (s.output_offset < s.output_size) {
-        const auto amount = s.output_size - s.output_offset;
-        const auto transferred = write(s, s.outgoing.data() + s.output_offset, amount);
+    if (w.output_offset < w.output_size) {
+        const auto amount = w.output_size - w.output_offset;
+        const auto transferred = write(s, w.outgoing.data() + w.output_offset, amount);
         if (transferred.result != Result::success || transferred.count > amount) {
             fail(s, transferred.result == Result::success ? Result::io_error : transferred.result);
             return;
         }
-        s.output_offset += transferred.count;
+        w.output_offset += transferred.count;
         s.status.output_bytes += static_cast<std::uint32_t>(transferred.count);
         return;
     }
-    s.output_offset = s.output_size = 0;
-    if (!s.finished) {
+    w.output_offset = w.output_size = 0;
+    if (!w.finished) {
         const auto flushed = flush_output(s); // the source may stall before the next block
         if (flushed != Result::success) {
             fail(s, flushed);
             return;
         }
     }
-    if (s.finished) {
-        if (s.config.loop && s.has_data) {
-            if (filesystem::seek(s.reader, 0) != filesystem::ReadResult::succeeded ||
-                !s.codec.reset || s.codec.reset(s.codec.context) != Result::success) {
+    if (w.finished) {
+        if (s.config.loop && w.has_data) {
+            if (filesystem::seek(w.reader, 0) != filesystem::ReadResult::succeeded ||
+                !w.codec.reset || w.codec.reset(w.codec.context) != Result::success) {
                 fail(s, Result::io_error);
                 return;
             }
-            s.finished = s.eof = s.has_data = false;
+            w.finished = w.eof = w.has_data = false;
             ++s.status.loops;
         } else {
             // A completed route must not report Ended until accepted native TX has drained.
             if (s.output.generation && !i2s::tx_idle(s.output)) {
                 const auto now = platform::monotonic_milliseconds();
-                if (!s.draining) {
-                    s.draining = true;
-                    s.drain_started = now;
-                } else if (now - s.drain_started >= kTransmitDrainTimeoutMilliseconds) {
+                if (!w.draining) {
+                    w.draining = true;
+                    w.drain_started = now;
+                } else if (now - w.drain_started >= kTransmitDrainTimeoutMilliseconds) {
                     fail(s, Result::hardware_error);
                 }
                 return;
             }
             // Retain the endpoint lease until the owner explicitly closes the session.
-            if (s.writer.native && !filesystem::close(s.writer)) {
+            if (w.writer.native && !filesystem::close(w.writer)) {
                 fail(s, Result::io_error);
                 return;
             }
@@ -703,33 +734,34 @@ void advance(Session& s) {
         fail(s, refilled);
         return;
     }
-    const auto* input = s.incoming.data() + s.input_offset;
-    const auto available = s.input_size - s.input_offset;
-    if (s.codec.process) {
-        const auto step = s.codec.process(
-            s.codec.context, input, available, s.eof, s.outgoing.data(), s.outgoing.size());
+    const auto* input = w.incoming.data() + w.input_offset;
+    const auto available = w.input_size - w.input_offset;
+    if (w.codec.process) {
+        const auto step = w.codec.process(
+            w.codec.context, input, available, w.eof, w.outgoing.data(), w.outgoing.size());
         if (step.result != Result::success || step.consumed > available ||
-            step.produced > s.outgoing.size()) {
+            step.produced > w.outgoing.size()) {
             fail(s, step.result == Result::success ? Result::codec_error : step.result);
             return;
         }
         consume_input(s, step.consumed);
-        s.output_size = step.produced;
-        s.finished = step.finished;
+        w.output_size = step.produced;
+        w.finished = step.finished;
         const auto stalled = note_stalled(s, step);
         if (stalled != Result::success)
             fail(s, stalled);
     } else {
-        std::copy_n(input, available, s.outgoing.data());
-        s.output_size = available;
-        s.input_offset = s.input_size = 0;
-        s.finished = s.eof;
+        std::copy_n(input, available, w.outgoing.data());
+        w.output_size = available;
+        w.input_offset = w.input_size = 0;
+        w.finished = w.eof;
     }
 }
 
 /** @brief Drains compressed/raw bytes on the serialized application owner. */
 void advance_capture(Session& s) {
-    auto& capture = *s.capture;
+    auto& w = *s.work;
+    auto& capture = *w.capture;
     platform::audio_worker::poll(capture.worker);
     s.status.input_bytes = capture.input_bytes.load(std::memory_order_relaxed);
     s.status.elapsed_seconds = (platform::monotonic_milliseconds() - s.started_at) / 1000U;
@@ -765,7 +797,7 @@ void advance_capture(Session& s) {
     }
     if (capture.finished.load(std::memory_order_acquire) && capture.ring.empty()) {
         platform::audio_worker::stop(capture.worker);
-        s.finished = true;
+        w.finished = true;
         advance(s);
     }
 }
@@ -868,13 +900,17 @@ Result start(const Config& config, Handle& handle) {
     if (++next_generation == 0U)
         ++next_generation;
     s.generation = next_generation;
+    // One block, before pins are claimed and before an endpoint can start a TLS session.
+    s.work.reset(platform::new_large<Work>());
     const bool needs_transport = config.source == Source::microphone || config.sink == Sink::output;
-    Result result = retained.generation || !needs_transport
+    Result result = !s.work ? Result::no_memory
+                    : retained.generation || !needs_transport
                         ? Result::success
                         : hardware(i2s::reserve(config.input, config.output, s.lease));
     if (result == Result::success && config.codec != Codec::none) {
-        result = codec_factory ? codec_factory(config, encoding, s.codec) : Result::unsupported;
-        if (result == Result::success && (!s.codec.process || !s.codec.close))
+        result =
+            codec_factory ? codec_factory(config, encoding, s.work->codec) : Result::unsupported;
+        if (result == Result::success && (!s.work->codec.process || !s.work->codec.close))
             result = Result::unsupported;
     }
     if (result == Result::success && config.source == Source::microphone) {
@@ -898,23 +934,23 @@ Result start(const Config& config, Handle& handle) {
     if (result == Result::success && config.sink == Sink::output && !decoding && !s.paired)
         result = open_output(s, 0, 0);
     if (result == Result::success && config.source == Source::file)
-        result = filesystem::open_reader(config.location.data(), s.reader) ==
+        result = filesystem::open_reader(config.location.data(), s.work->reader) ==
                          filesystem::ReadResult::succeeded
                      ? Result::success
                      : Result::io_error;
     if (result == Result::success && config.source != Source::file &&
         config.source != Source::microphone && config.source != Source::text) {
-        result = open_endpoint(config, true, s.source);
-        if (result == Result::success && (!s.source.read || !s.source.close))
+        result = open_endpoint(config, true, s.work->source);
+        if (result == Result::success && (!s.work->source.read || !s.work->source.close))
             result = Result::unsupported;
     }
     if (result == Result::success && config.sink != Sink::file && config.sink != Sink::output) {
-        result = open_endpoint(config, false, s.sink);
-        if (result == Result::success && (!s.sink.write || !s.sink.close))
+        result = open_endpoint(config, false, s.work->sink);
+        if (result == Result::success && (!s.work->sink.write || !s.work->sink.close))
             result = Result::unsupported;
     }
     if (result == Result::success && config.sink == Sink::file)
-        result = filesystem::open_writer(config.location.data(), s.writer) ==
+        result = filesystem::open_writer(config.location.data(), s.work->writer) ==
                          filesystem::MutationResult::succeeded
                      ? Result::success
                      : Result::io_error;
@@ -931,9 +967,9 @@ Result start(const Config& config, Handle& handle) {
     s.status.state = State::running;
     s.started_at = platform::monotonic_milliseconds();
     if (config.source == Source::microphone) {
-        s.capture.reset(new (std::nothrow) Capture());
-        if (s.capture && !s.capture->ring.allocate(kCaptureRingBytes))
-            s.capture.reset();
+        s.work->capture.reset(platform::new_large<Capture>());
+        if (s.work->capture && !s.work->capture->ring.allocate(kCaptureRingBytes))
+            s.work->capture.reset();
         // Keep Tasmota's tested sample-rate-dependent Opus stack reservation.
         // Scale its variable portion for interleaved stereo; runtime watermarks
         // must qualify that extension on hardware. Other stages use the task floor.
@@ -942,9 +978,9 @@ Result start(const Config& config, Handle& handle) {
                 ? kOpusCaptureStackBaseBytes +
                       config.input.sample_rate / 2U * platform::i2s::channel_count(config.input)
                 : kCaptureTaskStackBytes;
-        const auto period_ms = capture_period_milliseconds(config, s.codec);
-        if (!s.capture || !platform::audio_worker::start(
-                              s.capture->worker, capture_step, &s, stack_bytes, period_ms)) {
+        const auto period_ms = capture_period_milliseconds(config, s.work->codec);
+        if (!s.work->capture || !platform::audio_worker::start(s.work->capture->worker,
+                                    capture_step, &s, stack_bytes, period_ms)) {
             if (release(s, retained.generation != 0) == Result::success && !retained.generation)
                 s = {};
             else {
@@ -977,10 +1013,10 @@ Result configure(Handle h, const Config& config) {
 Result finish(Handle h) {
     auto* s = resolve(h);
     if (s && s->status.state == State::running) {
-        if (s->capture)
-            s->capture->finishing.store(true, std::memory_order_release);
+        if (s->work->capture)
+            s->work->capture->finishing.store(true, std::memory_order_release);
         else
-            s->eof = true;
+            s->work->eof = true;
         s->config.loop = false;
     }
     return Result::success;
@@ -991,7 +1027,7 @@ Result pause(Handle h, bool paused) {
     if (!s || s->status.state != State::running)
         return Result::invalid_argument;
     if ((s->config.source != Source::file && s->config.source != Source::text) ||
-        s->config.sink != Sink::output || !s->codec.process)
+        s->config.sink != Sink::output || !s->work->codec.process)
         return Result::unsupported;
     s->paused = paused;
     const auto result = paused ? suspend_output(*s) : resume_output(*s);
@@ -1019,23 +1055,23 @@ Status status(Handle h) {
     if (!s)
         return {};
     auto result = s->status;
-    if (s->playback) {
-        result.output_bytes = s->playback->output_bytes.load(std::memory_order_relaxed);
-        if (s->playback->worker.native)
+    const auto* const playback = s->work ? s->work->playback.get() : nullptr;
+    const auto* const capture = s->work ? s->work->capture.get() : nullptr;
+    if (playback) {
+        result.output_bytes = playback->output_bytes.load(std::memory_order_relaxed);
+        if (playback->worker.native)
             result.worker_stack_free_bytes =
-                platform::audio_worker::stack_free_bytes(s->playback->worker);
+                platform::audio_worker::stack_free_bytes(playback->worker);
     }
-    if (s->capture) {
-        result.input_bytes = s->capture->input_bytes.load(std::memory_order_relaxed);
-        if (s->capture->worker.native)
+    if (capture) {
+        result.input_bytes = capture->input_bytes.load(std::memory_order_relaxed);
+        if (capture->worker.native)
             result.worker_stack_free_bytes =
-                platform::audio_worker::stack_free_bytes(s->capture->worker);
+                platform::audio_worker::stack_free_bytes(capture->worker);
     }
     if (result.state == State::running)
         result.elapsed_seconds = (platform::monotonic_milliseconds() - s->started_at) / 1000U;
-    const auto* const format = s->playback  ? &s->config.output
-                               : s->capture ? &s->config.input
-                                            : nullptr;
+    const auto* const format = playback ? &s->config.output : capture ? &s->config.input : nullptr;
     if (format) {
         result.sample_rate = format->sample_rate;
         result.channels = static_cast<std::uint8_t>(platform::i2s::channel_count(*format));
@@ -1051,9 +1087,9 @@ Status status(Handle h) {
 void poll() {
     for (auto& s : sessions)
         if (s.status.state == State::running) {
-            if (s.capture)
+            if (s.work->capture)
                 advance_capture(s);
-            else if (s.config.sink == Sink::output && s.codec.process)
+            else if (s.config.sink == Sink::output && s.work->codec.process)
                 advance_playback(s);
             else
                 advance(s);
