@@ -196,7 +196,7 @@ class FamilyFactoryFlashTest(unittest.TestCase):
             },
         )
         writes, commands = [], []
-        probe = ProbeResult("pico", "rp2350", "/dev/null", 4 * MB, None, {}, self.root)
+        probe = ProbeResult("pico", "rp2350", "/dev/null", 4 * MB, None, {}, self.root, None)
         with (
             mock.patch.object(pico_device.PicoFlasher, "_probe_target", lambda *_, **__: probe),
             mock.patch.object(
@@ -226,7 +226,7 @@ class FamilyFactoryFlashTest(unittest.TestCase):
             "pico2-w", "pico", "rp2350", 4 * MB, {"safeboot.bin": (0x0, b"\x01" * 4096)}
         )
         writes = []
-        probe = ProbeResult("pico", "rp2350", "/dev/null", 2 * MB, None, {}, self.root)
+        probe = ProbeResult("pico", "rp2350", "/dev/null", 2 * MB, None, {}, self.root, None)
         with (
             mock.patch.object(pico_device.PicoFlasher, "_probe_target", lambda *_, **__: probe),
             mock.patch.object(

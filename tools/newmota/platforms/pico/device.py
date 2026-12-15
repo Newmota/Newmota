@@ -626,6 +626,7 @@ class PicoFlasher(DeviceAdapter):
             identifier=None,
             security={"secure_boot": None, "flash_encryption": None},
             work_dir=work_dir,
+            psram=None,
         )
 
     def probe(self, environment: Environment, port: str, baud: int | None) -> ProbeResult:

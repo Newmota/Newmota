@@ -10,9 +10,10 @@ import re
 import struct
 import subprocess
 import sys
+from dataclasses import asdict
 from pathlib import Path, PurePosixPath
 
-from newmota.device import DeviceAdapter, DeviceError, ProbeResult
+from newmota.device import DeviceAdapter, DeviceError, ProbeResult, PsramProbe
 from newmota.factory_package import ESP_PARTITION_TABLE, FactoryPackage
 from newmota.host import SdkVersion, run, sha256
 from newmota.model import ROOT, WORK_DIR, ApplicationUpdate, Environment
@@ -21,7 +22,17 @@ from newmota.platforms.esp.build import ensure_flash_tools
 
 FLASH_SIZE = re.compile(r"Detected flash size:\s*(\d+)\s*(KB|MB)", re.IGNORECASE)
 MAC_ADDRESS = re.compile(r"(?:MAC|BASE MAC):\s*([0-9a-f]{2}(?::[0-9a-f]{2}){5})", re.IGNORECASE)
-CHIP_DESCRIPTION = re.compile(r"Chip is\s+(.+)")
+# esptool v4 prints "Chip is <description>", v5 "Chip type:" padded to 20 columns.
+CHIP_DESCRIPTION = re.compile(r"(?:Chip is|Chip type:)\s+(.+)")
+FEATURES = re.compile(r"^Features:\s*(.+)$", re.MULTILINE)
+# esptool's in-package PSRAM feature item: "Embedded PSRAM 8MB (AP_3v3)" or, on ESP32, a bare
+# "Embedded PSRAM". "No Embedded PSRAM" and "Unknown Embedded PSRAM ..." do not match.
+EMBEDDED_PSRAM = re.compile(r"Embedded PSRAM(?: (\d+)MB)?(?: \(.*\))?")
+# Targets whose esptool features (v4.14 and v5.3) omit the PSRAM item when none is in the
+# package: ESP32 names it only for ESP32-PICO-V3-02, ESP32-S3 only for a nonzero PSRAM_CAP.
+PSRAM_ITEM_ONLY_WHEN_EMBEDDED = {"esp32", "esp32s3"}
+# ESP-IDF chip_info.c sets CHIP_FEATURE_EMB_PSRAM for this package too; esptool does not.
+ESP32_EMBEDDED_PSRAM_PACKAGE = "ESP32-D0WDR2-V3 "
 CHIP_REVISION = re.compile(r"\(revision v(\d+)\.\d+\)")
 READ_MEM = re.compile(r"0x([0-9a-f]{8}) = 0x([0-9a-f]{8})", re.IGNORECASE)
 # The ESP32 ROM has no GET_SECURITY_INFO; esptool's ESP32ROM reads these eFuse words instead.
@@ -216,6 +227,46 @@ def _esp32_security(output: str) -> dict[str, bool | None]:
     }
 
 
+def _psram_from_probe(sdk_target: str, output: str) -> PsramProbe:
+    """Read in-package PSRAM from esptool's eFuse-derived connect lines."""
+
+    features = FEATURES.search(output)
+    if features is None:
+        # Secure download mode prints no features.
+        return PsramProbe(embedded=None, size_bytes=None, evidence=None)
+    for item in (part.strip() for part in features.group(1).split(",")):
+        if item.startswith("No Embedded PSRAM"):
+            return PsramProbe(embedded=False, size_bytes=None, evidence=item)
+        if item.startswith("Unknown Embedded PSRAM"):
+            return PsramProbe(embedded=None, size_bytes=None, evidence=item)
+        match = EMBEDDED_PSRAM.fullmatch(item)
+        if match:
+            size = int(match.group(1)) * 1024 * 1024 if match.group(1) else None
+            return PsramProbe(embedded=True, size_bytes=size, evidence=item)
+    description = CHIP_DESCRIPTION.search(output)
+    if (
+        sdk_target == "esp32"
+        and description
+        and description.group(1).startswith(ESP32_EMBEDDED_PSRAM_PACKAGE)
+    ):
+        return PsramProbe(embedded=True, size_bytes=None, evidence=description.group(1).strip())
+    if sdk_target in PSRAM_ITEM_ONLY_WHEN_EMBEDDED:
+        return PsramProbe(embedded=False, size_bytes=None, evidence=None)
+    return PsramProbe(embedded=None, size_bytes=None, evidence=None)
+
+
+def _psram_summary(psram: PsramProbe) -> str:
+    external = "external PSRAM cannot be detected by probe"
+    if psram.embedded is None:
+        detail = f"esptool: {psram.evidence}" if psram.evidence else "esptool does not report it"
+        return f"PSRAM: unknown ({detail}; {external})"
+    if psram.embedded is False:
+        return f"PSRAM: none embedded ({external})"
+    if psram.size_bytes is None:
+        return f"PSRAM: embedded, size not reported ({psram.evidence})"
+    return f"PSRAM: embedded {psram.size_bytes // (1024 * 1024)} MB"
+
+
 def _check_factory_security(probe: ProbeResult) -> None:
     if any(probe.security.get(field) is not False for field in ("secure_boot", "flash_encryption")):
         raise DeviceError(
@@ -370,11 +421,12 @@ class EspIdfFlasher(DeviceAdapter):
             if environment.sdk_target == "esp32"
             else _security_from_info(combined)
         )
+        psram = _psram_from_probe(environment.sdk_target, combined)
         work_dir = WORK_DIR / environment.name / "flash" / _flash_size_name(flash_bytes).lower()
         work_dir.mkdir(parents=True, exist_ok=True)
         (work_dir / "probe.txt").write_text(combined.rstrip() + "\n", encoding="utf-8")
         probe_data = {
-            "schema": 1,
+            "schema": 2,
             "platform": environment.platform,
             "environment": environment.name,
             "expected_chip": environment.sdk_target,
@@ -391,11 +443,13 @@ class EspIdfFlasher(DeviceAdapter):
             "port": port,
             "flash_bytes": flash_bytes,
             "security": security,
+            "psram": asdict(psram),
         }
         (work_dir / "probe.json").write_text(
             json.dumps(probe_data, indent=2) + "\n", encoding="utf-8"
         )
         print(f"Probe record: {_display(work_dir / 'probe.json')}")
+        print(_psram_summary(psram))
         return ProbeResult(
             environment.platform,
             environment.chip,
@@ -404,6 +458,7 @@ class EspIdfFlasher(DeviceAdapter):
             probe_data["identifier"],
             security,
             work_dir,
+            psram,
         )
 
     def backup(

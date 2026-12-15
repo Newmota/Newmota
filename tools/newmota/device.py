@@ -23,6 +23,19 @@ class DeviceError(BuildError):
 
 
 @dataclass(frozen=True)
+class PsramProbe:
+    """In-package PSRAM as the programmer reports it; external PSRAM is invisible to a probe.
+
+    embedded is None when the programmer gives no information; False means only that no
+    PSRAM is in the chip package. evidence is the programmer text the values come from.
+    """
+
+    embedded: bool | None
+    size_bytes: int | None
+    evidence: str | None
+
+
+@dataclass(frozen=True)
 class ProbeResult:
     platform: str
     chip: str
@@ -31,6 +44,8 @@ class ProbeResult:
     identifier: str | None
     security: dict[str, bool | str | None]
     work_dir: Path
+    # None: the platform's probe has no PSRAM information at all.
+    psram: PsramProbe | None
 
 
 @dataclass(frozen=True)

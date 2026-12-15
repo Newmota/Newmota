@@ -104,7 +104,7 @@ class EspFactoryFlashTest(unittest.TestCase):
 
     def flash_package(self, factory, flash_bytes=2 * MB):
         probe = ProbeResult(
-            "esp", "esp32c2", "/dev/null", flash_bytes, None, self.security, self.root
+            "esp", "esp32c2", "/dev/null", flash_bytes, None, self.security, self.root, None
         )
 
         def esptool(flasher, chip, port, baud, before, after, command, *arguments, **_):

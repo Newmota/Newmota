@@ -479,6 +479,7 @@ class BouffaloFlasher(DeviceAdapter):
             identifier=f"JEDEC {hardware.jedec_id.upper()}",
             security={"secure_boot": None, "flash_encryption": None},
             work_dir=work_dir,
+            psram=None,
         )
 
     def probe(self, environment: Environment, port: str, baud: int | None) -> ProbeResult:

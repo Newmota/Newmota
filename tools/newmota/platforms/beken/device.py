@@ -455,6 +455,7 @@ class BekenFlasher(DeviceAdapter):
             _identifier(device),
             security,
             work_dir,
+            None,
         )
 
     def backup(
