@@ -64,7 +64,7 @@ extern "C" {
 }
 #endif
 
-static void ctypes_register_class(bvm *vm, const bclass * ctypes_class) {
+static inline void ctypes_register_class(bvm *vm, const bclass * ctypes_class) {
     be_pushntvclass(vm, ctypes_class);
     be_setglobal(vm, str(ctypes_class->name));
     be_pop(vm, 1);

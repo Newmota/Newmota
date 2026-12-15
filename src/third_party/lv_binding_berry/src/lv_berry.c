@@ -579,7 +579,7 @@ int lv0_member(bvm *vm) {
       // push native closure
       be_pushntvclosure(vm, &lv_x_call_c, 3);   // 3 upvals
 
-      be_pushcomptr(vm, method->args.func);
+      be_pushcomptr(vm, (void*) method->args.func);
       be_setupval(vm, -2, 0);
       be_pop(vm, 1);
 

@@ -25,6 +25,10 @@ Berry stack. Callback generated includes use Newmota's build include path.
 The Berry ctypes source explicitly includes its mapping API declaration, and
 generated variable descriptors are marked unused because two generated layout
 constant accessors are not referenced by the LVGL module table.
+Three const-correctness adaptations clear GCC warnings without changing behaviour: the
+ctypes setter holds the pointer it converts to an integer as `const void *`, the header-only
+`ctypes_register_class()` helper is `static inline`, and `lv_berry.c` casts the constant
+function pointer it hands to `be_pushcomptr()` as the other Berry mapping sources do.
 The optional Chinese calendar binding is removed because its implementation is
 disabled in the selected LVGL configuration. The LVGL source include directory
 is provided for the binding's private bar-area accessor. Pointer and color

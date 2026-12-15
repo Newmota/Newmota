@@ -25,6 +25,10 @@ little endian ARM, including AmebaD and Raspberry Pi Pico. The carried fallback
 remains big endian when no compiler endian macro or recognized little endian
 architecture is present.
 
+`shine/l3loop.cpp` `calc_runlen()` indents its final `big_values` assignment at function level
+instead of inside the preceding `for` statement, which it never belonged to; this is a
+whitespace-only change that clears GCC's `-Wmisleading-indentation`.
+
 The `libhelix-aac/sbrqmf.c` generic QMF functions are also selected when `ARDUINO`
 selects the portable arithmetic build. The carried GNU ARM guard otherwise expects
 unavailable `sbrqmfak.s`/`sbrqmfsk.s` assembly functions, preventing native ARM links.

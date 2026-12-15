@@ -78,7 +78,7 @@ def cmake_codec_settings(sources: tuple[str, ...]) -> list[str]:
             )
         if "/tasmota_audio/" in relative or source.name == "audio_shine_port.cpp":
             lines.append(
-                f"set_property(SOURCE {quoted} APPEND PROPERTY COMPILE_OPTIONS -fno-strict-aliasing -Wno-error=all -Wno-error=extra -Wno-error=misleading-indentation)"
+                f"set_property(SOURCE {quoted} APPEND PROPERTY COMPILE_OPTIONS -fno-strict-aliasing)"
             )
         if "/libopus/" in relative:
             # GCC 11+ diagnoses SILK's pointer into the first row of a two-row
@@ -132,7 +132,7 @@ def ameba_codec_settings(sources: dict[Path, Path], source_dir: Path) -> list[st
         ]
         flags = " ".join([*("-D" + d for d in defines), *staged_includes])
         if original.is_relative_to(AUDIO_ROOT) or original.name == "audio_shine_port.cpp":
-            flags += " -fno-strict-aliasing -Wno-error=all -Wno-error=extra -Wno-error=misleading-indentation"
+            flags += " -fno-strict-aliasing"
         for variable in ("GLOBAL_CFLAGS", "CPPFLAGS"):
             lines.append(f"{destination.stem}.o: {variable} += {flags}")
     return lines

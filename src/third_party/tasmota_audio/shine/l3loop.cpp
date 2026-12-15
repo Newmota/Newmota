@@ -479,7 +479,7 @@ void calc_runlen( int ix[GRANULE_SIZE], gr_info *cod_info ) {
     else
       break;
 
-    cod_info->big_values = i>>1;
+  cod_info->big_values = i>>1;
 }
 
 /*
