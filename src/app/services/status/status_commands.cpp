@@ -433,11 +433,11 @@ enum class MemoryUnit : std::uint8_t {
     bool first = true;
     const bool program_available =
         memory.program_available && memory.program_size_bytes <= memory.program_capacity_bytes;
-    if (program_available &&
-        (!write_memory_value(
-             output, first, "ProgramSize", memory.program_size_bytes, MemoryUnit::kibibytes) ||
-            !write_memory_value(output, first, "Free",
-                memory.program_capacity_bytes - memory.program_size_bytes, MemoryUnit::bytes))) {
+    if (program_available && (!write_memory_value(output, first, "ProgramSize",
+                                  memory.program_size_bytes, MemoryUnit::kibibytes) ||
+                                 !write_memory_value(output, first, "Free",
+                                     memory.program_capacity_bytes - memory.program_size_bytes,
+                                     MemoryUnit::kibibytes))) {
         return false;
     }
     if (memory.heap_available &&
