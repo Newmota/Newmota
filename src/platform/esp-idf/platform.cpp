@@ -58,6 +58,10 @@
 #error "NEWMOTA_BUILD_TIME is required"
 #endif
 
+#ifndef NEWMOTA_UPDATE_FLASH_BYTES
+#error "NEWMOTA_UPDATE_FLASH_BYTES is required"
+#endif
+
 namespace newmota::platform {
 namespace {
 
@@ -245,14 +249,11 @@ MemoryInfo memory_info() {
         }
     }
 
-    // The bootloader configures the flash size from its own image header and IDF keeps it as the
-    // usable size: the value Tasmota reads from that header. The physical size comes from the
-    // JEDEC ID, as Arduino's ESP.getFlashChipSize() reports it.
-    std::uint32_t declared_flash_size = 0;
-    if (esp_flash_get_size(esp_flash_default_chip, &declared_flash_size) == ESP_OK) {
-        memory.declared_flash_size_bytes = declared_flash_size;
-        memory.declared_flash_available = true;
-    }
+    // ProgramFlashSize is the flash size of the build's layout, as on the other platforms. The
+    // bootloader header cannot serve: the flasher rewrites it with the detected chip size. The
+    // physical size comes from the JEDEC ID, as Arduino's ESP.getFlashChipSize() reports it.
+    memory.declared_flash_size_bytes = NEWMOTA_UPDATE_FLASH_BYTES;
+    memory.declared_flash_available = true;
     std::uint32_t flash_size = 0;
     if (esp_flash_get_physical_size(esp_flash_default_chip, &flash_size) == ESP_OK) {
         memory.flash_size_bytes = flash_size;

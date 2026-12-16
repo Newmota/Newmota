@@ -46,7 +46,7 @@ enum class RadioCalibrationResetResult : std::uint8_t {
 struct MemoryInfo final {
     std::uint32_t program_size_bytes{};
     std::uint32_t program_capacity_bytes{};
-    /** @brief Flash size the installed image declares, as Tasmota's ProgramFlashSize. */
+    /** @brief Flash size of the build's layout, as Tasmota's ProgramFlashSize. */
     std::uint32_t declared_flash_size_bytes{};
     /** @brief Chip flash size where the platform detects it, else the declared size. */
     std::uint32_t flash_size_bytes{};

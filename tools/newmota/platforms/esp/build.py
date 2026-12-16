@@ -732,6 +732,7 @@ class EspIdfAdapter(PlatformAdapter):
             f"-DNEWMOTA_ESP_NVS_OFFSET={compatibility['nvs_offset']}",
             f"-DNEWMOTA_ESP_PSRAM_BYTES={compatibility['psram_bytes']}",
             f"-DNEWMOTA_ESP_SDK_TARGET={item.sdk_target}",
+            f"-DNEWMOTA_UPDATE_FLASH_BYTES={item.flash_kb * 1024}",
             f"-DNEWMOTA_BUILD_DATE={self.context.build_date}",
             f"-DNEWMOTA_BUILD_TIME={self.context.build_time}",
             f"-DNEWMOTA_FEATURE_DIR={self.context.features.header.parent}",

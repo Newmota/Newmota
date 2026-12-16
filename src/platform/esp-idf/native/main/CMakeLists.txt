@@ -10,6 +10,7 @@ idf_build_get_property(newmota_esp_otadata_offset NEWMOTA_ESP_OTADATA_OFFSET)
 idf_build_get_property(newmota_esp_nvs_offset NEWMOTA_ESP_NVS_OFFSET)
 idf_build_get_property(newmota_esp_psram_bytes NEWMOTA_ESP_PSRAM_BYTES)
 idf_build_get_property(newmota_esp_sdk_target NEWMOTA_ESP_SDK_TARGET)
+idf_build_get_property(newmota_update_flash_bytes NEWMOTA_UPDATE_FLASH_BYTES)
 idf_build_get_property(newmota_feature_dir NEWMOTA_FEATURE_DIR)
 idf_build_get_property(newmota_hardware_dir NEWMOTA_HARDWARE_DIR)
 idf_build_get_property(newmota_berry_generated_dir NEWMOTA_BERRY_GENERATED_DIR)
@@ -194,6 +195,7 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE
   NEWMOTA_FRAMEWORK_VERSION="${newmota_version}"
   NEWMOTA_BUILD_DATE="${newmota_build_date}"
   NEWMOTA_BUILD_TIME="${newmota_build_time}"
+  NEWMOTA_UPDATE_FLASH_BYTES=${newmota_update_flash_bytes}
 )
 
 if(NEWMOTA_USE_MQTT)
