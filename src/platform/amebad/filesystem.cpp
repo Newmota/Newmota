@@ -11,6 +11,8 @@
 
 #include "newmota/platform/block_device.h"
 
+#include "flash_size.h"
+
 #include "FreeRTOS.h"
 #include "device_lock.h"
 #include "flash_api.h"
@@ -70,16 +72,6 @@ std::uint32_t filesystem_size = kFilesystemSize;
     return !read || start == probe;
 }
 
-/** @brief Returns the flash size proven by the JEDEC ID and the mirror probe. */
-[[nodiscard]] std::uint32_t flash_capacity() {
-    std::array<std::uint8_t, 3> id{};
-    flash_t flash{};
-    device_mutex_lock(RT_DEV_LOCK_FLASH);
-    flash_read_id(&flash, id.data(), static_cast<std::uint8_t>(id.size()));
-    device_mutex_unlock(RT_DEV_LOCK_FLASH);
-    return resolve_flash_capacity(kFlashBytes, id[2], kAddressableBytes, mirrors_start);
-}
-
 /** @brief Reads a bounded LittleFS range through the AmebaD flash API. */
 bool read_flash(
     const void*, const std::uint32_t offset, void* const buffer, const std::size_t size) {
@@ -128,6 +120,19 @@ bool sync_flash(const void*) {
 
 } // namespace
 
+std::uint32_t amebad_detail::flash_capacity() {
+    static std::uint32_t capacity = 0U;
+    if (capacity == 0U) {
+        std::array<std::uint8_t, 3> id{};
+        flash_t flash{};
+        device_mutex_lock(RT_DEV_LOCK_FLASH);
+        flash_read_id(&flash, id.data(), static_cast<std::uint8_t>(id.size()));
+        device_mutex_unlock(RT_DEV_LOCK_FLASH);
+        capacity = resolve_flash_capacity(kFlashBytes, id[2], kAddressableBytes, mirrors_start);
+    }
+    return capacity;
+}
+
 /**
  * @brief Opens the LittleFS region from the AmebaD partition layout.
  *
@@ -140,7 +145,7 @@ bool open_filesystem_block_device(BlockDevice& device) {
     static bool resolved = false;
     if (!resolved) {
         resolved = true;
-        const auto capacity = flash_capacity();
+        const auto capacity = amebad_detail::flash_capacity();
         if (kFilesystemOffset + kFilesystemSize == kFlashBytes && capacity > kFlashBytes)
             filesystem_size = capacity - kFilesystemOffset;
     }

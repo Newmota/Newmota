@@ -376,7 +376,9 @@ MemoryInfo memory_info() {
         memory.program_available = true;
     }
 
-    memory.flash_size_bytes = NEWMOTA_UPDATE_FLASH_BYTES;
+    memory.declared_flash_size_bytes = NEWMOTA_UPDATE_FLASH_BYTES;
+    memory.declared_flash_available = true;
+    memory.flash_size_bytes = pico_detail::flash_capacity();
     memory.flash_available = memory.flash_size_bytes != 0U;
     return memory;
 }

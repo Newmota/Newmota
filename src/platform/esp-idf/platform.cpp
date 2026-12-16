@@ -245,8 +245,16 @@ MemoryInfo memory_info() {
         }
     }
 
+    // The bootloader configures the flash size from its own image header and IDF keeps it as the
+    // usable size: the value Tasmota reads from that header. The physical size comes from the
+    // JEDEC ID, as Arduino's ESP.getFlashChipSize() reports it.
+    std::uint32_t declared_flash_size = 0;
+    if (esp_flash_get_size(esp_flash_default_chip, &declared_flash_size) == ESP_OK) {
+        memory.declared_flash_size_bytes = declared_flash_size;
+        memory.declared_flash_available = true;
+    }
     std::uint32_t flash_size = 0;
-    if (esp_flash_get_size(esp_flash_default_chip, &flash_size) == ESP_OK) {
+    if (esp_flash_get_physical_size(esp_flash_default_chip, &flash_size) == ESP_OK) {
         memory.flash_size_bytes = flash_size;
         memory.flash_available = true;
     }

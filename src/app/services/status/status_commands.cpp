@@ -460,8 +460,9 @@ enum class MemoryUnit : std::uint8_t {
                                           memory.psram_free_bytes, MemoryUnit::kibibytes))) {
         return false;
     }
-    if (program_available && !write_memory_value(output, first, "ProgramFlashSize",
-                                 memory.program_capacity_bytes, MemoryUnit::kibibytes)) {
+    if (memory.declared_flash_available &&
+        !write_memory_value(output, first, "ProgramFlashSize", memory.declared_flash_size_bytes,
+            MemoryUnit::kibibytes)) {
         return false;
     }
     if (memory.flash_available && !write_memory_value(output, first, "FlashSize",

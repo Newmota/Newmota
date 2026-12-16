@@ -698,8 +698,9 @@ def _prepare_project(
     include = source / "include"
     copy_tree(ROOT / "src" / "app" / "include", include)
     copy_tree(ROOT / "src" / "platform" / "include", include)
-    image_header = ROOT / "src" / "platform" / "amebad" / "image_size.h"
-    copy_if_changed(image_header, include / image_header.name)
+    for name in ("image_size.h", "flash_size.h"):
+        header = ROOT / "src" / "platform" / "amebad" / name
+        copy_if_changed(header, include / name)
     if context.features.enabled("USE_BLE"):
         bond_header = ROOT / "src/platform/amebad/ble_bond.h"
         copy_if_changed(bond_header, include / bond_header.name)

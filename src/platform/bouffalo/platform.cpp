@@ -103,6 +103,10 @@ extern "C" int newmota_sdk_printf(const char*, ...) {
 #error "NEWMOTA_SAFEBOOT_SIZE is required"
 #endif
 
+#ifndef NEWMOTA_UPDATE_FLASH_BYTES
+#error "NEWMOTA_UPDATE_FLASH_BYTES is required"
+#endif
+
 namespace newmota::platform {
 namespace {
 
@@ -277,6 +281,9 @@ MemoryInfo memory_info() {
         memory.program_capacity_bytes = g_program.program_capacity_bytes;
         memory.program_available = g_program.program_available;
     }
+
+    memory.declared_flash_size_bytes = NEWMOTA_UPDATE_FLASH_BYTES;
+    memory.declared_flash_available = true;
 
     const auto flash_size = bflb_flash_get_size();
     if (flash_size != 0U) {

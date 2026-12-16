@@ -196,6 +196,9 @@ MemoryInfo memory_info() {
         }
     }
 
+    memory.declared_flash_size_bytes = beken::update_config::kFlashBytes;
+    memory.declared_flash_available = true;
+
     DD_HANDLE flash_handle = DD_HANDLE_UNVALID;
     UINT32 open_status = DRV_FAILURE;
     flash_handle = ddev_open(const_cast<char*>(FLASH_DEV_NAME), &open_status, 0U);
