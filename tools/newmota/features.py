@@ -301,6 +301,8 @@ ENERGY_INJECT_FEATURES = ("USE_ENERGY_DUMMY", "USE_BERRY_ENERGY_API")
 
 # Standard and Extended default to what Tasmota's tasmota32 build carries and Newmota implements.
 STANDARD_PROFILES = ("Standard", "Extended")
+# Extended is the AV preset: displays and touch, I2S with every codec, Berry audio, web player.
+AV_PROFILES = ("Extended",)
 # Shared by the in-house I2C sensor drivers; listed once per driver, built once.
 I2C_SENSOR_FRAME = (
     "app/drivers/sensors/i2c_sensor.cpp",
@@ -820,6 +822,7 @@ OPTIONAL_FEATURES = {
             "app/services/berry/modules/display/display_module.cpp",
         ),
         dependencies=("USE_BERRY", "USE_I2C", "USE_PWM"),
+        profiles=AV_PROFILES,
     ),
     "USE_DISPLAY_FONTS": FeatureSpec(
         (
@@ -827,20 +830,32 @@ OPTIONAL_FEATURES = {
             "app/services/berry/modules/font/font_tamp.c",
         ),
         dependencies=("USE_BERRY_PIXMAT",),
+        profiles=AV_PROFILES,
     ),
     "USE_DISPLAY_DRAW": FeatureSpec(
         ("app/services/berry/modules/display/draw_class.c",),
         dependencies=("USE_BERRY_PIXMAT",),
+        profiles=AV_PROFILES,
     ),
-    "USE_DISPLAY_FONT_5X8": FeatureSpec((), dependencies=("USE_DISPLAY_FONTS",)),
-    "USE_DISPLAY_FONT_12X24": FeatureSpec((), dependencies=("USE_DISPLAY_FONTS",)),
-    "USE_DISPLAY_FONT_16X32": FeatureSpec((), dependencies=("USE_DISPLAY_FONTS",)),
+    "USE_DISPLAY_FONT_5X8": FeatureSpec(
+        (), dependencies=("USE_DISPLAY_FONTS",), profiles=AV_PROFILES
+    ),
+    "USE_DISPLAY_FONT_12X24": FeatureSpec(
+        (), dependencies=("USE_DISPLAY_FONTS",), profiles=AV_PROFILES
+    ),
+    "USE_DISPLAY_FONT_16X32": FeatureSpec(
+        (), dependencies=("USE_DISPLAY_FONTS",), profiles=AV_PROFILES
+    ),
     "USE_UNIVERSAL_TOUCH": FeatureSpec(
         ("platform/display/touch.cpp", "app/drivers/i2c/i2c_device_claims.cpp"),
         dependencies=("USE_DISPLAY",),
+        profiles=AV_PROFILES,
     ),
     "USE_DISPLAY_QSPI": FeatureSpec(
-        (), dependencies=("USE_DISPLAY",), platforms=("esp", "bouffalo", "pico")
+        (),
+        dependencies=("USE_DISPLAY",),
+        platforms=("esp", "bouffalo", "pico"),
+        profiles=AV_PROFILES,
     ),
     "USE_WEB_HTTPS": FeatureSpec(
         (),
@@ -943,18 +958,31 @@ OPTIONAL_FEATURES = {
             "app/core/storage/driver_settings_file.cpp",
         ),
         platforms=("esp", "amebad", "pico"),
+        profiles=AV_PROFILES,
     ),
     "USE_AUDIO_MP3": FeatureSpec(
-        (), dependencies=("USE_I2S",), platforms=("esp", "amebad", "pico")
+        (),
+        dependencies=("USE_I2S",),
+        platforms=("esp", "amebad", "pico"),
+        profiles=AV_PROFILES,
     ),
     "USE_AUDIO_AAC": FeatureSpec(
-        (), dependencies=("USE_I2S",), platforms=("esp", "amebad", "pico")
+        (),
+        dependencies=("USE_I2S",),
+        platforms=("esp", "amebad", "pico"),
+        profiles=AV_PROFILES,
     ),
     "USE_AUDIO_OPUS": FeatureSpec(
-        (), dependencies=("USE_I2S",), platforms=("esp", "amebad", "pico")
+        (),
+        dependencies=("USE_I2S",),
+        platforms=("esp", "amebad", "pico"),
+        profiles=AV_PROFILES,
     ),
     "USE_AUDIO_SAM": FeatureSpec(
-        (), dependencies=("USE_I2S",), platforms=("esp", "amebad", "pico")
+        (),
+        dependencies=("USE_I2S",),
+        platforms=("esp", "amebad", "pico"),
+        profiles=AV_PROFILES,
     ),
     # Berry audio module with its level meter, spectrum analyser and tone generator.
     "USE_BERRY_AUDIO": FeatureSpec(
@@ -966,11 +994,13 @@ OPTIONAL_FEATURES = {
         ),
         dependencies=("USE_BERRY", "USE_I2S"),
         platforms=("esp", "amebad", "pico"),
+        profiles=AV_PROFILES,
     ),
     "USE_WEB_AUDIO": FeatureSpec(
         ("app/services/web/audio_web.cpp",),
         dependencies=("USE_WEB", "USE_I2S"),
         platforms=("esp", "amebad", "pico"),
+        profiles=AV_PROFILES,
     ),
     "USE_ETHERNET": FeatureSpec(
         (
