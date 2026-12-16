@@ -1208,13 +1208,6 @@ platform::PwmResult LightService::strip_sample(
             channel(strip_frame()[i], c) = static_cast<std::uint8_t>((component + 128U) / 257U);
         }
     }
-    // Pixels height describes column height; alternate columns run backwards.
-    // Swap in place so rendering needs no per-frame allocation.
-    if (settings.strip_alternate && settings.strip_height > 1U) {
-        const auto height = std::min<std::size_t>(settings.strip_height, count);
-        for (std::size_t base = height; base < count; base += 2U * height)
-            std::reverse(strip_frame() + base, strip_frame() + std::min(base + height, count));
-    }
     return strip_result(led_strip::frame(strip_, strip_frame(), count));
 }
 #endif // USE_WS2812

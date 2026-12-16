@@ -25,6 +25,8 @@ RGB strips have no physical color-temperature channels.
 
 The configured Light accepts `Pixels 1..512[,reverse,height,alternate]`,
 `PixelType`, `Led<n>`, `Rotation`, `Width` / `Width1..4`, and `StepPixels`.
+As in Tasmota, height and alternate are saved and reported as layout hints for scripts such as
+WLED; the Light itself drives a plain strip.
 `PixelType` selects GRB (0/default or 1), RGB (2), RBG (3), BRG (4), BGR (5), or
 GBR (6); add 8 for RGBW and 16 for white first. Changing RGB/RGBW channel count
 requires restart. Buffers follow the configured pixel count and channel count, on ESP-IDF RMT
@@ -59,7 +61,7 @@ control the pattern. The clock uses Color3–Color6 for seconds, minutes, hours,
 and markers, and SetOption16 for direction; it stays black until time is valid.
 SetOption17 selects decimal color responses. Clear/manual clears on entry and then
 leaves the strip to `Led<n>`. As in Tasmota, `Led<n>` writes pixels at their strip position
-(`Pixels` reverse applies, alternate columns do not) and sends them at once, in any scheme and
+(`Pixels` reverse applies) and sends them at once, in any scheme and
 also with the Light off. Dimmer, gamma (`LedTable`) and Fade do not apply, and power, scheme and
 Dimmer stay as they are; nothing is saved. The Light's next frame overwrites the pixels: in
 animated schemes their next step, in schemes 0–4 the next Light change. In Scheme 14 switching
