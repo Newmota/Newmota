@@ -72,7 +72,7 @@ from newmota.platforms.amebad.images import (
     package_amebad,
     resolve_layout,
 )
-from newmota.sizes import linker_ram_usage
+from newmota.sizes import application_update, linker_ram_usage
 
 TOOLCHAIN_RELEASE = (
     "https://github.com/Ameba-AIoT/ameba-toolchain/releases/download/V10.4.1-ameba-rtos-pro2"
@@ -1136,20 +1136,13 @@ class AmebadAdapter(PlatformAdapter):
 
         if self.layout is None:
             raise BuildError("AmebaD application output requested before prepare")
-        image = self.release / "project_hp" / "asdk" / "image" / "km0_km4_image2.bin"
-        if not image.is_file():
-            raise BuildError(f"AmebaD application image is missing: {image}")
-        image_size = image.stat().st_size
-        if image_size > self.layout.ota2.size:
-            raise BuildError(
-                f"AmebaD application image is {image_size} bytes but OTA2 allows "
-                f"{self.layout.ota2.size} bytes"
-            )
-        print(
-            f"Application update: {image.relative_to(ROOT)} -> OTA2 at "
-            f"{self.layout.ota2.offset:#x} ({image_size}/{self.layout.ota2.size} bytes)"
+        return application_update(
+            self.release / "project_hp" / "asdk" / "image" / "km0_km4_image2.bin",
+            "AmebaD application",
+            "OTA2",
+            self.layout.ota2.offset,
+            self.layout.ota2.size,
         )
-        return ApplicationUpdate(image, self.layout.ota2.offset, self.layout.ota2.size)
 
     def compilation_database(self) -> Path:
         log = self.context.work_dir / "clangd-compile-records.jsonl"

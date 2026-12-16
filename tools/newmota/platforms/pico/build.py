@@ -58,7 +58,7 @@ from newmota.platforms.pico.images import (
     resolve_layout,
     validate_pico_safeboot,
 )
-from newmota.sizes import linker_ram_usage
+from newmota.sizes import application_update, check_slot_fit, linker_ram_usage
 
 PICOTOOL_PACKAGES = {
     ("2.3.1", "darwin-arm64"): (
@@ -383,20 +383,13 @@ class PicoSdkAdapter(PlatformAdapter):
             application = layout.region("application")
         except ValueError as error:
             raise BuildError(str(error)) from error
-        image = self.native / "newmota.bin"
-        if not image.is_file():
-            raise BuildError(f"{self.context.environment.name} did not produce a Pico image")
-        image_size = image.stat().st_size
-        if image_size == 0 or image_size > application.size:
-            raise BuildError(
-                f"Pico application image is {image_size} bytes but its slot allows "
-                f"{application.size} bytes"
-            )
-        print(
-            f"Application update: {image.relative_to(ROOT)} -> application at "
-            f"{application.offset:#x} ({image_size}/{application.size} bytes)"
+        return application_update(
+            self.native / "newmota.bin",
+            "Pico application",
+            "application",
+            application.offset,
+            application.size,
         )
-        return ApplicationUpdate(image, application.offset, application.size)
 
     def compilation_database(self) -> Path:
         database = self.native / "compile_commands.json"
@@ -420,12 +413,7 @@ class PicoSdkAdapter(PlatformAdapter):
                 )
             except ValueError as error:
                 raise BuildError(str(error)) from error
-            image_size = binary.stat().st_size
-            if image_size == 0 or image_size > budget.size:
-                raise BuildError(
-                    f"{self.context.environment.name} image is {image_size} bytes but "
-                    f"its {budget.name} slot allows {budget.size} bytes"
-                )
+            check_slot_fit(binary, self.context.environment.name, budget.name, budget.size)
         return (
             Artifact(elf, "debug"),
             Artifact(binary, "native"),

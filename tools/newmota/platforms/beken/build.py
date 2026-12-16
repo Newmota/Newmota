@@ -66,7 +66,7 @@ from newmota.platforms.beken.profile import (
     BekenTargetProfile,
     resolve_target_profile,
 )
-from newmota.sizes import linker_ram_usage
+from newmota.sizes import application_update, linker_ram_usage
 
 RBL_ENCRYPTION_CODES = {"none": 0, "xor": 1, "aes256": 2}
 RBL_COMPRESSION_CODES = {"none": 0, "gzip": 1}
@@ -591,12 +591,9 @@ class BekenAdapter(PlatformAdapter):
             raise BuildError(f"Beken application update image is missing: {binary}")
         image_set = self._package_images(binary)
         ota = self.context.layout.region("ota")
-        limit = ota.image_budget or ota.size
-        print(
-            f"Application update: {image_set.ota.relative_to(ROOT)} -> Beken OTA at "
-            f"{ota.offset:#x} ({image_set.ota.stat().st_size}/{limit} bytes)"
+        return application_update(
+            image_set.ota, "Beken OTA", "ota", ota.offset, ota.image_budget or ota.size
         )
-        return ApplicationUpdate(image_set.ota, ota.offset, limit)
 
     def ram_usage(self) -> tuple[MemoryUsage, ...]:
         stem = self.overlay / "apps" / "newmota" / "output" / self.context.version

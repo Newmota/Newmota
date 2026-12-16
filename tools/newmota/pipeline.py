@@ -37,7 +37,7 @@ from newmota.model import (
 from newmota.package import package_manifest_path
 from newmota.platforms import platform_for_build
 from newmota.progress import format_elapsed
-from newmota.sizes import format_usage, package_usage
+from newmota.sizes import package_usage, print_usage, update_usage
 
 PHASES = (
     "resolve",
@@ -344,9 +344,7 @@ def build_environment(
         flush=True,
     )
     print_setup_codes(context)
-    lines = format_usage(sizes)
-    if lines:
-        print("\n" + "\n".join(lines), flush=True)
+    print_usage(sizes)
 
 
 def _size_usage(adapter: PlatformAdapter) -> tuple[MemoryUsage, ...]:
@@ -390,13 +388,13 @@ def build_application_update(item: Environment, jobs: int | None) -> Application
     adapter.build_application()
     _phase("validate application")
     update = adapter.application_update()
-    if not update.image.is_file():
-        raise BuildError(f"application-only build did not produce {update.image.relative_to(ROOT)}")
     print(
         f"Application: {update.image.relative_to(ROOT)} "
         f"(elapsed {format_elapsed(time.monotonic() - started)})",
         flush=True,
     )
+    # No package is written, so the app row comes from the update itself; safeboot is untouched.
+    print_usage((update_usage(update),) + adapter.ram_usage())
     return update
 
 

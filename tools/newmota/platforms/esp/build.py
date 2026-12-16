@@ -53,6 +53,7 @@ from newmota.platforms.esp.images import (
     package_esp_idf,
     validate_esp_idf_safeboot,
 )
+from newmota.sizes import application_update
 
 ESP_PYTHON_CONSTRAINTS = ROOT / "config" / "sdk" / "esp-idf-v5.5.constraints.txt"
 
@@ -765,19 +766,9 @@ class EspIdfAdapter(PlatformAdapter):
         size_limit = partition.get("size")
         if not isinstance(offset, int) or not isinstance(size_limit, int):
             raise BuildError("ESP-IDF app0 partition has invalid offset or size")
-        image = self.context.work_dir / "newmota.bin"
-        if not image.is_file():
-            raise BuildError("ESP-IDF app-only build did not produce newmota.bin")
-        if image.stat().st_size > size_limit:
-            raise BuildError(
-                f"application image is {image.stat().st_size} bytes but app0 allows "
-                f"{size_limit} bytes"
-            )
-        print(
-            f"Application update: {image.relative_to(ROOT)} -> app0 at {offset:#x} "
-            f"({image.stat().st_size}/{size_limit} bytes)"
+        return application_update(
+            self.context.work_dir / "newmota.bin", "ESP-IDF application", "app0", offset, size_limit
         )
-        return ApplicationUpdate(image, offset, size_limit)
 
     def compilation_database(self) -> Path:
         self._run_idf("reconfigure")

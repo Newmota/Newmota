@@ -58,7 +58,7 @@ from newmota.platforms.bouffalo.images import (
     resolve_layout,
     validate_bouffalo_safeboot,
 )
-from newmota.sizes import linker_ram_usage
+from newmota.sizes import application_update, check_slot_fit, linker_ram_usage
 
 
 @dataclass(frozen=True)
@@ -436,18 +436,9 @@ class BouffaloAdapter(PlatformAdapter):
         images = sorted(output.glob(f"{stem}*.bin"))
         if not images:
             raise BuildError(f"{self.context.environment.name} did not produce a Bouffalo image")
-        image = images[0]
-        image_size = image.stat().st_size
-        if image_size == 0 or image_size > application.size:
-            raise BuildError(
-                f"Bouffalo application image is {image_size} bytes but its slot allows "
-                f"{application.size} bytes"
-            )
-        print(
-            f"Application update: {image.relative_to(ROOT)} -> application at "
-            f"{application.offset:#x} ({image_size}/{application.size} bytes)"
+        return application_update(
+            images[0], "Bouffalo application", "application", application.offset, application.size
         )
-        return ApplicationUpdate(image, application.offset, application.size)
 
     def compilation_database(self) -> Path:
         database = self.native / "compile_commands.json"
@@ -480,12 +471,7 @@ class BouffaloAdapter(PlatformAdapter):
                 )
             except ValueError as error:
                 raise BuildError(str(error)) from error
-            image_size = bin_files[0].stat().st_size
-            if image_size == 0 or image_size > budget.size:
-                raise BuildError(
-                    f"{self.context.environment.name} image is {image_size} bytes but "
-                    f"its {budget.name} slot allows {budget.size} bytes"
-                )
+            check_slot_fit(bin_files[0], self.context.environment.name, budget.name, budget.size)
         return (
             Artifact(elf_files[0], "debug"),
             Artifact(bin_files[0], "native"),

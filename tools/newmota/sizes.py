@@ -8,7 +8,7 @@ import struct
 from collections.abc import Mapping
 from pathlib import Path
 
-from newmota.model import BuildError, MemoryUsage
+from newmota.model import ROOT, ApplicationUpdate, BuildError, MemoryUsage
 
 BAR_WIDTH = 20
 WARN_PERCENT = 90
@@ -32,6 +32,36 @@ def package_usage(manifest: Path) -> tuple[MemoryUsage, ...]:
         image = manifest.parent / safeboot["path"]
         rows.append(MemoryUsage("safeboot", image.stat().st_size, safeboot["size_limit"]))
     return tuple(rows)
+
+
+def check_slot_fit(image: Path, label: str, slot: str, limit: int) -> int:
+    """Return the image size; fail when the image is missing, empty, or larger than its slot."""
+
+    if not image.is_file():
+        raise BuildError(f"{label} image is missing: {image}")
+    size = image.stat().st_size
+    if size == 0 or size > limit:
+        raise BuildError(f"{label} image is {size} bytes but its {slot} slot allows {limit} bytes")
+    return size
+
+
+def application_update(
+    image: Path, label: str, slot: str, offset: int, limit: int
+) -> ApplicationUpdate:
+    """Check an application-only image against its slot and describe the wired write."""
+
+    size = check_slot_fit(image, label, slot, limit)
+    print(
+        f"Application update: {image.relative_to(ROOT)} -> {slot} at {offset:#x} "
+        f"({size}/{limit} bytes)"
+    )
+    return ApplicationUpdate(image, offset, limit)
+
+
+def update_usage(update: ApplicationUpdate) -> MemoryUsage:
+    """Slot use of an application-only image; matches the package report's app row."""
+
+    return MemoryUsage("app", update.image.stat().st_size, update.size_limit)
 
 
 def elf_sections(path: Path) -> list[tuple[str, int, int]]:
@@ -117,3 +147,11 @@ def format_usage(rows: tuple[MemoryUsage, ...]) -> list[str]:
         )
         lines.append(line + ("  !" if percent >= WARN_PERCENT else ""))
     return lines
+
+
+def print_usage(rows: tuple[MemoryUsage, ...]) -> None:
+    """Print the size table at the end of a build."""
+
+    lines = format_usage(rows)
+    if lines:
+        print("\n" + "\n".join(lines), flush=True)
