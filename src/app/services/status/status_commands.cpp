@@ -441,11 +441,11 @@ enum class MemoryUnit : std::uint8_t {
         return false;
     }
     if (memory.heap_available &&
-        !write_memory_value(output, first, "Heap", memory.heap_free_bytes, MemoryUnit::bytes)) {
+        !write_memory_value(output, first, "Heap", memory.heap_free_bytes, MemoryUnit::kibibytes)) {
         return false;
     }
     if (memory.stack_available && !write_memory_value(output, first, "StackLowMark",
-                                      memory.stack_low_watermark_bytes, MemoryUnit::bytes)) {
+                                      memory.stack_low_watermark_bytes, MemoryUnit::kibibytes)) {
         return false;
     }
 #ifdef NEWMOTA_PSRAM_MODE
@@ -457,7 +457,7 @@ enum class MemoryUnit : std::uint8_t {
     if (memory.psram_available && (!write_memory_value(output, first, "PsrMax",
                                        memory.psram_total_bytes, MemoryUnit::kibibytes) ||
                                       !write_memory_value(output, first, "PsrFree",
-                                          memory.psram_free_bytes, MemoryUnit::bytes))) {
+                                          memory.psram_free_bytes, MemoryUnit::kibibytes))) {
         return false;
     }
     if (program_available && !write_memory_value(output, first, "ProgramFlashSize",
