@@ -20,7 +20,7 @@ time before its end is accepted, and either falling edges or both edges count.
 
 ## Pulse counters
 
-`USE_COUNTER` (on for Standard and Large) counts pulses of S0, water and gas meters or flow
+`USE_COUNTER` (on for Standard and Extended) counts pulses of S0, water and gas meters or flow
 sensors on up to four pins with the functions `Counter1`–`Counter4` (pull-up) or
 `Counter_n1`–`Counter_n4` (no pull-up). It follows Tasmota's counter: values appear as
 `"COUNTER":{"C1":123}` in StatusSNS, MQTT SENSOR and on Home. The commands exist only while a

@@ -299,8 +299,8 @@ ENERGY_REGISTER_DRIVERS = ("USE_ENERGY_DUMMY", "USE_ADE7880", "USE_ENERGY_ANALOG
 # Features reaching Device::inject: the virtual meters and the Berry energy API.
 ENERGY_INJECT_FEATURES = ("USE_ENERGY_DUMMY", "USE_BERRY_ENERGY_API")
 
-# Standard and Large default to what Tasmota's tasmota32 build carries and Newmota implements.
-STANDARD_PROFILES = ("Standard", "Large")
+# Standard and Extended default to what Tasmota's tasmota32 build carries and Newmota implements.
+STANDARD_PROFILES = ("Standard", "Extended")
 # Shared by the in-house I2C sensor drivers; listed once per driver, built once.
 I2C_SENSOR_FRAME = (
     "app/drivers/sensors/i2c_sensor.cpp",
@@ -845,7 +845,6 @@ OPTIONAL_FEATURES = {
     "USE_WEB_HTTPS": FeatureSpec(
         (),
         dependencies=("USE_WEB",),
-        profiles=("Large",),
         platforms=("esp", "beken", "bouffalo", "amebad", "pico"),
     ),
     "USE_MODBUS_RTU": FeatureSpec(
@@ -864,7 +863,7 @@ OPTIONAL_FEATURES = {
     "USE_SERIAL": FeatureSpec(
         ("app/drivers/serial/serial_service.cpp",), profiles=STANDARD_PROFILES
     ),
-    # Compiled in on Standard and Large, off at runtime until SetOption115 1.
+    # Compiled in on Standard and Extended, off at runtime until SetOption115 1.
     "USE_BLE": FeatureSpec(
         ("app/services/ble/ble_commands.cpp", "app/services/ble/ble_advertisements.cpp"),
         platforms=("esp", "bouffalo", "amebad", "pico"),
@@ -1557,7 +1556,7 @@ def crypto_selection(
         if (
             environment.role == "application"
             and environment.platform == "esp"
-            and environment.profile in {"Standard", "Large"}
+            and environment.profile in {"Standard", "Extended"}
         ):
             berry.update(
                 {

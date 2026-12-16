@@ -7,7 +7,7 @@ that does not create several running meters.
 
 ## Set up a metering plug
 
-1. Build firmware with the product's meter driver enabled. Standard and Large builds
+1. Build firmware with the product's meter driver enabled. Standard and Extended builds
    include the meters of Tasmota's `tasmota32` build; Compact builds include none. A
    template cannot add missing firmware code.
 2. Select the product's module or paste its template in Configuration. The template

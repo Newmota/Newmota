@@ -54,7 +54,7 @@ one firmware carry competing drivers and each board pick its own:
 
 ```yaml
 name: eye-cam
-inherit: esp32s3-qio-opi-8m-8m
+inherit: esp32s3-qio-opi
 features:
   USE_WEBCAM: true
 solidify:

@@ -31,7 +31,7 @@ language: en_GB
 | `name` | Environment ID; must match the filename |
 | `board` | A recipe in `config/boards/<platform>/` |
 | `role` | `application` or `safeboot`; must match the containing directory |
-| `profile` | Feature baseline: `Compact`, `Standard`, `Large`, or `Safeboot` |
+| `profile` | Feature baseline: `Compact`, `Standard`, `Extended`, or `Safeboot` |
 | `safeboot` | Optional Safeboot environment built and packaged with this application |
 | `language` | Build-time web UI locale from `language/<locale>.toml`, such as `en_GB` or `de_DE` |
 | `features`, `crypto` | Optional build selections; see [build configuration](../README.md#optional-features) |

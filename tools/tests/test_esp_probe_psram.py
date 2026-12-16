@@ -280,7 +280,7 @@ class EspProbeRecordTest(unittest.TestCase):
             contextlib.redirect_stdout(printed),
         ):
             result = EspIdfFlasher().probe(
-                resolve_environment("esp32s3-qio-opi-8m-8m"), "/dev/null", None
+                resolve_environment("esp32s3-qio-opi"), "/dev/null", None
             )
         record = json.loads((result.work_dir / "probe.json").read_text(encoding="utf-8"))
         self.assertEqual(record["schema"], 2)

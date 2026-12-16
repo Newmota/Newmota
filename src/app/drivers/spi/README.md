@@ -1,7 +1,7 @@
 # General device SPI owner
 
 `USE_DEVICE_SPI` selects a bounded GPIO SPI transport for application drivers on
-ESP-IDF, Beken, Bouffalo, AmebaD and Pico. It is on by default in Standard and Large builds
+ESP-IDF, Beken, Bouffalo, AmebaD and Pico. It is on by default in Standard and Extended builds
 and off in Compact. This implementation uses each family's native GPIO and microsecond-delay APIs; it does **not** use a
 hardware SPI controller. No energy driver is selected by this feature alone.
 

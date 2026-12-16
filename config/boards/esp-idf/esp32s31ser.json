@@ -11,7 +11,7 @@
     "frequency_mhz": 200
   },
   "console": "uart0",
-  "profile_default": "Large",
+  "profile_default": "Extended",
   "gpio": {
     "source": "https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s31/esp32-s31-function-coreboard-1/user_guide.html",
     "exposed": [

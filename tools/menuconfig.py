@@ -386,7 +386,7 @@ class Configurator:
             "chip": [f"Chips with an application environment on {s.base.platform_directory}."],
             "base": ["The checked-in environment this one inherits board and defaults from."],
             "name": [f"Becomes user_config/{s.name}.yaml and the target: make build ENV={s.name}"],
-            "profile": ["Feature baseline: Compact, Standard or Large."],
+            "profile": ["Feature baseline: Compact, Standard or Extended."],
             "language": ["Build-time web UI language (language/*.toml). Not a runtime switch."],
             "none": [""],
             "open": [f"{len(user_files())} file(s) in user_config/. Opening replaces this one."],

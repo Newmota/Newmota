@@ -1,6 +1,9 @@
 name: esp32p4r3ser
 board: esp32p4r3ser
 role: application
-profile: Large
+profile: Extended
 safeboot: esp32p4r3ser-safeboot
 language: en_GB
+# Browsers handle web audio and video better over HTTPS (plan 01, decided 2026-12-15).
+features:
+  USE_WEB_HTTPS: true

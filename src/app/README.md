@@ -20,8 +20,8 @@ Builds without a configured PSRAM bus mode omit it.
 | `include/` | Public application headers and the command/core type declarations |
 
 The current normal application path includes Wi-Fi onboarding and recovery AP behavior,
-HTTP+Gzip browser UI by default on Compact, Standard and Safeboot builds, HTTPS+Brotli by default on
-Large application profiles across all platform families, configurable plain MQTT with LWT/group/fallback routing and
+HTTP+Gzip browser UI by default, HTTPS+Brotli by default on the ESP32-P4 and ESP32-S31
+application environments and selectable on all platform families, configurable plain MQTT with LWT/group/fallback routing and
 retained publications. Application MQTT working buffers are allocated only while persisted
 settings enable the broker. When Berry and MQTT are both selected, scripts can `import mqtt`
 to publish strings or bytes and subscribe with topic callbacks; filters are restored after
@@ -108,7 +108,7 @@ rendering, and scrolling independently of the strip hardware feature.
 The global [`udp` class](services/berry/modules/udp/README.md) sends and receives datagrams
 in Wi-Fi builds with Berry.
 The global [`tcpclientasync` and `tcpserver` classes](services/berry/modules/tcp/README.md)
-(`USE_BERRY_TCP`, on for Standard and Large) open and accept TCP connections without blocking.
+(`USE_BERRY_TCP`, on for Standard and Extended) open and accept TCP connections without blocking.
 The global [`webclient` class](services/berry/modules/webclient/README.md) makes HTTP requests
 from Berry and can stream responses to LittleFS. Supported builds also offer certificate-pinned HTTPS.
 Optional `USE_BERRY_IMAGE` adds Tasmota's global [`img` class](services/berry/modules/img/README.md):
@@ -408,7 +408,7 @@ on all five platform families when assigned to a pin with digital input and outp
 Use the matching `GPIO_DHT11`, `GPIO_DHT22`, or `GPIO_SI7021` assignment. The DHT driver
 supports one assignment of each model. As in Tasmota's `tasmota32` build, HTU, BH1750, BME280,
 VEML6070, INA219, SHT3X, SGP30, CCS811_V2, SCD30, HIH6, DHT12, IAQ, SCD40, SEN5X, SGP40, SGP4X,
-SEN6X, LM75AD, DHT and [COUNTER](drivers/gpio/README.md#pulse-counters) are on by default in Standard and Large builds and off in Compact; TC74 and AHT1X are off in every profile. Selected drivers form a
+SEN6X, LM75AD, DHT and [COUNTER](drivers/gpio/README.md#pulse-counters) are on by default in Standard and Extended builds and off in Compact; TC74 and AHT1X are off in every profile. Selected drivers form a
 generated constant registry; `USE_SENSORS` is derived from feature metadata.
 
 The sensor service keeps canonical samples in Celsius, percent relative humidity, and hPa,
@@ -433,7 +433,7 @@ index. A driver measuring elsewhere, such as a radio sensor, is marked
 
 ### Berry drivers and commands
 
-With the `USE_BERRY_DRIVERS` feature, on by default in Standard and Large builds, Berry
+With the `USE_BERRY_DRIVERS` feature, on by default in Standard and Extended builds, Berry
 scripts do the jobs of Tasmota Rules the way Tasmota's Berry drivers and commands do. `newmota.add_driver(obj)` registers any
 instance, without a limit; `newmota.remove_driver(obj)` removes it. For each event Newmota looks
 up the method name on every driver, in registration order, as Tasmota does: a class method or
@@ -556,7 +556,7 @@ newmota.add_driver(Thermostat())
 
 ### Berry extensions
 
-With `USE_BERRY_EXTENSIONS`, on in Standard and Large builds, an extension is one Berry file
+With `USE_BERRY_EXTENSIONS`, on in Standard and Extended builds, an extension is one Berry file
 `/ext/<id>.be` or a package `/ext/<id>.next` built with `tools/newmota/ext_pack.py`. The first
 line of the main file is its manifest, `#@ extension:{"id":"<id>","version":1,"api":1,"class":"<Class>"}`,
 whose `id` equals the file name. In the first Berry poll, before `autoexec.be`, each one starts

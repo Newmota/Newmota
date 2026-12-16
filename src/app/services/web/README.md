@@ -1,8 +1,9 @@
 # Application web interface
 
 Network-capable normal application images include one bounded HTTP or HTTPS service and an
-embedded responsive page. Large application profiles default to HTTPS on all platform
-families; Compact, Standard, and Safeboot profiles use HTTP. The page reads device data from the
+embedded responsive page. Every profile uses HTTP by default; the ESP32-P4 and ESP32-S31
+application environments set `USE_WEB_HTTPS: true`, and any application build on the five
+platform families can select it. Safeboot always uses HTTP. The page reads device data from the
 application APIs; it does not contain demo values for enabled controls. The build minifies
 every embedded page before compressing it: comments and layout whitespace are removed, and
 script and style bodies pass through `rjsmin` and `rcssmin`, which do not rename or rewrite
@@ -31,7 +32,7 @@ firmware uploads until its asynchronous download finishes. Existing browser uplo
   the board has it. ESP keeps up to two connections and closes the one that was idle longest for a
   new one; Beken and Bouffalo serve one client at a time. A client that does not finish the
   handshake in about 12 seconds is disconnected.
-- Select HTTPS on another profile, or disable it on Large, in a personal build:
+- Select HTTPS on another environment, or disable it on ESP32-P4 and ESP32-S31, in a personal build:
 
   ```yaml
   name: home-s3-https
@@ -176,7 +177,7 @@ firmware uploads until its asynchronous download finishes. Existing browser uplo
   while Tasmota-compatible `log(message, level)` writes to those sinks and returns nil. Shared
   command results also appear in the Web Console history. Panels whose APIs do not exist are
   visibly disabled.
-- With `USE_BERRY_EXTENSIONS` (Standard and Large), Tools has an Extensions tab next to the
+- With `USE_BERRY_EXTENSIONS` (Standard and Extended), Tools has an Extensions tab next to the
   file browser. It lists every ID of the `Ext` command with its state (Running, Stopped,
   Disabled; a running extension whose file was disabled shows both) and offers Start or Stop
   (`ExtStart`/`ExtStop <id>` through `/api/command`) and Disable or Enable. Disable
@@ -227,7 +228,7 @@ GPIO editors on the same `/api/gpio` routes. Information and the filesystem brow
 LittleFS used, free, and total space from `/api/info`.
 It retains a smaller English-only asset rather than embedding the complete generic page.
 With Berry, Home also shows Berry widgets with their markup, data and controls. With
-`USE_BERRY_EXTENSIONS`, which only Standard and Large profiles carry,
+`USE_BERRY_EXTENSIONS`, which only Standard and Extended profiles carry,
 Tools adds the same extension list with Start, Stop, Disable and Enable, and the same
 `LastActive` line, as a section below the file browser. Its only charts
 are `matrix` and, with `USE_MATTER`, `qr`; `w2`/`w3` widen a card, row spans and the update

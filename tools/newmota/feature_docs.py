@@ -133,7 +133,7 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
     "USE_UDP": ("Network and time", "UDP sockets."),
     "USE_NTP": ("Network and time", "Network time synchronisation. Turn off with an external RTC."),
     "USE_NTP_SERVER": ("Network and time", "Serve the device clock over NTP (UDP 123)."),
-    "USE_WEB_HTTPS": ("Network and time", "HTTPS for the web interface (default on for Large)."),
+    "USE_WEB_HTTPS": ("Network and time", "HTTPS for the web interface (on in the ESP32-P4 and ESP32-S31 environments)."),
     "USE_MATTER": ("Network and time", "Matter device stack."),
     "USE_MATTER_BRIDGE": (
         "Network and time",

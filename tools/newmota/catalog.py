@@ -98,7 +98,7 @@ ENVIRONMENT_FIELDS = {
 }
 CONSOLES = {"uart0", "usb-cdc", "usb-serial-jtag"}
 ENVIRONMENT_ROLES = {"application", "safeboot"}
-PROFILES = {"Compact", "Standard", "Large", "Safeboot"}
+PROFILES = {"Compact", "Standard", "Extended", "Safeboot"}
 
 
 def _device_name(data: dict[str, object], role: object, path: Path) -> str | None:

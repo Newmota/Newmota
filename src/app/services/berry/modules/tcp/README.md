@@ -1,7 +1,7 @@
 # Berry TCP
 
 `USE_BERRY_TCP` provides the global classes `tcpclientasync` and `tcpserver`. It defaults on
-for Standard and Large builds with Wi-Fi and Berry, and off for Compact builds. Turn it on there
+for Standard and Extended builds with Wi-Fi and Berry, and off for Compact builds. Turn it on there
 with `features.USE_BERRY_TCP: true`.
 Use `#@ requires:USE_BERRY_TCP` in a driver file that is solidified or shipped in
 the factory filesystem.

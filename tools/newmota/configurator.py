@@ -29,7 +29,7 @@ DEPENDENCIES = {
     **FEATURE_DEPENDENCIES,
     "USE_LVGL": (*FEATURE_DEPENDENCIES["USE_LVGL"], "USE_DISPLAY"),
 }
-PROFILES = ("Compact", "Standard", "Large")
+PROFILES = ("Compact", "Standard", "Extended")
 LANGUAGE_DIR = ROOT / "language"
 
 

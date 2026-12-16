@@ -119,29 +119,29 @@ dependency without one.
 For example, set `features.USE_NTP: false` to keep the Time service while excluding network
 synchronization, with an already-set external RTC.
 
-Standard and Large applications take the `tasmota32` defaults that Newmota implements
+Standard and Extended applications take the `tasmota32` defaults that Newmota implements
 (`profiles=STANDARD_PROFILES`); an environment turns off what its chip lacks or cannot fit, as
 `bl616dk` and `bl618dgdk` do for WS2812 and the BK7252 environments for Matter and energy.
 
 | Feature | Default | Notes |
 | --- | --- | --- |
-| `USE_I2C`, `USE_BH1750`, `USE_BME280`, `USE_MCP23008`, `USE_DHT` | On for Standard and Large | Off for Compact; other sensors such as `USE_TC74` are off. [I2C](../src/app/drivers/i2c/README.md), [sensors](../src/app/README.md) |
-| `USE_COUNTER` | On for Standard and Large | Tasmota's pulse counters on up to four pins, with the Berry `gpio.counter_*` functions; selects `USE_EDGE_CAPTURE`. [Pulse counters](../src/app/drivers/gpio/README.md#pulse-counters) |
+| `USE_I2C`, `USE_BH1750`, `USE_BME280`, `USE_MCP23008`, `USE_DHT` | On for Standard and Extended | Off for Compact; other sensors such as `USE_TC74` are off. [I2C](../src/app/drivers/i2c/README.md), [sensors](../src/app/README.md) |
+| `USE_COUNTER` | On for Standard and Extended | Tasmota's pulse counters on up to four pins, with the Berry `gpio.counter_*` functions; selects `USE_EDGE_CAPTURE`. [Pulse counters](../src/app/drivers/gpio/README.md#pulse-counters) |
 | RTC chips (`USE_DS3231`, `USE_DS1307`, `USE_BM8563`, `USE_PCF85063`, `USE_PCF85363`, `USE_RV3028`, `USE_RX8010`, `USE_RX8025`, `USE_RX8130`) | Off | Each selects the generic `USE_RTC_CHIPS` owner, Time, and I2C; application-only on all families. Select one physical model per address. [RTC behavior](../src/app/drivers/rtc/README.md) |
 | `USE_GPS` | Off | UBX setup, time and navigation through configured GPS RX/TX and shared UART; excludes BL616/BL618DG. [GPS behavior](../src/app/drivers/gps/README.md) |
-| `USE_HA_DISCOVERY` | On for Standard and Large | Home Assistant MQTT discovery; selects `USE_MQTT`. The Compact `make test` environments (`esp32c2-2m`, `cb2s-2m`, `bl602-2m`, `bw16-2m`) turn it on while it is measured. [Discovery](../src/app/core/command/README.md#home-assistant-discovery) |
+| `USE_HA_DISCOVERY` | On for Standard and Extended | Home Assistant MQTT discovery; selects `USE_MQTT`. The Compact `make test` environments (`esp32c2-2m`, `cb2s-2m`, `bl602-2m`, `bw16-2m`) turn it on while it is measured. [Discovery](../src/app/core/command/README.md#home-assistant-discovery) |
 | `USE_MQTT_TLS` | Off | MQTT over TLS 1.2 on ESP with its own radio, Beken, Bouffalo and Pico 2 W; selects `USE_MQTT`. Off by default in every profile, turned on per YAML; always off in Safeboot. The broker is pinned by its public key (`SetOption132 1`, `MqttFingerprint1`/`2`). [TLS MQTT](../src/app/README.md#tls-mqtt) |
 | `USE_NTP_SERVER` | Off | IPv4 UDP123 independently serves shared UTC from NTP/GPS or trusted RTC/manual local fallback. [Quality and limits](../src/app/services/time/README.md) |
 | `USE_BLE` | Off | Custom ESP, BL602, BL616, AmebaD and Pico W/Pico 2 W applications only; BL618 modules use BL616, while BL618DG BLE is deferred. |
 | `USE_BLE_SENSORS` | Off | Selects `USE_BLE` and the AES-CCM primitives; MiBeacon, BTHome, CGD1 and Mi scale sensors. [BLE sensors](../src/app/README.md#ble-sensors) |
-| Energy drivers such as `USE_PZEM004T` and `USE_MODBUS_ENERGY` | On for Standard and Large | Off for Compact. `USE_FIF_LE01MR`, `USE_IEM3000`, `USE_V9240` and `USE_ENERGY_ANALOG`, which `tasmota32` leaves out, are off. [Energy drivers](../src/app/drivers/energy/README.md) |
+| Energy drivers such as `USE_PZEM004T` and `USE_MODBUS_ENERGY` | On for Standard and Extended | Off for Compact. `USE_FIF_LE01MR`, `USE_IEM3000`, `USE_V9240` and `USE_ENERGY_ANALOG`, which `tasmota32` leaves out, are off. [Energy drivers](../src/app/drivers/energy/README.md) |
 | `USE_I2S`, `USE_AUDIO_MP3`, `USE_AUDIO_AAC`, `USE_AUDIO_OPUS`, `USE_AUDIO_SAM`, `USE_BERRY_AUDIO`, `USE_WEB_AUDIO` | Off | Not on Beken or BL602. `USE_BERRY_AUDIO` is the Berry `audio` module and needs `USE_BERRY`; `USE_WEB_AUDIO` is the Home player card and needs `USE_WEB`. [Audio](../src/app/drivers/audio/README.md) |
-| `USE_DEEPSLEEP` | On for Standard and Large | Tasmota's `DeepSleepTime` and `DeepSleep` pin on every family; selects Time. [Deep sleep](../src/app/core/command/README.md#deep-sleep) |
+| `USE_DEEPSLEEP` | On for Standard and Extended | Tasmota's `DeepSleepTime` and `DeepSleep` pin on every family; selects Time. [Deep sleep](../src/app/core/command/README.md#deep-sleep) |
 | `USE_BERRY_ULP` | Off | Tasmota's Berry `ULP` module on ESP chips with a ULP coprocessor (ESP32, S2, S3, C5, C6, P4, S31); selects Berry. [Deep sleep](../src/app/core/command/README.md#deep-sleep) |
-| `USE_BERRY_DRIVERS` | On for Standard and Large | Tasmota-style `newmota.add_driver()` hooks, `Driver` class and `newmota.add_cmd()` commands for local automation in place of Rules; selects Berry. [Berry drivers and commands](../src/app/README.md#berry-drivers-and-commands) |
-| `USE_BERRY_EXTENSIONS` | On for Standard and Large | Berry extensions in `/ext`, started at boot before `autoexec.be` and live with `ExtStart` and `ExtStop`; selects `USE_BERRY_DRIVERS` and the Tamp decompressor it shares with `USE_DISPLAY_FONTS`. [Berry extensions](../src/app/README.md#berry-extensions) |
-| `USE_BERRY_TCP` | On for Standard and Large | Tasmota's Berry `tcpclientasync` and `tcpserver` classes; selects Berry and needs Wi-Fi. [Berry TCP](../src/app/services/berry/modules/tcp/README.md) |
-| `USE_ETHERNET` | On for Standard and Large | Wired Ethernet beside Wi-Fi with Tasmota's `Ethernet`, `EthType`, `EthAddress`, `EthClockMode` and `Eth*` IPv4 commands: RMII PHYs on ESP32, P4 and S31, W5500, DM9051 and KSZ8851 over SPI on every ESP chip. [Network](../src/app/services/network/README.md) |
+| `USE_BERRY_DRIVERS` | On for Standard and Extended | Tasmota-style `newmota.add_driver()` hooks, `Driver` class and `newmota.add_cmd()` commands for local automation in place of Rules; selects Berry. [Berry drivers and commands](../src/app/README.md#berry-drivers-and-commands) |
+| `USE_BERRY_EXTENSIONS` | On for Standard and Extended | Berry extensions in `/ext`, started at boot before `autoexec.be` and live with `ExtStart` and `ExtStop`; selects `USE_BERRY_DRIVERS` and the Tamp decompressor it shares with `USE_DISPLAY_FONTS`. [Berry extensions](../src/app/README.md#berry-extensions) |
+| `USE_BERRY_TCP` | On for Standard and Extended | Tasmota's Berry `tcpclientasync` and `tcpserver` classes; selects Berry and needs Wi-Fi. [Berry TCP](../src/app/services/berry/modules/tcp/README.md) |
+| `USE_ETHERNET` | On for Standard and Extended | Wired Ethernet beside Wi-Fi with Tasmota's `Ethernet`, `EthType`, `EthAddress`, `EthClockMode` and `Eth*` IPv4 commands: RMII PHYs on ESP32, P4 and S31, W5500, DM9051 and KSZ8851 over SPI on every ESP chip. [Network](../src/app/services/network/README.md) |
 | `USE_WEBCAM` | Off | DVP camera with Berry sensor files, JPEG snapshot and MJPEG on port 81; ESP chips with a DVP controller (S3, P4, S31) on boards with PSRAM. [Camera](../src/app/drivers/camera/README.md) |
 | `USE_CSI_WEBCAM` | Off | ESP32-P4 MIPI-CSI camera with ISP: MJPEG, H.264 over RTSP and WebSocket, WebRTC with I2S audio; boards with PSRAM; excludes `USE_WEBCAM`. [Camera](../src/app/drivers/camera/README.md#mipi-csi-on-the-esp32-p4) |
 | `USE_BERRY_IMAGE` | Off | Tasmota's Berry `img` class: one image in a kept native buffer, JPEG decoding with JPEGDEC, regions of interest, `cam.get_image(img)`; ESP boards with PSRAM; selects Berry. [Berry images](../src/app/services/berry/modules/img/README.md) |
@@ -153,10 +153,10 @@ Standard and Large applications take the `tasmota32` defaults that Newmota imple
 | `USE_DISPLAY_DRAW` | Off | Berry `draw` class with lines, rectangles, circles and aligned text for a `pixmat`, such as an LED matrix on a strip buffer; selects `USE_BERRY_PIXMAT`. [Drawing](../src/app/drivers/display/README.md#drawing-helpers) |
 | `USE_DISPLAY_FONT_5X8`, `USE_DISPLAY_FONT_12X24`, `USE_DISPLAY_FONT_16X32` | Off | Add that size to the `font` class; select `USE_DISPLAY_FONTS` |
 | `USE_LVGL` | Off | Selects `USE_DISPLAY`. [LVGL](../src/app/services/berry/modules/lvgl/README.md) |
-| `USE_WS2812` | On for Standard and Large | Not on Beken; on Bouffalo only BL602. [LED strip](../src/app/drivers/led_strip/README.md) |
+| `USE_WS2812` | On for Standard and Extended | Not on Beken; on Bouffalo only BL602. [LED strip](../src/app/drivers/led_strip/README.md) |
 | `USE_BERRY_LED_STRIP` | On with `USE_WS2812` and `USE_BERRY_PIXMAT` | Berry `led_strip` class; scripts draw into its buffer with a `pixmat`; selects `USE_WS2812` and `USE_BERRY_PIXMAT`. [Berry API](../src/app/drivers/led_strip/README.md) |
-| `USE_BP5758D`, `USE_BP1658CJ`, `USE_SM2335`, `USE_SM2135` | On for Standard and Large | Each selects `USE_LED_DRIVER`. [LED driver chips](../src/app/drivers/led_driver/README.md) |
-| `USE_WEB_HTTPS` | On for Large | Off for Compact, Standard, and Safeboot. [Web interface](../src/app/services/web/README.md) |
+| `USE_BP5758D`, `USE_BP1658CJ`, `USE_SM2335`, `USE_SM2135` | On for Standard and Extended | Each selects `USE_LED_DRIVER`. [LED driver chips](../src/app/drivers/led_driver/README.md) |
+| `USE_WEB_HTTPS` | On for the ESP32-P4 and ESP32-S31 environments | Set in their environment YAMLs; off for every other environment and for Safeboot. [Web interface](../src/app/services/web/README.md) |
 
 The complete list, with dependencies and platform limits, is `OPTIONAL_FEATURES` in
 [`tools/newmota/features.py`](../tools/newmota/features.py). Each one also needs a group and
@@ -175,7 +175,7 @@ crypto:
   primitives: [ED25519]
 ```
 
-When `crypto` is omitted, ESP Standard and Large applications include the Matter crypto APIs
+When `crypto` is omitted, ESP Standard and Extended applications include the Matter crypto APIs
 plus SHA256, AES_GCM, MD5, and random. Other applications include SHA256, MD5, and random;
 Safeboot includes none. A build that requests random fails if the platform has no entropy
 source. The selection names are defined in

@@ -76,7 +76,8 @@ GPIO13 (PCLK), GPIO15 (XCLK) and D0…D7 on GPIO11, 9, 8, 10, 12, 18, 17, 16; it
 RESET line. The template also sets the I2S microphone (DIN GPIO2, BCLK GPIO41, WS GPIO42), the
 microSD slot in one-bit SDIO mode (CMD GPIO38, CLK GPIO39, D0 GPIO40) and the 240x240 ST7789
 display on hardware SPI (CLK GPIO21, MOSI GPIO47, CS GPIO44, DC GPIO43, backlight GPIO48).
-Requires an 8 MiB flash, 8 MiB octal PSRAM build such as `esp32s3-qio-opi-8m-8m`, with
+Requires an octal PSRAM build such as `esp32s3-qio-opi` (a factory flash grows LittleFS to the
+end of the 8 MiB flash), with
 `USE_WEBCAM`, `USE_I2S`, `USE_DISPLAY` and `USE_SDCARD` as needed; see the
 [camera guide](src/app/drivers/camera/README.md).
 

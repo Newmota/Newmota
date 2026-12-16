@@ -11,6 +11,6 @@
     "frequency_mhz": 200
   },
   "console": "usb-serial-jtag",
-  "profile_default": "Large",
+  "profile_default": "Extended",
   "revision": 300
 }
