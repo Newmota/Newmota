@@ -770,27 +770,38 @@ bool write_gpio_state(CommandOutput& output, const Settings& settings) {
     return output.write("]}");
 }
 
+namespace {
+#define NEWMOTA_HARDWARE_COMMANDS(X)                                                               \
+    X(Module)                                                                                      \
+    X(Modules)                                                                                     \
+    X(Gpio)                                                                                        \
+    X(GpioRead)                                                                                    \
+    X(Gpios)                                                                                       \
+    X(Template)
+
+NEWMOTA_COMMAND_TABLE(HardwareCommand, kHardwareCommands, NEWMOTA_HARDWARE_COMMANDS);
+} // namespace
+
 /** @brief Dispatches application-only GPIO, Module, and Template commands. */
 CommandStatus dispatch_hardware(const CommandRequest& request, Settings& settings,
     RestartController& restart, CommandOutput& output) {
     (void)restart;
-    if (support::ascii_iequals(request.name, "module")) {
+    using Command = HardwareCommand;
+    switch (find_command<Command>(kHardwareCommands, request.name)) {
+    case Command::Module:
         return module_command(request, settings, restart, output);
-    }
-    if (support::ascii_iequals(request.name, "modules")) {
+    case Command::Modules:
         return modules_command(request, settings, output);
-    }
-    if (support::ascii_iequals(request.name, "gpio")) {
+    case Command::Gpio:
         return gpio_command(request, settings, restart, output);
-    }
-    if (support::ascii_iequals(request.name, "gpioread")) {
+    case Command::GpioRead:
         return gpio_read_command(request, settings, output);
-    }
-    if (support::ascii_iequals(request.name, "gpios")) {
+    case Command::Gpios:
         return gpios_command(request, output);
-    }
-    if (support::ascii_iequals(request.name, "template")) {
+    case Command::Template:
         return template_command(request, settings, restart, output);
+    case Command::count_:
+        break;
     }
     return CommandStatus::unknown;
 }
