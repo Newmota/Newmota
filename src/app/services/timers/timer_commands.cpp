@@ -206,7 +206,6 @@ bool write_timers_overview(CommandOutput& output, const Settings& settings, cons
     return output.write("]}");
 }
 
-namespace {
 #define NEWMOTA_TIMER_COMMANDS(X)                                                                  \
     X(Timer)                                                                                       \
     X(Timers)                                                                                      \
@@ -214,8 +213,7 @@ namespace {
     X(Longitude)                                                                                   \
     X(Sunrise)
 
-NEWMOTA_COMMAND_TABLE(TimerCommand, kTimerCommands, NEWMOTA_TIMER_COMMANDS);
-} // namespace
+NEWMOTA_LISTED_COMMAND_TABLE(TimerCommand, kTimerCommands, NEWMOTA_TIMER_COMMANDS);
 
 CommandStatus dispatch_timers(
     const CommandRequest& request, Settings& settings, PowerService& power, CommandOutput& output) {

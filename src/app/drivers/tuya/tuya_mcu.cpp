@@ -2111,8 +2111,6 @@ void poll(const std::uint32_t now, const LinkState link) {
     }
 }
 
-namespace {
-
 #if USE_TUYA_MCU_SENSORS
 #define NEWMOTA_TUYA_SENSOR_COMMANDS(X) X(TuyaTempSetRes)
 #else
@@ -2134,9 +2132,7 @@ namespace {
     NEWMOTA_TUYA_SENSOR_COMMANDS(X)                                                                \
     NEWMOTA_TUYA_PWM_COMMANDS(X)
 
-NEWMOTA_COMMAND_TABLE(TuyaCommand, kTuyaCommands, NEWMOTA_TUYA_COMMANDS);
-
-} // namespace
+NEWMOTA_LISTED_COMMAND_TABLE(TuyaCommand, kTuyaCommands, NEWMOTA_TUYA_COMMANDS);
 
 CommandStatus dispatch(
     const CommandRequest& request, CommandOutput& output, RestartController& restart) {

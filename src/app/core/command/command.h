@@ -434,6 +434,14 @@ class CommandProcessor final {
     enum class Ids : std::uint8_t { LIST(NEWMOTA_COMMAND_ID) count_ };                             \
     inline constexpr char names[] = "" LIST(NEWMOTA_COMMAND_NAME)
 
+/**
+ * @brief NEWMOTA_COMMAND_TABLE() for a table that Help lists: @p names has external linkage, so
+ * the table must stand outside an unnamed namespace; command.cpp declares it.
+ */
+#define NEWMOTA_LISTED_COMMAND_TABLE(Ids, names, LIST)                                             \
+    enum class Ids : std::uint8_t { LIST(NEWMOTA_COMMAND_ID) count_ };                             \
+    extern constexpr char names[] = "" LIST(NEWMOTA_COMMAND_NAME)
+
 /** @brief find_command() for a table declared with NEWMOTA_COMMAND_TABLE(). */
 template <typename Ids>
 [[nodiscard]] Ids find_command(const char* const names, const std::string_view name) {

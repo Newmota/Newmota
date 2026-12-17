@@ -770,7 +770,6 @@ bool write_gpio_state(CommandOutput& output, const Settings& settings) {
     return output.write("]}");
 }
 
-namespace {
 #define NEWMOTA_HARDWARE_COMMANDS(X)                                                               \
     X(Module)                                                                                      \
     X(Modules)                                                                                     \
@@ -779,8 +778,7 @@ namespace {
     X(Gpios)                                                                                       \
     X(Template)
 
-NEWMOTA_COMMAND_TABLE(HardwareCommand, kHardwareCommands, NEWMOTA_HARDWARE_COMMANDS);
-} // namespace
+NEWMOTA_LISTED_COMMAND_TABLE(HardwareCommand, kHardwareCommands, NEWMOTA_HARDWARE_COMMANDS);
 
 /** @brief Dispatches application-only GPIO, Module, and Template commands. */
 CommandStatus dispatch_hardware(const CommandRequest& request, Settings& settings,

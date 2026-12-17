@@ -86,8 +86,9 @@ bool parse_level(std::string_view text, std::uint8_t& level) {
     X(LedPwmOff)                                                                                   \
     X(LedMask)
 
-NEWMOTA_COMMAND_TABLE(LedCommand, kLedCommands, NEWMOTA_LED_COMMANDS);
 } // namespace
+
+NEWMOTA_LISTED_COMMAND_TABLE(LedCommand, kLedCommands, NEWMOTA_LED_COMMANDS);
 
 CommandStatus dispatch_leds(
     const CommandRequest& request, Settings& settings, PowerService& power, CommandOutput& output) {

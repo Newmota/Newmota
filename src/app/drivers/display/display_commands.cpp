@@ -30,7 +30,11 @@ namespace display = platform::display;
     X(DisplayPower)                                                                                \
     X(DisplayRefreshNow)
 
-NEWMOTA_COMMAND_TABLE(DisplayCommand, kDisplayCommands, NEWMOTA_DISPLAY_COMMANDS);
+} // namespace
+
+NEWMOTA_LISTED_COMMAND_TABLE(DisplayCommand, kDisplayCommands, NEWMOTA_DISPLAY_COMMANDS);
+
+namespace {
 
 /** @brief Converts retained 8-bit brightness to effective percentage; power off reads zero. */
 unsigned dimmer(const display::State& state) {

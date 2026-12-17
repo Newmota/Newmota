@@ -25,12 +25,11 @@
 #include "support/number.h"
 
 namespace newmota::energy {
-namespace {
 // In the order of EnergyOutputSettings::decimals.
 #define NEWMOTA_ENERGY_PRECISION_COMMANDS(X)                                                       \
     X(EnergyRes) X(WattRes) X(VoltRes) X(AmpRes) X(FreqRes) X(WeightRes)
-NEWMOTA_COMMAND_TABLE(PrecisionCommand, kPrecisionCommands, NEWMOTA_ENERGY_PRECISION_COMMANDS);
-} // namespace
+NEWMOTA_LISTED_COMMAND_TABLE(
+    PrecisionCommand, kPrecisionCommands, NEWMOTA_ENERGY_PRECISION_COMMANDS);
 
 CommandStatus dispatch_precision(
     const CommandRequest& request, Settings& settings, CommandOutput& output) {

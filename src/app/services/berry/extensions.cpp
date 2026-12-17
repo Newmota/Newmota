@@ -387,14 +387,12 @@ bool write_extension_list(
            output.write("}");
 }
 
-namespace {
 #define NEWMOTA_EXTENSION_COMMANDS(X)                                                              \
     X(Ext)                                                                                         \
     X(ExtStart)                                                                                    \
     X(ExtStop)
 
-NEWMOTA_COMMAND_TABLE(ExtensionCommand, kExtensionCommands, NEWMOTA_EXTENSION_COMMANDS);
-} // namespace
+NEWMOTA_LISTED_COMMAND_TABLE(ExtensionCommand, kExtensionCommands, NEWMOTA_EXTENSION_COMMANDS);
 
 CommandStatus dispatch_extensions(
     const CommandRequest& request, BerryService& berry, CommandOutput& output) {

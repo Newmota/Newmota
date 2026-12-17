@@ -44,7 +44,6 @@
 #include <string_view>
 
 namespace newmota::commands {
-namespace {
 
 // The commands of this dispatcher, one list per feature that adds some.
 #if USE_SENSORS
@@ -144,7 +143,9 @@ namespace {
     NEWMOTA_SLEEP_SETTINGS(X)                                                                      \
     NEWMOTA_WIFI_POWER_SETTINGS(X)
 
-NEWMOTA_COMMAND_TABLE(SettingsCommand, kSettingsCommands, NEWMOTA_SETTINGS_COMMANDS);
+NEWMOTA_LISTED_COMMAND_TABLE(SettingsCommand, kSettingsCommands, NEWMOTA_SETTINGS_COMMANDS);
+
+namespace {
 
 /**
  * @brief Writes one SetOption response using its boolean or numeric form.

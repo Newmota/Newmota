@@ -190,7 +190,6 @@ void initialize(
     running = eth::start(config, ipv4(), hostname) == eth::Result::success;
 }
 
-namespace {
 #define NEWMOTA_ETHERNET_COMMANDS(X)                                                               \
     X(EthIPAddress)                                                                                \
     X(EthGateway)                                                                                  \
@@ -201,8 +200,7 @@ namespace {
     X(EthType)                                                                                     \
     X(EthClockMode)
 
-NEWMOTA_COMMAND_TABLE(EthernetCommand, kEthernetCommands, NEWMOTA_ETHERNET_COMMANDS);
-} // namespace
+NEWMOTA_LISTED_COMMAND_TABLE(EthernetCommand, kEthernetCommands, NEWMOTA_ETHERNET_COMMANDS);
 
 CommandStatus command(const CommandRequest& request, CommandOutput& output) {
     using Command = EthernetCommand;

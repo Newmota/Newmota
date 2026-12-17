@@ -603,7 +603,6 @@ void apply_audio_settings(const AudioSettings& stored) {
     audio::set_input_gain(stored.receive.present ? stored.receive.gain : kUnityInputGain);
 }
 
-namespace {
 #if USE_BERRY_WEBCLIENT_TLS || USE_MQTT_TLS
 #define NEWMOTA_AUDIO_FINGERPRINT_COMMANDS(X) X(I2SFingerprint)
 #else
@@ -628,8 +627,7 @@ namespace {
     X(I2SSay)                                                                                      \
     NEWMOTA_AUDIO_SAY_TIME_COMMANDS(X)
 
-NEWMOTA_COMMAND_TABLE(AudioCommand, kAudioCommands, NEWMOTA_AUDIO_COMMANDS);
-} // namespace
+NEWMOTA_LISTED_COMMAND_TABLE(AudioCommand, kAudioCommands, NEWMOTA_AUDIO_COMMANDS);
 
 #if USE_BERRY_WEBCLIENT_TLS || USE_MQTT_TLS
 namespace {

@@ -270,13 +270,11 @@ bool serialize_wifi_scan_announcement(const std::size_t network_number,
     return true;
 }
 
-namespace {
 #define NEWMOTA_WIFI_COMMANDS(X)                                                                   \
     X(WiFiScan)                                                                                    \
     X(WifiTest)
 
-NEWMOTA_COMMAND_TABLE(WifiCommand, kWifiCommands, NEWMOTA_WIFI_COMMANDS);
-} // namespace
+NEWMOTA_LISTED_COMMAND_TABLE(WifiCommand, kWifiCommands, NEWMOTA_WIFI_COMMANDS);
 
 /** @brief Dispatches Tasmota WiFiScan and indexed WifiTest commands. */
 CommandStatus dispatch_wifi_commands(

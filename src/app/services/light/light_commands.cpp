@@ -26,7 +26,6 @@
 #include <new>
 
 namespace newmota::commands {
-namespace {
 // The commands of this dispatcher, one list per feature that adds some.
 #if USE_PWM
 #define NEWMOTA_PWM_LIGHT_COMMANDS(X) X(PWM) X(PWMRange) X(PWMFrequency)
@@ -63,7 +62,9 @@ namespace {
     NEWMOTA_PWM_LIGHT_COMMANDS(X)                                                                  \
     NEWMOTA_STRIP_LIGHT_COMMANDS(X) NEWMOTA_LED_DRIVER_LIGHT_COMMANDS(X)
 
-NEWMOTA_COMMAND_TABLE(LightCommand, kLightCommands, NEWMOTA_LIGHT_COMMANDS);
+NEWMOTA_LISTED_COMMAND_TABLE(LightCommand, kLightCommands, NEWMOTA_LIGHT_COMMANDS);
+
+namespace {
 
 CommandStatus result(const platform::PwmResult status, CommandOutput& output) {
     if (status == platform::PwmResult::success)

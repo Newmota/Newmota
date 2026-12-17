@@ -773,14 +773,12 @@ int dispatch_matter_command(bvm* const vm) {
 
 } // namespace
 
-namespace {
 #define NEWMOTA_MATTER_COMMANDS(X)                                                                 \
     X(MtrInfo)                                                                                     \
     X(MtrJoin)                                                                                     \
     X(MtrReset)
 
-NEWMOTA_COMMAND_TABLE(MatterCommand, kMatterCommands, NEWMOTA_MATTER_COMMANDS);
-} // namespace
+NEWMOTA_LISTED_COMMAND_TABLE(MatterCommand, kMatterCommands, NEWMOTA_MATTER_COMMANDS);
 
 CommandStatus BerryService::matter_command(
     const CommandRequest& request, CommandOutput& output, const bool commands_allowed) {

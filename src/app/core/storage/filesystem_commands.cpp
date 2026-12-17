@@ -291,9 +291,9 @@ CommandStatus mv_command(const CommandRequest& request, CommandOutput& output) {
     X(rm)                                                                                          \
     X(mv)
 
-NEWMOTA_COMMAND_TABLE(FilesystemCommand, kFilesystemCommands, NEWMOTA_FILESYSTEM_COMMANDS);
-
 } // namespace
+
+NEWMOTA_LISTED_COMMAND_TABLE(FilesystemCommand, kFilesystemCommands, NEWMOTA_FILESYSTEM_COMMANDS);
 
 /**
  * @brief Dispatches a request through the fixed filesystem command table.

@@ -338,7 +338,6 @@ namespace {
 
 } // namespace
 
-namespace {
 #if USE_NTP
 #define NEWMOTA_NTP_TIME_COMMANDS(X) X(NtpServer)
 #else
@@ -351,8 +350,7 @@ namespace {
     X(TimeStd)                                                                                     \
     X(TimeDst)
 
-NEWMOTA_COMMAND_TABLE(TimeCommand, kTimeCommands, NEWMOTA_TIME_COMMANDS);
-} // namespace
+NEWMOTA_LISTED_COMMAND_TABLE(TimeCommand, kTimeCommands, NEWMOTA_TIME_COMMANDS);
 
 /** @brief Dispatches Tasmota-compatible Time and timezone commands. */
 CommandStatus dispatch_time(

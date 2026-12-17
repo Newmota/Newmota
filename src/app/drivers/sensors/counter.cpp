@@ -420,7 +420,6 @@ void save() {
         store();
 }
 
-namespace {
 #define NEWMOTA_COUNTER_COMMANDS(X)                                                                \
     X(CounterDebounce)                                                                             \
     X(CounterDebounceLow)                                                                          \
@@ -428,8 +427,7 @@ namespace {
     X(CounterType)                                                                                 \
     X(Counter)
 
-NEWMOTA_COMMAND_TABLE(CounterCommand, kCounterCommands, NEWMOTA_COUNTER_COMMANDS);
-} // namespace
+NEWMOTA_LISTED_COMMAND_TABLE(CounterCommand, kCounterCommands, NEWMOTA_COUNTER_COMMANDS);
 
 CommandStatus command(const CommandRequest& request, CommandOutput& output) {
     if (!any_used())

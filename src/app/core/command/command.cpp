@@ -14,6 +14,7 @@
  */
 
 #include "core/command/command.h"
+#include "core/command/help.h"
 #include "newmota/log.h"
 #if USE_STATUS_LEDS
 #include "services/power/led_commands.h"
@@ -126,6 +127,7 @@
 #include <string_view>
 
 #if USE_ENERGY
+#include "services/energy/energy_commands.h"
 #include "services/energy/energy_service.h"
 #endif
 #if USE_MODBUS_RTU
@@ -872,6 +874,171 @@ const char* command_table_name(const char* names, std::size_t ordinal) {
     return names;
 }
 
+// The name tables that Help lists; each dispatcher defines its own with
+// NEWMOTA_LISTED_COMMAND_TABLE().
+extern const char kExtensionCommands[];
+extern const char kMatterCommands[];
+
+namespace commands {
+extern const char kAudioCommands[];
+extern const char kBleCommands[];
+extern const char kBleSensorCommands[];
+extern const char kDisplayCommands[];
+extern const char kFilesystemCommands[];
+extern const char kHardwareCommands[];
+extern const char kLedCommands[];
+extern const char kLightCommands[];
+extern const char kNetworkQueries[];
+extern const char kSettingsCommands[];
+extern const char kTimeCommands[];
+extern const char kTimerCommands[];
+extern const char kWifiCommands[];
+} // namespace commands
+
+namespace counter {
+extern const char kCounterCommands[];
+}
+
+namespace energy {
+extern const char kPrecisionCommands[];
+}
+
+namespace ethernet {
+extern const char kEthernetCommands[];
+}
+
+namespace hosted {
+extern const char kHostedCommands[];
+}
+
+namespace tuya {
+extern const char kTuyaCommands[];
+}
+
+namespace {
+
+/**
+ * @brief Every command name that dispatch() answers in this build, in its order, as packed name
+ * tables. Help lists them; keep both in step.
+ */
+constexpr const char* kHelpTables[] = {
+    ""
+#if USE_STATE_TEXT
+    "StateText\0"
+#endif
+#if USE_GLOBAL_TEMPERATURE_COMMANDS
+    "GlobalTemp\0"
+#endif
+#if USE_MODBUS_RTU
+    "ModbusBus\0"
+#endif
+    ,
+#if USE_ENERGY
+    energy::kEnergyCommands,
+#endif
+#if USE_DISPLAY
+    commands::kDisplayCommands,
+#endif
+#if USE_MATTER
+    kMatterCommands,
+#endif
+#if USE_BLE
+    commands::kBleCommands,
+#endif
+#if USE_BLE_SENSORS
+    commands::kBleSensorCommands,
+#endif
+#if USE_I2C
+    "I2CScan\0",
+#endif
+#if USE_I2S
+    commands::kAudioCommands,
+#endif
+#if USE_PWM || USE_WS2812
+    commands::kLightCommands,
+#endif
+#if USE_MQTT
+    "Publish\0",
+#endif
+#if USE_STATUS_LEDS
+    commands::kLedCommands,
+#endif
+    "Power\0",
+#if USE_HARDWARE_COMMANDS
+    commands::kHardwareCommands,
+#endif
+#if USE_BERRY
+    "Br\0",
+#endif
+#if USE_BERRY_EXTENSIONS
+    kExtensionCommands,
+#endif
+#if USE_TUYA_MCU
+    tuya::kTuyaCommands,
+#endif
+#if USE_ENERGY_PRECISION
+    energy::kPrecisionCommands,
+#endif
+    commands::kSettingsCommands,
+#if USE_WIFI
+    commands::kWifiCommands,
+    commands::kNetworkQueries,
+#endif
+#if USE_TIMERS
+    commands::kTimerCommands,
+#endif
+#if USE_TIME
+    commands::kTimeCommands,
+#endif
+    "Status\0"
+#if USE_OTA_PULL
+    "Upgrade\0"
+#endif
+    ,
+#if USE_COUNTER
+    counter::kCounterCommands,
+#endif
+#if USE_DEEPSLEEP
+    "DeepSleepTime\0",
+#endif
+#if USE_ETHERNET
+    ethernet::kEthernetCommands,
+#endif
+#if USE_ESP_HOSTED && defined(NEWMOTA_IMAGE_APPLICATION)
+    hosted::kHostedCommands,
+#endif
+    ""
+#if USE_PING
+    "Ping\0"
+#endif
+#if USE_WGET
+    "Wget\0"
+#endif
+#if USE_DEFER
+    "Defer\0"
+#endif
+    "Reset\0Restart\0",
+    commands::kFilesystemCommands,
+    "Help\0",
+};
+
+/**
+ * @brief Help: lists the commands of this build in dispatch order. `Help <prefix>` keeps the
+ * names that begin with the prefix; a list longer than one reply continues on Help<n>.
+ */
+CommandStatus help_command(const CommandRequest& request, CommandOutput& output) {
+    if (request.index == 0U)
+        return CommandStatus::invalid;
+    HelpWriter help{output,
+        request.is_query() ? std::string_view{} : support::trim_ascii(request.payload),
+        request.index};
+    for (const char* const names : kHelpTables)
+        help.add_table(names);
+    return help.finish();
+}
+
+} // namespace
+
 /**
  * @brief Routes a normalized request through the fixed subsystem order.
  */
@@ -1094,10 +1261,11 @@ CommandStatus CommandProcessor::dispatch(const CommandRequest& request, CommandO
     if (reset_status != CommandStatus::unknown) {
         return reset_status;
     }
-    const auto restart_status = commands::dispatch_restart(request, restart_, output);
-    const auto status = restart_status == CommandStatus::unknown
-                            ? commands::dispatch_filesystem(request, output)
-                            : restart_status;
+    auto status = commands::dispatch_restart(request, restart_, output);
+    if (status == CommandStatus::unknown)
+        status = commands::dispatch_filesystem(request, output);
+    if (status == CommandStatus::unknown && support::ascii_iequals(request.name, "Help"))
+        status = help_command(request, output);
 #if USE_BERRY_DRIVERS
     // Berry commands come last, as in Tasmota: they cannot replace a native command.
     if (status == CommandStatus::unknown)

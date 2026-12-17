@@ -1659,15 +1659,13 @@ CommandStatus config_command(const CommandRequest&, CommandOutput& output) {
 }
 } // namespace
 
-namespace {
 #define NEWMOTA_BLE_SENSOR_COMMANDS(X)                                                             \
     X(MI32Key)                                                                                     \
     X(MI32Name)                                                                                    \
     X(MI32Cfg)                                                                                     \
     X(MI32Option)
 
-NEWMOTA_COMMAND_TABLE(BleSensorCommand, kBleSensorCommands, NEWMOTA_BLE_SENSOR_COMMANDS);
-} // namespace
+NEWMOTA_LISTED_COMMAND_TABLE(BleSensorCommand, kBleSensorCommands, NEWMOTA_BLE_SENSOR_COMMANDS);
 
 CommandStatus dispatch_ble_sensors(const CommandRequest& request, CommandOutput& output) {
     using Command = BleSensorCommand;

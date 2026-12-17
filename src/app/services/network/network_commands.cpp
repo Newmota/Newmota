@@ -80,13 +80,11 @@ template <std::size_t N> [[nodiscard]] std::string_view bounded_text(const char 
 
 } // namespace
 
-namespace {
 #define NEWMOTA_NETWORK_QUERY_COMMANDS(X)                                                          \
     X(Hostname)                                                                                    \
     X(IPAddress)
 
-NEWMOTA_COMMAND_TABLE(NetworkQuery, kNetworkQueries, NEWMOTA_NETWORK_QUERY_COMMANDS);
-} // namespace
+NEWMOTA_LISTED_COMMAND_TABLE(NetworkQuery, kNetworkQueries, NEWMOTA_NETWORK_QUERY_COMMANDS);
 
 /** @brief Dispatches read-only network identity and address queries. */
 CommandStatus dispatch_network_queries(const CommandRequest& request, CommandOutput& output) {

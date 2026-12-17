@@ -119,14 +119,12 @@ CommandStatus watch_command(const CommandRequest& request, CommandOutput& output
 }
 } // namespace
 
-namespace {
 #define NEWMOTA_BLE_COMMANDS(X)                                                                    \
     X(BLEActive)                                                                                   \
     X(BLEScan)                                                                                     \
     X(BLEWatch)
 
-NEWMOTA_COMMAND_TABLE(BleCommand, kBleCommands, NEWMOTA_BLE_COMMANDS);
-} // namespace
+NEWMOTA_LISTED_COMMAND_TABLE(BleCommand, kBleCommands, NEWMOTA_BLE_COMMANDS);
 
 CommandStatus dispatch_ble(const CommandRequest& request, CommandOutput& output) {
     CommandStatus (*handler)(const CommandRequest&, CommandOutput&) = nullptr;
