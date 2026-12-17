@@ -699,6 +699,31 @@ void apply_live(bvm* vm, const std::size_t index, const int value) {
     be_pop(vm, be_top(vm) - top);
 }
 
+/** @brief The Wc<command> names handled here, without the Wc prefix; sensor settings follow. */
+#if USE_CSI_WEBCAM
+#define NEWMOTA_WC_CSI_COMMANDS(X)                                                                 \
+    X(Session)                                                                                     \
+    X(Status)                                                                                      \
+    X(Config)                                                                                      \
+    X(Window)                                                                                      \
+    X(Pan)                                                                                         \
+    X(Tilt)                                                                                        \
+    X(Position)
+#else
+#define NEWMOTA_WC_CSI_COMMANDS(X)
+#endif
+#define NEWMOTA_WC_COMMANDS(X)                                                                     \
+    X(Init)                                                                                        \
+    X(Stop)                                                                                        \
+    NEWMOTA_WC_CSI_COMMANDS(X)                                                                     \
+    X(Resolution)                                                                                  \
+    X(Res)                                                                                         \
+    X(Stream)                                                                                      \
+    X(SetDefaults)                                                                                 \
+    X(Stats)
+
+NEWMOTA_COMMAND_TABLE(WcCommand, kWcCommands, NEWMOTA_WC_COMMANDS);
+
 #if USE_CSI_WEBCAM
 const char* session_name(const unsigned session) {
     static constexpr const char* kNames[] = {"None", "MJPEG", "RTSP", "WebRTC", "Still"};
@@ -772,12 +797,12 @@ CommandStatus write_position(
 }
 
 /** @brief Tasmota's CSI-only commands: WcSession, WcStatus, WcConfig and WcWindow. */
-CommandStatus handle_csi(bvm* vm, const std::string_view command, const CommandRequest& request,
+CommandStatus handle_csi(bvm* vm, const WcCommand command, const CommandRequest& request,
     const std::string_view payload, CommandOutput& output) {
     const auto done = [&](const bool written) {
         return written ? CommandStatus::handled : CommandStatus::failed;
     };
-    if (support::ascii_iequals(command, "Session")) {
+    if (command == WcCommand::Session) {
         if (!request.is_query()) {
             std::uint32_t value{};
             if (!support::parse_unsigned_decimal(payload, USE_CSI_STILL ? 4U : 3U, value))
@@ -797,7 +822,7 @@ CommandStatus handle_csi(bvm* vm, const std::string_view command, const CommandR
         return done(output.format("{\"WcSession\":{\"Type\":%u,\"Name\":\"%s\",\"Stored\":%u}}",
             type, session_name(type), unsigned(camera::stored().session)));
     }
-    if (support::ascii_iequals(command, "Status")) {
+    if (command == WcCommand::Status) {
         const auto info = platform::camera_csi::info();
         const auto& status = camera::status();
         return done(
@@ -820,7 +845,7 @@ CommandStatus handle_csi(bvm* vm, const std::string_view command, const CommandR
                 unsigned(info.motion), info.sps_pps ? "true" : "false",
                 platform::camera_csi::webrtc_streaming() ? "true" : "false"));
     }
-    if (support::ascii_iequals(command, "Config")) {
+    if (command == WcCommand::Config) {
         const auto& status = camera::status();
         return done(output.write("{\"WcConfig\":{\"Sensor\":") &&
                     output.json_string(status.sensor.data()) &&
@@ -831,7 +856,7 @@ CommandStatus handle_csi(bvm* vm, const std::string_view command, const CommandR
                         unsigned(status.mode.lane_mbps), unsigned(status.mode.fps),
                         unsigned(status.resolution)));
     }
-    if (support::ascii_iequals(command, "Window")) {
+    if (command == WcCommand::Window) {
         int values[7]{};
         std::size_t count{};
         for (std::size_t start = 0; start <= payload.size() && count < 7U;) {
@@ -866,9 +891,9 @@ CommandStatus handle_csi(bvm* vm, const std::string_view command, const CommandR
             window.binning, unsigned(mode.fps), unsigned(mode.format)));
     }
     // Digital pan and tilt move the sensor window; they are not stored.
-    const bool pan = support::ascii_iequals(command, "Pan");
-    const bool tilt = support::ascii_iequals(command, "Tilt");
-    if (pan || tilt || support::ascii_iequals(command, "Position")) {
+    const bool pan = command == WcCommand::Pan;
+    const bool tilt = command == WcCommand::Tilt;
+    if (pan || tilt || command == WcCommand::Position) {
         const char* name = pan ? "WcPan" : (tilt ? "WcTilt" : "WcPosition");
         if (request.is_query())
             return write_position(vm, output, name, nullptr);
@@ -906,20 +931,21 @@ CommandStatus handle(bvm* vm, const CommandRequest& request, CommandOutput& outp
     const auto command = name.substr(2);
     const auto payload = support::trim_ascii(request.payload);
     auto stored = camera::stored();
+    const auto selected = find_command<WcCommand>(kWcCommands, command);
 
-    if (support::ascii_iequals(command, "Init"))
+    if (selected == WcCommand::Init)
         return done(write_result(output, "WcInit", start_camera(vm, stored.resolution)));
-    if (support::ascii_iequals(command, "Stop")) {
+    if (selected == WcCommand::Stop) {
         stop_camera(vm);
         return done(output.write("{\"WcStop\":\"Done\"}"));
     }
 #if USE_CSI_WEBCAM
-    if (const auto csi = handle_csi(vm, command, request, payload, output);
+    if (const auto csi = handle_csi(vm, selected, request, payload, output);
         csi != CommandStatus::unknown)
         return csi;
 #endif
     // WcRes is the CSI driver's name in Tasmota.
-    if (support::ascii_iequals(command, "Resolution") || support::ascii_iequals(command, "Res")) {
+    if (selected == WcCommand::Resolution || selected == WcCommand::Res) {
         if (!request.is_query()) {
             std::uint32_t value{};
             if (!support::parse_unsigned_decimal(payload, camera::kMaximumResolution, value))
@@ -932,7 +958,7 @@ CommandStatus handle(bvm* vm, const CommandRequest& request, CommandOutput& outp
         }
         return done(output.format("{\"WcResolution\":%u}", unsigned(camera::stored().resolution)));
     }
-    if (support::ascii_iequals(command, "Stream")) {
+    if (selected == WcCommand::Stream) {
         if (!request.is_query()) {
             bool enable{};
             if (support::ascii_iequals(payload, "on") || payload == "1")
@@ -949,7 +975,7 @@ CommandStatus handle(bvm* vm, const CommandRequest& request, CommandOutput& outp
         return done(
             output.format("{\"WcStream\":\"%s\"}", platform::camera::serving() ? "ON" : "OFF"));
     }
-    if (support::ascii_iequals(command, "SetDefaults")) {
+    if (selected == WcCommand::SetDefaults) {
         const auto values = camera::defaults(stored);
         if (!camera::store(values))
             return CommandStatus::failed;
@@ -957,7 +983,7 @@ CommandStatus handle(bvm* vm, const CommandRequest& request, CommandOutput& outp
             apply_live(vm, i, values.values[i]);
         return done(output.write("{\"WcSetDefaults\":\"Done\"}"));
     }
-    if (support::ascii_iequals(command, "Stats")) {
+    if (selected == WcCommand::Stats) {
         const auto stats = platform::camera::statistics();
         const auto elapsed = platform::monotonic_milliseconds() - started_ms;
         const auto fps = stats.capturing && elapsed > 0U
