@@ -420,18 +420,37 @@ void save() {
         store();
 }
 
+namespace {
+#define NEWMOTA_COUNTER_COMMANDS(X)                                                                \
+    X(CounterDebounce)                                                                             \
+    X(CounterDebounceLow)                                                                          \
+    X(CounterDebounceHigh)                                                                         \
+    X(CounterType)                                                                                 \
+    X(Counter)
+
+NEWMOTA_COMMAND_TABLE(CounterCommand, kCounterCommands, NEWMOTA_COUNTER_COMMANDS);
+} // namespace
+
 CommandStatus command(const CommandRequest& request, CommandOutput& output) {
     if (!any_used())
         return CommandStatus::unknown;
-    if (support::ascii_iequals(request.name, "CounterDebounce"))
-        return debounce_command(request, "CounterDebounce", policy.debounce_ms, output);
-    if (support::ascii_iequals(request.name, "CounterDebounceLow"))
-        return debounce_command(request, "CounterDebounceLow", policy.low_ms, output);
-    if (support::ascii_iequals(request.name, "CounterDebounceHigh"))
-        return debounce_command(request, "CounterDebounceHigh", policy.high_ms, output);
-    const bool type = support::ascii_iequals(request.name, "CounterType");
-    if (!type && !support::ascii_iequals(request.name, "Counter"))
+    using Command = CounterCommand;
+    const auto command = find_command<Command>(kCounterCommands, request.name);
+    const char* const name = command_table_name(kCounterCommands, command);
+    switch (command) {
+    case Command::CounterDebounce:
+        return debounce_command(request, name, policy.debounce_ms, output);
+    case Command::CounterDebounceLow:
+        return debounce_command(request, name, policy.low_ms, output);
+    case Command::CounterDebounceHigh:
+        return debounce_command(request, name, policy.high_ms, output);
+    case Command::CounterType:
+    case Command::Counter:
+        break;
+    case Command::count_:
         return CommandStatus::unknown;
+    }
+    const bool type = command == Command::CounterType;
     const std::size_t number = request.index;
     if (number < 1 || number > kCounters)
         return CommandStatus::invalid;

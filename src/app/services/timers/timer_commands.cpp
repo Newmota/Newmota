@@ -206,9 +206,22 @@ bool write_timers_overview(CommandOutput& output, const Settings& settings, cons
     return output.write("]}");
 }
 
+namespace {
+#define NEWMOTA_TIMER_COMMANDS(X)                                                                  \
+    X(Timer)                                                                                       \
+    X(Timers)                                                                                      \
+    X(Latitude)                                                                                    \
+    X(Longitude)                                                                                   \
+    X(Sunrise)
+
+NEWMOTA_COMMAND_TABLE(TimerCommand, kTimerCommands, NEWMOTA_TIMER_COMMANDS);
+} // namespace
+
 CommandStatus dispatch_timers(
     const CommandRequest& request, Settings& settings, PowerService& power, CommandOutput& output) {
-    if (support::ascii_iequals(request.name, "timer")) {
+    using Command = TimerCommand;
+    const auto command = find_command<Command>(kTimerCommands, request.name);
+    if (command == Command::Timer) {
         if (request.index < 1 || request.index > TimerSettings::kCount)
             return CommandStatus::invalid;
         if (!request.is_query()) {
@@ -231,12 +244,11 @@ CommandStatus dispatch_timers(
                    ? CommandStatus::handled
                    : CommandStatus::failed;
     }
-    const bool timers = support::ascii_iequals(request.name, "timers");
-    const bool latitude = support::ascii_iequals(request.name, "latitude");
-    const bool longitude = support::ascii_iequals(request.name, "longitude");
-    const bool sunrise = support::ascii_iequals(request.name, "sunrise");
-    if (!timers && !latitude && !longitude && !sunrise)
+    if (command == Command::count_)
         return CommandStatus::unknown;
+    const bool timers = command == Command::Timers;
+    const bool latitude = command == Command::Latitude;
+    const bool sunrise = command == Command::Sunrise;
     if (request.has_index)
         return CommandStatus::invalid;
     if (!request.is_query()) {
@@ -268,7 +280,7 @@ CommandStatus dispatch_timers(
     else {
         const auto value = latitude ? policy.latitude : policy.longitude;
         const auto magnitude = static_cast<unsigned>(value < 0 ? -value : value);
-        written = output.format("{\"%s\":%s%u.%06u}", latitude ? "Latitude" : "Longitude",
+        written = output.format("{\"%s\":%s%u.%06u}", command_table_name(kTimerCommands, command),
             value < 0 ? "-" : "", magnitude / 1000000U, magnitude % 1000000U);
     }
     return written ? CommandStatus::handled : CommandStatus::failed;
