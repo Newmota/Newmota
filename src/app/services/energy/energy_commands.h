@@ -25,18 +25,28 @@ namespace newmota::energy {
 // One list per feature that adds commands. Groups whose entries are counted from their first
 // name (margins, MaxPower, Cal, Set) keep their order.
 #if USE_ENERGY_MAX_ENERGY
-#define NEWMOTA_ENERGY_MAX_ENERGY_COMMANDS(X) X(MaxEnergy) X(MaxEnergyStart)
+#define NEWMOTA_ENERGY_MAX_ENERGY_COMMANDS(X)                                                      \
+    X(MaxEnergy)                                                                                   \
+    X(MaxEnergyStart)
 #else
 #define NEWMOTA_ENERGY_MAX_ENERGY_COMMANDS(X)
 #endif
 #if USE_ENERGY_MAX_POWER
-#define NEWMOTA_ENERGY_MAX_POWER_COMMANDS(X) X(MaxPower) X(MaxPowerHold) X(MaxPowerWindow)
+#define NEWMOTA_ENERGY_MAX_POWER_COMMANDS(X)                                                       \
+    X(MaxPower)                                                                                    \
+    X(MaxPowerHold)                                                                                \
+    X(MaxPowerWindow)
 #else
 #define NEWMOTA_ENERGY_MAX_POWER_COMMANDS(X)
 #endif
 #if USE_ENERGY_MARGINS
 #define NEWMOTA_ENERGY_MARGIN_COMMANDS(X)                                                          \
-    X(PowerLow) X(PowerHigh) X(VoltageLow) X(VoltageHigh) X(CurrentLow) X(CurrentHigh)
+    X(PowerLow)                                                                                    \
+    X(PowerHigh)                                                                                   \
+    X(VoltageLow)                                                                                  \
+    X(VoltageHigh)                                                                                 \
+    X(CurrentLow)                                                                                  \
+    X(CurrentHigh)
 #else
 #define NEWMOTA_ENERGY_MARGIN_COMMANDS(X)
 #endif
@@ -46,7 +56,9 @@ namespace newmota::energy {
 #define NEWMOTA_ENERGY_POWER_DELTA_COMMANDS(X)
 #endif
 #if USE_ENERGY_TARIFF_COMPAT
-#define NEWMOTA_ENERGY_TARIFF_COMPAT_COMMANDS(X) X(EnergyUsage) X(EnergyExport)
+#define NEWMOTA_ENERGY_TARIFF_COMPAT_COMMANDS(X)                                                   \
+    X(EnergyUsage)                                                                                 \
+    X(EnergyExport)
 #else
 #define NEWMOTA_ENERGY_TARIFF_COMPAT_COMMANDS(X)
 #endif
@@ -61,7 +73,9 @@ namespace newmota::energy {
 #define NEWMOTA_ENERGY_TOTAL_COMMANDS(X)
 #endif
 #if USE_ENERGY_DAILY_COMPAT
-#define NEWMOTA_ENERGY_DAILY_COMMANDS(X) X(EnergyToday) X(EnergyYesterday)
+#define NEWMOTA_ENERGY_DAILY_COMMANDS(X)                                                           \
+    X(EnergyToday)                                                                                 \
+    X(EnergyYesterday)
 #else
 #define NEWMOTA_ENERGY_DAILY_COMMANDS(X)
 #endif
@@ -71,17 +85,31 @@ namespace newmota::energy {
 #define NEWMOTA_ENERGY_TARIFF_COMMANDS(X)
 #endif
 #define NEWMOTA_ENERGY_COMMANDS(X)                                                                 \
-    NEWMOTA_ENERGY_MAX_ENERGY_COMMANDS(X) NEWMOTA_ENERGY_MAX_POWER_COMMANDS(X)                     \
-    NEWMOTA_ENERGY_MARGIN_COMMANDS(X) NEWMOTA_ENERGY_POWER_DELTA_COMMANDS(X)                      \
-    NEWMOTA_ENERGY_TARIFF_COMPAT_COMMANDS(X) NEWMOTA_ENERGY_EXPORT_COMMANDS(X)                    \
-    NEWMOTA_ENERGY_TOTAL_COMMANDS(X) NEWMOTA_ENERGY_DAILY_COMMANDS(X) X(PowerCal) X(VoltageCal)   \
-    X(CurrentCal) X(FrequencyCal) X(PowerSet) X(VoltageSet) X(CurrentSet) X(FrequencySet)         \
-    X(EnergyConfig) X(ModuleAddress) NEWMOTA_ENERGY_TARIFF_COMMANDS(X)
+    NEWMOTA_ENERGY_MAX_ENERGY_COMMANDS(X)                                                          \
+    NEWMOTA_ENERGY_MAX_POWER_COMMANDS(X)                                                           \
+    NEWMOTA_ENERGY_MARGIN_COMMANDS(X)                                                              \
+    NEWMOTA_ENERGY_POWER_DELTA_COMMANDS(X)                                                         \
+    NEWMOTA_ENERGY_TARIFF_COMPAT_COMMANDS(X)                                                       \
+    NEWMOTA_ENERGY_EXPORT_COMMANDS(X)                                                              \
+    NEWMOTA_ENERGY_TOTAL_COMMANDS(X)                                                               \
+    NEWMOTA_ENERGY_DAILY_COMMANDS(X)                                                               \
+    X(PowerCal)                                                                                    \
+    X(VoltageCal)                                                                                  \
+    X(CurrentCal)                                                                                  \
+    X(FrequencyCal)                                                                                \
+    X(PowerSet)                                                                                    \
+    X(VoltageSet)                                                                                  \
+    X(CurrentSet)                                                                                  \
+    X(FrequencySet)                                                                                \
+    X(EnergyConfig)                                                                                \
+    X(ModuleAddress)                                                                               \
+    NEWMOTA_ENERGY_TARIFF_COMMANDS(X)
 
 NEWMOTA_COMMAND_TABLE(EnergyCommand, kEnergyCommands, NEWMOTA_ENERGY_COMMANDS);
 
 /** @brief The position of @p command after @p first, for groups counted from their first name. */
-[[nodiscard]] constexpr unsigned command_offset(const EnergyCommand command, const EnergyCommand first) {
+[[nodiscard]] constexpr unsigned command_offset(
+    const EnergyCommand command, const EnergyCommand first) {
     return static_cast<unsigned>(command) - static_cast<unsigned>(first);
 }
 

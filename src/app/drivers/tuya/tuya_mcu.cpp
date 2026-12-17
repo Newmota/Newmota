@@ -2111,30 +2111,62 @@ void poll(const std::uint32_t now, const LinkState link) {
     }
 }
 
+namespace {
+
+#if USE_TUYA_MCU_SENSORS
+#define NEWMOTA_TUYA_SENSOR_COMMANDS(X) X(TuyaTempSetRes)
+#else
+#define NEWMOTA_TUYA_SENSOR_COMMANDS(X)
+#endif
+#if USE_PWM
+#define NEWMOTA_TUYA_PWM_COMMANDS(X)                                                               \
+    X(TuyaRGB)                                                                                     \
+    X(TuyaDimDelay)                                                                                \
+    X(DimmerRange)
+#else
+#define NEWMOTA_TUYA_PWM_COMMANDS(X)
+#endif
+#define NEWMOTA_TUYA_COMMANDS(X)                                                                   \
+    X(TuyaMCU)                                                                                     \
+    X(TuyaSend)                                                                                    \
+    X(TuyaEnum)                                                                                    \
+    X(TuyaEnumList)                                                                                \
+    NEWMOTA_TUYA_SENSOR_COMMANDS(X)                                                                \
+    NEWMOTA_TUYA_PWM_COMMANDS(X)
+
+NEWMOTA_COMMAND_TABLE(TuyaCommand, kTuyaCommands, NEWMOTA_TUYA_COMMANDS);
+
+} // namespace
+
 CommandStatus dispatch(
     const CommandRequest& request, CommandOutput& output, RestartController& restart) {
     if (!active())
         return CommandStatus::unknown;
-    if (support::ascii_iequals(request.name, "TuyaMCU"))
+    using Command = TuyaCommand;
+    switch (find_command<Command>(kTuyaCommands, request.name)) {
+    case Command::TuyaMCU:
         return tuya_mcu_command(request, output, restart);
-    if (support::ascii_iequals(request.name, "TuyaSend"))
+    case Command::TuyaSend:
         return tuya_send_command(request, output);
-    if (support::ascii_iequals(request.name, "TuyaEnum"))
+    case Command::TuyaEnum:
         return tuya_enum_command(request, output);
-    if (support::ascii_iequals(request.name, "TuyaEnumList"))
+    case Command::TuyaEnumList:
         return tuya_enum_list_command(request, output);
 #if USE_TUYA_MCU_SENSORS
-    if (support::ascii_iequals(request.name, "TuyaTempSetRes"))
+    case Command::TuyaTempSetRes:
         return tuya_temp_set_res_command(request, output);
 #endif
 #if USE_PWM
-    if (support::ascii_iequals(request.name, "TuyaRGB"))
+    case Command::TuyaRGB:
         return tuya_rgb_command(request, output);
-    if (support::ascii_iequals(request.name, "TuyaDimDelay"))
+    case Command::TuyaDimDelay:
         return tuya_dim_delay_command(request, output);
-    if (support::ascii_iequals(request.name, "DimmerRange"))
+    case Command::DimmerRange:
         return dimmer_range_command(request, output);
 #endif
+    case Command::count_:
+        break;
+    }
     return CommandStatus::unknown;
 }
 
