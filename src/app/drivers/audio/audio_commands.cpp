@@ -603,6 +603,34 @@ void apply_audio_settings(const AudioSettings& stored) {
     audio::set_input_gain(stored.receive.present ? stored.receive.gain : kUnityInputGain);
 }
 
+namespace {
+#if USE_BERRY_WEBCLIENT_TLS || USE_MQTT_TLS
+#define NEWMOTA_AUDIO_FINGERPRINT_COMMANDS(X) X(I2SFingerprint)
+#else
+#define NEWMOTA_AUDIO_FINGERPRINT_COMMANDS(X)
+#endif
+#if USE_AUDIO_SAM && USE_TIME
+#define NEWMOTA_AUDIO_SAY_TIME_COMMANDS(X) X(I2STime)
+#else
+#define NEWMOTA_AUDIO_SAY_TIME_COMMANDS(X)
+#endif
+#define NEWMOTA_AUDIO_COMMANDS(X)                                                                  \
+    X(I2SConfig)                                                                                   \
+    NEWMOTA_AUDIO_FINGERPRINT_COMMANDS(X)                                                          \
+    X(I2SWr)                                                                                       \
+    X(I2SPlay)                                                                                     \
+    X(I2SRec)                                                                                      \
+    X(I2SLoop)                                                                                     \
+    X(I2SStream)                                                                                   \
+    X(I2SStop)                                                                                     \
+    X(I2SGain)                                                                                     \
+    X(I2SPause)                                                                                    \
+    X(I2SSay)                                                                                      \
+    NEWMOTA_AUDIO_SAY_TIME_COMMANDS(X)
+
+NEWMOTA_COMMAND_TABLE(AudioCommand, kAudioCommands, NEWMOTA_AUDIO_COMMANDS);
+} // namespace
+
 #if USE_BERRY_WEBCLIENT_TLS || USE_MQTT_TLS
 namespace {
 /** @brief I2SFingerprint1/2: the HTTPS stream key pins, set and shown as MqttFingerprint1/2.
@@ -630,32 +658,37 @@ CommandStatus fingerprint(const CommandRequest& request, CommandOutput& output) 
 #endif
 
 CommandStatus dispatch_audio(const CommandRequest& request, CommandOutput& output) {
-    if (support::ascii_iequals(request.name, "I2SConfig"))
+    using Command = AudioCommand;
+    const auto command = find_command<Command>(kAudioCommands, request.name);
+    switch (command) {
+    case Command::I2SConfig:
         return configure(request, output);
 #if USE_BERRY_WEBCLIENT_TLS || USE_MQTT_TLS
-    if (support::ascii_iequals(request.name, "I2SFingerprint"))
+    case Command::I2SFingerprint:
         return fingerprint(request, output);
 #endif
-    const bool wr = support::ascii_iequals(request.name, "I2SWr");
-    const bool play = support::ascii_iequals(request.name, "I2SPlay");
-    const bool record = support::ascii_iequals(request.name, "I2SRec");
-    const bool loop = support::ascii_iequals(request.name, "I2SLoop");
-    const bool stream = support::ascii_iequals(request.name, "I2SStream");
-    const bool stop = support::ascii_iequals(request.name, "I2SStop");
-    const bool gain = support::ascii_iequals(request.name, "I2SGain");
-    const bool pause = support::ascii_iequals(request.name, "I2SPause");
-    const bool say = support::ascii_iequals(request.name, "I2SSay");
-    if (!wr && !play && !record && !loop && !stream && !stop && !gain && !pause && !say)
+    case Command::I2SWr:
+    case Command::I2SPlay:
+    case Command::I2SRec:
+    case Command::I2SLoop:
+    case Command::I2SStream:
+    case Command::I2SStop:
+    case Command::I2SGain:
+    case Command::I2SPause:
+    case Command::I2SSay:
+        break;
+    default: // I2STime goes through dispatch_audio_say_time()
         return CommandStatus::unknown;
-    const auto* name = wr       ? "I2SWr"
-                       : play   ? "I2SPlay"
-                       : record ? "I2SRec"
-                       : loop   ? "I2SLoop"
-                       : stop   ? "I2SStop"
-                       : gain   ? "I2SGain"
-                       : pause  ? "I2SPause"
-                       : say    ? "I2SSay"
-                                : "I2SStream";
+    }
+    const bool wr = command == Command::I2SWr;
+    const bool record = command == Command::I2SRec;
+    const bool loop = command == Command::I2SLoop;
+    const bool stream = command == Command::I2SStream;
+    const bool stop = command == Command::I2SStop;
+    const bool gain = command == Command::I2SGain;
+    const bool pause = command == Command::I2SPause;
+    const bool say = command == Command::I2SSay;
+    const char* const name = command_table_name(kAudioCommands, command);
     if (stop || gain || pause) {
         if (request.has_index)
             return CommandStatus::invalid;
@@ -752,9 +785,9 @@ CommandStatus dispatch_audio(const CommandRequest& request, CommandOutput& outpu
 
 CommandStatus dispatch_audio_say_time(
     const CommandRequest& request, const TimeService& time, CommandOutput& output) {
-    if (!support::ascii_iequals(request.name, "I2STime"))
-        return CommandStatus::unknown;
 #if USE_AUDIO_SAM && USE_TIME
+    if (find_command<AudioCommand>(kAudioCommands, request.name) != AudioCommand::I2STime)
+        return CommandStatus::unknown;
     if (request.has_index)
         return CommandStatus::invalid;
     const auto snapshot = time.snapshot(platform::monotonic_milliseconds());
@@ -774,6 +807,7 @@ CommandStatus dispatch_audio_say_time(
     config.loop = false;
     return response(output, "I2STime", audio::start_command(config), "Started");
 #else
+    (void)request;
     (void)time;
     (void)output;
     return CommandStatus::unknown;
