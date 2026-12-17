@@ -131,6 +131,33 @@ void store(std::uint8_t* at, const Pixel pixel, const bool rgbw) {
     at[2] = pixel.b;
 }
 
+Pixel load(const std::uint8_t* at, const bool rgbw) {
+    Pixel pixel{};
+    if (rgbw)
+        pixel.w = *at++;
+    pixel.r = at[0];
+    pixel.g = at[1];
+    pixel.b = at[2];
+    return pixel;
+}
+
+/** Waits up to kIdleWaitMilliseconds for a running frame to end. */
+Result wait_idle(State& s) {
+    auto idle = readiness(s);
+    for (unsigned waited = 0U; idle == Result::busy && waited < kIdleWaitMilliseconds; ++waited) {
+        platform::delay_microseconds(1000U);
+        idle = readiness(s);
+    }
+    return idle;
+}
+
+/** Sends the work buffer, or leaves it pending for poll() while a frame is in transfer. */
+Result queue(State& s) {
+    s.pending = true;
+    const auto result = show(s.handle);
+    return result == Result::busy ? Result::success : result;
+}
+
 /** Allocates the work and wire buffers for capacity pixels of the given layout; the wire buffer
  * holds wire_bytes, the native adapter's frame size for that layout. */
 bool allocate(const std::size_t capacity, const bool rgbw, std::uint8_t*& pixels, void*& allocation,
@@ -159,12 +186,7 @@ Result grow(State& s, const std::size_t count, const bool rgbw) {
         native::wire_size(count, rgbw, native::wire()) <= s.wire_bytes)
         return Result::success;
     const auto capacity = std::max(count, s.capacity);
-    auto idle = readiness(s);
-    for (unsigned waited = 0U; idle == Result::busy && waited < kIdleWaitMilliseconds; ++waited) {
-        platform::delay_microseconds(1000U);
-        idle = readiness(s);
-    }
-    if (idle != Result::success)
+    if (const auto idle = wait_idle(s); idle != Result::success)
         return idle;
     // The adapter buffer goes first, because it is the largest and the new one may need its room.
     if (const auto closed = native::close(s.port); closed != Result::success) {
@@ -339,9 +361,41 @@ Result frame(Handle h, const Pixel* pixels, std::size_t count) {
     const auto size = native::pixel_size(s->config.rgbw);
     for (std::size_t i = 0; i < count; ++i)
         store(s->pixels + i * size, pixels[i], s->config.rgbw);
-    s->pending = true;
-    const auto result = show(h);
-    return result == Result::busy ? Result::success : result;
+    return queue(*s);
+}
+
+Result write_pixels(
+    Handle h, const std::size_t index, const Pixel* pixels, const std::size_t count) {
+    auto* s = state(h);
+    if (!s || !s->config.managed || !pixels || !count || index >= s->config.count ||
+        count > s->config.count - index)
+        return Result::invalid_argument;
+    if (s->faulted)
+        return Result::failed;
+    const auto size = native::pixel_size(s->config.rgbw);
+    for (std::size_t i = 0; i < count; ++i)
+        store(s->pixels + (index + i) * size, pixels[i], s->config.rgbw);
+    return queue(*s);
+}
+
+Result read_pixel(Handle h, const std::size_t index, Pixel& out) {
+    const auto* s = state(h);
+    if (!s || !s->pixels || index >= s->config.count)
+        return Result::invalid_argument;
+    out = load(s->pixels + index * native::pixel_size(s->config.rgbw), s->config.rgbw);
+    return Result::success;
+}
+
+Result clear(Handle h) {
+    auto* s = state(h);
+    if (!s || !s->config.managed)
+        return Result::invalid_argument;
+    if (const auto idle = wait_idle(*s); idle != Result::success)
+        return idle;
+    std::fill_n(s->pixels, s->config.count * native::pixel_size(s->config.rgbw), std::uint8_t{});
+    if (const auto result = show(h); result != Result::success)
+        return result;
+    return wait_idle(*s);
 }
 
 Result busy(Handle h, bool& out) {

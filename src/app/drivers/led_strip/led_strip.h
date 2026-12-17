@@ -87,6 +87,14 @@ Result reserve(Handle, std::size_t count);
 Result configure(Handle, const Config&);
 /** @brief Queues a complete frame; accepted wire bytes stay immutable until drained. */
 Result frame(Handle, const Pixel*, std::size_t);
+/** @brief Writes a run of pixels into the work buffer and queues it; the other pixels stay, as
+ * Tasmota's Ws2812SetColor. */
+Result write_pixels(Handle, std::size_t index, const Pixel*, std::size_t count);
+/** @brief Reads one pixel of the work buffer, as Tasmota's Ws2812GetColor. */
+Result read_pixel(Handle, std::size_t index, Pixel&);
+/** @brief Sends a black frame at the current count and waits until it is out, as Tasmota's
+ * Pixels before the count changes. The work buffer is black afterwards. */
+Result clear(Handle);
 /** @brief Returns whether the native frame transfer is still in progress. */
 Result busy(Handle, bool&);
 /** @brief Returns the strip's work buffer without copying it. */
