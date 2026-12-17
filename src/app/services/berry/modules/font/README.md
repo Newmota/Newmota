@@ -35,3 +35,8 @@ still draws correctly, but decompresses them again.
 | `text(pixmat, text, x, y, color[, background])` | Draws with clipping and returns the x after the text. Without `background`, clear glyph pixels leave the matrix unchanged. |
 
 A malformed UTF-8 byte draws `?` and advances one byte. A character outside Latin-1 draws one `?`.
+
+Arguments are not type checked, as in Tasmota: a text or font name that is not a string is
+converted as by `str()`, and coordinates and colors must be integers. Errors report a font
+missing from this build, damaged font data, an unavailable font cache and a target that is not
+a valid `pixmat`.

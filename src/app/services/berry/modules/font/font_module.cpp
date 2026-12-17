@@ -169,10 +169,12 @@ struct Cache {
     }
 };
 
+/* Arguments are read as Tasmota reads them, without type or count checks: scripts are assumed
+ * correct. Only what keeps memory access in bounds, and what a script cannot know in advance,
+ * raises an error. */
+
 /** @brief `font(name)` selects an embedded font such as "8x16" and allocates its cache. */
 int Init(bvm* const vm) {
-    if (be_top(vm) != 2 || !be_isstring(vm, 2))
-        be_raise(vm, "type_error", "font(name)");
     const auto* const name = be_tostring(vm, 2);
     const FontData* found{};
     for (const auto& font : kFonts)
@@ -210,19 +212,15 @@ int Baseline(bvm* const vm) {
     be_return(vm);
 }
 
-/** @brief Reads the string argument as a byte range. */
+/** @brief Reads the text argument as a byte range; other values are converted as by str(). */
 void text_range(
     bvm* const vm, const int index, const std::uint8_t*& begin, const std::uint8_t*& end) {
-    if (!be_isstring(vm, index))
-        be_raise(vm, "type_error", "font expects a string");
     begin = reinterpret_cast<const std::uint8_t*>(be_tostring(vm, index));
     end = begin + be_strlen(vm, index);
 }
 
 /** @brief `measure(text)` returns the width of UTF-8 text in pixels. */
 int Measure(bvm* const vm) {
-    if (be_top(vm) != 2)
-        be_raise(vm, "type_error", "measure(text)");
     const auto& font = font_of(vm);
     const std::uint8_t *at{}, *end{};
     text_range(vm, 2, at, end);
@@ -237,19 +235,14 @@ int Measure(bvm* const vm) {
 
 /** @brief `text(pixmat, text, x, y, color[, background])` draws and returns the next x. */
 int Text(bvm* const vm) {
-    const int argc = be_top(vm);
-    if (argc != 6 && argc != 7)
-        be_raise(vm, "type_error", "text(pixmat, text, x, y, color[, background])");
+    const bool fill = be_top(vm) >= 7;
     const auto& font = font_of(vm);
     const std::uint8_t *at{}, *end{};
     text_range(vm, 3, at, end);
-    for (int index = 4; index <= argc; ++index)
-        if (!be_isint(vm, index))
-            be_raise(vm, "type_error", "font expects integer coordinates and colors");
     const std::int64_t y = be_toint(vm, 5);
     auto pen = static_cast<std::int64_t>(be_toint(vm, 4));
     const auto color = static_cast<std::uint32_t>(be_toint(vm, 6));
-    const auto background = argc == 7 ? static_cast<std::uint32_t>(be_toint(vm, 7)) : 0U;
+    const auto background = fill ? static_cast<std::uint32_t>(be_toint(vm, 7)) : 0U;
     const auto target = newmota::pixmat_buffer(vm, 2, true);
 
     be_getmember(vm, 1, ".cache");
@@ -267,7 +260,7 @@ int Text(bvm* const vm) {
             const auto* const block = cache.block(static_cast<int>(index / font.block_glyphs));
             newmota::pixmat_draw_glyph(target,
                 block + index % font.block_glyphs * glyph_bytes(font), font.width, font.height,
-                static_cast<int>(stride(font)), pen, y, color, argc == 7 ? &background : nullptr);
+                static_cast<int>(stride(font)), pen, y, color, fill ? &background : nullptr);
         }
         pen += font.width;
     }

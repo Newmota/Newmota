@@ -14,7 +14,14 @@ The class provides `width()`, `height()`, `pixel(x, y, rgb)`,
 `fill_rect(x, y, width, height, rgb)`, `refresh([partial])`, `power(on)`,
 `invert(enabled)`, `rotation(value)` and `brightness(value)`. Colors are
 24-bit `0xRRGGBB`. Rectangles clip to the panel; pixel writes outside its bounds
-are ignored. Buffered panels retain writes until `refresh()`; EPD refresh work
+are ignored.
+
+Arguments are not type checked, as in Tasmota: scripts must pass integers where the methods
+take numbers, and a real such as `10.0` gives a wrong value instead of an error. Colors use
+their low 24 bits, `rotation` takes its value modulo 4 and `brightness` keeps the low byte;
+`refresh`, `power` and `invert` take any value by Berry truth. Errors report what a script
+cannot know in advance: no panel loaded, an operation this panel does not support, a busy or
+timed-out panel, a failed allocation, and a `blit` source that is not a valid `pixmat`. Buffered panels retain writes until `refresh()`; EPD refresh work
 runs cooperatively through the application loop.
 
 With `USE_BERRY_PIXMAT`, `blit(source, x, y)` copies a whole [`pixmat`](../../services/berry/modules/pixmat/README.md)

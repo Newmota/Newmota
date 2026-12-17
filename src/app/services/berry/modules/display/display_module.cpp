@@ -45,15 +45,12 @@ const newmota::platform::display::Info& info(bvm* const vm) {
     return *current;
 }
 
-/** @brief Parses one bounded Berry integer argument. */
-std::int32_t integer(
-    bvm* const vm, const int index, const std::int32_t minimum, const std::int32_t maximum) {
-    if (!be_isint(vm, index))
-        be_raise(vm, "type_error", "display expects integer arguments");
-    const auto value = be_toint(vm, index);
-    if (value < minimum || value > maximum)
-        be_raise(vm, "value_error", "display argument out of range");
-    return static_cast<std::int32_t>(value);
+/* Arguments are read as Tasmota reads them, without type, range or count checks: scripts are
+ * assumed correct. Coordinates are clipped to the panel before any write. */
+
+/** @brief Reads an integer argument without a type check. */
+std::int32_t integer(bvm* const vm, const int index) {
+    return static_cast<std::int32_t>(be_toint(vm, index));
 }
 
 /** @brief Converts a 24-bit RGB value to the portable panel RGB565 format. */
@@ -82,8 +79,6 @@ void check(bvm* const vm, const newmota::platform::display::Result result) {
 
 /** @brief Constructs a lightweight handle to the process-wide display owner. */
 int Init(bvm* const vm) {
-    if (be_top(vm) != 1)
-        be_raise(vm, "type_error", "display() takes no arguments");
     (void)info(vm);
     be_return_nil(vm);
 }
@@ -102,14 +97,11 @@ int Height(bvm* const vm) {
 
 /** @brief Writes one clipped RGB pixel to the retained panel. */
 int Pixel(bvm* const vm) {
-    if (be_top(vm) != 4)
-        be_raise(vm, "type_error", "pixel(x, y, rgb)");
     const auto& panel = info(vm);
-    const auto x = integer(vm, 2, -32768, 32767);
-    const auto y = integer(vm, 3, -32768, 32767);
-    const auto color = static_cast<std::uint32_t>(integer(vm, 4, 0, 0x00ffffff));
+    const auto x = integer(vm, 2);
+    const auto y = integer(vm, 3);
     if (x >= 0 && y >= 0 && x < panel.width && y < panel.height) {
-        const auto pixel = rgb565(color);
+        const auto pixel = rgb565(static_cast<std::uint32_t>(integer(vm, 4)));
         check(vm, newmota::platform::display::write(static_cast<std::uint16_t>(x),
                       static_cast<std::uint16_t>(y), 1U, 1U, &pixel, 1U));
     }
@@ -118,17 +110,13 @@ int Pixel(bvm* const vm) {
 
 /** @brief Fills a clipped rectangle in bounded horizontal chunks. */
 int FillRect(bvm* const vm) {
-    if (be_top(vm) != 6)
-        be_raise(vm, "type_error", "fill_rect(x, y, width, height, rgb)");
     const auto& panel = info(vm);
-    const auto x = integer(vm, 2, -32768, 32767);
-    const auto y = integer(vm, 3, -32768, 32767);
-    const auto width = integer(vm, 4, 0, 65535);
-    const auto height = integer(vm, 5, 0, 65535);
-    const auto color = static_cast<std::uint32_t>(integer(vm, 6, 0, 0x00ffffff));
-    if (width == 0 || height == 0)
-        be_return_nil(vm);
+    const auto x = integer(vm, 2);
+    const auto y = integer(vm, 3);
+    const auto width = integer(vm, 4);
+    const auto height = integer(vm, 5);
 
+    // 64-bit edges: an empty or negative size leaves nothing to fill.
     const auto left = std::max<std::int64_t>(0, x);
     const auto top = std::max<std::int64_t>(0, y);
     const auto right = std::min<std::int64_t>(panel.width, static_cast<std::int64_t>(x) + width);
@@ -136,7 +124,7 @@ int FillRect(bvm* const vm) {
     if (left >= right || top >= bottom)
         be_return_nil(vm);
 
-    const auto pixel = rgb565(color);
+    const auto pixel = rgb565(static_cast<std::uint32_t>(integer(vm, 6)));
     for (std::size_t index = 0; index < fill_pixels.size(); ++index)
         fill_pixels[index] = pixel;
     for (auto row = top; row < bottom; ++row) {
@@ -169,11 +157,9 @@ std::uint16_t source_pixel(const newmota::PixmatBuffer& source, const int x, con
 
 /** @brief Copies a clipped pixmat to the panel in tiles of at most one pixel chunk. */
 int Blit(bvm* const vm) {
-    if (be_top(vm) != 4)
-        be_raise(vm, "type_error", "blit(pixmat, x, y)");
     const auto& panel = info(vm);
-    const auto x = integer(vm, 3, -32768, 32767);
-    const auto y = integer(vm, 4, -32768, 32767);
+    const auto x = integer(vm, 3);
+    const auto y = integer(vm, 4);
     const auto source = newmota::pixmat_buffer(vm, 2);
 
     const auto left = std::max<std::int64_t>(0, x);
@@ -208,8 +194,6 @@ int Blit(bvm* const vm) {
 
 /** @brief Returns bytes mapped onto a monochrome panel's frame memory, or nil without one. */
 int Framebuffer(bvm* const vm) {
-    if (be_top(vm) != 1)
-        be_raise(vm, "type_error", "framebuffer() takes no arguments");
     (void)info(vm);
     newmota::platform::display::Framebuffer frame;
     if (!newmota::platform::display::framebuffer(frame))
@@ -224,23 +208,13 @@ int Framebuffer(bvm* const vm) {
 
 /** @brief Requests a full EPD refresh or a coalesced partial refresh. */
 int Refresh(bvm* const vm) {
-    if (be_top(vm) > 2)
-        be_raise(vm, "type_error", "refresh([partial])");
-    bool partial = false;
-    if (be_top(vm) == 2) {
-        if (!be_isbool(vm, 2))
-            be_raise(vm, "type_error", "refresh partial expects bool");
-        partial = be_tobool(vm, 2);
-    }
     (void)info(vm);
-    check(vm, newmota::platform::display::refresh(partial));
+    check(vm, newmota::platform::display::refresh(be_top(vm) >= 2 && be_tobool(vm, 2)));
     be_return_nil(vm);
 }
 
 /** @brief Changes panel power using the descriptor's configured controls. */
 int Power(bvm* const vm) {
-    if (be_top(vm) != 2 || !be_isbool(vm, 2))
-        be_raise(vm, "type_error", "power(on) expects bool");
     (void)info(vm);
     check(vm, newmota::platform::display::power(be_tobool(vm, 2)));
     be_return_nil(vm);
@@ -248,38 +222,28 @@ int Power(bvm* const vm) {
 
 /** @brief Changes panel color inversion. */
 int Invert(bvm* const vm) {
-    if (be_top(vm) != 2 || !be_isbool(vm, 2))
-        be_raise(vm, "type_error", "invert(enabled) expects bool");
     (void)info(vm);
     check(vm, newmota::platform::display::invert(be_tobool(vm, 2)));
     be_return_nil(vm);
 }
 
-/** @brief Selects one of the four logical display rotations. */
+/** @brief Selects one of the four logical display rotations, the value taken modulo 4. */
 int Rotation(bvm* const vm) {
-    if (be_top(vm) != 2)
-        be_raise(vm, "type_error", "rotation(value)");
     (void)info(vm);
-    check(
-        vm, newmota::platform::display::rotation(static_cast<std::uint8_t>(integer(vm, 2, 0, 3))));
+    check(vm, newmota::platform::display::rotation(static_cast<std::uint8_t>(integer(vm, 2) & 3)));
     be_return_nil(vm);
 }
 
-/** @brief Sets panel brightness on its retained backlight output. */
+/** @brief Sets panel brightness on its retained backlight output, keeping the low byte. */
 int Brightness(bvm* const vm) {
-    if (be_top(vm) != 2)
-        be_raise(vm, "type_error", "brightness(value)");
     (void)info(vm);
-    check(vm,
-        newmota::platform::display::brightness(static_cast<std::uint8_t>(integer(vm, 2, 0, 255))));
+    check(vm, newmota::platform::display::brightness(static_cast<std::uint8_t>(integer(vm, 2))));
     be_return_nil(vm);
 }
 
 #if USE_UNIVERSAL_TOUCH
 /** @brief Returns cached logical [x,y] while pressed, or nil without touching the bus. */
 int Touch(bvm* const vm) {
-    if (be_top(vm) != 1)
-        be_raise(vm, "type_error", "touch() takes no arguments");
     (void)info(vm);
     const auto sample = newmota::platform::display::touch_state();
     if (!sample.available || !sample.healthy || !sample.pressed)

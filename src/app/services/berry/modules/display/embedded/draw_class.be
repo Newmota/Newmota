@@ -57,7 +57,6 @@ class draw
   end
 
   static def circle(pm, cx, cy, radius, color)
-    if radius < 0 return end
     var x = radius
     var y = 0
     var error = 1 - radius
