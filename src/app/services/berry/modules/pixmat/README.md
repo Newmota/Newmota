@@ -28,7 +28,21 @@ Constructors:
 
 Dimensions must be positive, `bpp` is bytes per pixel from 1 through 4 or 0 for one
 bit per pixel, and `serpentine` is a boolean (default false). Allocations obey the
-Berry VM bytes limit and available heap. Formats are 1-bit (0), grayscale (1), packed
+Berry VM bytes limit and available heap.
+
+As in Tasmota, the public member `_buf` holds the Berry `bytes` behind the matrix: the
+wrapped bytes, or the matrix's own bytes when it allocated them (Tasmota leaves `_buf` nil
+then). It is the storage itself, not a copy, in physical order, so serpentine matrices show
+reversed odd rows. `deinit()` sets it to nil.
+
+Arguments are not type checked, as in Tasmota: scripts must pass integers where the methods
+take numbers. Numbers are read as Berry integers without conversion, so a real such as `120.0`
+gives a wrong value instead of an error. Brightness, saturation, value, tint channels, alpha,
+fade and blur amounts, palette indices and `clear` bytes keep their low byte; `scroll` takes
+the direction modulo 4. Only what keeps memory access in bounds raises an error: dimensions and
+`bpp` at construction, a matrix whose `_buf` is not bytes of the required length, a read-only
+destination, an unsupported `blit` conversion or `mix` between different `bpp`, a `scroll`
+source of another size, glyph geometry that does not fit, and a palette shorter than one entry. Formats are 1-bit (0), grayscale (1), packed
 two-channel (2), RGB `0xRRGGBB` (3), and RGBW `0xWWRRGGBB` (4). Packed colors are stored
 big-endian, so an RGBW pixel holds W R G B, the layout of an RGBW `led_strip` buffer, of
 Tasmota's `Leds` and of WLED's 32-bit colors. An RGB color `0xRRGGBB` is the same color with
@@ -37,16 +51,14 @@ white 0 in an RGBW matrix.
 The 1-bit format uses the layout of monochrome panels, so a 128x64 frame takes 1 KB and
 a matrix can wrap `display.framebuffer()`. Each byte is a column of eight rows with the
 top row in bit 0, and pages of `width` bytes follow each other. A nonzero color sets a
-pixel and `get` returns 0 or 1. It cannot be serpentine. `clear(byte)` writes whole
+pixel and `get` returns 0 or 1. A serpentine flag is ignored. `clear(byte)` writes whole
 storage bytes, so 255 sets every pixel.
-Calling `init(...)` on an initialized matrix raises an error. Call `deinit()`
-before initializing that instance again.
+Calling `init(...)` again replaces the storage and layout.
 
 Methods:
 
 | Method | Behavior |
 | --- | --- |
-| `buffer()` | Returns the retained Berry bytes object without copying, or nil after `deinit()`. It exposes physical storage order, including reversed odd rows for serpentine matrices. Changes to these bytes affect the matrix directly. |
 | `width()`, `height()` | Returns the matrix size in pixels. |
 | `get(x,y)` | Returns packed pixel integer; outside the matrix returns nil. Four-channel integers may be signed. |
 | `set(x,y,color[,brightness])` | Writes a packed color; outside the matrix does nothing. |
@@ -54,21 +66,21 @@ Methods:
 | `clear([byte])` | Fills every stored byte with 0–255, default 0. |
 | `blit(source,dx,dy[,brightness[,tint[,transparent]]])` | Copies a matrix with clipping. Matching formats copy every pixel, including zero, unless `transparent` is true: then source pixels whose stored bytes are all zero leave the destination unchanged, which suits colour icons on a black background. A nil `brightness` or `tint` keeps the colours, so `blit(icon,x,y,nil,nil,true)` draws an icon unchanged. Grayscale or 1-bit to a different format skips zero pixels and expands nonzero luminance into every destination channel before tint/brightness, except that white stays zero in RGBW without a tint; a set 1-bit pixel counts as 255. Between 1-bit matrices, brightness 0 or tint 0 clears the copied pixels. Other conversions, including anything into 1-bit from another format, raise an error. |
 | `blit(bits,width,height,dx,dy,color[,stride])` | Draws a packed MSB-first glyph with clipping; set bits write color and zero bits leave the destination unchanged. Default stride is `ceil(width/8)` bytes. Explicit stride must be at least this large. Only the bytes through the last used byte of the final row are required. No expanded glyph buffer is allocated. |
-| `scroll(direction[,source])` | Moves by one pixel: 0 up, 1 left, 2 down, 3 right. Without source, wraps the outgoing edge. With a separate source, takes its opposite edge; dimensions and bpp must match. |
+| `scroll(direction[,source])` | Moves by one pixel: 0 up, 1 left, 2 down, 3 right (direction modulo 4). Without source, or with anything but a matrix as source, wraps the outgoing edge, as in Tasmota. With a separate matrix, takes its opposite edge; dimensions and bpp must match. |
 | `fill(color[,x,y,width,height])` | Writes a packed color into every pixel, or into a rectangle clipped to the matrix. A 1-bit matrix sets pixels for a nonzero color. |
-| `palette(pal,start,step[,brightness])` | RGB and RGBW only. Pixel `i`, counted row by row in logical order, gets palette index `(start + i*step) & 0xFF`. |
+| `palette(pal,start,step[,brightness])` | For RGB and RGBW. Pixel `i`, counted row by row in logical order, gets palette index `(start + i*step) & 0xFF`. |
 | `palette(pal,index_bytes[,brightness])` | As above, with one index byte per pixel in the same order; the bytes must cover every pixel. |
 | `fade(amount[,color])` | Moves every stored byte toward black, or toward the packed color, as WLED's `color_fade`: each keeps `(256-amount)/256` of its distance, rounded toward the target, so repeated fades reach it. 0 keeps the matrix, 255 reaches the target. WLED's `fadeToBlackBy(f)` is `fade(f+1)` for f 1–254; f 0 and 255 are `fade(f)`. |
 | `blur(amount)` | WLED's blur: each pixel keeps `255-amount` and passes `amount/2` (in 256ths) to each neighbour, along rows and then, with more than one row, along columns. As in WLED, amounts above about 215 make alternating patterns. |
 | `mix(source,alpha[,add])` | Blends a matrix of the same bpp into this one, `alpha` 0–255 being the source share, over the common top-left area. With `add` true it adds the source scaled by `alpha`, saturating at 255. Overlapping views follow the `blit` rule. |
-| `deinit()` | Releases the retained buffer reference. Repeated calls are harmless; drawing raises an error until reinitialized. |
+| `deinit()` | Sets `_buf` to nil. Repeated calls are harmless; drawing raises an error until reinitialized. |
 
 `fade`, `blur` and `mix` work on every stored byte of matrices with 1 to 4 bytes per pixel and
-raise an error on a 1-bit matrix.
+leave a 1-bit matrix unchanged.
 
 Palettes use the format of Tasmota's `rich_palette` and WLED's gradient palettes: 4-byte
-entries of position, red, green and blue, at most 256 of them (more would overflow the tick
-arithmetic, and positions only reach 255). A single entry gives that colour everywhere. Positions run from 0 to 255;
+entries of position, red, green and blue; trailing bytes short of an entry are ignored, and
+positions only reach 255. A single entry gives that colour everywhere. Positions run from 0 to 255;
 when the first position is not zero, each position byte is instead the length of its segment
 in ticks, scaled to 0–255, as in Tasmota. Colors between two entries are interpolated linearly
 with Tasmota's rounding; indices are not wrapped between the last and first entry. A nil
@@ -86,8 +98,7 @@ frame.fade(32)
 
 Brightness and tint multiply each channel on a 0–255 scale; 255 preserves the
 channel exactly. Matrix self-blits preserve the source pixels across overlapping
-moves. Overlapping wrapped views require identical dimensions, format, storage
-start, and serpentine layout; other overlaps raise an error. Packed glyph bytes
-must not overlap the destination framebuffer. Read-only bytes cannot be wrapped
-as mutable framebuffers. Native drawing loops allocate no temporary frame or
+moves. Overlapping wrapped views with different dimensions, format, storage start or
+serpentine layout stay in bounds but give mixed pixels, as do glyph bytes that overlap
+the destination. Read-only bytes cannot be wrapped as mutable framebuffers. Native drawing loops allocate no temporary frame or
 per-pixel Berry objects.

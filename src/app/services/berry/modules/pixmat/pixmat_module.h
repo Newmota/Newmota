@@ -59,7 +59,8 @@ struct PixmatBuffer {
 
 /** @brief Resolves a Berry \c pixmat argument, raising a Berry error if invalid.
  *
- *  The address stays valid until Berry code runs or allocates again.
+ *  There is no class check: the value must hold a valid layout and \c _buf bytes long enough for
+ *  it. The address stays valid until Berry code runs or allocates again.
  *
  *  @param vm Berry virtual machine holding the value.
  *  @param index Stack index of the pixmat instance.

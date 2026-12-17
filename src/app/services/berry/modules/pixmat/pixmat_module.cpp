@@ -26,19 +26,17 @@ namespace {
 
 using Matrix = newmota::PixmatBuffer;
 
-/** @brief Reads an integer argument or raises a Berry type error. */
-bint integer(bvm* vm, int at) {
-    if (!be_isint(vm, at))
-        be_raise(vm, "type_error", "pixmat expects integer arguments");
-    return be_toint(vm, at);
+/* Arguments are read as Tasmota reads them, without type or range checks: scripts are assumed
+ * correct. Only what keeps memory access in bounds is checked. */
+
+/** @brief Reads an integer argument without a type check. */
+int arg(bvm* vm, int at) {
+    return static_cast<int>(be_toint(vm, at));
 }
 
-/** @brief Reads and bounds an integer argument. */
-int bounded(bvm* vm, int at, int low, int high) {
-    const auto value = integer(vm, at);
-    if (value < low || value > high)
-        be_raise(vm, "value_error", "pixmat argument out of range");
-    return static_cast<int>(value);
+/** @brief Reads an 8-bit argument, keeping its low byte as Tasmota's casts do. */
+int byte_arg(bvm* vm, int at) {
+    return static_cast<std::uint8_t>(be_toint(vm, at));
 }
 
 /** @brief Stores an integer-valued hidden field on a pixmat instance. */
@@ -57,17 +55,6 @@ std::size_t dimensions(bvm* vm, int w, int h, int bpp) {
     if (need > static_cast<std::uint64_t>(std::numeric_limits<int>::max()))
         be_raise(vm, "value_error", "invalid pixmat dimensions or bpp (0..4)");
     return static_cast<std::size_t>(need);
-}
-
-/** @brief Confirms that a Berry value is an instance of the pixmat class. */
-void class_check(bvm* vm, int at) {
-    if (!be_isinstance(vm, at))
-        be_raise(vm, "type_error", "expected pixmat instance");
-    be_getglobal(vm, "pixmat");
-    const bool valid = be_isderived(vm, at);
-    be_pop(vm, 1);
-    if (!valid)
-        be_raise(vm, "type_error", "expected pixmat instance");
 }
 
 /** @brief Validates a Berry bytes buffer and returns its current address.
@@ -123,32 +110,26 @@ void store_layout(bvm* vm, int w, int h, int bpp, int serp) {
 
 /** @brief Resolves matrix layout and the current backing buffer address.
  *
- *  Other matrix arguments are checked by class first. A receiver is checked by class only when its
- *  layout fields are not both integers, which the hot path skips. Both resolve the buffer every
- *  call, because the retained bytes may be resized, closed or re-pointed between calls.
+ *  There is no class check: whatever the value holds, the layout must pass dimensions() and
+ *  \c _buf must be bytes at least that long. The buffer is resolved every call, because the
+ *  bytes may be resized, closed or replaced between calls.
  */
-Matrix matrix(bvm* vm, int at, bool write, bool receiver = false) {
+Matrix matrix(bvm* vm, int at, bool write) {
     at = be_absindex(vm, at);
-    if (!receiver || !be_isinstance(vm, at))
-        class_check(vm, at);
     be_getmember(vm, at, ".w");
     be_getmember(vm, at, ".h");
-    /* Missing fields name a foreign receiver, nil ones a matrix whose init did not complete. */
-    if (receiver && !(be_isint(vm, -2) && be_isint(vm, -1)))
-        class_check(vm, at);
-    const int limit = std::numeric_limits<int>::max();
-    const int w = bounded(vm, -2, -limit, limit);
-    const int h = bounded(vm, -1, 0, limit);
+    const int w = arg(vm, -2), h = arg(vm, -1);
     be_pop(vm, 2);
     const bool beside_width = w >= 0;
     const int format = (beside_width ? w : h) & ((1 << kFormatBits) - 1);
     Matrix m;
-    m.width = beside_width ? w >> kFormatBits : -w;
+    // Negated as unsigned: a foreign value may hold INT_MIN, which dimensions() then refuses.
+    m.width = beside_width ? w >> kFormatBits : static_cast<int>(0U - static_cast<unsigned>(w));
     m.height = beside_width ? h : h >> kFormatBits;
     m.bpp = format >> 1;
     m.serpentine = (format & 1) != 0;
     const auto need = dimensions(vm, m.width, m.height, m.bpp);
-    be_getmember(vm, at, ".buf");
+    be_getmember(vm, at, "_buf");
     m.data = const_cast<std::uint8_t*>(bytes(vm, -1, need, write));
     be_pop(vm, 1);
     return m;
@@ -189,44 +170,30 @@ bool inside(const Matrix& m, bint x, bint y) {
     return x >= 0 && x < m.width && y >= 0 && y < m.height;
 }
 
-/** @brief Initializes owned, wrapped, or bitplane-backed matrix storage. */
+/** @brief Initializes owned, wrapped, or bitplane-backed matrix storage in \c _buf.
+ *
+ *  As in Tasmota, \c _buf holds the wrapped bytes; an owned matrix keeps its Berry bytes there too.
+ */
 int Init(bvm* vm) {
     const int argc = be_top(vm);
-    be_getmember(vm, 1, ".buf");
-    const bool initialized = !be_isnil(vm, -1);
-    be_pop(vm, 1);
-    if (initialized)
-        be_raise(vm, "runtime_error", "deinit pixmat before reinitializing");
     const bool external = argc >= 2 && be_isbytes(vm, 2);
     const bool bitplane = external && argc == 3;
-    int w{}, h{}, bpp{}, serp{};
+    int w{}, h{}, bpp{1}, serp{};
     std::size_t length{};
-    const std::uint8_t* bits{};
-    int stride{};
     if (bitplane) {
-        stride = bounded(vm, 3, 1, std::numeric_limits<int>::max() / 8);
-        bits = static_cast<const std::uint8_t*>(be_tobytes(vm, 2, &length));
-        if (!length || length % static_cast<unsigned>(stride) ||
-            length / static_cast<unsigned>(stride) >
-                static_cast<unsigned>(std::numeric_limits<int>::max()))
+        const auto stride = be_toint(vm, 3);
+        (void)be_tobytes(vm, 2, &length);
+        if (stride < 1 || stride > std::numeric_limits<int>::max() / 8 ||
+            length % static_cast<std::size_t>(stride))
             be_raise(vm, "value_error", "invalid bitplane dimensions");
-        w = stride * 8;
-        h = static_cast<int>(length / static_cast<unsigned>(stride));
-        bpp = 1;
+        w = static_cast<int>(stride) * 8;
+        h = static_cast<int>(length / static_cast<std::size_t>(stride));
     } else {
         const int first = external ? 3 : 2;
-        if (argc != first + 2 && argc != first + 3)
-            be_raise(vm, "type_error", "pixmat([bytes,]width,height,bpp[,serpentine])");
-        w = bounded(vm, first, 1, std::numeric_limits<int>::max());
-        h = bounded(vm, first + 1, 1, std::numeric_limits<int>::max());
-        bpp = bounded(vm, first + 2, 0, 4);
-        if (argc == first + 3) {
-            if (!be_isbool(vm, argc))
-                be_raise(vm, "type_error", "serpentine expects bool");
-            serp = be_tobool(vm, argc) ? 1 : 0;
-            if (serp && !bpp)
-                be_raise(vm, "value_error", "1-bit pixmat cannot be serpentine");
-        }
+        w = arg(vm, first);
+        h = arg(vm, first + 1);
+        bpp = arg(vm, first + 2);
+        serp = argc > first + 2 && be_tobool(vm, first + 3) ? 1 : 0;
     }
     const auto need = dimensions(vm, w, h, bpp);
     if (external && !bitplane) {
@@ -234,15 +201,15 @@ int Init(bvm* vm) {
         be_pushvalue(vm, 2);
     } else {
         be_pushbytes(vm, nullptr, need);
-        auto* data = const_cast<std::uint8_t*>(bytes(vm, -1, need, true));
+        auto* data = const_cast<std::uint8_t*>(bytes(vm, -1, need, false));
         if (bitplane) {
-            /* Re-resolve source storage because allocation may invoke the collector. */
-            bits = static_cast<const std::uint8_t*>(be_tobytes(vm, 2, &length));
+            /* Resolve source storage after the allocation, which may invoke the collector. */
+            const auto* bits = static_cast<const std::uint8_t*>(be_tobytes(vm, 2, &length));
             for (std::size_t i = 0; i < need; ++i)
                 data[i] = (bits[i / 8] & (0x80U >> (i & 7U))) ? 255 : 0;
         }
     }
-    be_setmember(vm, 1, ".buf");
+    be_setmember(vm, 1, "_buf");
     be_pop(vm, 1);
     store_layout(vm, w, h, bpp, serp);
     be_return_nil(vm);
@@ -251,37 +218,27 @@ int Init(bvm* vm) {
 /** @brief Releases the instance's reference to its framebuffer. */
 int Deinit(bvm* vm) {
     be_pushnil(vm);
-    be_setmember(vm, 1, ".buf");
+    be_setmember(vm, 1, "_buf");
     be_pop(vm, 1);
     be_return_nil(vm);
 }
 
-/** @brief Returns the retained Berry bytes object without copying it. */
-int Buffer(bvm* vm) {
-    if (be_top(vm) != 1)
-        be_raise(vm, "type_error", "buffer()");
-    be_getmember(vm, 1, ".buf");
-    be_return(vm);
-}
-
 /** @brief Returns the logical matrix width. */
 int Width(bvm* vm) {
-    be_pushint(vm, matrix(vm, 1, false, true).width);
+    be_pushint(vm, matrix(vm, 1, false).width);
     be_return(vm);
 }
 
 /** @brief Returns the logical matrix height. */
 int Height(bvm* vm) {
-    be_pushint(vm, matrix(vm, 1, false, true).height);
+    be_pushint(vm, matrix(vm, 1, false).height);
     be_return(vm);
 }
 
 /** @brief Reads a packed pixel, returning nil outside the matrix bounds. */
 int Get(bvm* vm) {
-    if (be_top(vm) != 3)
-        be_raise(vm, "type_error", "get(x,y)");
-    const auto x = integer(vm, 2), y = integer(vm, 3);
-    const auto m = matrix(vm, 1, false, true);
+    const auto x = be_toint(vm, 2), y = be_toint(vm, 3);
+    const auto m = matrix(vm, 1, false);
     if (!inside(m, x, y))
         be_return_nil(vm);
     if (!m.bpp) {
@@ -299,33 +256,26 @@ int Get(bvm* vm) {
 /** @brief Writes a packed color or HSV value to one logical pixel. */
 int Set(bvm* vm) {
     const int argc = be_top(vm);
-    if (argc < 4 || argc > 7)
-        be_raise(vm, "type_error", "set(x,y,color[,brightness]) or set(x,y,h,s,v[,brightness])");
-    const auto x = integer(vm, 2), y = integer(vm, 3);
-    const auto m = matrix(vm, 1, true, true);
+    const auto x = be_toint(vm, 2), y = be_toint(vm, 3);
+    const auto m = matrix(vm, 1, true);
     std::uint8_t p[4]{};
-    const int bri = argc == 5 || argc == 7 ? bounded(vm, argc, 0, 255) : 255;
+    const int bri = argc == 5 || argc == 7 ? byte_arg(vm, argc) : 255;
     if (!m.bpp) {
-        bool on{};
-        if (argc <= 5) {
-            on = integer(vm, 4) != 0 && bri != 0;
-        } else {
-            (void)integer(vm, 4);
-            (void)bounded(vm, 5, 0, 255);
-            on = scale(static_cast<std::uint8_t>(bounded(vm, 6, 0, 255)), bri) != 0;
-        }
+        const bool on = argc <= 5 ? be_toint(vm, 4) != 0 && bri != 0
+                                  : scale(static_cast<std::uint8_t>(byte_arg(vm, 6)), bri) != 0;
         if (inside(m, x, y))
             m.put_bit(static_cast<int>(x), static_cast<int>(y), on);
         be_return_nil(vm);
     }
     if (argc <= 5)
-        unpack(static_cast<std::uint32_t>(integer(vm, 4)), m.bpp, p);
+        unpack(static_cast<std::uint32_t>(be_toint(vm, 4)), m.bpp, p);
     else {
-        auto hue = integer(vm, 4) % 360;
+        // Wrapped into 0..359, which keeps the sector index of hsv_rgb() in its table.
+        auto hue = be_toint(vm, 4) % 360;
         if (hue < 0)
             hue += 360;
-        const int sat = bounded(vm, 5, 0, 255), val = bounded(vm, 6, 0, 255);
-        const auto v = static_cast<std::uint8_t>(val);
+        const int sat = byte_arg(vm, 5);
+        const auto v = static_cast<std::uint8_t>(byte_arg(vm, 6));
         if (m.bpp <= 2) {
             p[0] = v;
             p[1] = v;
@@ -344,10 +294,8 @@ int Set(bvm* vm) {
 
 /** @brief Fills every matrix byte with one value. */
 int Clear(bvm* vm) {
-    if (be_top(vm) > 2)
-        be_raise(vm, "type_error", "clear([byte])");
-    const int value = be_top(vm) == 2 ? bounded(vm, 2, 0, 255) : 0;
-    const auto m = matrix(vm, 1, true, true);
+    const int value = be_top(vm) >= 2 ? byte_arg(vm, 2) : 0;
+    const auto m = matrix(vm, 1, true);
     std::memset(m.data, value, m.size());
     be_return_nil(vm);
 }
@@ -360,7 +308,8 @@ struct Region {
 /** @brief Clips a source rectangle against the destination matrix bounds. */
 Region clip(const Matrix& dest, int sw, int sh, bint dx, bint dy) {
     Region r;
-    if (dx >= dest.width || dy >= dest.height || dx <= -static_cast<bint>(sw) ||
+    // Unchecked sizes: an empty or negative source draws nothing.
+    if (sw < 1 || sh < 1 || dx >= dest.width || dy >= dest.height || dx <= -static_cast<bint>(sw) ||
         dy <= -static_cast<bint>(sh))
         return r;
     r.sx = dx < 0 ? static_cast<int>(-dx) : 0;
@@ -375,45 +324,35 @@ Region clip(const Matrix& dest, int sw, int sh, bint dx, bint dy) {
 /** @brief Blits a matrix or draws an MSB-first packed glyph with clipping. */
 int Blit(bvm* vm) {
     const int argc = be_top(vm);
-    const bool glyph = argc >= 2 && be_isbytes(vm, 2);
-    if (glyph) {
-        if (argc != 7 && argc != 8)
-            be_raise(vm, "type_error", "blit(bytes,width,height,dx,dy,color[,stride])");
-        const int w = bounded(vm, 3, 1, std::numeric_limits<int>::max());
-        const int h = bounded(vm, 4, 1, std::numeric_limits<int>::max());
-        const auto dx = integer(vm, 5), dy = integer(vm, 6);
-        const auto color = static_cast<std::uint32_t>(integer(vm, 7));
+    if (argc >= 2 && be_isbytes(vm, 2)) {
+        const int w = arg(vm, 3), h = arg(vm, 4);
         const int rowbytes = w / 8 + (w % 8 != 0 ? 1 : 0);
-        const int stride =
-            argc == 8 ? bounded(vm, 8, rowbytes, std::numeric_limits<int>::max()) : rowbytes;
+        const int stride = argc >= 8 ? arg(vm, 8) : rowbytes;
+        // The glyph must fit its bytes: positive size and rows at least rowbytes apart.
+        if (w < 1 || h < 1 || stride < rowbytes)
+            be_raise(vm, "value_error", "invalid glyph geometry");
         const auto required = static_cast<std::uint64_t>(h - 1) * static_cast<unsigned>(stride) +
                               static_cast<unsigned>(rowbytes);
         if (required > std::numeric_limits<std::size_t>::max())
             be_raise(vm, "value_error", "glyph size overflow");
-        const auto m = matrix(vm, 1, true, true);
+        const auto m = matrix(vm, 1, true);
         const auto* bits = bytes(vm, 2, static_cast<std::size_t>(required), false);
-        const auto a = reinterpret_cast<std::uintptr_t>(m.data),
-                   b = reinterpret_cast<std::uintptr_t>(bits);
-        if (a <= b ? b - a < m.size() : a - b < required)
-            be_raise(vm, "value_error", "glyph and destination buffers overlap");
-        newmota::pixmat_draw_glyph(m, bits, w, h, stride, dx, dy, color, nullptr);
+        newmota::pixmat_draw_glyph(m, bits, w, h, stride, be_toint(vm, 5), be_toint(vm, 6),
+            static_cast<std::uint32_t>(be_toint(vm, 7)), nullptr);
         be_return_nil(vm);
     }
-    if (argc < 4 || argc > 7 || (argc == 7 && !be_isbool(vm, 7)))
-        be_raise(vm, "type_error", "blit(pixmat,dx,dy[,brightness[,tint[,transparent]]])");
-    const auto dx = integer(vm, 3), dy = integer(vm, 4);
+    const auto dx = be_toint(vm, 3), dy = be_toint(vm, 4);
     // A nil brightness or tint keeps the colors, as in Tasmota.
-    const int bri = argc >= 5 && !be_isnil(vm, 5) ? bounded(vm, 5, 0, 255) : 255;
+    const int bri = argc >= 5 && !be_isnil(vm, 5) ? byte_arg(vm, 5) : 255;
     const bool tinted = argc >= 6 && !be_isnil(vm, 6);
-    const bool transparent = argc == 7 && be_tobool(vm, 7);
-    const auto color = tinted ? static_cast<std::uint32_t>(integer(vm, 6)) : 0U;
-    const auto dest = matrix(vm, 1, true, true), src = matrix(vm, 2, false);
+    const bool transparent = argc >= 7 && be_tobool(vm, 7);
+    const auto color = tinted ? static_cast<std::uint32_t>(be_toint(vm, 6)) : 0U;
+    const auto dest = matrix(vm, 1, true), src = matrix(vm, 2, false);
+    // Other conversions would read past a source pixel, as Tasmota also refuses them.
     if (dest.bpp != src.bpp && (src.bpp > 1 || !dest.bpp))
         be_raise(vm, "value_error", "unsupported pixmat bpp conversion");
+    // Shared storage is copied in a safe order; differing layouts over it give mixed pixels.
     const bool alias = overlap(dest, src);
-    if (alias && (dest.data != src.data || dest.width != src.width || dest.height != src.height ||
-                     dest.bpp != src.bpp || dest.serpentine != src.serpentine))
-        be_raise(vm, "value_error", "overlapping pixmat views require identical layouts");
     const auto r = clip(dest, src.width, src.height, dx, dy);
     std::uint8_t tint[4]{}, p[4]{};
     unpack(color, dest.bpp, tint);
@@ -478,17 +417,20 @@ int Blit(bvm* vm) {
 
 /** @brief Scrolls one pixel, wrapping the edge or taking it from a source. */
 int Scroll(bvm* vm) {
-    const int argc = be_top(vm);
-    if (argc < 2 || argc > 3)
-        be_raise(vm, "type_error", "scroll(direction[,source])");
-    const int dir = bounded(vm, 2, 0, 3);
-    const auto d = matrix(vm, 1, true, true);
-    const auto s = argc == 3 && !be_isnil(vm, 3) ? matrix(vm, 3, false) : d;
+    const int dir = arg(vm, 2) & 3;
+    const auto d = matrix(vm, 1, true);
+    // As in Tasmota, anything but a matrix as source wraps the outgoing edge.
+    bool source = false;
+    if (be_top(vm) >= 3) {
+        be_getmember(vm, 3, ".w");
+        source = be_isint(vm, -1);
+        be_pop(vm, 1);
+    }
+    const auto s = source ? matrix(vm, 3, false) : d;
+    // A smaller source would be read past its end.
     if (d.width != s.width || d.height != s.height || d.bpp != s.bpp)
         be_raise(vm, "value_error", "scroll source dimensions and bpp must match");
     const bool alias = overlap(d, s);
-    if (alias && (d.data != s.data || d.serpentine != s.serpentine))
-        be_raise(vm, "value_error", "overlapping scroll views require identical layouts");
     const bool vertical = dir == 0 || dir == 2;
     const bool forward = dir < 2;
     const int length = vertical ? d.height : d.width;
@@ -537,12 +479,6 @@ std::uint8_t blend(unsigned a, unsigned b, unsigned amount) {
     return static_cast<std::uint8_t>(div255(a * (255U - amount) + b * amount));
 }
 
-/** @brief Raises unless the matrix stores whole bytes per pixel. */
-void byte_format(bvm* vm, const Matrix& m) {
-    if (!m.bpp)
-        be_raise(vm, "value_error", "operation needs a pixmat with bpp 1..4");
-}
-
 /** @brief Tasmota's changeUIntScale() for the small ranges of palettes. */
 unsigned rescale(
     unsigned num, unsigned from_min, unsigned from_max, unsigned to_min, unsigned to_max) {
@@ -572,16 +508,15 @@ struct Palette {
     unsigned ticks{}; ///< Sum of the tick counts when the first position is not zero.
 };
 
-/** @brief Reads a palette argument: nil or bytes holding whole 4-byte entries. */
+/** @brief Reads a palette argument: nil or bytes of 4-byte entries; extra bytes are ignored. */
 Palette palette_arg(bvm* vm, int at) {
     Palette pal;
     if (be_isnil(vm, at))
         return pal;
     std::size_t size{};
-    pal.data = bytes(vm, at, 0, false, &size);
-    // 256 entries cover every position and keep tick sums within rescale()'s 32-bit products.
-    if (!size || size % 4 || size > 256 * 4)
-        be_raise(vm, "value_error", "palette needs 1..256 4-byte (position,R,G,B) entries");
+    // At least one entry, which every lookup reads. Berry bytes stay far below the entry count
+    // whose tick sums would overflow rescale()'s 32-bit products.
+    pal.data = bytes(vm, at, 4, false, &size);
     pal.slots = static_cast<unsigned>(size / 4);
     // As Tasmota's rich_palette: a nonzero first position makes every position a tick count.
     for (unsigned i = 0; pal.data[0] && i + 1 < pal.slots; ++i)
@@ -621,17 +556,11 @@ void palette_rgb(const Palette& pal, unsigned value, unsigned bri, std::uint8_t*
 int PaletteFill(bvm* vm) {
     const int argc = be_top(vm);
     const bool indexed = argc >= 3 && be_isbytes(vm, 3);
-    if (indexed ? argc > 4 : argc != 4 && argc != 5)
-        be_raise(vm, "type_error",
-            "palette(pal,start,step[,brightness]) or "
-            "palette(pal,index_bytes[,brightness])");
     const int bri_at = indexed ? 4 : 5;
-    const auto bri = static_cast<unsigned>(argc == bri_at ? bounded(vm, bri_at, 0, 255) : 255);
-    auto index = indexed ? 0U : static_cast<unsigned>(integer(vm, 3));
-    const auto step = indexed ? 0U : static_cast<unsigned>(integer(vm, 4));
-    const auto m = matrix(vm, 1, true, true);
-    if (m.bpp < 3)
-        be_raise(vm, "value_error", "palette needs a pixmat with bpp 3 or 4");
+    const auto bri = static_cast<unsigned>(argc >= bri_at ? byte_arg(vm, bri_at) : 255);
+    auto index = indexed ? 0U : static_cast<unsigned>(be_toint(vm, 3));
+    const auto step = indexed ? 0U : static_cast<unsigned>(be_toint(vm, 4));
+    const auto m = matrix(vm, 1, true);
     const auto pal = palette_arg(vm, 2);
     const auto* indices =
         indexed ? bytes(vm, 3, static_cast<std::size_t>(m.width) * m.height, false) : nullptr;
@@ -649,12 +578,11 @@ int PaletteColor(bvm* vm) {
     // pixmat.color() passes no receiver; an instance call passes it first.
     const int base = be_isinstance(vm, 1) && !be_isbytes(vm, 1) ? 2 : 1;
     const int argc = be_top(vm) - base + 1;
-    if (argc != 2 && argc != 3)
-        be_raise(vm, "type_error", "color(pal,index[,brightness])");
     const auto pal = palette_arg(vm, base);
     std::uint8_t rgb[3];
-    palette_rgb(pal, static_cast<unsigned>(bounded(vm, base + 1, 0, 255)),
-        static_cast<unsigned>(argc == 3 ? bounded(vm, base + 2, 0, 255) : 255), rgb);
+    // The index keeps its low byte, which also bounds the HSV wheel's sector table.
+    palette_rgb(pal, static_cast<unsigned>(byte_arg(vm, base + 1)),
+        static_cast<unsigned>(argc >= 3 ? byte_arg(vm, base + 2) : 255), rgb);
     be_pushint(vm, static_cast<bint>(rgb[0] << 16 | rgb[1] << 8 | rgb[2]));
     be_return(vm);
 }
@@ -670,15 +598,11 @@ void repeat(std::uint8_t* out, std::size_t total, std::size_t unit) {
 
 /** @brief Fills the whole matrix or a clipped rectangle with a packed color. */
 int Fill(bvm* vm) {
-    const int argc = be_top(vm);
-    if (argc != 2 && argc != 6)
-        be_raise(vm, "type_error", "fill(color[,x,y,width,height])");
-    const auto color = static_cast<std::uint32_t>(integer(vm, 2));
-    const auto m = matrix(vm, 1, true, true);
-    const auto r = argc == 6 ? clip(m, bounded(vm, 5, 0, std::numeric_limits<int>::max()),
-                                   bounded(vm, 6, 0, std::numeric_limits<int>::max()),
-                                   integer(vm, 3), integer(vm, 4))
-                             : clip(m, m.width, m.height, 0, 0);
+    const auto color = static_cast<std::uint32_t>(be_toint(vm, 2));
+    const auto m = matrix(vm, 1, true);
+    const auto r = be_top(vm) >= 6
+                       ? clip(m, arg(vm, 5), arg(vm, 6), be_toint(vm, 3), be_toint(vm, 4))
+                       : clip(m, m.width, m.height, 0, 0);
     if (!r.width || !r.height)
         be_return_nil(vm);
     if (!m.bpp) {
@@ -707,16 +631,13 @@ int Fill(bvm* vm) {
  *  f from 1 to 254; f 0 and 255 are amount 0 and 255.
  */
 int Fade(bvm* vm) {
-    const int argc = be_top(vm);
-    if (argc != 2 && argc != 3)
-        be_raise(vm, "type_error", "fade(amount[,color])");
-    const auto amount = static_cast<unsigned>(bounded(vm, 2, 0, 255));
-    const auto color = argc == 3 ? static_cast<std::uint32_t>(integer(vm, 3)) : 0U;
-    const auto m = matrix(vm, 1, true, true);
-    byte_format(vm, m);
+    const auto amount = static_cast<unsigned>(byte_arg(vm, 2));
+    const auto color = be_top(vm) >= 3 ? static_cast<std::uint32_t>(be_toint(vm, 3)) : 0U;
+    const auto m = matrix(vm, 1, true);
     std::uint8_t target[4]{};
     unpack(color, m.bpp, target);
-    const auto bpp = static_cast<std::size_t>(m.bpp), size = m.size();
+    // A 1-bit matrix has no whole bytes per pixel and stays unchanged.
+    const auto bpp = static_cast<std::size_t>(m.bpp), size = bpp ? m.size() : 0;
     const unsigned keep = 256U - amount;
     for (std::size_t i = 0; amount && i < size; i += bpp)
         for (std::size_t c = 0; c < bpp; ++c) {
@@ -747,11 +668,8 @@ template <typename At> void blur_line(int count, int bpp, unsigned keep, unsigne
 
 /** @brief Blurs rows, then columns when there are several rows, as WLED's blur2D. */
 int Blur(bvm* vm) {
-    if (be_top(vm) != 2)
-        be_raise(vm, "type_error", "blur(amount)");
-    const auto amount = static_cast<unsigned>(bounded(vm, 2, 0, 255));
-    const auto m = matrix(vm, 1, true, true);
-    byte_format(vm, m);
+    const auto amount = static_cast<unsigned>(byte_arg(vm, 2));
+    const auto m = matrix(vm, 1, true);
     const unsigned keep = 255U - amount, seep = amount >> 1;
     for (int y = 0; amount && y < m.height; ++y)
         blur_line(m.width, m.bpp, keep, seep, [&](int x) { return m.pixel(x, y); });
@@ -762,18 +680,12 @@ int Blur(bvm* vm) {
 
 /** @brief Blends or adds a same-format matrix, clipped to the common top-left area. */
 int Mix(bvm* vm) {
-    const int argc = be_top(vm);
-    if ((argc != 3 && argc != 4) || (argc == 4 && !be_isbool(vm, 4)))
-        be_raise(vm, "type_error", "mix(pixmat,alpha[,add])");
-    const auto alpha = static_cast<unsigned>(bounded(vm, 3, 0, 255));
-    const bool add = argc == 4 && be_tobool(vm, 4);
-    const auto dest = matrix(vm, 1, true, true), src = matrix(vm, 2, false);
-    byte_format(vm, dest);
+    const auto alpha = static_cast<unsigned>(byte_arg(vm, 3));
+    const bool add = be_top(vm) >= 4 && be_tobool(vm, 4);
+    const auto dest = matrix(vm, 1, true), src = matrix(vm, 2, false);
+    // A source with fewer bytes per pixel would be read past its end.
     if (dest.bpp != src.bpp)
         be_raise(vm, "value_error", "unsupported pixmat bpp conversion");
-    if (overlap(dest, src) && (dest.data != src.data || dest.width != src.width ||
-                                  dest.height != src.height || dest.serpentine != src.serpentine))
-        be_raise(vm, "value_error", "overlapping pixmat views require identical layouts");
     const int width = std::min(dest.width, src.width), height = std::min(dest.height, src.height);
     auto mix = [&](std::uint8_t* out, const std::uint8_t* in, std::size_t count) {
         for (std::size_t i = 0; i < count; ++i)
@@ -791,11 +703,11 @@ int Mix(bvm* vm) {
     be_return_nil(vm);
 }
 
-const bnfuncinfo methods[] = {{".buf", nullptr}, {".w", nullptr}, {".h", nullptr}, {"init", Init},
+const bnfuncinfo methods[] = {{"_buf", nullptr}, {".w", nullptr}, {".h", nullptr}, {"init", Init},
     {"deinit", Deinit}, {"width", Width}, {"height", Height}, {"get", Get}, {"set", Set},
-    {"clear", Clear}, {"blit", Blit}, {"scroll", Scroll}, {"buffer", Buffer},
-    {"palette", PaletteFill}, {"color", PaletteColor}, {"fill", Fill}, {"fade", Fade},
-    {"blur", Blur}, {"mix", Mix}, {nullptr, nullptr}};
+    {"clear", Clear}, {"blit", Blit}, {"scroll", Scroll}, {"palette", PaletteFill},
+    {"color", PaletteColor}, {"fill", Fill}, {"fade", Fade}, {"blur", Blur}, {"mix", Mix},
+    {nullptr, nullptr}};
 } // namespace
 
 namespace newmota {

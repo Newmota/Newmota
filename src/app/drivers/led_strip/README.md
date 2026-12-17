@@ -81,8 +81,8 @@ Append `W` to a color order for RGBW, or prepend it for white-first wire order
 
 As in Tasmota, the pixels live in a work buffer of 3 bytes per pixel, R G B, or 4 bytes
 W R G B on RGBW strips, in logical order. `show()` applies the wire order and reverse.
-`buffer()` maps that buffer into a `bytes` object without copying, like `pixmat`'s
-`buffer()`, and a `pixmat` draws into it:
+`buffer()` maps that buffer into a `bytes` object without copying, the kind a `pixmat`
+keeps in `_buf`, and a `pixmat` draws into it:
 
 ```berry
 strip = led_strip(4, 64)

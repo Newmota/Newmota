@@ -148,7 +148,7 @@ void buffer_changed(const std::uint8_t slot, const strip::Buffer& buffer) {
     be_pop(module_vm, 2);
 }
 
-/** Maps the work buffer into a Berry bytes object without copying, like pixmat's buffer(). */
+/** Maps the work buffer into a Berry bytes object without copying, as a pixmat's _buf. */
 int Buffer(bvm* vm) {
     if (be_top(vm) != 1)
         be_raise(vm, "type_error", "buffer()");
