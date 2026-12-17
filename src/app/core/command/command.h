@@ -402,4 +402,34 @@ class CommandProcessor final {
  */
 [[nodiscard]] CommandState parse_command_state(std::string_view payload);
 
+/**
+ * @brief Finds @p name in a packed command table, ignoring case, as Tasmota's GetCommandCode.
+ *
+ * @p names holds the names back to back, each ended by a zero byte, and the table ends with an
+ * empty name. Names are compared where they are, in constant storage.
+ * @return The entry's ordinal, or the number of entries when no entry matches.
+ */
+[[nodiscard]] std::size_t find_command(const char* names, std::string_view name);
+
+/**
+ * @brief Declares a command table: `Ids`, an enum with one entry per name, and `names`, the
+ * packed names for find_command().
+ *
+ * @p LIST is a macro that applies its argument to each command name, such as
+ * `#define MY_COMMANDS(X) X(Mqtt) X(MqttHost)`. Commands of an optional feature go in a list
+ * of their own that is empty without the feature. The enum ends with `count_`, which is also
+ * what find_command() returns for an unknown name.
+ */
+#define NEWMOTA_COMMAND_ID(name) name,
+#define NEWMOTA_COMMAND_NAME(name) #name "\0"
+#define NEWMOTA_COMMAND_TABLE(Ids, names, LIST)                                                    \
+    enum class Ids : std::uint8_t { LIST(NEWMOTA_COMMAND_ID) count_ };                             \
+    constexpr char names[] = "" LIST(NEWMOTA_COMMAND_NAME)
+
+/** @brief find_command() for a table declared with NEWMOTA_COMMAND_TABLE(). */
+template <typename Ids>
+[[nodiscard]] Ids find_command(const char* const names, const std::string_view name) {
+    return static_cast<Ids>(find_command(names, name));
+}
+
 } // namespace newmota

@@ -46,6 +46,76 @@
 namespace newmota::commands {
 namespace {
 
+// The commands of this dispatcher, one list per feature that adds some.
+#if USE_SENSORS
+#define NEWMOTA_SENSOR_SETTINGS(X)                                                                 \
+    X(SensorDriver) X(TempRes) X(HumRes) X(PressRes) X(TempOffset) X(HumOffset)
+#else
+#define NEWMOTA_SENSOR_SETTINGS(X)
+#endif
+#if USE_MQTT
+#ifndef NEWMOTA_IMAGE_SAFEBOOT
+#define NEWMOTA_MQTT_BUTTON_SETTINGS(X) X(ButtonTopic) X(ButtonRetain)
+#else
+#define NEWMOTA_MQTT_BUTTON_SETTINGS(X)
+#endif
+#if USE_SWITCHES
+#define NEWMOTA_MQTT_SWITCH_SETTINGS(X) X(SwitchTopic) X(SwitchRetain)
+#else
+#define NEWMOTA_MQTT_SWITCH_SETTINGS(X)
+#endif
+#if USE_MQTT_TLS
+#define NEWMOTA_MQTT_TLS_SETTINGS(X) X(MqttFingerprint)
+#else
+#define NEWMOTA_MQTT_TLS_SETTINGS(X)
+#endif
+#define NEWMOTA_MQTT_SETTINGS(X)                                                                   \
+    X(Mqtt)                                                                                        \
+    X(Topic)                                                                                       \
+    X(MqttTopic) X(FullTopic) X(Prefix) X(GroupTopic) X(MqttHost) X(MqttClient) X(MqttUser)        \
+        X(MqttPassword) X(MqttPort) X(MqttKeepAlive) X(MqttRetry) X(MqttTimeout) X(MqttEnable)     \
+            X(MqttTLS) X(PowerRetain) X(InfoRetain) X(StateRetain) X(StatusRetain)                 \
+                NEWMOTA_MQTT_BUTTON_SETTINGS(X) NEWMOTA_MQTT_SWITCH_SETTINGS(X)                    \
+                    NEWMOTA_MQTT_TLS_SETTINGS(X)
+#else
+#define NEWMOTA_MQTT_SETTINGS(X)
+#endif
+#if USE_OTA_PULL
+#define NEWMOTA_OTA_SETTINGS(X) X(OtaUrl)
+#else
+#define NEWMOTA_OTA_SETTINGS(X)
+#endif
+#ifndef NEWMOTA_IMAGE_SAFEBOOT
+#define NEWMOTA_BUTTON_SETTINGS(X) X(ButtonDebounce)
+#else
+#define NEWMOTA_BUTTON_SETTINGS(X)
+#endif
+#if USE_SWITCHES
+#define NEWMOTA_SWITCH_SETTINGS(X) X(SwitchDebounce) X(SwitchMode) X(SwitchText)
+#else
+#define NEWMOTA_SWITCH_SETTINGS(X)
+#endif
+#if USE_SLEEP
+#define NEWMOTA_SLEEP_SETTINGS(X) X(Sleep)
+#else
+#define NEWMOTA_SLEEP_SETTINGS(X)
+#endif
+#if USE_WIFI_POWER
+#define NEWMOTA_WIFI_POWER_SETTINGS(X) X(WifiPower)
+#else
+#define NEWMOTA_WIFI_POWER_SETTINGS(X)
+#endif
+#define NEWMOTA_SETTINGS_COMMANDS(X)                                                               \
+    NEWMOTA_SENSOR_SETTINGS(X)                                                                     \
+    NEWMOTA_MQTT_SETTINGS(X)                                                                       \
+    X(SetOption) X(So) X(TelePeriod) X(Ap) X(SSId) X(Password) X(WebPassword) X(DeviceName)        \
+        NEWMOTA_OTA_SETTINGS(X) X(SaveData) X(PowerOnState) X(PulseTime) X(BlinkTime)              \
+            X(BlinkCount) X(Interlock) X(SerialLog) X(WebLog) NEWMOTA_BUTTON_SETTINGS(X)           \
+                NEWMOTA_SWITCH_SETTINGS(X) NEWMOTA_SLEEP_SETTINGS(X)                               \
+                    NEWMOTA_WIFI_POWER_SETTINGS(X)
+
+NEWMOTA_COMMAND_TABLE(SettingsCommand, kSettingsCommands, NEWMOTA_SETTINGS_COMMANDS);
+
 /**
  * @brief Writes one SetOption response using its boolean or numeric form.
  */
@@ -452,11 +522,11 @@ using MqttFingerprint = std::array<std::uint8_t, MqttSettings::kFingerprintSize>
 #endif
 
 /** @brief Handles bounded MQTT broker settings and enablement commands. */
-CommandStatus mqtt_command(
-    const CommandRequest& request, Settings& settings, CommandOutput& output) {
+CommandStatus mqtt_command(const SettingsCommand command, const CommandRequest& request,
+    Settings& settings, CommandOutput& output) {
     const auto& current = settings.mqtt_settings();
 
-    if (support::ascii_iequals(request.name, "mqtt")) {
+    if (command == SettingsCommand::Mqtt) {
         if (request.has_index)
             return CommandStatus::invalid;
         return request.is_query() ? (write_mqtt_settings(output, settings) ? CommandStatus::handled
@@ -465,50 +535,48 @@ CommandStatus mqtt_command(
     }
 
     auto candidate = current;
-    const auto name = request.name;
-    const bool topic =
-        support::ascii_iequals(name, "topic") || support::ascii_iequals(name, "mqtttopic");
-    const bool full = support::ascii_iequals(name, "fulltopic");
+    const bool topic = command == SettingsCommand::Topic || command == SettingsCommand::MqttTopic;
+    const bool full = command == SettingsCommand::FullTopic;
 #ifndef NEWMOTA_IMAGE_SAFEBOOT
-    const bool button_topic = support::ascii_iequals(name, "buttontopic");
-    const bool button_retain = support::ascii_iequals(name, "buttonretain");
+    const bool button_topic = command == SettingsCommand::ButtonTopic;
+    const bool button_retain = command == SettingsCommand::ButtonRetain;
 #endif
 #if USE_SWITCHES
-    const bool switch_topic = support::ascii_iequals(name, "switchtopic");
-    const bool switch_retain = support::ascii_iequals(name, "switchretain");
+    const bool switch_topic = command == SettingsCommand::SwitchTopic;
+    const bool switch_retain = command == SettingsCommand::SwitchRetain;
 #else
     constexpr bool switch_topic = false;
     [[maybe_unused]] constexpr bool switch_retain = false;
 #endif
-    const bool prefix = support::ascii_iequals(name, "prefix");
-    const bool group = support::ascii_iequals(name, "grouptopic");
-    const bool host = support::ascii_iequals(name, "mqtthost");
-    const bool client = support::ascii_iequals(name, "mqttclient");
-    const bool user = support::ascii_iequals(name, "mqttuser");
-    const bool password = support::ascii_iequals(name, "mqttpassword");
-    const bool port = support::ascii_iequals(name, "mqttport");
-    const bool keep = support::ascii_iequals(name, "mqttkeepalive");
-    const bool retry = support::ascii_iequals(name, "mqttretry");
-    const bool timeout = support::ascii_iequals(name, "mqtttimeout");
-    const bool enable = support::ascii_iequals(name, "mqttenable");
-    const bool tls = support::ascii_iequals(name, "mqtttls");
+    const bool prefix = command == SettingsCommand::Prefix;
+    const bool group = command == SettingsCommand::GroupTopic;
+    const bool host = command == SettingsCommand::MqttHost;
+    const bool client = command == SettingsCommand::MqttClient;
+    const bool user = command == SettingsCommand::MqttUser;
+    const bool password = command == SettingsCommand::MqttPassword;
+    const bool port = command == SettingsCommand::MqttPort;
+    const bool keep = command == SettingsCommand::MqttKeepAlive;
+    const bool retry = command == SettingsCommand::MqttRetry;
+    const bool timeout = command == SettingsCommand::MqttTimeout;
+    const bool enable = command == SettingsCommand::MqttEnable;
+    const bool tls = command == SettingsCommand::MqttTLS;
 #if USE_MQTT_TLS
-    const bool fingerprint = support::ascii_iequals(name, "mqttfingerprint");
+    const bool fingerprint = command == SettingsCommand::MqttFingerprint;
 #else
     constexpr bool fingerprint = false;
 #endif
     bool* state = nullptr;
     const char* key = nullptr;
-    if (support::ascii_iequals(name, "powerretain")) {
+    if (command == SettingsCommand::PowerRetain) {
         state = &candidate.power_retain;
         key = "PowerRetain";
-    } else if (support::ascii_iequals(name, "inforetain")) {
+    } else if (command == SettingsCommand::InfoRetain) {
         state = &candidate.info_retain;
         key = "InfoRetain";
-    } else if (support::ascii_iequals(name, "stateretain")) {
+    } else if (command == SettingsCommand::StateRetain) {
         state = &candidate.state_retain;
         key = "StateRetain";
-    } else if (support::ascii_iequals(name, "statusretain")) {
+    } else if (command == SettingsCommand::StatusRetain) {
         state = &candidate.status_retain;
         key = "StatusRetain";
     }
@@ -535,7 +603,7 @@ CommandStatus mqtt_command(
     else if (password)
         key = "MqttPassword";
     else if (topic)
-        key = support::ascii_iequals(name, "topic") ? "Topic" : "MqttTopic";
+        key = command == SettingsCommand::Topic ? "Topic" : "MqttTopic";
     else if (full)
         key = "FullTopic";
     else if (prefix)
@@ -1419,48 +1487,40 @@ CommandStatus dispatch_settings(const CommandRequest& request, Settings& setting
     if (precision != CommandStatus::unknown)
         return precision;
 #endif
+    using Command = SettingsCommand;
+    const auto command = find_command<Command>(kSettingsCommands, request.name);
+    switch (command) {
 #if USE_SENSORS
-    if (support::ascii_iequals(request.name, "sensordriver"))
+    case Command::SensorDriver:
         return sensor_driver_command(request, settings, output);
-    if (support::ascii_iequals(request.name, "tempres"))
+    case Command::TempRes:
         return sensor_output_command(
             request, settings, output, SensorOutputSetting::temperature_resolution);
-    if (support::ascii_iequals(request.name, "humres"))
+    case Command::HumRes:
         return sensor_output_command(
             request, settings, output, SensorOutputSetting::humidity_resolution);
-    if (support::ascii_iequals(request.name, "pressres"))
+    case Command::PressRes:
         return sensor_output_command(
             request, settings, output, SensorOutputSetting::pressure_resolution);
-    if (support::ascii_iequals(request.name, "tempoffset"))
+    case Command::TempOffset:
         return sensor_output_command(
             request, settings, output, SensorOutputSetting::temperature_offset);
-    if (support::ascii_iequals(request.name, "humoffset"))
+    case Command::HumOffset:
         return sensor_output_command(
             request, settings, output, SensorOutputSetting::humidity_offset);
 #endif
-#if USE_MQTT
-    const auto mqtt_status = mqtt_command(request, settings, output);
-    if (mqtt_status != CommandStatus::unknown) {
-        return mqtt_status;
-    }
-#endif
-    if (support::ascii_iequals(request.name, "setoption") ||
-        support::ascii_iequals(request.name, "so")) {
+    case Command::SetOption:
+    case Command::So:
         return set_option_command(request, settings, restart, output);
-    }
-    if (support::ascii_iequals(request.name, "teleperiod")) {
+    case Command::TelePeriod:
         return tele_period_command(request, settings, output);
-    }
-    if (support::ascii_iequals(request.name, "ap")) {
+    case Command::Ap:
         return ap_command(request, settings, output);
-    }
-    if (support::ascii_iequals(request.name, "ssid")) {
+    case Command::SSId:
         return ssid_command(request, settings, output);
-    }
-    if (support::ascii_iequals(request.name, "password")) {
+    case Command::Password:
         return password_command(request, settings, output);
-    }
-    if (support::ascii_iequals(request.name, "webpassword")) {
+    case Command::WebPassword:
         if (request.has_index)
             return CommandStatus::invalid;
         if (!request.is_query()) {
@@ -1474,60 +1534,59 @@ CommandStatus dispatch_settings(const CommandRequest& request, Settings& setting
         }
         return output.write("{\"WebPassword\":\"****\"}") ? CommandStatus::handled
                                                           : CommandStatus::failed;
-    }
-    if (support::ascii_iequals(request.name, "devicename")) {
+    case Command::DeviceName:
         return device_name_command(request, settings, output);
-    }
 #if USE_OTA_PULL
-    if (support::ascii_iequals(request.name, "otaurl")) {
+    case Command::OtaUrl:
         return ota_url_command(request, settings, output);
-    }
 #endif
-    if (support::ascii_iequals(request.name, "savedata")) {
+    case Command::SaveData:
         return save_data_command(request, settings, power, output);
-    }
-    if (support::ascii_iequals(request.name, "poweronstate")) {
+    case Command::PowerOnState:
         return power_on_state_command(request, settings, power, output);
-    }
-    if (support::ascii_iequals(request.name, "pulsetime")) {
+    case Command::PulseTime:
         return pulse_time_command(request, settings, power, output);
-    }
-    if (support::ascii_iequals(request.name, "blinktime")) {
+    case Command::BlinkTime:
         return blink_time_command(request, settings, power, output);
-    }
-    if (support::ascii_iequals(request.name, "blinkcount")) {
+    case Command::BlinkCount:
         return blink_count_command(request, settings, power, output);
-    }
-    if (support::ascii_iequals(request.name, "interlock")) {
+    case Command::Interlock:
         return interlock_command(request, settings, power, output);
-    }
-    if (support::ascii_iequals(request.name, "seriallog")) {
+    case Command::SerialLog:
         return log_level_command(request, settings, true, output);
-    }
-    if (support::ascii_iequals(request.name, "weblog")) {
+    case Command::WebLog:
         return log_level_command(request, settings, false, output);
-    }
 #ifndef NEWMOTA_IMAGE_SAFEBOOT
-    if (support::ascii_iequals(request.name, "buttondebounce"))
+    case Command::ButtonDebounce:
         return button_debounce_command(request, settings, output);
 #endif
 #if USE_SWITCHES
-    if (support::ascii_iequals(request.name, "switchdebounce"))
+    case Command::SwitchDebounce:
         return switch_debounce_command(request, settings, output);
-    if (support::ascii_iequals(request.name, "switchmode"))
+    case Command::SwitchMode:
         return switch_mode_command(request, settings, output);
-    if (support::ascii_iequals(request.name, "switchtext"))
+    case Command::SwitchText:
         return switch_text_command(request, settings, output);
 #endif
 #if USE_SLEEP
-    if (support::ascii_iequals(request.name, "sleep"))
+    case Command::Sleep:
         return sleep_command(request, settings, output);
 #endif
 #if USE_WIFI_POWER
-    if (support::ascii_iequals(request.name, "wifipower"))
+    case Command::WifiPower:
         return wifi_power_command(request, settings, output);
 #endif
+    case Command::count_:
+        return CommandStatus::unknown;
+    default:
+        break;
+    }
+#if USE_MQTT
+    // Every other entry is an MQTT setting.
+    return mqtt_command(command, request, settings, output);
+#else
     return CommandStatus::unknown;
+#endif
 }
 
 } // namespace newmota::commands

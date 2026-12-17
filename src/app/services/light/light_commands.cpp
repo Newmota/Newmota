@@ -27,6 +27,32 @@
 
 namespace newmota::commands {
 namespace {
+// The commands of this dispatcher, one list per feature that adds some.
+#if USE_PWM
+#define NEWMOTA_PWM_LIGHT_COMMANDS(X) X(PWM) X(PWMRange) X(PWMFrequency)
+#else
+#define NEWMOTA_PWM_LIGHT_COMMANDS(X)
+#endif
+#if USE_WS2812
+#define NEWMOTA_STRIP_LIGHT_COMMANDS(X)                                                            \
+    X(Led) X(Pixels) X(PixelType) X(PixelsLimit) X(PixelCurrent) X(Rotation) X(StepPixels) X(Width)
+#else
+#define NEWMOTA_STRIP_LIGHT_COMMANDS(X)
+#endif
+#if USE_LED_DRIVER
+#define NEWMOTA_LED_DRIVER_LIGHT_COMMANDS(X) X(LightCurrent)
+#else
+#define NEWMOTA_LED_DRIVER_LIGHT_COMMANDS(X)
+#endif
+#define NEWMOTA_LIGHT_COMMANDS(X)                                                                  \
+    X(Dimmer)                                                                                      \
+    X(Color) X(Channel) X(HsbColor) X(White) X(CT) X(ColorTemperature) X(Fade) X(LedTable)         \
+        X(Speed) X(Scheme) X(Palette) X(Wakeup) X(WakeupDuration) X(RGBWWTable)                    \
+            NEWMOTA_PWM_LIGHT_COMMANDS(X) NEWMOTA_STRIP_LIGHT_COMMANDS(X)                          \
+                NEWMOTA_LED_DRIVER_LIGHT_COMMANDS(X)
+
+NEWMOTA_COMMAND_TABLE(LightCommand, kLightCommands, NEWMOTA_LIGHT_COMMANDS);
+
 CommandStatus result(const platform::PwmResult status, CommandOutput& output) {
     if (status == platform::PwmResult::success)
         return CommandStatus::handled;
@@ -470,12 +496,16 @@ bool parse_pixels_payload(std::string_view payload, LightSettings& next) {
 
 CommandStatus dispatch_light(
     const CommandRequest& request, LightService& light, CommandOutput& output) {
+    using Command = LightCommand;
+    const auto command = find_command<Command>(kLightCommands, request.name);
+    if (command == Command::count_)
+        return CommandStatus::unknown;
     auto next = light.intent();
 #if USE_PWM
     auto effective_request = request;
-    if (support::ascii_iequals(request.name, "pwmfrequency") && request.has_index)
+    if (command == Command::PWMFrequency && request.has_index)
         return CommandStatus::invalid;
-    if (support::ascii_iequals(request.name, "pwmfrequency")) {
+    if (command == Command::PWMFrequency) {
         const auto separator = request.payload.find(',');
         if (separator != std::string_view::npos) {
             if (request.has_index)
@@ -494,7 +524,7 @@ CommandStatus dispatch_light(
     const auto& timing_request = effective_request;
 #endif
 #if USE_WS2812
-    if (support::ascii_iequals(request.name, "led")) {
+    if (command == Command::Led) {
         if (!light.addressable() || request.index == 0U || request.index > light.pixel_count())
             return CommandStatus::invalid;
         const auto pixel_index = static_cast<std::size_t>(request.index - 1U);
@@ -530,7 +560,7 @@ CommandStatus dispatch_light(
         }
         return pixel_state(light, request.index, output);
     }
-    if (support::ascii_iequals(request.name, "pixels")) {
+    if (command == Command::Pixels) {
         if (!light.addressable() || request.has_index)
             return CommandStatus::invalid;
         if (!request.is_query()) {
@@ -549,7 +579,7 @@ CommandStatus dispatch_light(
                    ? CommandStatus::handled
                    : CommandStatus::failed;
     }
-    if (support::ascii_iequals(request.name, "pixeltype")) {
+    if (command == Command::PixelType) {
         if (!light.addressable() || !scalar_index(request))
             return CommandStatus::invalid;
         if (!request.is_query()) {
@@ -563,7 +593,7 @@ CommandStatus dispatch_light(
         return scalar(output, "PixelType", light.intent().strip_type);
     }
     // WLED's automatic brightness limiter; it covers Berry strips too, so no Light is needed.
-    if (support::ascii_iequals(request.name, "pixelslimit")) {
+    if (command == Command::PixelsLimit) {
         if (!scalar_index(request))
             return CommandStatus::invalid;
         if (!request.is_query()) {
@@ -580,7 +610,7 @@ CommandStatus dispatch_light(
         }
         return scalar(output, "PixelsLimit", light.intent().strip_limit_milliamps);
     }
-    if (support::ascii_iequals(request.name, "pixelcurrent")) {
+    if (command == Command::PixelCurrent) {
         if (!scalar_index(request))
             return CommandStatus::invalid;
         if (!request.is_query()) {
@@ -594,7 +624,7 @@ CommandStatus dispatch_light(
         }
         return scalar(output, "PixelCurrent", light.intent().strip_led_milliamps);
     }
-    if (support::ascii_iequals(request.name, "rotation")) {
+    if (command == Command::Rotation) {
         if (!light.addressable() || !scalar_index(request))
             return CommandStatus::invalid;
         if (!request.is_query()) {
@@ -609,7 +639,7 @@ CommandStatus dispatch_light(
         }
         return scalar(output, "Rotation", light.intent().strip_rotation);
     }
-    if (support::ascii_iequals(request.name, "steppixels")) {
+    if (command == Command::StepPixels) {
         if (!light.addressable() || !scalar_index(request))
             return CommandStatus::invalid;
         if (!request.is_query()) {
@@ -624,7 +654,7 @@ CommandStatus dispatch_light(
         }
         return scalar(output, "StepPixels", light.intent().strip_step_pixels);
     }
-    if (support::ascii_iequals(request.name, "width")) {
+    if (command == Command::Width) {
         const auto index = request.index;
         if (!light.addressable() || index == 0U || index > 4U)
             return CommandStatus::invalid;
@@ -642,8 +672,7 @@ CommandStatus dispatch_light(
         constexpr std::array<const char*, 4> names{{"Width", "Width2", "Width3", "Width4"}};
         return scalar(output, names[index - 1U], light.intent().strip_width[index - 1U]);
     }
-    if (support::ascii_iequals(request.name, "color") && request.index >= 3U &&
-        request.index <= 6U) {
+    if (command == Command::Color && request.index >= 3U && request.index <= 6U) {
         if (!light.addressable())
             return CommandStatus::invalid;
         if (!request.is_query()) {
@@ -662,7 +691,7 @@ CommandStatus dispatch_light(
     }
 #endif
 #if USE_PWM
-    if (support::ascii_iequals(request.name, "pwm")) {
+    if (command == Command::PWM) {
         const auto index = request.index;
         if (index == 0U || index > 16U || !light.outputs().configured(index - 1U))
             return CommandStatus::invalid;
@@ -678,15 +707,13 @@ CommandStatus dispatch_light(
         }
         return pwm_state(light, output) ? CommandStatus::handled : CommandStatus::failed;
     }
-    if (support::ascii_iequals(timing_request.name, "pwmrange") ||
-        support::ascii_iequals(timing_request.name, "pwmfrequency")) {
-        const bool indexed_frequency =
-            support::ascii_iequals(timing_request.name, "pwmfrequency") && timing_request.has_index;
+    if (command == Command::PWMRange || command == Command::PWMFrequency) {
+        const bool indexed_frequency = command == Command::PWMFrequency && timing_request.has_index;
         if ((!indexed_frequency && !scalar_index(timing_request)) ||
             (indexed_frequency && (timing_request.index == 0U || timing_request.index > 16U ||
                                       !light.outputs().configured(timing_request.index - 1U))))
             return CommandStatus::invalid;
-        const bool range = support::ascii_iequals(timing_request.name, "pwmrange");
+        const bool range = command == Command::PWMRange;
         if (!timing_request.is_query()) {
             std::uint32_t value = 0U;
             if (!number(timing_request, range ? 1023U : 50000U, value))
@@ -736,7 +763,7 @@ CommandStatus dispatch_light(
             range ? light.intent().range : light.intent().frequency);
     }
 #endif
-    if (support::ascii_iequals(request.name, "palette")) {
+    if (command == Command::Palette) {
         if (!scalar_index(request) || !light.available() ||
             (light.independent() && !light.addressable()) || light.channel_count() < 3U)
             return CommandStatus::invalid;
@@ -778,7 +805,7 @@ CommandStatus dispatch_light(
         }
         return output.write("]}") ? CommandStatus::handled : CommandStatus::failed;
     }
-    if (support::ascii_iequals(request.name, "scheme")) {
+    if (command == Command::Scheme) {
         if (!scalar_index(request) || !light.available() ||
             (light.independent() && !light.addressable()) || light.channel_count() < 3U)
             return CommandStatus::invalid;
@@ -818,7 +845,7 @@ CommandStatus dispatch_light(
         }
         return scalar(output, "Scheme", light.intent().scheme);
     }
-    if (support::ascii_iequals(request.name, "wakeup")) {
+    if (command == Command::Wakeup) {
         if (!scalar_index(request) || !light.available() ||
             (light.independent() && !light.addressable()) || light.channel_count() < 3U)
             return CommandStatus::invalid;
@@ -846,7 +873,7 @@ CommandStatus dispatch_light(
                    ? CommandStatus::handled
                    : CommandStatus::failed;
     }
-    if (support::ascii_iequals(request.name, "rgbwwtable")) {
+    if (command == Command::RGBWWTable) {
         if (!scalar_index(request) || !light.available())
             return CommandStatus::invalid;
         if (!request.is_query()) {
@@ -875,7 +902,7 @@ CommandStatus dispatch_light(
                    : CommandStatus::failed;
     }
 #if USE_LED_DRIVER
-    if (support::ascii_iequals(request.name, "lightcurrent")) {
+    if (command == Command::LightCurrent) {
         const auto* chip = light.led_driver();
         if (!scalar_index(request) || chip == nullptr)
             return CommandStatus::invalid;
@@ -908,7 +935,7 @@ CommandStatus dispatch_light(
                    : CommandStatus::failed;
     }
 #endif
-    if (support::ascii_iequals(request.name, "wakeupduration")) {
+    if (command == Command::WakeupDuration) {
         if (!scalar_index(request) || !light.available() ||
             (light.independent() && !light.addressable()) || light.channel_count() < 3U)
             return CommandStatus::invalid;
@@ -925,16 +952,15 @@ CommandStatus dispatch_light(
         }
         return scalar(output, "WakeupDuration", light.intent().wakeup_duration);
     }
-    const bool dimmer = support::ascii_iequals(request.name, "dimmer");
-    const bool channel = support::ascii_iequals(request.name, "channel");
-    const bool color = support::ascii_iequals(request.name, "color");
-    const bool hsb = support::ascii_iequals(request.name, "hsbcolor");
-    const bool white = support::ascii_iequals(request.name, "white");
-    const bool ct = support::ascii_iequals(request.name, "ct") ||
-                    support::ascii_iequals(request.name, "colortemperature");
-    const bool fade = support::ascii_iequals(request.name, "fade");
-    const bool gamma = support::ascii_iequals(request.name, "ledtable");
-    const bool speed = support::ascii_iequals(request.name, "speed");
+    const bool dimmer = command == Command::Dimmer;
+    const bool channel = command == Command::Channel;
+    const bool color = command == Command::Color;
+    const bool hsb = command == Command::HsbColor;
+    const bool white = command == Command::White;
+    const bool ct = command == Command::CT || command == Command::ColorTemperature;
+    const bool fade = command == Command::Fade;
+    const bool gamma = command == Command::LedTable;
+    const bool speed = command == Command::Speed;
     if (!dimmer && !channel && !color && !hsb && !white && !ct && !fade && !gamma && !speed)
         return CommandStatus::unknown;
     if (!light.available())

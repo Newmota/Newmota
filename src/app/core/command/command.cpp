@@ -847,6 +847,23 @@ CommandState parse_command_state(const std::string_view payload) {
 }
 
 /**
+ * @brief Scans a packed command table in place, one name after another.
+ */
+std::size_t find_command(const char* names, const std::string_view name) {
+    std::size_t ordinal = 0U;
+    for (; *names != '\0'; ++ordinal) {
+        std::size_t index = 0U;
+        while (index < name.size() && names[index] != '\0' &&
+               support::ascii_lower(names[index]) == support::ascii_lower(name[index]))
+            ++index;
+        if (index == name.size() && names[index] == '\0')
+            return ordinal;
+        while (*names++ != '\0') {}
+    }
+    return ordinal;
+}
+
+/**
  * @brief Routes a normalized request through the fixed subsystem order.
  */
 CommandStatus CommandProcessor::dispatch(const CommandRequest& request, CommandOutput& output) {
