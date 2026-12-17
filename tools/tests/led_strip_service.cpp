@@ -160,29 +160,15 @@ int main() {
                    led_strip::Result::success &&
                led_strip::frame(c, frame.data(), frame.size()) == led_strip::Result::success,
         "a managed strip opens and sends a frame", failures);
-    const std::array<led_strip::Pixel, 2> written{{{10U, 20U, 30U, 40U}, {50U, 60U, 70U, 80U}}};
     const auto frames_c = sent[2].frames;
     led_strip::Buffer pixels_c{};
-    led_strip::Pixel read{}, kept{};
-    expect(led_strip::write_pixels(c, 2U, written.data(), written.size()) ==
-                   led_strip::Result::success &&
-               sent[2].frames == frames_c + 1U &&
-               led_strip::buffer(c, pixels_c) == led_strip::Result::success &&
-               pixels_c.pixels[8U] == 40U && pixels_c.pixels[9U] == 10U &&
-               led_strip::read_pixel(c, 3U, read) == led_strip::Result::success && read.r == 50U &&
-               read.w == 80U && led_strip::read_pixel(c, 1U, kept) == led_strip::Result::success &&
-               kept.r == 1U && kept.w == 4U,
-        "written pixels change only themselves in the work buffer and go out", failures);
-    expect(led_strip::write_pixels(c, 7U, written.data(), written.size()) ==
-                   led_strip::Result::invalid_argument &&
-               led_strip::read_pixel(c, 8U, read) == led_strip::Result::invalid_argument,
-        "pixels beyond the count are refused", failures);
-    expect(led_strip::clear(c) == led_strip::Result::success && sent[2].frames == frames_c + 2U &&
+    expect(led_strip::clear(c) == led_strip::Result::success && sent[2].frames == frames_c + 1U &&
                sent[2].size == 8U * 4U &&
                std::all_of(sent[2].bytes.begin(), sent[2].bytes.begin() + 8U * 4U,
                    [](const std::uint8_t value) { return value == 0U; }) &&
-               led_strip::read_pixel(c, 3U, read) == led_strip::Result::success && read.r == 0U &&
-               read.w == 0U,
+               led_strip::buffer(c, pixels_c) == led_strip::Result::success &&
+               std::all_of(pixels_c.pixels, pixels_c.pixels + 8U * 4U,
+                   [](const std::uint8_t value) { return value == 0U; }),
         "clear sends black at the current count and leaves the work buffer black", failures);
 
     if (failures == 0) {

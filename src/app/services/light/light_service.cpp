@@ -1220,10 +1220,10 @@ platform::PwmResult LightService::pixel(std::size_t index, led_strip::Pixel& out
 #if USE_WS2812
     if (!addressable_ || index >= pixel_count())
         return platform::PwmResult::invalid_request;
-    // As Tasmota's Ws2812GetColor: the strip's work buffer, which Berry draws into as well.
-    return led_strip::read_pixel(strip_, index, out) == led_strip::Result::success
-               ? platform::PwmResult::success
-               : platform::PwmResult::native_failure; // The strip did not open.
+    if (index >= frame_pixels())
+        return platform::PwmResult::native_failure; // The strip did not open.
+    out = strip_frame()[index];
+    return platform::PwmResult::success;
 #else
     (void)index;
     (void)out;
@@ -1240,12 +1240,11 @@ platform::PwmResult LightService::pixels(
         return platform::PwmResult::invalid_request;
     if (last_result_ != platform::PwmResult::success || !led_strip::active(strip_))
         return platform::PwmResult::native_failure;
-    // As Tasmota's Ws2812SetColor: only these pixels change in the strip's work buffer, which goes
-    // out at once, in any scheme and also with the Light off, without Dimmer, gamma or Fade. Power,
-    // scheme and Dimmer stay and nothing is saved. The frame takes them too, so Scheme 14 sends
-    // them again; the Light's next frame in the other schemes overwrites them.
+    // As Tasmota's Ws2812SetColor: the pixels go into the frame at their strip position and out at
+    // once, in any scheme and also with the Light off, without Dimmer, gamma or Fade. Power, scheme
+    // and Dimmer stay and nothing is saved; the Light's next frame overwrites them.
     std::copy_n(colors, count, strip_frame() + index);
-    return strip_result(led_strip::write_pixels(strip_, index, colors, count));
+    return strip_result(led_strip::frame(strip_, strip_frame(), frame));
 #else
     (void)index;
     (void)colors;

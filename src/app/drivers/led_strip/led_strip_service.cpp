@@ -131,16 +131,6 @@ void store(std::uint8_t* at, const Pixel pixel, const bool rgbw) {
     at[2] = pixel.b;
 }
 
-Pixel load(const std::uint8_t* at, const bool rgbw) {
-    Pixel pixel{};
-    if (rgbw)
-        pixel.w = *at++;
-    pixel.r = at[0];
-    pixel.g = at[1];
-    pixel.b = at[2];
-    return pixel;
-}
-
 /** Waits up to kIdleWaitMilliseconds for a running frame to end. */
 Result wait_idle(State& s) {
     auto idle = readiness(s);
@@ -149,13 +139,6 @@ Result wait_idle(State& s) {
         idle = readiness(s);
     }
     return idle;
-}
-
-/** Sends the work buffer, or leaves it pending for poll() while a frame is in transfer. */
-Result queue(State& s) {
-    s.pending = true;
-    const auto result = show(s.handle);
-    return result == Result::busy ? Result::success : result;
 }
 
 /** Allocates the work and wire buffers for capacity pixels of the given layout; the wire buffer
@@ -361,29 +344,9 @@ Result frame(Handle h, const Pixel* pixels, std::size_t count) {
     const auto size = native::pixel_size(s->config.rgbw);
     for (std::size_t i = 0; i < count; ++i)
         store(s->pixels + i * size, pixels[i], s->config.rgbw);
-    return queue(*s);
-}
-
-Result write_pixels(
-    Handle h, const std::size_t index, const Pixel* pixels, const std::size_t count) {
-    auto* s = state(h);
-    if (!s || !s->config.managed || !pixels || !count || index >= s->config.count ||
-        count > s->config.count - index)
-        return Result::invalid_argument;
-    if (s->faulted)
-        return Result::failed;
-    const auto size = native::pixel_size(s->config.rgbw);
-    for (std::size_t i = 0; i < count; ++i)
-        store(s->pixels + (index + i) * size, pixels[i], s->config.rgbw);
-    return queue(*s);
-}
-
-Result read_pixel(Handle h, const std::size_t index, Pixel& out) {
-    const auto* s = state(h);
-    if (!s || !s->pixels || index >= s->config.count)
-        return Result::invalid_argument;
-    out = load(s->pixels + index * native::pixel_size(s->config.rgbw), s->config.rgbw);
-    return Result::success;
+    s->pending = true;
+    const auto result = show(h);
+    return result == Result::busy ? Result::success : result;
 }
 
 Result clear(Handle h) {

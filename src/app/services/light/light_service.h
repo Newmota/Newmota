@@ -73,9 +73,9 @@ class LightService final {
 #endif
     }
 
-    /** @brief Reads one pixel from the strip's work buffer, as Tasmota's Led. */
+    /** @brief Reads one pixel from the current addressable frame. */
     [[nodiscard]] platform::PwmResult pixel(std::size_t index, led_strip::Pixel&) const;
-    /** @brief Writes a bounded run of pixels into the strip and sends it, as Tasmota's Led. */
+    /** @brief Writes a bounded run of pixels into the frame and sends it, as Tasmota's Led. */
     [[nodiscard]] platform::PwmResult pixels(
         std::size_t index, const led_strip::Pixel*, std::size_t count);
     /** @brief Starts the selected Light effect at the supplied color. */
@@ -199,7 +199,7 @@ class LightService final {
     led_strip::Handle strip_{};
     PinId strip_pin_{};
 
-    /** @brief Returns the frame handed to the strip; Led writes go into it too, for Scheme 14. */
+    /** @brief Returns the frame handed to the strip; Led writes go straight into it. */
     [[nodiscard]] led_strip::Pixel* strip_frame() const { return frame_.get(); }
 
     /** @brief Returns the pixels the frame holds for the configured count: zero without it. */
