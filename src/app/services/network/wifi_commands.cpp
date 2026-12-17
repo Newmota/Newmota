@@ -270,13 +270,21 @@ bool serialize_wifi_scan_announcement(const std::size_t network_number,
     return true;
 }
 
+namespace {
+#define NEWMOTA_WIFI_COMMANDS(X)                                                                   \
+    X(WiFiScan)                                                                                    \
+    X(WifiTest)
+
+NEWMOTA_COMMAND_TABLE(WifiCommand, kWifiCommands, NEWMOTA_WIFI_COMMANDS);
+} // namespace
+
 /** @brief Dispatches Tasmota WiFiScan and indexed WifiTest commands. */
 CommandStatus dispatch_wifi_commands(
     const CommandRequest& request, NetworkService& network, CommandOutput& output) {
-    const bool scan = support::ascii_iequals(request.name, "wifiscan");
-    const bool test = support::ascii_iequals(request.name, "wifitest");
-    if (!scan && !test)
+    const auto command = find_command<WifiCommand>(kWifiCommands, request.name);
+    if (command == WifiCommand::count_)
         return CommandStatus::unknown;
+    const bool scan = command == WifiCommand::WiFiScan;
 
     if (scan) {
         if (request.has_index)

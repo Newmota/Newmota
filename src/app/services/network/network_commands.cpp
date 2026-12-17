@@ -80,13 +80,21 @@ template <std::size_t N> [[nodiscard]] std::string_view bounded_text(const char 
 
 } // namespace
 
+namespace {
+#define NEWMOTA_NETWORK_QUERY_COMMANDS(X)                                                          \
+    X(Hostname)                                                                                    \
+    X(IPAddress)
+
+NEWMOTA_COMMAND_TABLE(NetworkQuery, kNetworkQueries, NEWMOTA_NETWORK_QUERY_COMMANDS);
+} // namespace
+
 /** @brief Dispatches read-only network identity and address queries. */
 CommandStatus dispatch_network_queries(const CommandRequest& request, CommandOutput& output) {
-    const bool hostname = support::ascii_iequals(request.name, "hostname");
-    const bool ip_address = support::ascii_iequals(request.name, "ipaddress");
-    if (!hostname && !ip_address) {
+    const auto query = find_command<NetworkQuery>(kNetworkQueries, request.name);
+    if (query == NetworkQuery::count_) {
         return CommandStatus::unknown;
     }
+    const bool hostname = query == NetworkQuery::Hostname;
     if (!request.is_query()) {
         return CommandStatus::invalid;
     }
