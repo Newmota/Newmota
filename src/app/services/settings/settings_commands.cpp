@@ -140,7 +140,9 @@ namespace {
     X(SerialLog)                                                                                   \
     X(WebLog)                                                                                      \
     NEWMOTA_BUTTON_SETTINGS(X)                                                                     \
-    NEWMOTA_SWITCH_SETTINGS(X) NEWMOTA_SLEEP_SETTINGS(X) NEWMOTA_WIFI_POWER_SETTINGS(X)
+    NEWMOTA_SWITCH_SETTINGS(X)                                                                     \
+    NEWMOTA_SLEEP_SETTINGS(X)                                                                      \
+    NEWMOTA_WIFI_POWER_SETTINGS(X)
 
 NEWMOTA_COMMAND_TABLE(SettingsCommand, kSettingsCommands, NEWMOTA_SETTINGS_COMMANDS);
 
