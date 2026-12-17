@@ -206,11 +206,21 @@ void bind(const Settings& settings, WgetService* wget, RestartController& restar
     update.restart = &restart;
 }
 
+namespace {
+#define NEWMOTA_HOSTED_COMMANDS(X)                                                                 \
+    X(HostedLoad)                                                                                  \
+    X(HostedOta)                                                                                   \
+    X(Hosted)
+
+NEWMOTA_COMMAND_TABLE(HostedCommand, kHostedCommands, NEWMOTA_HOSTED_COMMANDS);
+} // namespace
+
 CommandStatus command(const CommandRequest& request, CommandOutput& output) {
-    const bool load = support::ascii_iequals(request.name, "HostedLoad");
-    const bool ota = support::ascii_iequals(request.name, "HostedOta");
-    if (!load && !ota && !support::ascii_iequals(request.name, "Hosted"))
+    const auto selected = find_command<HostedCommand>(kHostedCommands, request.name);
+    if (selected == HostedCommand::count_)
         return CommandStatus::unknown;
+    const bool load = selected == HostedCommand::HostedLoad;
+    const bool ota = selected == HostedCommand::HostedOta;
     if (request.has_index)
         return CommandStatus::invalid;
     if (!load && !ota)

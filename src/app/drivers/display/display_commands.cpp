@@ -21,15 +21,16 @@ namespace newmota::commands {
 namespace {
 namespace display = platform::display;
 
-/** @brief Names the complete small command surface without accepting arbitrary prefixes. */
-const char* command_name(std::string_view name) {
-    constexpr const char* names[] = {"Display", "DisplayDimmer", "DisplayRotate", "DisplayInvert",
-        "DisplayPower", "DisplayRefreshNow"};
-    for (const auto* candidate : names)
-        if (support::ascii_iequals(name, candidate))
-            return candidate;
-    return nullptr;
-}
+/** @brief The complete small command surface, without arbitrary prefixes. */
+#define NEWMOTA_DISPLAY_COMMANDS(X)                                                                \
+    X(Display)                                                                                     \
+    X(DisplayDimmer)                                                                               \
+    X(DisplayRotate)                                                                               \
+    X(DisplayInvert)                                                                               \
+    X(DisplayPower)                                                                                \
+    X(DisplayRefreshNow)
+
+NEWMOTA_COMMAND_TABLE(DisplayCommand, kDisplayCommands, NEWMOTA_DISPLAY_COMMANDS);
 
 /** @brief Converts retained 8-bit brightness to effective percentage; power off reads zero. */
 unsigned dimmer(const display::State& state) {
@@ -61,17 +62,19 @@ CommandStatus operation_error(CommandOutput& output, const char* name, display::
 } // namespace
 
 CommandStatus dispatch_display(const CommandRequest& request, CommandOutput& output) {
-    const auto* name = command_name(request.name);
-    if (name == nullptr)
+    using Command = DisplayCommand;
+    const auto command = find_command<Command>(kDisplayCommands, request.name);
+    if (command == Command::count_)
         return CommandStatus::unknown;
     if (request.has_index)
         return CommandStatus::invalid;
+    const char* const name = command_table_name(kDisplayCommands, command);
 
-    const bool status = support::ascii_iequals(request.name, "Display");
-    const bool refresh = support::ascii_iequals(request.name, "DisplayRefreshNow");
-    const bool brightness = support::ascii_iequals(request.name, "DisplayDimmer");
-    const bool rotate = support::ascii_iequals(request.name, "DisplayRotate");
-    const bool invert = support::ascii_iequals(request.name, "DisplayInvert");
+    const bool status = command == Command::Display;
+    const bool refresh = command == Command::DisplayRefreshNow;
+    const bool brightness = command == Command::DisplayDimmer;
+    const bool rotate = command == Command::DisplayRotate;
+    const bool invert = command == Command::DisplayInvert;
     std::uint32_t value = 0;
     auto power = CommandState::invalid;
 
