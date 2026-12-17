@@ -285,12 +285,13 @@ CommandStatus mv_command(const CommandRequest& request, CommandOutput& output) {
     return CommandStatus::failed;
 }
 
-constexpr CommandDefinition kCommands[]{
-    {"df", df_command},
-    {"ls", ls_command},
-    {"rm", rm_command},
-    {"mv", mv_command},
-};
+#define NEWMOTA_FILESYSTEM_COMMANDS(X)                                                             \
+    X(df)                                                                                          \
+    X(ls)                                                                                          \
+    X(rm)                                                                                          \
+    X(mv)
+
+NEWMOTA_COMMAND_TABLE(FilesystemCommand, kFilesystemCommands, NEWMOTA_FILESYSTEM_COMMANDS);
 
 } // namespace
 
@@ -298,10 +299,17 @@ constexpr CommandDefinition kCommands[]{
  * @brief Dispatches a request through the fixed filesystem command table.
  */
 CommandStatus dispatch_filesystem(const CommandRequest& request, CommandOutput& output) {
-    for (const auto& command : kCommands) {
-        if (support::ascii_iequals(request.name, command.name)) {
-            return command.handler(request, output);
-        }
+    switch (find_command<FilesystemCommand>(kFilesystemCommands, request.name)) {
+    case FilesystemCommand::df:
+        return df_command(request, output);
+    case FilesystemCommand::ls:
+        return ls_command(request, output);
+    case FilesystemCommand::rm:
+        return rm_command(request, output);
+    case FilesystemCommand::mv:
+        return mv_command(request, output);
+    case FilesystemCommand::count_:
+        break;
     }
     return CommandStatus::unknown;
 }

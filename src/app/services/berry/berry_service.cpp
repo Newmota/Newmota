@@ -773,15 +773,21 @@ int dispatch_matter_command(bvm* const vm) {
 
 } // namespace
 
+namespace {
+#define NEWMOTA_MATTER_COMMANDS(X)                                                                 \
+    X(MtrInfo)                                                                                     \
+    X(MtrJoin)                                                                                     \
+    X(MtrReset)
+
+NEWMOTA_COMMAND_TABLE(MatterCommand, kMatterCommands, NEWMOTA_MATTER_COMMANDS);
+} // namespace
+
 CommandStatus BerryService::matter_command(
     const CommandRequest& request, CommandOutput& output, const bool commands_allowed) {
-    const char* name = nullptr;
-    for (const char* const candidate : {"MtrInfo", "MtrJoin", "MtrReset"}) {
-        if (support::ascii_iequals(request.name, candidate))
-            name = candidate;
-    }
-    if (name == nullptr)
+    const auto command = find_command<MatterCommand>(kMatterCommands, request.name);
+    if (command == MatterCommand::count_)
         return CommandStatus::unknown;
+    const char* const name = command_table_name(kMatterCommands, command);
     // The Matter handler issues commands of its own after it changes state, so it runs only
     // where such a command is still allowed; otherwise it fails before changing anything.
     if (!commands_allowed) {
