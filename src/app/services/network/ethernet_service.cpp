@@ -190,25 +190,43 @@ void initialize(
     running = eth::start(config, ipv4(), hostname) == eth::Result::success;
 }
 
+namespace {
+#define NEWMOTA_ETHERNET_COMMANDS(X)                                                               \
+    X(EthIPAddress)                                                                                \
+    X(EthGateway)                                                                                  \
+    X(EthSubnetmask)                                                                               \
+    X(EthDNSServer)                                                                                \
+    X(Ethernet)                                                                                    \
+    X(EthAddress)                                                                                  \
+    X(EthType)                                                                                     \
+    X(EthClockMode)
+
+NEWMOTA_COMMAND_TABLE(EthernetCommand, kEthernetCommands, NEWMOTA_ETHERNET_COMMANDS);
+} // namespace
+
 CommandStatus command(const CommandRequest& request, CommandOutput& output) {
-    const auto name = request.name;
-    if (name.size() < 3U || !support::ascii_iequals(name.substr(0, 3), "Eth"))
-        return CommandStatus::unknown;
-    const auto rest = name.substr(3);
-    if (support::ascii_iequals(rest, "IPAddress"))
+    using Command = EthernetCommand;
+    const auto command = find_command<Command>(kEthernetCommands, request.name);
+    switch (command) {
+    case Command::EthIPAddress:
         return ip_command(request, output, 0U, false);
-    if (support::ascii_iequals(rest, "Gateway"))
+    case Command::EthGateway:
         return ip_command(request, output, 1U, false);
-    if (support::ascii_iequals(rest, "Subnetmask"))
+    case Command::EthSubnetmask:
         return ip_command(request, output, 2U, false);
-    if (support::ascii_iequals(rest, "DNSServer"))
+    case Command::EthDNSServer:
         return ip_command(request, output, 3U, true);
-    const bool enable = support::ascii_iequals(rest, "ernet");
-    const bool address = support::ascii_iequals(rest, "Address");
-    const bool type = support::ascii_iequals(rest, "Type");
-    const bool clock = support::ascii_iequals(rest, "ClockMode");
-    if (!enable && !address && !type && !clock)
+    case Command::Ethernet:
+    case Command::EthAddress:
+    case Command::EthType:
+    case Command::EthClockMode:
+        break;
+    case Command::count_:
         return CommandStatus::unknown;
+    }
+    const bool enable = command == Command::Ethernet;
+    const bool address = command == Command::EthAddress;
+    const bool type = command == Command::EthType;
     if (request.has_index)
         return CommandStatus::invalid;
     if (!request.is_query()) {
