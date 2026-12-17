@@ -878,6 +878,7 @@ const char* command_table_name(const char* names, std::size_t ordinal) {
 // NEWMOTA_LISTED_COMMAND_TABLE().
 extern const char kExtensionCommands[];
 extern const char kMatterCommands[];
+extern const char kWcCommands[];
 
 namespace commands {
 extern const char kAudioCommands[];
@@ -941,6 +942,9 @@ constexpr const char* kHelpTables[] = {
 #endif
 #if USE_MATTER
     kMatterCommands,
+#endif
+#if USE_CAMERA
+    kWcCommands,
 #endif
 #if USE_BLE
     commands::kBleCommands,

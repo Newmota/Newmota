@@ -73,8 +73,8 @@ class HelpWriter final {
 
     /** @brief Closes the list; @return handled, or failed when the output failed. */
     [[nodiscard]] CommandStatus finish() {
-        const bool written = next_ ? output_.format("],\"Next\":%u}", unsigned(page_) + 1U)
-                                   : output_.write("]}");
+        const bool written =
+            next_ ? output_.format("],\"Next\":%u}", unsigned(page_) + 1U) : output_.write("]}");
         return written && !output_.failed() ? CommandStatus::handled : CommandStatus::failed;
     }
 

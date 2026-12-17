@@ -41,40 +41,65 @@ inline constexpr std::uint8_t kMaximumResolution = 15; // UXGA
 #endif
 inline constexpr std::uint8_t kWindowResolution = 255; // WcWindow's custom CSI mode
 
-/** @brief One sensor setting: Tasmota's `Wc<command>` name and the sensor driver's key. */
+/** @brief The settings' Tasmota command names, in kSettings order; cam_module.cpp matches them. */
+#define NEWMOTA_WC_SETTING_COMMANDS(X)                                                             \
+    X(WcMirror)                                                                                    \
+    X(WcFlip)                                                                                      \
+    X(WcSaturation)                                                                                \
+    X(WcBrightness)                                                                                \
+    X(WcContrast)                                                                                  \
+    X(WcSpecialEffect)                                                                             \
+    X(WcAWB)                                                                                       \
+    X(WcWBMode)                                                                                    \
+    X(WcAWBGain)                                                                                   \
+    X(WcAEC)                                                                                       \
+    X(WcAECValue)                                                                                  \
+    X(WcAELevel)                                                                                   \
+    X(WcAECDSP)                                                                                    \
+    X(WcAGC)                                                                                       \
+    X(WcAGCGain)                                                                                   \
+    X(WcGainCeiling)                                                                               \
+    X(WcGammaCorrect)                                                                              \
+    X(WcLensCorrect)                                                                               \
+    X(WcWPC)                                                                                       \
+    X(WcDCW)                                                                                       \
+    X(WcBPC)                                                                                       \
+    X(WcColorbar)                                                                                  \
+    X(WcQuality)
+
+/** @brief One sensor setting: the sensor driver's key and the value range. */
 struct Setting final {
-    const char* command;
     const char* key;
     std::int16_t minimum, maximum, fallback;
 };
 
 inline constexpr std::array<Setting, 23> kSettings{{
-    {"Mirror", "mirror", 0, 1, 0},
-    {"Flip", "flip", 0, 1, 0},
-    {"Saturation", "saturation", -2, 2, 0},
-    {"Brightness", "brightness", -2, 2, 0},
-    {"Contrast", "contrast", -2, 2, 0},
-    {"SpecialEffect", "effect", 0, 6, 0},
-    {"AWB", "awb", 0, 1, 1},
-    {"WBMode", "wb_mode", 0, 4, 0},
-    {"AWBGain", "awb_gain", 0, 1, 1},
-    {"AEC", "aec", 0, 1, 1},
-    {"AECValue", "aec_value", 0, 1200, 204},
-    {"AELevel", "ae_level", -2, 2, 0},
-    {"AECDSP", "aec2", 0, 1, 1},
-    {"AGC", "agc", 0, 1, 1},
-    {"AGCGain", "agc_gain", 0, 30, 5},
-    {"GainCeiling", "gainceiling", 0, 6, 0},
-    {"GammaCorrect", "raw_gma", 0, 1, 1},
-    {"LensCorrect", "lenc", 0, 1, 1},
-    {"WPC", "wpc", 0, 1, 1},
-    {"DCW", "dcw", 0, 1, 1},
-    {"BPC", "bpc", 0, 1, 0},
-    {"Colorbar", "colorbar", 0, 1, 0},
+    {"mirror", 0, 1, 0},
+    {"flip", 0, 1, 0},
+    {"saturation", -2, 2, 0},
+    {"brightness", -2, 2, 0},
+    {"contrast", -2, 2, 0},
+    {"effect", 0, 6, 0},
+    {"awb", 0, 1, 1},
+    {"wb_mode", 0, 4, 0},
+    {"awb_gain", 0, 1, 1},
+    {"aec", 0, 1, 1},
+    {"aec_value", 0, 1200, 204},
+    {"ae_level", -2, 2, 0},
+    {"aec2", 0, 1, 1},
+    {"agc", 0, 1, 1},
+    {"agc_gain", 0, 30, 5},
+    {"gainceiling", 0, 6, 0},
+    {"raw_gma", 0, 1, 1},
+    {"lenc", 0, 1, 1},
+    {"wpc", 0, 1, 1},
+    {"dcw", 0, 1, 1},
+    {"bpc", 0, 1, 0},
+    {"colorbar", 0, 1, 0},
 #if USE_CSI_WEBCAM
-    {"Quality", "quality", 1, 100, 50}, // the P4's JPEG and H.264 encoders, as in Tasmota
+    {"quality", 1, 100, 50}, // the P4's JPEG and H.264 encoders, as in Tasmota
 #else
-    {"Quality", "quality", 4, 63, 12}, // the OV2640 scale: lower is better
+    {"quality", 4, 63, 12}, // the OV2640 scale: lower is better
 #endif
 }};
 inline constexpr std::size_t kQualitySetting = kSettings.size() - 1U;

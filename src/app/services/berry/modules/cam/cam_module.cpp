@@ -651,10 +651,48 @@ bool parse_value(std::string_view payload, const camera::Setting& setting, std::
     return true;
 }
 
-bool write_setting(CommandOutput& output, const camera::Setting& setting, const int value) {
+/** @brief Every name handle() answers: Webcam, the Wc commands and the settings, in kSettings
+ * order. */
+#if USE_CSI_WEBCAM
+#define NEWMOTA_WC_CSI_COMMANDS(X)                                                                 \
+    X(WcSession)                                                                                   \
+    X(WcStatus)                                                                                    \
+    X(WcConfig)                                                                                    \
+    X(WcWindow)                                                                                    \
+    X(WcPan)                                                                                       \
+    X(WcTilt)                                                                                      \
+    X(WcPosition)
+#else
+#define NEWMOTA_WC_CSI_COMMANDS(X)
+#endif
+#define NEWMOTA_WC_COMMANDS(X)                                                                     \
+    X(Webcam)                                                                                      \
+    X(WcInit)                                                                                      \
+    X(WcStop)                                                                                      \
+    NEWMOTA_WC_CSI_COMMANDS(X)                                                                     \
+    X(WcResolution)                                                                                \
+    X(WcRes)                                                                                       \
+    X(WcStream)                                                                                    \
+    X(WcSetDefaults)                                                                               \
+    X(WcStats)                                                                                     \
+    NEWMOTA_WC_SETTING_COMMANDS(X)
+
+} // namespace
+
+NEWMOTA_LISTED_COMMAND_TABLE(WcCommand, kWcCommands, NEWMOTA_WC_COMMANDS);
+
+namespace {
+
+constexpr std::size_t kFirstSetting = static_cast<std::size_t>(WcCommand::WcMirror);
+static_assert(
+    static_cast<std::size_t>(WcCommand::count_) - kFirstSetting == camera::kSettings.size());
+
+bool write_setting(CommandOutput& output, const std::size_t index, const int value) {
+    const auto& setting = camera::kSettings[index];
+    const char* const name = command_table_name(kWcCommands, kFirstSetting + index);
     if (setting.minimum == 0 && setting.maximum == 1)
-        return output.format("{\"Wc%s\":\"%s\"}", setting.command, value ? "ON" : "OFF");
-    return output.format("{\"Wc%s\":%d}", setting.command, value);
+        return output.format("{\"%s\":\"%s\"}", name, value ? "ON" : "OFF");
+    return output.format("{\"%s\":%d}", name, value);
 }
 
 bool write_overview(CommandOutput& output) {
@@ -662,8 +700,10 @@ bool write_overview(CommandOutput& output) {
     if (!output.format("{\"Webcam\":{\"Stream\":%d,\"Resolution\":%u", stored.stream ? 1 : 0,
             unsigned(stored.resolution)))
         return false;
-    for (std::size_t i = 0; i < camera::kSettings.size(); ++i)
-        if (!output.format(",\"%s\":%d", camera::kSettings[i].command, stored.values[i]))
+    // The overview names the settings without their Wc prefix.
+    const char* name = command_table_name(kWcCommands, kFirstSetting);
+    for (std::size_t i = 0; i < camera::kSettings.size(); ++i, name += std::strlen(name) + 1U)
+        if (!output.format(",\"%s\":%d", name + 2, stored.values[i]))
             return false;
     const auto& status = camera::status();
     if (!output.format(",\"State\":\"%s\",\"Sensor\":", phase_name(status.phase)) ||
@@ -698,31 +738,6 @@ void apply_live(bvm* vm, const std::size_t index, const int value) {
         apply_setting(vm, sensor, index, value);
     be_pop(vm, be_top(vm) - top);
 }
-
-/** @brief The Wc<command> names handled here, without the Wc prefix; sensor settings follow. */
-#if USE_CSI_WEBCAM
-#define NEWMOTA_WC_CSI_COMMANDS(X)                                                                 \
-    X(Session)                                                                                     \
-    X(Status)                                                                                      \
-    X(Config)                                                                                      \
-    X(Window)                                                                                      \
-    X(Pan)                                                                                         \
-    X(Tilt)                                                                                        \
-    X(Position)
-#else
-#define NEWMOTA_WC_CSI_COMMANDS(X)
-#endif
-#define NEWMOTA_WC_COMMANDS(X)                                                                     \
-    X(Init)                                                                                        \
-    X(Stop)                                                                                        \
-    NEWMOTA_WC_CSI_COMMANDS(X)                                                                     \
-    X(Resolution)                                                                                  \
-    X(Res)                                                                                         \
-    X(Stream)                                                                                      \
-    X(SetDefaults)                                                                                 \
-    X(Stats)
-
-NEWMOTA_COMMAND_TABLE(WcCommand, kWcCommands, NEWMOTA_WC_COMMANDS);
 
 #if USE_CSI_WEBCAM
 const char* session_name(const unsigned session) {
@@ -802,7 +817,7 @@ CommandStatus handle_csi(bvm* vm, const WcCommand command, const CommandRequest&
     const auto done = [&](const bool written) {
         return written ? CommandStatus::handled : CommandStatus::failed;
     };
-    if (command == WcCommand::Session) {
+    if (command == WcCommand::WcSession) {
         if (!request.is_query()) {
             std::uint32_t value{};
             if (!support::parse_unsigned_decimal(payload, USE_CSI_STILL ? 4U : 3U, value))
@@ -822,7 +837,7 @@ CommandStatus handle_csi(bvm* vm, const WcCommand command, const CommandRequest&
         return done(output.format("{\"WcSession\":{\"Type\":%u,\"Name\":\"%s\",\"Stored\":%u}}",
             type, session_name(type), unsigned(camera::stored().session)));
     }
-    if (command == WcCommand::Status) {
+    if (command == WcCommand::WcStatus) {
         const auto info = platform::camera_csi::info();
         const auto& status = camera::status();
         return done(
@@ -845,7 +860,7 @@ CommandStatus handle_csi(bvm* vm, const WcCommand command, const CommandRequest&
                 unsigned(info.motion), info.sps_pps ? "true" : "false",
                 platform::camera_csi::webrtc_streaming() ? "true" : "false"));
     }
-    if (command == WcCommand::Config) {
+    if (command == WcCommand::WcConfig) {
         const auto& status = camera::status();
         return done(output.write("{\"WcConfig\":{\"Sensor\":") &&
                     output.json_string(status.sensor.data()) &&
@@ -856,7 +871,7 @@ CommandStatus handle_csi(bvm* vm, const WcCommand command, const CommandRequest&
                         unsigned(status.mode.lane_mbps), unsigned(status.mode.fps),
                         unsigned(status.resolution)));
     }
-    if (command == WcCommand::Window) {
+    if (command == WcCommand::WcWindow) {
         int values[7]{};
         std::size_t count{};
         for (std::size_t start = 0; start <= payload.size() && count < 7U;) {
@@ -891,9 +906,9 @@ CommandStatus handle_csi(bvm* vm, const WcCommand command, const CommandRequest&
             window.binning, unsigned(mode.fps), unsigned(mode.format)));
     }
     // Digital pan and tilt move the sensor window; they are not stored.
-    const bool pan = command == WcCommand::Pan;
-    const bool tilt = command == WcCommand::Tilt;
-    if (pan || tilt || command == WcCommand::Position) {
+    const bool pan = command == WcCommand::WcPan;
+    const bool tilt = command == WcCommand::WcTilt;
+    if (pan || tilt || command == WcCommand::WcPosition) {
         const char* name = pan ? "WcPan" : (tilt ? "WcTilt" : "WcPosition");
         if (request.is_query())
             return write_position(vm, output, name, nullptr);
@@ -920,22 +935,20 @@ CommandStatus handle_csi(bvm* vm, const WcCommand command, const CommandRequest&
 #endif
 
 CommandStatus handle(bvm* vm, const CommandRequest& request, CommandOutput& output) {
-    const auto name = request.name;
     const auto done = [&](const bool written) {
         return written ? CommandStatus::handled : CommandStatus::failed;
     };
-    if (support::ascii_iequals(name, "Webcam"))
+    const auto selected = find_command<WcCommand>(kWcCommands, request.name);
+    if (selected == WcCommand::Webcam)
         return done(write_overview(output));
-    if (name.size() <= 2U || !support::ascii_iequals(name.substr(0, 2), "Wc"))
+    if (selected == WcCommand::count_)
         return CommandStatus::unknown;
-    const auto command = name.substr(2);
     const auto payload = support::trim_ascii(request.payload);
     auto stored = camera::stored();
-    const auto selected = find_command<WcCommand>(kWcCommands, command);
 
-    if (selected == WcCommand::Init)
+    if (selected == WcCommand::WcInit)
         return done(write_result(output, "WcInit", start_camera(vm, stored.resolution)));
-    if (selected == WcCommand::Stop) {
+    if (selected == WcCommand::WcStop) {
         stop_camera(vm);
         return done(output.write("{\"WcStop\":\"Done\"}"));
     }
@@ -945,7 +958,7 @@ CommandStatus handle(bvm* vm, const CommandRequest& request, CommandOutput& outp
         return csi;
 #endif
     // WcRes is the CSI driver's name in Tasmota.
-    if (selected == WcCommand::Resolution || selected == WcCommand::Res) {
+    if (selected == WcCommand::WcResolution || selected == WcCommand::WcRes) {
         if (!request.is_query()) {
             std::uint32_t value{};
             if (!support::parse_unsigned_decimal(payload, camera::kMaximumResolution, value))
@@ -958,7 +971,7 @@ CommandStatus handle(bvm* vm, const CommandRequest& request, CommandOutput& outp
         }
         return done(output.format("{\"WcResolution\":%u}", unsigned(camera::stored().resolution)));
     }
-    if (selected == WcCommand::Stream) {
+    if (selected == WcCommand::WcStream) {
         if (!request.is_query()) {
             bool enable{};
             if (support::ascii_iequals(payload, "on") || payload == "1")
@@ -975,7 +988,7 @@ CommandStatus handle(bvm* vm, const CommandRequest& request, CommandOutput& outp
         return done(
             output.format("{\"WcStream\":\"%s\"}", platform::camera::serving() ? "ON" : "OFF"));
     }
-    if (selected == WcCommand::SetDefaults) {
+    if (selected == WcCommand::WcSetDefaults) {
         const auto values = camera::defaults(stored);
         if (!camera::store(values))
             return CommandStatus::failed;
@@ -983,7 +996,7 @@ CommandStatus handle(bvm* vm, const CommandRequest& request, CommandOutput& outp
             apply_live(vm, i, values.values[i]);
         return done(output.write("{\"WcSetDefaults\":\"Done\"}"));
     }
-    if (selected == WcCommand::Stats) {
+    if (selected == WcCommand::WcStats) {
         const auto stats = platform::camera::statistics();
         const auto elapsed = platform::monotonic_milliseconds() - started_ms;
         const auto fps = stats.capturing && elapsed > 0U
@@ -994,31 +1007,28 @@ CommandStatus handle(bvm* vm, const CommandRequest& request, CommandOutput& outp
             fps, unsigned(stats.dropped), unsigned(stats.invalid), unsigned(stats.frames),
             unsigned(stats.buffer_size)));
     }
-    for (std::size_t i = 0; i < camera::kSettings.size(); ++i) {
-        const auto& setting = camera::kSettings[i];
-        if (!support::ascii_iequals(command, setting.command))
-            continue;
-        if (!request.is_query()) {
-            std::int16_t value{};
-            if (!parse_value(payload, setting, value))
-                return CommandStatus::invalid;
-            stored.values[i] = value;
-            if (!camera::store(stored))
-                return CommandStatus::failed;
+    // Every other name is a sensor setting.
+    const std::size_t i = static_cast<std::size_t>(selected) - kFirstSetting;
+    const auto& setting = camera::kSettings[i];
+    if (!request.is_query()) {
+        std::int16_t value{};
+        if (!parse_value(payload, setting, value))
+            return CommandStatus::invalid;
+        stored.values[i] = value;
+        if (!camera::store(stored))
+            return CommandStatus::failed;
 #if USE_CSI_WEBCAM
-            // The encoders take their quality when the pipeline is built, and the ISP the
-            // Bayer order that flip and mirror change.
-            if ((i == camera::kQualitySetting || i == camera::kMirrorSetting ||
-                    i == camera::kFlipSetting) &&
-                camera::status().phase == camera::Phase::streaming)
-                (void)start_camera(vm, camera::status().resolution);
-            else
+        // The encoders take their quality when the pipeline is built, and the ISP the
+        // Bayer order that flip and mirror change.
+        if ((i == camera::kQualitySetting || i == camera::kMirrorSetting ||
+                i == camera::kFlipSetting) &&
+            camera::status().phase == camera::Phase::streaming)
+            (void)start_camera(vm, camera::status().resolution);
+        else
 #endif
-                apply_live(vm, i, value);
-        }
-        return done(write_setting(output, setting, camera::stored().values[i]));
+            apply_live(vm, i, value);
     }
-    return CommandStatus::unknown;
+    return done(write_setting(output, i, camera::stored().values[i]));
 }
 } // namespace
 
