@@ -387,13 +387,23 @@ bool write_extension_list(
            output.write("}");
 }
 
+namespace {
+#define NEWMOTA_EXTENSION_COMMANDS(X)                                                              \
+    X(Ext)                                                                                         \
+    X(ExtStart)                                                                                    \
+    X(ExtStop)
+
+NEWMOTA_COMMAND_TABLE(ExtensionCommand, kExtensionCommands, NEWMOTA_EXTENSION_COMMANDS);
+} // namespace
+
 CommandStatus dispatch_extensions(
     const CommandRequest& request, BerryService& berry, CommandOutput& output) {
-    const bool list = support::ascii_iequals(request.name, "Ext");
-    const bool start = support::ascii_iequals(request.name, "ExtStart");
-    if (!list && !start && !support::ascii_iequals(request.name, "ExtStop")) {
+    const auto selected = find_command<ExtensionCommand>(kExtensionCommands, request.name);
+    if (selected == ExtensionCommand::count_) {
         return CommandStatus::unknown;
     }
+    const bool list = selected == ExtensionCommand::Ext;
+    const bool start = selected == ExtensionCommand::ExtStart;
     if (request.has_index) {
         return CommandStatus::invalid;
     }
@@ -415,7 +425,7 @@ CommandStatus dispatch_extensions(
     if (request.is_query() || !valid_command_id(id)) {
         return CommandStatus::invalid;
     }
-    const char* const command = start ? "ExtStart" : "ExtStop";
+    const char* const command = command_table_name(kExtensionCommands, selected);
     if (!work) {
         return WriteResult(output, command, id, nullptr, "no memory");
     }

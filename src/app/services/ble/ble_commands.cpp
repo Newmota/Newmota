@@ -119,16 +119,30 @@ CommandStatus watch_command(const CommandRequest& request, CommandOutput& output
 }
 } // namespace
 
+namespace {
+#define NEWMOTA_BLE_COMMANDS(X)                                                                    \
+    X(BLEActive)                                                                                   \
+    X(BLEScan)                                                                                     \
+    X(BLEWatch)
+
+NEWMOTA_COMMAND_TABLE(BleCommand, kBleCommands, NEWMOTA_BLE_COMMANDS);
+} // namespace
+
 CommandStatus dispatch_ble(const CommandRequest& request, CommandOutput& output) {
     CommandStatus (*handler)(const CommandRequest&, CommandOutput&) = nullptr;
-    if (support::ascii_iequals(request.name, "BLEActive"))
+    switch (find_command<BleCommand>(kBleCommands, request.name)) {
+    case BleCommand::BLEActive:
         handler = active_command;
-    else if (support::ascii_iequals(request.name, "BLEScan"))
+        break;
+    case BleCommand::BLEScan:
         handler = scan_command;
-    else if (support::ascii_iequals(request.name, "BLEWatch"))
+        break;
+    case BleCommand::BLEWatch:
         handler = watch_command;
-    if (handler == nullptr)
+        break;
+    case BleCommand::count_:
         return CommandStatus::unknown;
+    }
     return request.has_index ? CommandStatus::invalid : handler(request, output);
 }
 } // namespace newmota::commands

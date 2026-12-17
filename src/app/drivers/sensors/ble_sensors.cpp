@@ -1659,15 +1659,30 @@ CommandStatus config_command(const CommandRequest&, CommandOutput& output) {
 }
 } // namespace
 
+namespace {
+#define NEWMOTA_BLE_SENSOR_COMMANDS(X)                                                             \
+    X(MI32Key)                                                                                     \
+    X(MI32Name)                                                                                    \
+    X(MI32Cfg)                                                                                     \
+    X(MI32Option)
+
+NEWMOTA_COMMAND_TABLE(BleSensorCommand, kBleSensorCommands, NEWMOTA_BLE_SENSOR_COMMANDS);
+} // namespace
+
 CommandStatus dispatch_ble_sensors(const CommandRequest& request, CommandOutput& output) {
-    if (support::ascii_iequals(request.name, "MI32Key"))
+    using Command = BleSensorCommand;
+    switch (find_command<Command>(kBleSensorCommands, request.name)) {
+    case Command::MI32Key:
         return request.has_index ? CommandStatus::invalid : key_command(request, output);
-    if (support::ascii_iequals(request.name, "MI32Name"))
+    case Command::MI32Name:
         return name_command(request, output);
-    if (support::ascii_iequals(request.name, "MI32Cfg"))
+    case Command::MI32Cfg:
         return request.has_index ? CommandStatus::invalid : config_command(request, output);
-    if (support::ascii_iequals(request.name, "MI32Option"))
+    case Command::MI32Option:
         return option_command(request, output);
+    case Command::count_:
+        break;
+    }
     return CommandStatus::unknown;
 }
 } // namespace commands
