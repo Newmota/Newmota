@@ -77,12 +77,24 @@ bool parse_level(std::string_view text, std::uint8_t& level) {
     level = negative ? 0U : static_cast<std::uint8_t>(value > 255U ? 255U : value);
     return true;
 }
+
+#define NEWMOTA_LED_COMMANDS(X)                                                                    \
+    X(LedPower)                                                                                    \
+    X(LedPwmMode)                                                                                  \
+    X(LedState)                                                                                    \
+    X(LedPwmOn)                                                                                    \
+    X(LedPwmOff)                                                                                   \
+    X(LedMask)
+
+NEWMOTA_COMMAND_TABLE(LedCommand, kLedCommands, NEWMOTA_LED_COMMANDS);
 } // namespace
 
 CommandStatus dispatch_leds(
     const CommandRequest& request, Settings& settings, PowerService& power, CommandOutput& output) {
     auto& leds = power.leds();
-    if (support::ascii_iequals(request.name, "LedPower")) {
+    using Command = LedCommand;
+    const auto command = find_command<Command>(kLedCommands, request.name);
+    if (command == Command::LedPower) {
         const auto index = request.index;
         if (index < 1U || index > kMaximumLeds)
             return CommandStatus::invalid;
@@ -108,7 +120,7 @@ CommandStatus dispatch_leds(
                    ? CommandStatus::handled
                    : CommandStatus::failed;
     }
-    if (support::ascii_iequals(request.name, "LedPwmMode")) {
+    if (command == Command::LedPwmMode) {
         const auto requested = request.index;
         if (requested < 1U || requested > kMaximumLeds)
             return CommandStatus::invalid;
@@ -135,14 +147,9 @@ CommandStatus dispatch_leds(
                    ? CommandStatus::handled
                    : CommandStatus::failed;
     }
-    if (request.has_index)
-        return support::ascii_iequals(request.name, "LedState") ||
-                       support::ascii_iequals(request.name, "LedPwmOn") ||
-                       support::ascii_iequals(request.name, "LedPwmOff") ||
-                       support::ascii_iequals(request.name, "LedMask")
-                   ? CommandStatus::invalid
-                   : CommandStatus::unknown;
-    if (support::ascii_iequals(request.name, "LedState")) {
+    if (request.has_index) // the commands left are LedState, LedPwmOn, LedPwmOff and LedMask
+        return command != Command::count_ ? CommandStatus::invalid : CommandStatus::unknown;
+    if (command == Command::LedState) {
         if (!request.is_query()) {
             std::uint32_t value = 0U;
             if (!support::parse_unsigned_decimal(
@@ -158,8 +165,8 @@ CommandStatus dispatch_leds(
                    ? CommandStatus::handled
                    : CommandStatus::failed;
     }
-    const bool pwm_on = support::ascii_iequals(request.name, "LedPwmOn");
-    if (pwm_on || support::ascii_iequals(request.name, "LedPwmOff")) {
+    const bool pwm_on = command == Command::LedPwmOn;
+    if (pwm_on || command == Command::LedPwmOff) {
         const auto& current = settings.power_settings();
         if (!request.is_query()) {
             std::uint8_t level = 0U;
@@ -171,12 +178,12 @@ CommandStatus dispatch_leds(
                 return result;
         }
         const auto& saved = settings.power_settings();
-        return output.format("{\"%s\":%u}", pwm_on ? "LedPwmOn" : "LedPwmOff",
+        return output.format("{\"%s\":%u}", command_table_name(kLedCommands, command),
                    static_cast<unsigned>(pwm_on ? saved.led_pwm_on : saved.led_pwm_off))
                    ? CommandStatus::handled
                    : CommandStatus::failed;
     }
-    if (support::ascii_iequals(request.name, "LedMask")) {
+    if (command == Command::LedMask) {
         if (!request.is_query()) {
             std::uint16_t mask = 0U;
             if (!parse_mask(request.payload, mask))
