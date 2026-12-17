@@ -86,8 +86,6 @@ bool reporting_value(std::string_view payload, bool& value) {
 } // namespace
 
 CommandStatus dispatch_export(const CommandRequest& request, CommandOutput& output) {
-    if (!support::ascii_iequals(request.name, "EnergyExportActive"))
-        return CommandStatus::unknown;
     auto& owner = service();
     Snapshot configured{};
     if (!owner.snapshot(1, configured))

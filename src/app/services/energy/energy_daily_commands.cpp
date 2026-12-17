@@ -18,6 +18,7 @@
  * seeds.
  */
 #include "services/energy/energy_service.h"
+#include "services/energy/energy_commands.h"
 #include "core/command/command.h"
 #include "services/energy/energy_sum.h"
 #include "newmota/platform/platform.h"
@@ -204,17 +205,15 @@ bool Service::write_daily(CommandOutput& output, std::string_view command) const
         no_export_today_ ? "true" : "false");
 }
 
-CommandStatus dispatch_daily(const CommandRequest& request, CommandOutput& output) {
-    const bool today = support::ascii_iequals(request.name, "EnergyToday");
-    const bool yesterday = support::ascii_iequals(request.name, "EnergyYesterday");
-    if (!today && !yesterday)
-        return CommandStatus::unknown;
+CommandStatus dispatch_daily(
+    const CommandRequest& request, CommandOutput& output, const EnergyCommand command) {
+    const bool yesterday = command == EnergyCommand::EnergyYesterday;
     auto& owner = service();
     if (request.is_query())
         owner.poll(platform::monotonic_milliseconds());
     else if (!owner.seed_daily(request.index, yesterday, request.payload))
         return CommandStatus::failed;
-    return owner.write_daily(output, today ? "EnergyToday" : "EnergyYesterday")
+    return owner.write_daily(output, command_table_name(kEnergyCommands, command))
                ? CommandStatus::handled
                : CommandStatus::failed;
 }

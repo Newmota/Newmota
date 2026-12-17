@@ -16,6 +16,7 @@
  * @brief Read-only measurement comparisons and retained primary reporting policy, not protection.
  */
 #include "services/energy/energy_service.h"
+#include "services/energy/energy_commands.h"
 #include "core/command/command.h"
 #include "support/text.h"
 #include "services/settings/state_text.h"
@@ -23,57 +24,56 @@
 
 namespace newmota::energy {
 namespace {
-constexpr const char* names[]{
-    "PowerLow", "PowerHigh", "VoltageLow", "VoltageHigh", "CurrentLow", "CurrentHigh"};
+/** @brief The command name of margin @p field, from PowerLow to CurrentHigh. */
+const char* margin_name(const unsigned field) {
+    return command_table_name(
+        kEnergyCommands, static_cast<std::size_t>(EnergyCommand::PowerLow) + field);
 }
+} // namespace
 
-CommandStatus Service::margin_command(const CommandRequest& request, CommandOutput& output) {
-    for (unsigned field = 0; field < 6; ++field) {
-        if (!support::ascii_iequals(request.name, names[field]))
-            continue;
-        auto& primary = provider_;
-        const auto count = primary.configuration.channels;
-        const std::size_t index = request.index; // 0 sets and reports every channel
-        if (!count || !primary.channels || index > count)
-            return CommandStatus::invalid;
-        std::uint32_t value{};
-        const auto maximum = field < 2 ? 6000U : field < 4 ? 500U : 25000U;
-        if (!request.is_query() &&
-            support::parse_unsigned_decimal(request.payload, maximum, value)) {
-            std::array<std::uint16_t, kMaximumChannels> previous{};
-            bool changed = false;
-            for (std::size_t c = 0; c < count; ++c) {
-                previous[c] = primary.channels[c].margins[field];
-                if (!index || c + 1 == index)
-                    primary.channels[c].margins[field] = value;
-                changed |= primary.channels[c].margins[field] != previous[c];
-            }
-            const auto was_dirty = dirty_;
-            if (!save_if_changed(changed)) {
-                for (std::size_t c = 0; c < count; ++c)
-                    primary.channels[c].margins[field] = previous[c];
-                dirty_ = was_dirty;
-                return CommandStatus::failed;
-            }
+CommandStatus Service::margin_command(
+    const CommandRequest& request, CommandOutput& output, const EnergyCommand command) {
+    const auto field = command_offset(command, EnergyCommand::PowerLow);
+    const auto* const name = margin_name(field);
+    auto& primary = provider_;
+    const auto count = primary.configuration.channels;
+    const std::size_t index = request.index; // 0 sets and reports every channel
+    if (!count || !primary.channels || index > count)
+        return CommandStatus::invalid;
+    std::uint32_t value{};
+    const auto maximum = field < 2 ? 6000U : field < 4 ? 500U : 25000U;
+    if (!request.is_query() && support::parse_unsigned_decimal(request.payload, maximum, value)) {
+        std::array<std::uint16_t, kMaximumChannels> previous{};
+        bool changed = false;
+        for (std::size_t c = 0; c < count; ++c) {
+            previous[c] = primary.channels[c].margins[field];
+            if (!index || c + 1 == index)
+                primary.channels[c].margins[field] = value;
+            changed |= primary.channels[c].margins[field] != previous[c];
         }
-        if (index)
-            return output.format("{\"%s%u\":%u}", names[field], unsigned(index),
-                       unsigned(primary.channels[index - 1].margins[field]))
-                       ? CommandStatus::handled
-                       : CommandStatus::failed;
-        if (count == 1)
-            return output.format(
-                       "{\"%s\":%u}", names[field], unsigned(primary.channels[0].margins[field]))
-                       ? CommandStatus::handled
-                       : CommandStatus::failed;
-        if (!output.format("{\"%s\":[", names[field]))
+        const auto was_dirty = dirty_;
+        if (!save_if_changed(changed)) {
+            for (std::size_t c = 0; c < count; ++c)
+                primary.channels[c].margins[field] = previous[c];
+            dirty_ = was_dirty;
             return CommandStatus::failed;
-        for (std::size_t c = 0; c < count; ++c)
-            if (!output.format("%s%u", c ? "," : "", unsigned(primary.channels[c].margins[field])))
-                return CommandStatus::failed;
-        return output.write("]}") ? CommandStatus::handled : CommandStatus::failed;
+        }
     }
-    return CommandStatus::unknown;
+    if (index)
+        return output.format("{\"%s%u\":%u}", name, unsigned(index),
+                   unsigned(primary.channels[index - 1].margins[field]))
+                   ? CommandStatus::handled
+                   : CommandStatus::failed;
+    if (count == 1)
+        return output.format("{\"%s\":%u}", name, unsigned(primary.channels[0].margins[field]))
+                   ? CommandStatus::handled
+                   : CommandStatus::failed;
+    if (!output.format("{\"%s\":[", name))
+        return CommandStatus::failed;
+    for (std::size_t c = 0; c < count; ++c)
+        if (!output.format("%s%u", c ? "," : "", unsigned(primary.channels[c].margins[field])))
+            return CommandStatus::failed;
+    return output.write("]}") ? CommandStatus::handled : CommandStatus::failed;
 }
 
 std::uint8_t Service::margin_changes(std::size_t channel) {
@@ -108,7 +108,8 @@ bool Service::write_margin_events(
             const auto bit = std::uint8_t(1U << field);
             if (!(changes[c] & bit))
                 continue;
-            if (!output.format("%s\"%s%u\":", first ? "" : ",", names[field], unsigned(c + 1)) ||
+            if (!output.format(
+                    "%s\"%s%u\":", first ? "" : ",", margin_name(field), unsigned(c + 1)) ||
                 !output.json_string(state_text(bool(delta_phases_[c].margin_flags & bit))))
                 return false;
             first = false;

@@ -50,6 +50,8 @@ struct CommandRequest;
 enum class CommandStatus : std::uint8_t;
 
 namespace energy {
+enum class EnergyCommand : std::uint8_t; // energy_commands.h
+
 /** @brief Saturates a wide driver result into a 32-bit Sample measurement field.
  * @param value Integer or floating-point canonical value; NaN maps to zero.
  * @return value clamped to the int32_t range.
@@ -835,7 +837,7 @@ class Service {
     }
 
     /** @brief Routes primary Dummy Cal/Set and unambiguous numeric EnergyConfig aliases. */
-    CommandStatus dummy_config_command(const CommandRequest&, CommandOutput&);
+    CommandStatus dummy_config_command(const CommandRequest&, CommandOutput&, EnergyCommand);
 #endif
 #if USE_ENERGY_PROTECTION_BINDINGS
     /** @brief Binds the application-lifetime logical Power owner, independently of MQTT.
@@ -878,7 +880,7 @@ class Service {
 #endif
 #if USE_ENERGY_MARGINS
     /** @brief Routes the six primary low/high threshold commands; suffix zero means all phases. */
-    CommandStatus margin_command(const CommandRequest&, CommandOutput&);
+    CommandStatus margin_command(const CommandRequest&, CommandOutput&, EnergyCommand);
 #endif
 #if USE_ENERGY_POWER_DELTA
     /** @brief Binds primary reporting to a copying telemetry sink and Power-operation source.
@@ -1060,12 +1062,12 @@ class Service {
 #endif
 #if USE_ENERGY_MAX_ENERGY
     /** @brief Dispatches primary MaxEnergy/Start without enabling the MaxPower engine. */
-    CommandStatus max_energy_command(const CommandRequest&, CommandOutput&);
+    CommandStatus max_energy_command(const CommandRequest&, CommandOutput&, EnergyCommand);
 #endif
 #if USE_ENERGY_MAX_POWER
     /** @brief Dispatches primary MaxPower/Hold/Window, default phase1 and explicit phase0 fanout.
      */
-    CommandStatus max_power_command(const CommandRequest&, CommandOutput&);
+    CommandStatus max_power_command(const CommandRequest&, CommandOutput&, EnergyCommand);
 #endif
   private:
 #if USE_ENERGY_PROTECTION_POLICY
@@ -1337,13 +1339,13 @@ class Service {
 /** @brief Returns the application energy owner. */
 Service& service();
 /** @brief Dispatches the meter-wide EnergyUsage and EnergyExport commands. */
-CommandStatus dispatch_tariff_usage(const CommandRequest&, CommandOutput&);
+CommandStatus dispatch_tariff_usage(const CommandRequest&, CommandOutput&, EnergyCommand);
 /** @brief Dispatches optional export-active compatibility controls. */
 CommandStatus dispatch_export(const CommandRequest&, CommandOutput&);
 /** @brief Dispatches optional primary total commands. */
 CommandStatus dispatch_total(const CommandRequest&, CommandOutput&);
 /** @brief Dispatches optional primary daily commands. */
-CommandStatus dispatch_daily(const CommandRequest&, CommandOutput&);
+CommandStatus dispatch_daily(const CommandRequest&, CommandOutput&, EnergyCommand);
 /** @brief Dispatches explicit instance configuration, virtual input and energy queries. */
 CommandStatus dispatch(const CommandRequest&, CommandOutput&);
 } // namespace energy

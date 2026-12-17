@@ -72,11 +72,25 @@ namespace {
 #define NEWMOTA_MQTT_SETTINGS(X)                                                                   \
     X(Mqtt)                                                                                        \
     X(Topic)                                                                                       \
-    X(MqttTopic) X(FullTopic) X(Prefix) X(GroupTopic) X(MqttHost) X(MqttClient) X(MqttUser)        \
-        X(MqttPassword) X(MqttPort) X(MqttKeepAlive) X(MqttRetry) X(MqttTimeout) X(MqttEnable)     \
-            X(MqttTLS) X(PowerRetain) X(InfoRetain) X(StateRetain) X(StatusRetain)                 \
-                NEWMOTA_MQTT_BUTTON_SETTINGS(X) NEWMOTA_MQTT_SWITCH_SETTINGS(X)                    \
-                    NEWMOTA_MQTT_TLS_SETTINGS(X)
+    X(MqttTopic)                                                                                   \
+    X(FullTopic)                                                                                   \
+    X(Prefix)                                                                                      \
+    X(GroupTopic)                                                                                  \
+    X(MqttHost)                                                                                    \
+    X(MqttClient)                                                                                  \
+    X(MqttUser)                                                                                    \
+    X(MqttPassword)                                                                                \
+    X(MqttPort)                                                                                    \
+    X(MqttKeepAlive)                                                                               \
+    X(MqttRetry)                                                                                   \
+    X(MqttTimeout)                                                                                 \
+    X(MqttEnable)                                                                                  \
+    X(MqttTLS)                                                                                     \
+    X(PowerRetain)                                                                                 \
+    X(InfoRetain)                                                                                  \
+    X(StateRetain)                                                                                 \
+    X(StatusRetain)                                                                                \
+    NEWMOTA_MQTT_BUTTON_SETTINGS(X) NEWMOTA_MQTT_SWITCH_SETTINGS(X) NEWMOTA_MQTT_TLS_SETTINGS(X)
 #else
 #define NEWMOTA_MQTT_SETTINGS(X)
 #endif
@@ -108,11 +122,25 @@ namespace {
 #define NEWMOTA_SETTINGS_COMMANDS(X)                                                               \
     NEWMOTA_SENSOR_SETTINGS(X)                                                                     \
     NEWMOTA_MQTT_SETTINGS(X)                                                                       \
-    X(SetOption) X(So) X(TelePeriod) X(Ap) X(SSId) X(Password) X(WebPassword) X(DeviceName)        \
-        NEWMOTA_OTA_SETTINGS(X) X(SaveData) X(PowerOnState) X(PulseTime) X(BlinkTime)              \
-            X(BlinkCount) X(Interlock) X(SerialLog) X(WebLog) NEWMOTA_BUTTON_SETTINGS(X)           \
-                NEWMOTA_SWITCH_SETTINGS(X) NEWMOTA_SLEEP_SETTINGS(X)                               \
-                    NEWMOTA_WIFI_POWER_SETTINGS(X)
+    X(SetOption)                                                                                   \
+    X(So)                                                                                          \
+    X(TelePeriod)                                                                                  \
+    X(Ap)                                                                                          \
+    X(SSId)                                                                                        \
+    X(Password)                                                                                    \
+    X(WebPassword)                                                                                 \
+    X(DeviceName)                                                                                  \
+    NEWMOTA_OTA_SETTINGS(X)                                                                        \
+    X(SaveData)                                                                                    \
+    X(PowerOnState)                                                                                \
+    X(PulseTime)                                                                                   \
+    X(BlinkTime)                                                                                   \
+    X(BlinkCount)                                                                                  \
+    X(Interlock)                                                                                   \
+    X(SerialLog)                                                                                   \
+    X(WebLog)                                                                                      \
+    NEWMOTA_BUTTON_SETTINGS(X)                                                                     \
+    NEWMOTA_SWITCH_SETTINGS(X) NEWMOTA_SLEEP_SETTINGS(X) NEWMOTA_WIFI_POWER_SETTINGS(X)
 
 NEWMOTA_COMMAND_TABLE(SettingsCommand, kSettingsCommands, NEWMOTA_SETTINGS_COMMANDS);
 

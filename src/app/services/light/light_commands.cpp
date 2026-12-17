@@ -46,10 +46,22 @@ namespace {
 #endif
 #define NEWMOTA_LIGHT_COMMANDS(X)                                                                  \
     X(Dimmer)                                                                                      \
-    X(Color) X(Channel) X(HsbColor) X(White) X(CT) X(ColorTemperature) X(Fade) X(LedTable)         \
-        X(Speed) X(Scheme) X(Palette) X(Wakeup) X(WakeupDuration) X(RGBWWTable)                    \
-            NEWMOTA_PWM_LIGHT_COMMANDS(X) NEWMOTA_STRIP_LIGHT_COMMANDS(X)                          \
-                NEWMOTA_LED_DRIVER_LIGHT_COMMANDS(X)
+    X(Color)                                                                                       \
+    X(Channel)                                                                                     \
+    X(HsbColor)                                                                                    \
+    X(White)                                                                                       \
+    X(CT)                                                                                          \
+    X(ColorTemperature)                                                                            \
+    X(Fade)                                                                                        \
+    X(LedTable)                                                                                    \
+    X(Speed)                                                                                       \
+    X(Scheme)                                                                                      \
+    X(Palette)                                                                                     \
+    X(Wakeup)                                                                                      \
+    X(WakeupDuration)                                                                              \
+    X(RGBWWTable)                                                                                  \
+    NEWMOTA_PWM_LIGHT_COMMANDS(X)                                                                  \
+    NEWMOTA_STRIP_LIGHT_COMMANDS(X) NEWMOTA_LED_DRIVER_LIGHT_COMMANDS(X)
 
 NEWMOTA_COMMAND_TABLE(LightCommand, kLightCommands, NEWMOTA_LIGHT_COMMANDS);
 

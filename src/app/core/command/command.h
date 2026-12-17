@@ -412,24 +412,38 @@ class CommandProcessor final {
 [[nodiscard]] std::size_t find_command(const char* names, std::string_view name);
 
 /**
+ * @brief Returns entry @p ordinal of a packed command table, a zero-terminated name inside it.
+ *
+ * Lets a response reuse the table's spelling instead of a second copy of the name.
+ */
+[[nodiscard]] const char* command_table_name(const char* names, std::size_t ordinal);
+
+/**
  * @brief Declares a command table: `Ids`, an enum with one entry per name, and `names`, the
  * packed names for find_command().
  *
  * @p LIST is a macro that applies its argument to each command name, such as
  * `#define MY_COMMANDS(X) X(Mqtt) X(MqttHost)`. Commands of an optional feature go in a list
  * of their own that is empty without the feature. The enum ends with `count_`, which is also
- * what find_command() returns for an unknown name.
+ * what find_command() returns for an unknown name. The names are an inline variable, so a table
+ * declared in a header is stored once.
  */
 #define NEWMOTA_COMMAND_ID(name) name,
 #define NEWMOTA_COMMAND_NAME(name) #name "\0"
 #define NEWMOTA_COMMAND_TABLE(Ids, names, LIST)                                                    \
     enum class Ids : std::uint8_t { LIST(NEWMOTA_COMMAND_ID) count_ };                             \
-    constexpr char names[] = "" LIST(NEWMOTA_COMMAND_NAME)
+    inline constexpr char names[] = "" LIST(NEWMOTA_COMMAND_NAME)
 
 /** @brief find_command() for a table declared with NEWMOTA_COMMAND_TABLE(). */
 template <typename Ids>
 [[nodiscard]] Ids find_command(const char* const names, const std::string_view name) {
     return static_cast<Ids>(find_command(names, name));
+}
+
+/** @brief command_table_name() for an entry of a table declared with NEWMOTA_COMMAND_TABLE(). */
+template <typename Ids>
+[[nodiscard]] const char* command_table_name(const char* const names, const Ids id) {
+    return command_table_name(names, static_cast<std::size_t>(id));
 }
 
 } // namespace newmota

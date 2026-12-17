@@ -864,6 +864,15 @@ std::size_t find_command(const char* names, const std::string_view name) {
 }
 
 /**
+ * @brief Steps over @p ordinal names of a packed command table.
+ */
+const char* command_table_name(const char* names, std::size_t ordinal) {
+    for (; ordinal != 0U; --ordinal)
+        while (*names++ != '\0') {}
+    return names;
+}
+
+/**
  * @brief Routes a normalized request through the fixed subsystem order.
  */
 CommandStatus CommandProcessor::dispatch(const CommandRequest& request, CommandOutput& output) {

@@ -77,8 +77,6 @@ bool Service::seed_total(std::size_t channel, std::string_view payload) {
 }
 
 CommandStatus dispatch_total(const CommandRequest& request, CommandOutput& output) {
-    if (!support::ascii_iequals(request.name, "EnergyTotal"))
-        return CommandStatus::unknown;
     auto& owner = service();
     if (request.is_query())
         owner.poll(platform::monotonic_milliseconds());

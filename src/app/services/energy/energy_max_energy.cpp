@@ -15,6 +15,7 @@
  * @brief Uses confirmed live daily values, not dated CalendarData or lifetime differences.
  */
 #include "services/energy/energy_service.h"
+#include "services/energy/energy_commands.h"
 #include "services/energy/energy_sum.h"
 #include "services/power/power_service.h"
 #include "services/time/time_service.h"
@@ -54,10 +55,9 @@ void Service::update_max_energy_clock(bool observe) {
     }
 }
 
-CommandStatus Service::max_energy_command(const CommandRequest& request, CommandOutput& output) {
-    const bool start = support::ascii_iequals(request.name, "MaxEnergyStart");
-    if (!start && !support::ascii_iequals(request.name, "MaxEnergy"))
-        return CommandStatus::unknown;
+CommandStatus Service::max_energy_command(
+    const CommandRequest& request, CommandOutput& output, const EnergyCommand command) {
+    const bool start = command == EnergyCommand::MaxEnergyStart;
     update_max_energy_clock(false);
     auto& primary = provider_;
     const auto count = primary.configuration.channels;
@@ -93,7 +93,7 @@ CommandStatus Service::max_energy_command(const CommandRequest& request, Command
                 if (!index || index == c + 1)
                     max_energy_phases_[c].state = 3;
     }
-    const char* name = start ? "MaxEnergyStart" : "MaxEnergy";
+    const char* name = command_table_name(kEnergyCommands, command);
     if (index)
         return output.format("{\"%s%u\":%u}", name, unsigned(index),
                    unsigned(primary.channels[index - 1].max_energy[field]))

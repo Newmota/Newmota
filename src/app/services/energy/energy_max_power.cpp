@@ -15,6 +15,7 @@
  * @brief Source hold/retry/window ordering over explicit Newmota output ownership.
  */
 #include "services/energy/energy_service.h"
+#include "services/energy/energy_commands.h"
 #include "services/power/power_service.h"
 #include "services/settings/settings.h"
 #include "services/settings/state_text.h"
@@ -27,13 +28,10 @@
 #include <new>
 
 namespace newmota::energy {
-CommandStatus Service::max_power_command(const CommandRequest& request, CommandOutput& output) {
-    constexpr const char* names[]{"MaxPower", "MaxPowerHold", "MaxPowerWindow"};
-    unsigned field = 0;
-    while (field < 3 && !support::ascii_iequals(request.name, names[field]))
-        ++field;
-    if (field == 3)
-        return CommandStatus::unknown;
+CommandStatus Service::max_power_command(
+    const CommandRequest& request, CommandOutput& output, const EnergyCommand command) {
+    const auto field = command_offset(command, EnergyCommand::MaxPower);
+    const auto* const name = command_table_name(kEnergyCommands, command);
     auto& primary = provider_;
     const auto count = primary.configuration.channels;
     const std::size_t index = request.index;
@@ -62,11 +60,11 @@ CommandStatus Service::max_power_command(const CommandRequest& request, CommandO
         /** Source setters do not clear pending hold/retry/window counters. */
     }
     if (index)
-        return output.format("{\"%s%u\":%u}", names[field], unsigned(index),
+        return output.format("{\"%s%u\":%u}", name, unsigned(index),
                    unsigned(primary.channels[index - 1].max_power[field]))
                    ? CommandStatus::handled
                    : CommandStatus::failed;
-    if (!output.format("{\"%s\":", names[field]) || (count > 1 && !output.write("[")))
+    if (!output.format("{\"%s\":", name) || (count > 1 && !output.write("[")))
         return CommandStatus::failed;
     for (std::size_t c = 0; c < count; ++c)
         if (!output.format("%s%u", c ? "," : "", unsigned(primary.channels[c].max_power[field])))

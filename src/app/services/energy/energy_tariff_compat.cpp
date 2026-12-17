@@ -17,6 +17,7 @@
  * @brief Signed usage, reporting-gated return catch-up and explicit meter-wide tariff seeds.
  */
 #include "services/energy/energy_service.h"
+#include "services/energy/energy_commands.h"
 #include "services/energy/energy_sum.h"
 #include "newmota/platform/platform.h"
 #include "support/number.h"
@@ -142,17 +143,15 @@ bool Service::write_tariff_fields(CommandOutput& output, bool exported) const {
                output_resolution(OutputQuantity::energy));
 }
 
-CommandStatus dispatch_tariff_usage(const CommandRequest& request, CommandOutput& output) {
-    const bool usage = support::ascii_iequals(request.name, "EnergyUsage");
-    const bool exported = support::ascii_iequals(request.name, "EnergyExport");
-    if (!usage && !exported)
-        return CommandStatus::unknown;
+CommandStatus dispatch_tariff_usage(
+    const CommandRequest& request, CommandOutput& output, const EnergyCommand command) {
+    const bool exported = command == EnergyCommand::EnergyExport;
     auto& owner = service();
     if (request.is_query())
         owner.poll(platform::monotonic_milliseconds());
     else if (!owner.seed_tariff_usage(exported, request.payload))
         return CommandStatus::failed;
-    return owner.write_tariff_usage(output, usage ? "EnergyUsage" : "EnergyExport")
+    return owner.write_tariff_usage(output, command_table_name(kEnergyCommands, command))
                ? CommandStatus::handled
                : CommandStatus::failed;
 }

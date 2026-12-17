@@ -14,6 +14,7 @@
  */
 
 #include "services/energy/energy_service.h"
+#include "services/energy/energy_commands.h"
 #include "core/command/command.h"
 #include "support/number.h"
 #include "support/text.h"
@@ -64,73 +65,82 @@ bool signed_reference(std::string_view text, bool current, std::uint32_t& refere
 } // namespace
 
 CommandStatus dispatch(const CommandRequest& request, CommandOutput& output) {
+    using Command = EnergyCommand;
+    const auto command = find_command<Command>(kEnergyCommands, request.name);
+    switch (command) {
 #if USE_ENERGY_MAX_ENERGY
-    const auto maximum_energy = service().max_energy_command(request, output);
-    if (maximum_energy != CommandStatus::unknown)
-        return maximum_energy;
+    case Command::MaxEnergy:
+    case Command::MaxEnergyStart:
+        return service().max_energy_command(request, output, command);
 #endif
 #if USE_ENERGY_MAX_POWER
-    const auto maximum = service().max_power_command(request, output);
-    if (maximum != CommandStatus::unknown)
-        return maximum;
+    case Command::MaxPower:
+    case Command::MaxPowerHold:
+    case Command::MaxPowerWindow:
+        return service().max_power_command(request, output, command);
 #endif
 #if USE_ENERGY_MARGINS
-    const auto margin = service().margin_command(request, output);
-    if (margin != CommandStatus::unknown)
-        return margin;
+    case Command::PowerLow:
+    case Command::PowerHigh:
+    case Command::VoltageLow:
+    case Command::VoltageHigh:
+    case Command::CurrentLow:
+    case Command::CurrentHigh:
+        return service().margin_command(request, output, command);
 #endif
 #if USE_ENERGY_POWER_DELTA
-    if (support::ascii_iequals(request.name, "PowerDelta"))
+    case Command::PowerDelta:
         return service().power_delta_command(request, output);
 #endif
 #if USE_ENERGY_TARIFF_COMPAT
-    const auto tariff_status = dispatch_tariff_usage(request, output);
-    if (tariff_status != CommandStatus::unknown)
-        return tariff_status;
+    case Command::EnergyUsage:
+    case Command::EnergyExport:
+        return dispatch_tariff_usage(request, output, command);
 #endif
 #if USE_ENERGY_EXPORT_COMPAT
-    const auto export_status = dispatch_export(request, output);
-    if (export_status != CommandStatus::unknown)
-        return export_status;
+    case Command::EnergyExportActive:
+        return dispatch_export(request, output);
 #endif
 #if USE_ENERGY_TOTAL_COMPAT
-    const auto total = dispatch_total(request, output);
-    if (total != CommandStatus::unknown)
-        return total;
+    case Command::EnergyTotal:
+        return dispatch_total(request, output);
 #endif
 #if USE_ENERGY_DAILY_COMPAT
-    const auto daily = dispatch_daily(request, output);
-    if (daily != CommandStatus::unknown)
-        return daily;
+    case Command::EnergyToday:
+    case Command::EnergyYesterday:
+        return dispatch_daily(request, output, command);
 #endif
-    const bool primary_power_cal = support::ascii_iequals(request.name, "PowerCal");
-    const bool primary_voltage_cal = support::ascii_iequals(request.name, "VoltageCal");
-    const bool primary_current_cal = support::ascii_iequals(request.name, "CurrentCal");
-    const bool primary_frequency_cal = support::ascii_iequals(request.name, "FrequencyCal");
-    const bool primary_power_set = support::ascii_iequals(request.name, "PowerSet");
-    const bool primary_voltage_set = support::ascii_iequals(request.name, "VoltageSet");
-    const bool primary_current_set = support::ascii_iequals(request.name, "CurrentSet");
-    const bool primary_frequency_set = support::ascii_iequals(request.name, "FrequencySet");
+#if USE_ENERGY_TARIFF
+    case Command::Tariff:
+        if (!request.is_query() && !service().configure_tariff(request.index, request.payload))
+            return CommandStatus::failed;
+        return service().write_tariff(output) ? CommandStatus::handled : CommandStatus::failed;
+#endif
+    case Command::count_:
+        return CommandStatus::unknown;
+    default:
+        break;
+    }
+    // What is left: the Cal and Set references, EnergyConfig and ModuleAddress.
+    const bool primary_power_cal = command == Command::PowerCal;
+    const bool primary_voltage_cal = command == Command::VoltageCal;
+    const bool primary_current_cal = command == Command::CurrentCal;
+    const bool primary_frequency_cal = command == Command::FrequencyCal;
+    const bool primary_power_set = command == Command::PowerSet;
+    const bool primary_voltage_set = command == Command::VoltageSet;
+    const bool primary_current_set = command == Command::CurrentSet;
+    const bool primary_frequency_set = command == Command::FrequencySet;
     const bool primary_cal =
         primary_power_cal || primary_voltage_cal || primary_current_cal || primary_frequency_cal;
     const bool primary_set =
         primary_power_set || primary_voltage_set || primary_current_set || primary_frequency_set;
-    const bool config = support::ascii_iequals(request.name, "EnergyConfig");
-    const bool module_address = support::ascii_iequals(request.name, "ModuleAddress");
+    const bool config = command == Command::EnergyConfig;
+    const bool module_address = command == Command::ModuleAddress;
     const bool range_config = config && request.payload.size() > 6 &&
                               support::ascii_iequals(request.payload.substr(0, 6), "range=");
-#if USE_ENERGY_TARIFF
-    if (support::ascii_iequals(request.name, "Tariff")) {
-        if (!request.is_query() && !service().configure_tariff(request.index, request.payload))
-            return CommandStatus::failed;
-        return service().write_tariff(output) ? CommandStatus::handled : CommandStatus::failed;
-    }
-#endif
-    if (!config && !module_address && !primary_cal && !primary_set)
-        return CommandStatus::unknown;
     auto& owner = service();
 #if USE_ENERGY_DUMMY
-    const auto dummy = owner.dummy_config_command(request, output);
+    const auto dummy = owner.dummy_config_command(request, output, command);
     if (dummy != CommandStatus::unknown)
         return dummy;
 #endif

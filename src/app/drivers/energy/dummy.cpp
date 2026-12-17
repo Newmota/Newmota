@@ -17,6 +17,7 @@
  */
 
 #include "services/energy/energy_service.h"
+#include "services/energy/energy_commands.h"
 #include "services/energy/energy_observation_age.h"
 #include "core/command/command.h"
 #include "support/number.h"
@@ -322,20 +323,19 @@ class Dummy final : public Device {
 /** @brief Routes scalar source aliases only for a configured primary Dummy.
  * Physical EnergyConfig tuples and empty configuration queries retain their existing meaning.
  */
-CommandStatus Service::dummy_config_command(const CommandRequest& request, CommandOutput& out) {
+CommandStatus Service::dummy_config_command(
+    const CommandRequest& request, CommandOutput& out, const EnergyCommand command) {
     auto& primary = provider_;
     if (!primary.device || primary.configuration.identity.driver != 30)
         return CommandStatus::unknown;
-    const std::array<std::string_view, 4> names{"Power", "Voltage", "Current", "Frequency"};
-    for (std::size_t f = 0; f < names.size(); ++f) {
+    // Power, Voltage, Current and Frequency, in CalibrationField order.
+    const auto set_field = command_offset(command, EnergyCommand::PowerSet);
+    const auto cal_field = command_offset(command, EnergyCommand::PowerCal);
+    const bool set = set_field < 4U;
+    const bool cal = cal_field < 4U;
+    if (set || cal) {
+        const std::size_t f = set ? set_field : cal_field;
         const auto field = static_cast<CalibrationField>(f);
-        std::array<char, 24> name{};
-        std::snprintf(name.data(), name.size(), "%.*sSet", int(names[f].size()), names[f].data());
-        const bool set = support::ascii_iequals(request.name, name.data());
-        std::snprintf(name.data(), name.size(), "%.*sCal", int(names[f].size()), names[f].data());
-        const bool cal = support::ascii_iequals(request.name, name.data());
-        if (!set && !cal)
-            continue;
         /** The pinned source handles FrequencySet, but has no FrequencyCal switch case. */
         if (cal && field == CalibrationField::frequency)
             return CommandStatus::failed;
@@ -388,8 +388,8 @@ CommandStatus Service::dummy_config_command(const CommandRequest& request, Comma
         return write_primary_calibration(out, field) ? CommandStatus::handled
                                                      : CommandStatus::failed;
     }
-    if (!support::ascii_iequals(request.name, "EnergyConfig") || !request.has_index ||
-        request.payload.empty() || request.payload.find(',') != std::string_view::npos)
+    if (command != EnergyCommand::EnergyConfig || !request.has_index || request.payload.empty() ||
+        request.payload.find(',') != std::string_view::npos)
         return CommandStatus::unknown;
     std::size_t channel{};
     bool power{};

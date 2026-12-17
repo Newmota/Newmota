@@ -25,37 +25,40 @@
 #include "support/number.h"
 
 namespace newmota::energy {
+namespace {
+// In the order of EnergyOutputSettings::decimals.
+#define NEWMOTA_ENERGY_PRECISION_COMMANDS(X)                                                       \
+    X(EnergyRes) X(WattRes) X(VoltRes) X(AmpRes) X(FreqRes) X(WeightRes)
+NEWMOTA_COMMAND_TABLE(PrecisionCommand, kPrecisionCommands, NEWMOTA_ENERGY_PRECISION_COMMANDS);
+} // namespace
+
 CommandStatus dispatch_precision(
     const CommandRequest& request, Settings& settings, CommandOutput& output) {
-    constexpr const char* names[]{
-        "EnergyRes", "WattRes", "VoltRes", "AmpRes", "FreqRes", "WeightRes"};
-    for (unsigned i = 0; i < 6; ++i) {
-        if (!support::ascii_iequals(request.name, names[i]))
-            continue;
-        auto value = settings.energy_output_settings();
-        if (!request.is_query()) {
-            std::uint32_t resolution{};
-            /** @brief Source setters ignore an out-of-range payload and return retained precision.
-             */
-            const std::uint32_t maximum = i ? 3 : 5;
-            if (support::parse_unsigned_decimal(request.payload, UINT32_MAX, resolution) &&
-                resolution <= maximum) {
-                value.decimals[i] = resolution;
-                const auto result = settings.set_energy_output_settings(value);
-                if (result == SettingsUpdateResult::failed ||
-                    result == SettingsUpdateResult::invalid)
-                    return CommandStatus::failed;
+    const auto command = find_command<PrecisionCommand>(kPrecisionCommands, request.name);
+    if (command == PrecisionCommand::count_)
+        return CommandStatus::unknown;
+    const auto i = static_cast<unsigned>(command);
+    auto value = settings.energy_output_settings();
+    if (!request.is_query()) {
+        std::uint32_t resolution{};
+        /** @brief Source setters ignore an out-of-range payload and return retained precision.
+         */
+        const std::uint32_t maximum = i ? 3 : 5;
+        if (support::parse_unsigned_decimal(request.payload, UINT32_MAX, resolution) &&
+            resolution <= maximum) {
+            value.decimals[i] = resolution;
+            const auto result = settings.set_energy_output_settings(value);
+            if (result == SettingsUpdateResult::failed || result == SettingsUpdateResult::invalid)
+                return CommandStatus::failed;
 #if USE_SENSORS
-                // Sensor cards share the energy decimals, as Tasmota's sensors do.
-                sensor_service().set_presentation(settings.sensor_presentation());
+            // Sensor cards share the energy decimals, as Tasmota's sensors do.
+            sensor_service().set_presentation(settings.sensor_presentation());
 #endif
-            }
         }
-        return output.format(
-                   "{\"%s\":%u}", names[i], unsigned(settings.energy_output_settings().decimals[i]))
-                   ? CommandStatus::handled
-                   : CommandStatus::failed;
     }
-    return CommandStatus::unknown;
+    return output.format("{\"%s\":%u}", command_table_name(kPrecisionCommands, command),
+               unsigned(settings.energy_output_settings().decimals[i]))
+               ? CommandStatus::handled
+               : CommandStatus::failed;
 }
 } // namespace newmota::energy
