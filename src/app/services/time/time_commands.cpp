@@ -338,25 +338,44 @@ namespace {
 
 } // namespace
 
+namespace {
+#if USE_NTP
+#define NEWMOTA_NTP_TIME_COMMANDS(X) X(NtpServer)
+#else
+#define NEWMOTA_NTP_TIME_COMMANDS(X)
+#endif
+#define NEWMOTA_TIME_COMMANDS(X)                                                                   \
+    X(Time)                                                                                        \
+    X(Timezone)                                                                                    \
+    NEWMOTA_NTP_TIME_COMMANDS(X)                                                                   \
+    X(TimeStd)                                                                                     \
+    X(TimeDst)
+
+NEWMOTA_COMMAND_TABLE(TimeCommand, kTimeCommands, NEWMOTA_TIME_COMMANDS);
+} // namespace
+
 /** @brief Dispatches Tasmota-compatible Time and timezone commands. */
 CommandStatus dispatch_time(
     const CommandRequest& request, Settings& settings, TimeService& time, CommandOutput& output) {
-    if (support::ascii_iequals(request.name, "time")) {
+    using Command = TimeCommand;
+    const auto command = find_command<Command>(kTimeCommands, request.name);
+    switch (command) {
+    case Command::Time:
         return time_command(request, settings, time, output);
-    }
-    if (support::ascii_iequals(request.name, "timezone")) {
+    case Command::Timezone:
         return timezone_command(request, settings, output);
-    }
 #if USE_NTP
-    if (support::ascii_iequals(request.name, "ntpserver")) {
+    case Command::NtpServer:
         return ntp_server_command(request, settings, time, output);
-    }
 #endif
-    if (support::ascii_iequals(request.name, "timestd")) {
-        return time_rule_command(request, settings, output, Settings::kStandardTimeRule, "TimeStd");
-    }
-    if (support::ascii_iequals(request.name, "timedst")) {
-        return time_rule_command(request, settings, output, Settings::kDaylightTimeRule, "TimeDst");
+    case Command::TimeStd:
+        return time_rule_command(request, settings, output, Settings::kStandardTimeRule,
+            command_table_name(kTimeCommands, command));
+    case Command::TimeDst:
+        return time_rule_command(request, settings, output, Settings::kDaylightTimeRule,
+            command_table_name(kTimeCommands, command));
+    case Command::count_:
+        break;
     }
     return CommandStatus::unknown;
 }
