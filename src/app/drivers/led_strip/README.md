@@ -72,12 +72,15 @@ Tasmota: `Scheme 14` and a nonzero `Dimmer` switch the Light on, even with a dar
 L1MusicSync are deferred.
 
 With Berry, `USE_BERRY_LED_STRIP` adds the global class
-`led_strip(pin, count[, order, reverse])`. It needs `USE_BERRY_PIXMAT` and is on wherever
+`led_strip([pin, count, order, reverse])`. It needs `USE_BERRY_PIXMAT` and is on wherever
 `USE_WS2812` and `pixmat` are built. Pins are physical GPIO numbers, counts
-are 1–512, order defaults to `"GRB"`, and reverse defaults to `false`. Accepted
-orders are `"RGB"`, `"GRB"`, `"RBG"`, `"GBR"`, `"BRG"`, and `"BGR"`.
+are 1–512, order defaults to `"GRB"`, and reverse defaults to `false`; `nil` counts as
+omitted. Accepted orders are `"RGB"`, `"GRB"`, `"RBG"`, `"GBR"`, `"BRG"`, and `"BGR"`.
 Append `W` to a color order for RGBW, or prepend it for white-first wire order
-(for example `"GRBW"` or `"WGRB"`). The methods are `buffer()`, `show()` and `busy()`.
+(for example `"GRBW"` or `"WGRB"`). A strip on a pin of its own needs pin and count; without a
+pin, or on the configured `WS2812` pin, it is the Light's strip (see below). The methods are
+`buffer()`, `show()`, `busy()`, and, as in Tasmota's `Leds`, `pixel_count()` and
+`pixel_size()` (3, or 4 for RGBW).
 
 As in Tasmota, the pixels live in a work buffer of 3 bytes per pixel, R G B, or 4 bytes
 W R G B on RGBW strips, in logical order. `show()` applies the wire order and reverse.
@@ -108,9 +111,13 @@ it follows with no stale window. Uncertain hardware failures raise a hardware er
 `busy()`, `show()` and a new `led_strip` on that pin, and retain buffers, peripheral
 ownership, and pad reservations until restart.
 
-An available, unassigned pad can be opened directly. Opening the configured `WS2812` pad borrows
-its existing Light owner; count, order and reverse must match that owner. Its buffer is the
-Light's own work buffer: `show()` sends what the script drew, and the Light overwrites it with
+An available, unassigned pad can be opened directly. `led_strip()` without a pin, or on the
+configured `WS2812` pad, borrows the Light's strip as Tasmota's `Leds()` does with no GPIO or
+the WS2812 GPIO: the strip keeps the Light's `Pixels` count, reverse and `PixelType` order and
+RGBW layout, and the script's count, order and reverse are ignored, so `led_strip(nil, 0)`
+borrows it as `Leds(0)` does. `pixel_count()` and
+`pixel_size()` read them and follow `Pixels`. Without a configured Light strip, `led_strip` needs a pin
+and a count. Its buffer is the Light's own work buffer: `show()` sends what the script drew, and the Light overwrites it with
 its next frame. `Pixels` changes the length of the mapped `bytes`, and raising it above the
 highest count since the start moves the buffer, as in Tasmota, where the `Pixels` command also
 reallocates it; the `bytes` follows both. Light frames coalesce while hardware is busy: the

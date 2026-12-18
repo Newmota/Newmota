@@ -22,6 +22,9 @@
 #include "services/time/time_format.h"
 #include "services/time/time_service.h"
 #endif
+#if USE_WIFI
+#include "services/network/network_service.h"
+#endif
 #if USE_TIMERS
 #include "services/timers/timer_service.h"
 #endif
@@ -98,6 +101,9 @@ blist* callback_roots{};
 bvm* owner_vm{};
 #if USE_TIME
 newmota::TimeService* time_owner{};
+#endif
+#if USE_WIFI && USE_TASMOTA_STATE
+const newmota::NetworkService* network_owner{}; ///< The station SSID of wifi(); app lifetime.
 #endif
 
 // All 32-bit clock/epoch values use signed two's-complement Berry integers,
@@ -690,43 +696,95 @@ int NewmotaGarbageCollect(bvm* const vm) {
     be_return(vm);
 }
 
-/** @brief Returns the connected station IP and Tasmota-style signal quality. */
+/** @brief One tasmota.wifi() field: into the map, or with a field name, the result if it is
+ * that field. */
+struct WifiFields final {
+    bvm* vm;
+    const char* key; ///< nullptr: every field into the map.
+    int out;         ///< The backing map, or the result slot.
+
+    bool wants(const char* name) const { return !key || std::strcmp(key, name) == 0; }
+
+    /** Takes the value on top of the stack. */
+    void put(const char* name) const {
+        if (key) {
+            be_moveto(vm, -1, out);
+            be_pop(vm, 1);
+            return;
+        }
+        be_pushstring(vm, name);
+        be_pushvalue(vm, -2);
+        (void)be_data_insert(vm, out);
+        be_pop(vm, 3);
+    }
+
+    void string(const char* name, const char* value, std::size_t size) const {
+        if (wants(name)) {
+            be_pushnstring(vm, value, size);
+            put(name);
+        }
+    }
+
+    void string(const char* name, const char* value) const {
+        string(name, value, std::strlen(value));
+    }
+
+    void integer(const char* name, int value) const {
+        if (wants(name)) {
+            be_pushint(vm, value);
+            put(name);
+        }
+    }
+
+    void boolean(const char* name, bool value) const {
+        if (wants(name)) {
+            be_pushbool(vm, value);
+            put(name);
+        }
+    }
+};
+
+/** @brief Tasmota's tasmota.wifi([name]): the station's fields as a map, or one of them (nil when
+ * absent) for a field name. mac and up always (only up without Wi-Fi); the others while the
+ * station has an address. */
 int WifiStatus(bvm* const vm) {
-    if (be_top(vm) != 0) {
-        be_raise(vm, "type_error", "newmota.wifi expects no arguments");
-    }
-
-    std::uint8_t quality = 0U;
-    bool has_ip = false;
-    newmota::platform::NetworkInfo info{};
+    const char* const key = be_top(vm) >= 1 && be_isstring(vm, 1) ? be_tostring(vm, 1) : nullptr;
+    if (key)
+        be_pushnil(vm);
+    else
+        be_newobject(vm, "map");
+    const WifiFields fields{vm, key, be_absindex(vm, -1)};
 #if USE_WIFI
-    const bool connected =
-        newmota::platform::wifi_state() == newmota::platform::WifiState::connected;
-    const auto rssi = connected ? newmota::platform::station_rssi() : std::nullopt;
-    if (rssi.has_value()) {
-        const int strength = *rssi;
-        quality = static_cast<std::uint8_t>(strength <= -100  ? 0
-                                            : strength >= -50 ? 100
-                                                              : (strength + 100) * 2);
-    }
-
-    info = connected ? newmota::platform::network_info() : newmota::platform::NetworkInfo{};
-    has_ip = connected && info.address[0] != '\0' && std::strcmp(info.address, "0.0.0.0") != 0;
+    const auto info = newmota::platform::network_info();
+    fields.string("mac", info.mac);
+    const bool up = newmota::platform::wifi_state() == newmota::platform::WifiState::connected &&
+                    info.address[0] != '\0' && std::strcmp(info.address, "0.0.0.0") != 0;
+    fields.boolean("up", up);
+    if (up) {
+        fields.string("ip", info.address);
+        if (const auto rssi = newmota::platform::station_rssi()) {
+            fields.integer("rssi", *rssi);
+            fields.integer("quality", newmota::wifi_rssi_quality(*rssi));
+        }
+#if USE_TASMOTA_STATE
+        if (network_owner)
+            fields.string(
+                "ssid", network_owner->station_ssid().data(), network_owner->station_ssid().size());
 #endif
-
-    be_newobject(vm, "map");
-    const int map = be_absindex(vm, -1);
-    be_pushstring(vm, "quality");
-    be_pushint(vm, quality);
-    (void)be_data_insert(vm, map);
-    be_pop(vm, 2);
-    if (has_ip) {
-        be_pushstring(vm, "ip");
-        be_pushstring(vm, info.address);
-        (void)be_data_insert(vm, map);
-        be_pop(vm, 2);
+        newmota::platform::WifiLink link{};
+        if (newmota::platform::wifi_link(link)) {
+            char bssid[18]{};
+            newmota::platform::format_mac(bssid, link.bssid);
+            fields.string("bssid", bssid);
+            if (link.channel) // 0: the platform cannot tell
+                fields.integer("channel", link.channel);
+        }
     }
-    be_pop(vm, 1); // Return the map instance, not its backing map.
+#else
+    fields.boolean("up", false); // No station: only up, as no MAC getter exists.
+#endif
+    if (!key)
+        be_pop(vm, 1); // Return the map instance, not its backing map.
     be_return(vm);
 }
 
@@ -953,6 +1011,14 @@ int dispatch_newmota_timer_event(bvm* vm) {
 #endif
 
 /** @brief Clears the non-owning command processor binding. */
+void bind_newmota_network(const NetworkService* const network) {
+#if USE_WIFI && USE_TASMOTA_STATE
+    network_owner = network;
+#else
+    (void)network;
+#endif
+}
+
 void remove_newmota_module() {
 #if USE_BERRY_DRIVERS
     if (owner_vm) {

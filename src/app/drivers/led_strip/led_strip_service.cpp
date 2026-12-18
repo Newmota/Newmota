@@ -216,27 +216,31 @@ Result grow(State& s, const std::size_t count, const bool rgbw) {
 
 Result open(const Config& c, Handle& out) {
     out = {};
+    // As Tasmota's Leds() on the WS2812 GPIO or without one: the managed strip keeps its own
+    // count, order, reverse and layout, and the caller's are ignored.
+    // Without the table no strip is open, so the shared-strip search finds nothing.
+    if (!c.managed)
+        for (auto& s : states)
+            if (s.handle.generation && s.config.managed &&
+                (!c.pin.valid() || s.config.pin.value() == c.pin.value())) {
+                if (s.faulted)
+                    return Result::failed;
+                out = s.handle;
+                return Result::success;
+            }
     if (!c.pin.valid() || !c.count || c.count > native::kMaximumPixels || unsigned(c.order) > 5)
         return Result::invalid_argument;
-    // Without the table no strip is open, so the shared-strip search finds nothing.
     for (auto& s : states)
         if (s.handle.generation && s.config.pin.value() == c.pin.value()) {
             if (c.managed)
                 return Result::busy; // The pad is already driven.
             if (s.faulted)
                 return Result::failed;
-            if (s.config.managed) {
-                if (c.rgbw != s.config.rgbw || (c.rgbw && c.white_first != s.config.white_first) ||
-                    c.count != s.config.count || c.order != s.config.order ||
-                    c.reverse != s.config.reverse)
-                    return Result::invalid_argument;
-            } else {
-                // A strip opened again, by a script run again, takes the new settings.
-                if (const auto result = grow(s, c.count, c.rgbw); result != Result::success)
-                    return result;
-                s.config = c;
-                report_buffer(s);
-            }
+            // A strip opened again, by a script run again, takes the new settings.
+            if (const auto result = grow(s, c.count, c.rgbw); result != Result::success)
+                return result;
+            s.config = c;
+            report_buffer(s);
             out = s.handle;
             return Result::success;
         }

@@ -179,6 +179,7 @@
 #include "services/matter/berry/matter_module.h"
 #endif
 #include "services/berry/berry_service.h"
+#include "services/berry/newmota_module.h"
 #if USE_BERRY_DRIVERS
 #include "services/berry/modules/newmota/drivers.h"
 #endif
@@ -1803,6 +1804,9 @@ void EnterSafebootOnBootLoop() {
     initialize_i2c(hardware_runtime.hardware());
 #endif
 #if USE_BERRY
+#if USE_WIFI
+    bind_newmota_network(&network);
+#endif
     (void)berry.initialize(command_processor,
 #if USE_PWM || USE_WS2812
         &light,

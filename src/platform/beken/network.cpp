@@ -401,6 +401,9 @@ NetworkResult stop_access_point() {
 /** @brief Reads the Beken station addressing available after DHCP. */
 NetworkInfo network_info() {
     NetworkInfo result{};
+    std::uint8_t mac[6]{};
+    bk_wifi_get_station_mac_address(reinterpret_cast<char*>(mac)); // As device_id().
+    format_mac(result.mac, mac);
     if (sta_ip_is_start() == 0) {
         return result;
     }
@@ -413,7 +416,6 @@ NetworkInfo network_info() {
     std::snprintf(result.gateway, sizeof(result.gateway), "%s", status.gate);
     std::snprintf(result.subnet, sizeof(result.subnet), "%s", status.mask);
     std::snprintf(result.dns1, sizeof(result.dns1), "%s", status.dns);
-    format_mac(result.mac, status.mac);
     return result;
 }
 

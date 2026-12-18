@@ -68,14 +68,22 @@ strip::Handle handle(bvm* vm) {
     return {};
 }
 
+/** An argument given and not nil, as Tasmota's Leds() reads its optional arguments. */
+bool given(bvm* vm, int at) {
+    return be_top(vm) >= at && !be_isnil(vm, at);
+}
+
+/** Without a pin, or on the configured WS2812 pin, the Light's strip as it is, as Tasmota's
+ * Leds(): count, order and reverse are then ignored (see strip::open). */
 int Init(bvm* vm) {
-    if (be_top(vm) < 3 || be_top(vm) > 5)
-        be_raise(vm, "type_error", "led_strip(pin, count[, order, reverse])");
+    if (be_top(vm) > 5)
+        be_raise(vm, "type_error", "led_strip([pin, count, order, reverse])");
     strip::Config config{};
-    config.pin = newmota::PinId{static_cast<std::uint16_t>(integer(vm, 2, 0, 65534))};
-    config.count = static_cast<std::size_t>(
-        integer(vm, 3, 1, static_cast<int>(newmota::platform::led_strip::kMaximumPixels)));
-    if (be_top(vm) >= 4) {
+    if (given(vm, 2))
+        config.pin = newmota::PinId{static_cast<std::uint16_t>(integer(vm, 2, 0, 65534))};
+    if (given(vm, 3)) // strip::open() range-checks it after the borrow search, as Leds(0).
+        config.count = static_cast<std::size_t>(be_toint(vm, 3));
+    if (given(vm, 4)) {
         if (!be_isstring(vm, 4))
             be_raise(vm, "type_error", "led_strip order expects a string");
         const char* orders[] = {"RGB", "GRB", "RBG", "GBR", "BRG", "BGR"};
@@ -98,7 +106,7 @@ int Init(bvm* vm) {
             be_raise(vm, "value_error", "invalid led_strip color order");
         config.order = static_cast<strip::Order>(order);
     }
-    if (be_top(vm) == 5) {
+    if (given(vm, 5)) {
         if (!be_isbool(vm, 5))
             be_raise(vm, "type_error", "led_strip reverse expects bool");
         config.reverse = be_tobool(vm, 5);
@@ -127,6 +135,24 @@ int Busy(bvm* vm) {
     check(vm, strip::busy(h, busy));
     be_pushbool(vm, busy);
     be_return(vm);
+}
+
+/** Tasmota's pixel_count() and pixel_size(): the strip's pixels and bytes per pixel. */
+int Layout(bvm* vm, const bool size) {
+    const auto h = handle(vm);
+    strip::Buffer buffer{};
+    if (!h.generation || strip::buffer(h, buffer) != strip::Result::success)
+        be_return_nil(vm);
+    be_pushint(vm, static_cast<bint>(size ? buffer.pixel_size : buffer.count));
+    be_return(vm);
+}
+
+int PixelCount(bvm* vm) {
+    return Layout(vm, false);
+}
+
+int PixelSize(bvm* vm) {
+    return Layout(vm, true);
 }
 
 void push_value(bvm* vm, const bvalue& value) {
@@ -182,7 +208,8 @@ int Buffer(bvm* vm) {
 }
 
 const bnfuncinfo methods[] = {{".generation", nullptr}, {"init", Init}, {"show", Show},
-    {"busy", Busy}, {"buffer", Buffer}, {nullptr, nullptr}};
+    {"busy", Busy}, {"buffer", Buffer}, {"pixel_count", PixelCount}, {"pixel_size", PixelSize},
+    {nullptr, nullptr}};
 } // namespace
 
 namespace newmota {

@@ -560,6 +560,10 @@ NetworkResult stop_access_point() {
 /** @brief Reads BL602 station addressing maintained by the Wi-Fi manager. */
 NetworkInfo network_info() {
     NetworkInfo result{};
+    std::uint8_t mac[6]{};
+    if (wifi_mgmr_sta_mac_get(mac) == 0) { // Also while disconnected, as device_id().
+        format_mac(result.mac, mac);
+    }
     if (state.load() != WifiState::connected) {
         return result;
     }
@@ -569,7 +573,6 @@ NetworkInfo network_info() {
     std::uint32_t subnet = 0;
     std::uint32_t dns1 = 0;
     std::uint32_t dns2 = 0;
-    std::uint8_t mac[6]{};
 #if defined(BL602)
     const int ip_result = wifi_mgmr_sta_ip_get(&address, &gateway, &subnet);
 #else
@@ -589,9 +592,6 @@ NetworkInfo network_info() {
 #endif
         format_ipv4(result.dns1, &dns1);
         format_ipv4(result.dns2, &dns2);
-    }
-    if (wifi_mgmr_sta_mac_get(mac) == 0) {
-        format_mac(result.mac, mac);
     }
     return result;
 }

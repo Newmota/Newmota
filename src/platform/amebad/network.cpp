@@ -424,10 +424,15 @@ NetworkResult stop_access_point() {
 /** @brief Reads AmebaD station addressing from its lwIP interface. */
 NetworkInfo network_info() {
     NetworkInfo result{};
-    if (state.load() != WifiState::connected) {
+    const auto current = state.load();
+    if (current == WifiState::disabled) {
         return result;
     }
     auto& interface = xnetif[0];
+    format_mac(result.mac, LwIP_GetMAC(&interface)); // Also while disconnected, as device_id().
+    if (current != WifiState::connected) {
+        return result;
+    }
 #if LWIP_NETIF_HOSTNAME
     if (interface.hostname != nullptr) {
         std::snprintf(result.hostname, sizeof(result.hostname), "%s", interface.hostname);
@@ -438,7 +443,6 @@ NetworkInfo network_info() {
     format_ipv4(result.address, LwIP_GetIP(&interface));
     format_ipv4(result.gateway, LwIP_GetGW(&interface));
     format_ipv4(result.subnet, LwIP_GetMASK(&interface));
-    format_mac(result.mac, LwIP_GetMAC(&interface));
     const auto* dns = dns_getserver(0);
     if (dns != nullptr && IP_IS_V4(dns)) {
         format_ipv4(result.dns1, &ip_2_ip4(dns)->addr);

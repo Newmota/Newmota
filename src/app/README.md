@@ -44,8 +44,11 @@ owner; see the [RTC contract and limits](drivers/rtc/README.md).
 Independent default-off `USE_NTP_SERVER` serves the shared UTC clock over IPv4 UDP123,
 including explicit RTC/manual local fallback; see
 [time serving and quality limits](services/time/README.md).
-`newmota.wifi()` reports the connected station's signal quality from 0 through 100 and includes
-`ip` when an address is available.
+`newmota.wifi([name])` returns Tasmota's `tasmota.wifi()` map, or one of its fields (nil when
+absent) for a field name: `mac` and `up` always; while the station has an address also `ip`,
+`rssi` (dBm), `quality` (0 through 100), `ssid`, `bssid` and `channel` (left out where the
+platform cannot tell). Tasmota's `ip6`, `ip6local`, `security` and `phy` are not reported.
+Builds without Wi-Fi return only `up` (false).
 `USE_BERRY_ENERGY_API` adds safe `import energy` snapshots; `USE_BERRY_ENERGY`
 also selects the virtual Berry provider with script measurement/counter publication.
 Its read-only `use_overtemp` driver metadata does not select overtemperature enforcement

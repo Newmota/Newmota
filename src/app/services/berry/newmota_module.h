@@ -19,6 +19,7 @@ struct bvm;
 namespace newmota {
 
 class CommandProcessor;
+class NetworkService;
 class TimeService;
 
 inline constexpr std::size_t kNewmotaCallbackCapacity = 16;
@@ -56,6 +57,9 @@ int dispatch_newmota_timer_event(bvm* vm);
 /** @brief Binds the command processor and exposes the built-in global. */
 [[nodiscard]] bool install_newmota_module(
     bvm* vm, CommandProcessor& commands, TimeService* time = nullptr);
+
+/** @brief Gives newmota.wifi() the station SSID; the service outlives every VM. */
+void bind_newmota_network(const NetworkService* network);
 
 /** @brief Removes the command processor binding before VM destruction. */
 void remove_newmota_module();

@@ -59,7 +59,9 @@ struct Config {
 /** @brief Opens one strip slot and returns a generation-checked handle.
  *
  * A strip is never closed. Opening an unmanaged strip again on its pin returns the same handle
- * and applies the new count, order and layout, growing the buffers when needed.
+ * and applies the new count, order and layout, growing the buffers when needed. An unmanaged open
+ * on a managed strip's pin, or with no pin, returns the managed strip as it is, as Tasmota's
+ * Leds() on the WS2812 GPIO: its count, order, reverse and layout stay, the caller's are ignored.
  * @param config Pin, pixel count, ordering, and ownership options.
  * @param handle Receives the active slot handle on success.
  * @return The native open result.
