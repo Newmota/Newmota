@@ -41,7 +41,7 @@ gives a wrong value instead of an error. Brightness, saturation, value, tint cha
 fade and blur amounts, palette indices and `clear` bytes keep their low byte; `scroll` takes
 the direction modulo 4. Only what keeps memory access in bounds raises an error: dimensions and
 `bpp` at construction, a matrix whose `_buf` is not bytes of the required length, a read-only
-destination, an unsupported `blit` conversion or `mix` between different `bpp`, a `scroll`
+destination, an unsupported `blit` conversion, `mix` or `remap` between different `bpp` or a `remap` of 1-bit matrices, a `remap` table that does not cover the destination, a `scroll`
 source of another size, glyph geometry that does not fit, and a palette shorter than one entry. Formats are 1-bit (0), grayscale (1), packed
 two-channel (2), RGB `0xRRGGBB` (3), and RGBW `0xWWRRGGBB` (4). Packed colors are stored
 big-endian, so an RGBW pixel holds W R G B, the layout of an RGBW `led_strip` buffer, of
@@ -73,6 +73,7 @@ Methods:
 | `fade(amount[,color])` | Moves every stored byte toward black, or toward the packed color, as WLED's `color_fade`: each keeps `(256-amount)/256` of its distance, rounded toward the target, so repeated fades reach it. 0 keeps the matrix, 255 reaches the target. WLED's `fadeToBlackBy(f)` is `fade(f+1)` for f 1–254; f 0 and 255 are `fade(f)`. |
 | `blur(amount)` | WLED's blur: each pixel keeps `255-amount` and passes `amount/2` (in 256ths) to each neighbour, along rows and then, with more than one row, along columns. As in WLED, amounts above about 215 make alternating patterns. |
 | `mix(source,alpha[,add])` | Blends a matrix of the same bpp into this one, `alpha` 0–255 being the source share, over the common top-left area. With `add` true it adds the source scaled by `alpha`, saturating at 255. Overlapping views follow the `blit` rule. |
+| `remap(source,table[,brightness])` | Copies source pixels through a lookup table: destination pixel `i`, counted row by row in logical order, takes source pixel `table.get(2*i,2)` (16 bits, little-endian, as `bytes.set(2*i,j,2)` writes it), also counted row by row in logical order, scaled by brightness; nil keeps the colours. The table must cover every destination pixel; an entry past the last source pixel leaves its pixel unchanged. Both matrices need the same byte format (1 to 4 bytes per pixel). Source and destination sharing storage give mixed pixels. Suits layouts that no blit expresses, such as mirrored, transposed or radial LED mappings. |
 | `deinit()` | Sets `_buf` to nil. Repeated calls are harmless; drawing raises an error until reinitialized. |
 
 `fade`, `blur` and `mix` work on every stored byte of matrices with 1 to 4 bytes per pixel and

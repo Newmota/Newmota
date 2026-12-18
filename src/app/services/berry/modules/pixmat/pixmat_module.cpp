@@ -703,11 +703,40 @@ int Mix(bvm* vm) {
     be_return_nil(vm);
 }
 
+/** @brief Copies each destination pixel from the source pixel that a 16-bit table entry names.
+ *
+ *  Destination pixel i, counted row by row in logical order, reads source pixel
+ *  `table[2i] | table[2i+1] << 8`, also counted row by row; an entry past the source leaves
+ *  the pixel unchanged. Shared storage gives mixed pixels.
+ */
+int Remap(bvm* vm) {
+    const int bri = be_top(vm) >= 4 && !be_isnil(vm, 4) ? byte_arg(vm, 4) : 255;
+    const auto dest = matrix(vm, 1, true), src = matrix(vm, 2, false);
+    // A source with fewer bytes per pixel would be read past its end.
+    if (!dest.bpp || dest.bpp != src.bpp)
+        be_raise(vm, "value_error", "unsupported pixmat bpp conversion");
+    const auto* table = bytes(vm, 3,
+        static_cast<std::size_t>(dest.width) * static_cast<std::size_t>(dest.height) * 2U, false);
+    const auto pixels = static_cast<std::size_t>(src.width) * static_cast<std::size_t>(src.height);
+    for (int y = 0; y < dest.height; ++y)
+        for (int x = 0; x < dest.width; ++x, table += 2) {
+            const unsigned at = table[0] | static_cast<unsigned>(table[1]) << 8;
+            if (at >= pixels)
+                continue;
+            const auto* in = src.pixel(static_cast<int>(at % static_cast<unsigned>(src.width)),
+                static_cast<int>(at / static_cast<unsigned>(src.width)));
+            auto* out = dest.pixel(x, y);
+            for (int c = 0; c < dest.bpp; ++c)
+                out[c] = scale(in[c], bri);
+        }
+    be_return_nil(vm);
+}
+
 const bnfuncinfo methods[] = {{"_buf", nullptr}, {".w", nullptr}, {".h", nullptr}, {"init", Init},
     {"deinit", Deinit}, {"width", Width}, {"height", Height}, {"get", Get}, {"set", Set},
     {"clear", Clear}, {"blit", Blit}, {"scroll", Scroll}, {"palette", PaletteFill},
     {"color", PaletteColor}, {"fill", Fill}, {"fade", Fade}, {"blur", Blur}, {"mix", Mix},
-    {nullptr, nullptr}};
+    {"remap", Remap}, {nullptr, nullptr}};
 } // namespace
 
 namespace newmota {
