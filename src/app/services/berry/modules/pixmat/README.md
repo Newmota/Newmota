@@ -90,6 +90,12 @@ scales the result. RGBW matrices receive the color with white 0, as `set` with H
 `pixmat.color(pal,index[,brightness])` returns the same color as a packed `0xRRGGBB`, which
 an RGBW matrix also takes as that color with white 0.
 
+`pixmat.noise(x[,y[,z[,wide]]])` is WLED's fixed-point Perlin noise (util.cpp by dedehai): the
+number of coordinates up to the first nil selects 1D, 2D or 3D. Without `wide` it is `perlin8`:
+coordinates keep their low 16 bits, each lattice unit is 256 steps, the lattice wraps at 256
+units and the result is 0–255. With `wide` true it is `perlin16`: 32-bit coordinates, 65536 steps
+per unit, no wrap, a 16-bit result. Results equal WLED's for the same arguments.
+
 ```berry
 fire = bytes("00000000" "40800000" "80FF4000" "C0FFC000" "FFFFFFFF")
 frame.palette(fire, offset, 4)   # a moving gradient, offset advanced by the caller

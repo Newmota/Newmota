@@ -587,6 +587,99 @@ int PaletteColor(bvm* vm) {
     be_return(vm);
 }
 
+/** @brief WLED's smoothstep of a 16-bit fraction, scaled to 14 bits. */
+std::uint32_t smooth(std::uint32_t t) {
+    return ((t * t >> 16) * ((3U << 16) - (t << 1))) >> 18;
+}
+
+/** @brief WLED's lerpPerlin(): interpolates with a 14-bit weight. */
+std::int32_t lerp(std::int32_t a, std::int32_t b, std::int32_t t) {
+    return a + (((b - a) * t) >> 14);
+}
+
+/** @brief WLED's hashToGradient(): -2..1 from the low two bits. */
+std::int32_t gradient(std::uint32_t h) {
+    return static_cast<std::int32_t>(h & 3U) - 2;
+}
+
+/** @brief WLED's corner hash finish shared by all dimensions. */
+std::uint32_t mix_hash(std::uint32_t h) {
+    h ^= h >> 15;
+    h *= 0x92C3412BU;
+    return h ^ (h >> 13);
+}
+
+/** @brief WLED's perlin8() or, with `wide`, perlin16() of one to three coordinates; static.
+ *
+ *  Fixed-point Perlin noise by dedehai, WLED util.cpp (EUPL-1.2). A nil or omitted coordinate
+ *  selects fewer dimensions. perlin8 reads 16-bit coordinates and returns 0..255; perlin16
+ *  reads 32-bit coordinates and returns 16 bits. Only perlin8 wraps the lattice at 256.
+ */
+int Noise(bvm* vm) {
+    const int argc = be_top(vm), base = argc && be_isinstance(vm, 1) ? 2 : 1;
+    const bool wide = argc >= base + 3 && be_tobool(vm, base + 3);
+    std::uint32_t at[3]{};
+    int dims = 0;
+    while (dims < 3 && argc >= base + dims && !be_isnil(vm, base + dims)) {
+        const auto value = static_cast<std::uint32_t>(be_toint(vm, base + dims));
+        at[dims++] = wide ? value : (value & 0xFFFFU) << 8;
+    }
+    dims = dims ? dims : 1; // no coordinate reads as x 0
+    const std::uint32_t wrap = wide ? ~0U : 0xFFU;
+    std::uint32_t low[3]{}, high[3]{};
+    std::int32_t near[3]{}, far[3]{};
+    for (int d = 0; d < dims; ++d) {
+        low[d] = at[d] >> 16;
+        high[d] = (low[d] + 1U) & wrap;
+        near[d] = static_cast<std::int32_t>(at[d] & 0xFFFFU);
+        far[d] = near[d] - 0x10000;
+    }
+    std::int32_t raw;
+    if (dims == 1) {
+        auto corner = [](std::uint32_t c, std::int32_t d) {
+            const auto h = mix_hash(c * 0x27D4EB2DU);
+            return (gradient(h ^ (h >> 7)) * d) >> 1;
+        };
+        raw = lerp(corner(low[0], near[0]), corner(high[0], far[0]),
+            static_cast<std::int32_t>(smooth(static_cast<std::uint32_t>(near[0]))));
+    } else {
+        // The four XY corner hashes, then one Z plane for 2D or two for 3D.
+        const bool solid = dims == 3;
+        const std::uint32_t hx[2] = {low[0] * 0x27D4EB2DU, high[0] * 0x27D4EB2DU};
+        const std::uint32_t hy[2] = {low[1] * 0xB5297A4DU, high[1] * 0xB5297A4DU};
+        const auto tx = static_cast<std::int32_t>(smooth(static_cast<std::uint32_t>(near[0])));
+        const auto ty = static_cast<std::int32_t>(smooth(static_cast<std::uint32_t>(near[1])));
+        std::int32_t plane[2]{};
+        for (int p = 0; p < (solid ? 2 : 1); ++p) {
+            const std::uint32_t hz = solid ? (p ? high[2] : low[2]) * 0x1B56C4E9U : 0U;
+            const std::int32_t dz = p ? far[2] : near[2];
+            std::int32_t row[2];
+            for (int j = 0; j < 2; ++j) {
+                const std::int32_t dy = j ? far[1] : near[1];
+                std::int32_t g[2];
+                for (int i = 0; i < 2; ++i) {
+                    const auto h = mix_hash(hx[i] ^ hy[j] ^ hz);
+                    const std::int32_t sx = gradient(h) * (i ? far[0] : near[0]);
+                    g[i] = solid ? ((sx + gradient(h >> 2) * dy + gradient(h >> 3) * dz) * 85) >> 9
+                                 : (sx + gradient(h >> 1) * dy) >> 2;
+                }
+                row[j] = lerp(g[0], g[1], tx);
+            }
+            plane[p] = lerp(row[0], row[1], ty);
+        }
+        raw = solid ? lerp(plane[0], plane[1],
+                          static_cast<std::int32_t>(smooth(static_cast<std::uint32_t>(near[2]))))
+                    : plane[0];
+    }
+    // WLED's scaling per dimension: perlin16 factor and offset, then perlin8's.
+    static constexpr std::int32_t scaling[2][3][2] = {{{1353, 32769}, {1620, 32771}, {2015, 33168}},
+        {{1159, 32803}, {1537, 32725}, {1731, 33147}}};
+    const auto& s = scaling[wide][dims - 1];
+    const auto value = static_cast<std::uint16_t>(((raw * s[0]) >> 10) + s[1]);
+    be_pushint(vm, wide ? value : value >> 8);
+    be_return(vm);
+}
+
 /** @brief Repeats the first @p unit bytes of @p out over @p total bytes. */
 void repeat(std::uint8_t* out, std::size_t total, std::size_t unit) {
     for (std::size_t done = unit; done < total;) {
@@ -735,8 +828,8 @@ int Remap(bvm* vm) {
 const bnfuncinfo methods[] = {{"_buf", nullptr}, {".w", nullptr}, {".h", nullptr}, {"init", Init},
     {"deinit", Deinit}, {"width", Width}, {"height", Height}, {"get", Get}, {"set", Set},
     {"clear", Clear}, {"blit", Blit}, {"scroll", Scroll}, {"palette", PaletteFill},
-    {"color", PaletteColor}, {"fill", Fill}, {"fade", Fade}, {"blur", Blur}, {"mix", Mix},
-    {"remap", Remap}, {nullptr, nullptr}};
+    {"color", PaletteColor}, {"noise", Noise}, {"fill", Fill}, {"fade", Fade}, {"blur", Blur},
+    {"mix", Mix}, {"remap", Remap}, {nullptr, nullptr}};
 } // namespace
 
 namespace newmota {
