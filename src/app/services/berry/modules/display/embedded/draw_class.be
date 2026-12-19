@@ -32,20 +32,7 @@ class draw
   end
 
   static def fill_rect(pm, x, y, width, height, color)
-    var right = x + width
-    var bottom = y + height
-    if right > pm.width() right = pm.width() end
-    if bottom > pm.height() bottom = pm.height() end
-    if x < 0 x = 0 end
-    if y < 0 y = 0 end
-    while y < bottom
-      var column = x
-      while column < right
-        pm.set(column, y, color)
-        column += 1
-      end
-      y += 1
-    end
+    pm.fill(color, x, y, width, height)
   end
 
   static def rect(pm, x, y, width, height, color)
