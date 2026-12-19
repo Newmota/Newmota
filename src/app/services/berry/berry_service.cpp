@@ -132,6 +132,7 @@ static_assert(kBerryConsoleBufferOverhead >= kBerryExpressionPrefix.size() + 1U)
 constexpr std::uint32_t kFastLoopSleepMilliseconds = 5;
 std::uint32_t execution_deadline = 0;
 bool execution_active = false;
+bool psram_present = false;
 std::uint32_t fast_loop_called = 0;
 
 /** @brief Tests a wrapping millisecond deadline. */
@@ -139,10 +140,21 @@ std::uint32_t fast_loop_called = 0;
     return now - deadline < kHalfTimerRange;
 }
 
-/** @brief Interrupts Berry bytecode after the bounded command deadline. */
+/** @brief Tightens the next collection at high memory use, as Tasmota: Berry's own threshold is
+ * twice the live heap. */
+void LimitGarbage(bvm* const vm) {
+    const std::size_t limit = (psram_present ? 200U : 20U) * 1024U;
+    const std::size_t headroom = (psram_present ? 100U : 10U) * 1024U;
+    if (vm->gc.threshold > limit)
+        vm->gc.threshold = vm->gc.usage + headroom;
+}
+
+/** @brief Interrupts Berry bytecode after the bounded command deadline and limits garbage. */
 void ObserveBerry(bvm* vm, const int event, ...) {
     if (event == BE_OBS_VM_HEARTBEAT)
         check_berry_execution_deadline(vm);
+    else if (event == BE_OBS_GC_END)
+        LimitGarbage(vm);
 }
 
 /** @brief Removes every value left on the Berry API stack. */
@@ -414,6 +426,7 @@ bool BerryService::initialize(CommandProcessor& commands, LightService* const li
     }
     comp_set_named_gbl(vm_);
     comp_set_strict(vm_);
+    psram_present = platform::memory_info().psram_available;
     be_set_obs_hook(vm_, ObserveBerry);
     bool modules_ready = install_newmota_module(vm_, commands, time);
 #if USE_BERRY_UDP
