@@ -874,8 +874,8 @@ void apply_ble(bool on) {
 /**
  * @brief Handles SetOption and SO queries and updates.
  */
-CommandStatus set_option_command(
-    const CommandRequest& request, Settings& settings, RestartController&, CommandOutput& output) {
+CommandStatus set_option_command(const CommandRequest& request, Settings& settings,
+    [[maybe_unused]] RestartController& restart, CommandOutput& output) {
     if (!request.has_index) {
         std::uint8_t report = UINT8_MAX;
         if (!request.is_query()) {
@@ -954,7 +954,10 @@ CommandStatus set_option_command(
             sensor_service().set_presentation(settings.sensor_presentation());
 #endif
 #if USE_BLE
-        if (request.index == 115U)
+        if (result == SettingsUpdateResult::saved && platform::ble_change_needs_restart() &&
+            (request.index == 115U || (USE_MATTER && request.index == 151U)))
+            (void)restart.schedule(RestartTarget::current, platform::monotonic_milliseconds());
+        else if (request.index == 115U)
             apply_ble(value != 0U);
 #endif
     }

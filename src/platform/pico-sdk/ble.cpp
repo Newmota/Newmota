@@ -1238,6 +1238,12 @@ void tick(btstack_timer_source_t* timer) {
 }
 } // namespace
 
+void ble_prepare(bool) {}
+
+bool ble_change_needs_restart() {
+    return false;
+}
+
 bool ble_start() {
     if (!cyw43_arch_async_context())
         return false;

@@ -37,6 +37,13 @@ enum class BleError : std::uint8_t {
     buffer_too_small,
 };
 
+/** @brief Settles BLE's memory once at boot, before hardware and network start.
+ *  Classic ESP32 returns what @p enabled does not need to the heap for good; without it,
+ *  ble_start() fails until the next restart. Other chips do nothing.
+ */
+void ble_prepare(bool enabled);
+/** @brief Reports whether a changed BLE option takes effect only after a restart. */
+[[nodiscard]] bool ble_change_needs_restart();
 /** @brief Starts the BLE host stack. @return Whether it is running or starting. */
 [[nodiscard]] bool ble_start();
 /** @brief Stops the stack and releases the controller; a later ble_start() runs it again.

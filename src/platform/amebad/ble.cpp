@@ -1708,6 +1708,12 @@ void release() {
 }
 } // namespace
 
+void ble_prepare(bool) {}
+
+bool ble_change_needs_restart() {
+    return false;
+}
+
 bool ble_start() {
     if (st == nullptr) {
         st = new (std::nothrow) State;

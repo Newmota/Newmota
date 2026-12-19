@@ -16,6 +16,7 @@
  */
 
 #include "ble_internal.h"
+#include "newmota/log.h"
 
 #include "esp_bt.h"
 #include "host/ble_hs.h"
@@ -45,6 +46,9 @@ bool synced() {
 
 namespace {
 bool started;
+#if CONFIG_IDF_TARGET_ESP32
+bool released; ///< The stack's memory belongs to the heap until the next restart.
+#endif
 
 void on_reset(int) {
     ble_detail::synced_state = false;
@@ -63,7 +67,28 @@ void host_task(void*) {
 }
 } // namespace
 
+void ble_prepare([[maybe_unused]] bool enabled) {
+#if CONFIG_IDF_TARGET_ESP32
+    released = !enabled; // also after an error, which may leave a part released
+    if (esp_bt_mem_release(enabled ? ESP_BT_MODE_CLASSIC_BT : ESP_BT_MODE_BTDM) != ESP_OK)
+        AddLog(LogLevel::error, "BLE: memory release failed");
+#endif
+}
+
+bool ble_change_needs_restart() {
+#if CONFIG_IDF_TARGET_ESP32
+    return true;
+#else
+    return false;
+#endif
+}
+
 bool ble_start() {
+#if CONFIG_IDF_TARGET_ESP32
+    // First: even a refused controller start would touch the released memory.
+    if (released)
+        return false;
+#endif
     if (started)
         return true;
     ble_detail::scan_init();

@@ -1785,6 +1785,18 @@ void EnterSafebootOnBootLoop() {
 #endif
 #endif
 
+#if USE_BLE
+    {
+        // The saved options decide, also in a reduced boot: SetOption115 1 can still start BLE.
+        std::uint8_t ble_option = 0U;
+        (void)settings.option(115U, ble_option);
+        std::uint8_t matter_option = 0U; // Matter may commission over BLE
+#if USE_MATTER
+        (void)settings.option(151U, matter_option);
+#endif
+        platform::ble_prepare(ble_option != 0U || matter_option != 0U);
+    }
+#endif
 #if USE_STATE_TEXT
     bind_state_text(settings);
 #endif

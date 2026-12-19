@@ -32,8 +32,8 @@ features:
   USE_BERRY_GPIO: false
 ```
 
-Then turn it on with `SetOption151 1` and restart. After Wi-Fi connects, the log shows the pairing
-code and QR content. On a device without fabrics, the commissioning window stays open for 15 minutes.
+Then turn it on with `SetOption151 1` and restart; a classic ESP32 with `USE_BLE` restarts by itself.
+After Wi-Fi connects, the log shows the pairing code and QR content. On a device without fabrics, the commissioning window stays open for 15 minutes.
 The Matter card on the Home page shows the code and a QR code, drawn by the browser from the payload text,
 while a window is open, and otherwise a button that opens one, which is also how another controller joins:
 
