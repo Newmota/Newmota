@@ -80,7 +80,8 @@ Option A value is a flag, not a pin, so `pin(gpio.OPTION_A, index)` returns -1.
 `digital_read(pin)` reads physical levels without changing the mode.
 `digital_write(pin, LOW|HIGH)` requires a pin that Berry has successfully configured as
 `OUTPUT`; `pin_mode(pin, mode)` requires an available, unassigned pad or the template's
-`Buzzer`/`Buzzer_i` pin, which belongs to Berry. Other configured pads, including failed
+`Buzzer`/`Buzzer_i` pin, which belongs to Berry and is driven to its idle level at startup
+(`Buzzer` LOW, `Buzzer_i` HIGH), as in Tasmota. Other configured pads, including failed
 assignments, remain reserved.
 `set_pwm(pin, duty)` (duty 0..1023, Tasmota's range) starts PWM on such a pad at 977 Hz on first
 use, as Tasmota's; a `phase` argument other than 0 raises. `set_pwm_freq(pin, hz)` restarts the

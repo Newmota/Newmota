@@ -69,11 +69,14 @@ static_assert(kMaximumHardwarePins <= 64U);
         }
         return platform::gpio_configure_output(binding.pin, initial_high);
     }
+    case PinRole::buzzer:
+        // Idle level until Berry drives the pin: a floating pad makes the buzzer noisy.
+        return platform::gpio_configure_output(
+            binding.pin, has_modifier(binding, PinModifier::inverted));
     case PinRole::i2c_scl:
     case PinRole::led_strip:
     case PinRole::i2c_sda:
     case PinRole::pwm:
-    case PinRole::buzzer:
     case PinRole::counter:
     case PinRole::none:
     case PinRole::button:
