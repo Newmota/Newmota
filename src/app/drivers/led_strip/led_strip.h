@@ -7,6 +7,13 @@
   it under the terms of the GNU General Public License as published by
   the Free Software Foundation, either version 3 of the License, or
   (at your option) any later version.
+
+  estimate_milliamps(), limit_scale() and the limiter defaults are adapted from WLED's
+  wled00/bus_manager.cpp, bus_manager.h and const.h, https://github.com/wled/WLED, commit 47023f4:
+    Copyright (c) 2016-present Christian Schwinne and individual WLED contributors
+    Licensed under the EUPL v. 1.2 or later
+  Modified for Newmota in 2026: separate functions over the sum of all strips.
+  Distributed here under the GPL v3 by the compatibility clause of the EUPL v. 1.2 (Article 5).
 */
 /** @file led_strip.h
  * @brief Bounded portable LED strip editing interface.
