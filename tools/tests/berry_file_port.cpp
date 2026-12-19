@@ -300,17 +300,14 @@ void test_package() {
     }
     lines += std::string(250, 'l') + "\n" + "last";
     const std::string stored = "0123456789\nstored";
-    check(newmota::filesystem::ensure_directory("/ext") ==
-              newmota::filesystem::MutationResult::succeeded,
-        "create /ext");
-    write_package("/ext/demo.next", {{"demo.be", source, true}, {"effects.jsonl", lines, true},
-                                        {"raw.bin", stored, false}, {"empty", "", false}});
+    write_package("/demo.next", {{"demo.be", source, true}, {"effects.jsonl", lines, true},
+                                    {"raw.bin", stored, false}, {"empty", "", false}});
     check(tamp_stream(source, 10U).size() < source.size(), "the source member compresses");
 
-    check(load_source("/ext/demo.next/demo.be") == source, "load a Tamp member");
-    check(load_source("/ext/demo.next/raw.bin") == stored, "load a stored member");
+    check(load_source("/demo.next/demo.be") == source, "load a Tamp member");
+    check(load_source("/demo.next/raw.bin") == stored, "load a stored member");
 
-    void* handle = be_fopen("/ext/demo.next/effects.jsonl", "r");
+    void* handle = be_fopen("/demo.next/effects.jsonl", "r");
     check(handle != nullptr && be_fsize(handle) == lines.size(), "Tamp member size is raw_size");
     check(read_line(handle) == "{\"effect\":0}\n", "readline on a Tamp member");
     check(be_ftell(handle) == 13, "position after a Tamp line");
@@ -325,7 +322,7 @@ void test_package() {
     check(read_rest(handle).empty(), "read at the end of a Tamp member");
     check(be_fclose(handle) == 0, "close a Tamp member");
 
-    handle = be_fopen("/ext/demo.next/raw.bin", "rb");
+    handle = be_fopen("/demo.next/raw.bin", "rb");
     check(be_fsize(handle) == stored.size(), "stored member size");
     check(be_fseek(handle, 3) == 0 && be_ftell(handle) == 3, "seek a stored member");
     check(read_line(handle) == "3456789\n", "readline on a stored member");
@@ -333,50 +330,52 @@ void test_package() {
     check(be_fseek(handle, 18) == -1, "seek past a stored member");
     check(be_fclose(handle) == 0, "close a stored member");
 
-    handle = be_fopen("/ext/demo.next/empty", "r");
+    handle = be_fopen("/demo.next/empty", "r");
     check(handle != nullptr && be_fsize(handle) == 0U && read_rest(handle).empty(), "empty member");
     (void)be_fclose(handle);
 
-    check(be_fopen("/ext/demo.next/missing", "r") == nullptr &&
+    check(be_fopen("/demo.next/missing", "r") == nullptr &&
               newmota::berry_file_open_result() == newmota::BerryFileOpenResult::not_found,
         "missing member");
-    check(be_fopen("/ext/demo.next/", "r") == nullptr, "empty member name");
-    check(be_fopen("/ext/none.next/demo.be", "r") == nullptr &&
+    check(be_fopen("/demo.next/", "r") == nullptr, "empty member name");
+    check(be_fopen("/none.next/demo.be", "r") == nullptr &&
               newmota::berry_file_open_result() == newmota::BerryFileOpenResult::not_found,
         "missing package");
-    check(be_fopen("/ext/demo.next/raw.bin/x", "r") == nullptr, "member names are flat");
+    check(be_fopen("/demo.next/raw.bin/x", "r") == nullptr, "member names are flat");
     check(be_fopen("/lines.txt/raw.bin", "r") == nullptr, "a plain file is no package");
-    check(newmota::filesystem::ensure_directory("/data.next") ==
-              newmota::filesystem::MutationResult::succeeded,
-        "create /data.next");
-    write_test_file("/data.next/plain.txt", "plain\n");
-    handle = be_fopen("/data.next/plain.txt", "r");
-    check(handle != nullptr && read_line(handle) == "plain\n", "packages are only read in /ext");
+    check(newmota::filesystem::ensure_directory("/dir") ==
+                  newmota::filesystem::MutationResult::succeeded &&
+              newmota::filesystem::ensure_directory("/dir/data.next") ==
+                  newmota::filesystem::MutationResult::succeeded,
+        "create /dir/data.next");
+    write_test_file("/dir/data.next/plain.txt", "plain\n");
+    handle = be_fopen("/dir/data.next/plain.txt", "r");
+    check(handle != nullptr && read_line(handle) == "plain\n", "packages are only read in /");
     (void)be_fclose(handle);
 }
 
 void test_package_rejects() {
     const std::string text(400, 'x');
-    write_package("/ext/window.next", {{"window.be", text, true, 11U}});
-    check(be_fopen("/ext/window.next/window.be", "r") == nullptr &&
+    write_package("/window.next", {{"window.be", text, true, 11U}});
+    check(be_fopen("/window.next/window.be", "r") == nullptr &&
               newmota::berry_file_open_result() == newmota::BerryFileOpenResult::failed,
         "a window above 10 bits is rejected");
 
-    write_package("/ext/short.next", {{"short.be", text, true, 10U, 1}});
-    check(be_fopen("/ext/short.next/short.be", "r") == nullptr &&
+    write_package("/short.next", {{"short.be", text, true, 10U, 1}});
+    check(be_fopen("/short.next/short.be", "r") == nullptr &&
               newmota::berry_file_open_result() == newmota::BerryFileOpenResult::failed,
         "a stream ending before raw_size fails the open");
-    write_package("/ext/long.next", {{"long.be", text, true, 10U, -1}});
-    check(be_fopen("/ext/long.next/long.be", "r") == nullptr &&
+    write_package("/long.next", {{"long.be", text, true, 10U, -1}});
+    check(be_fopen("/long.next/long.be", "r") == nullptr &&
               newmota::berry_file_open_result() == newmota::BerryFileOpenResult::failed,
         "a stream running past raw_size fails the open");
 
-    write_package("/ext/stored.next", {{"stored.be", text, false, 10U, -1}});
-    check(be_fopen("/ext/stored.next/stored.be", "r") == nullptr,
+    write_package("/stored.next", {{"stored.be", text, false, 10U, -1}});
+    check(be_fopen("/stored.next/stored.be", "r") == nullptr,
         "a stored member whose raw_size differs is rejected");
 
-    write_test_file("/ext/magic.next", "NXT0\1\0");
-    check(be_fopen("/ext/magic.next/a.be", "r") == nullptr, "a wrong magic is rejected");
+    write_test_file("/magic.next", "NXT0\1\0");
+    check(be_fopen("/magic.next/a.be", "r") == nullptr, "a wrong magic is rejected");
 }
 
 /** @brief Reads a whole file back, or "<missing>". */
@@ -475,16 +474,15 @@ void test_writes() {
                   newmota::filesystem::MutationResult::succeeded,
         "/.newmota is writable, as in Tasmota");
 
-    write_package("/ext/pkg.next", {{"m.be", "print(1)", true}});
-    check(be_fopen("/ext/pkg.next/m.be", "w") == nullptr &&
-              be_fopen("/ext/pkg.next/m.be", "a+") == nullptr,
+    write_package("/pkg.next", {{"m.be", "print(1)", true}});
+    check(be_fopen("/pkg.next/m.be", "w") == nullptr && be_fopen("/pkg.next/m.be", "a+") == nullptr,
         "a package member does not open for writing");
-    handle = be_fopen("/ext/pkg.next/m.be", "r+");
+    handle = be_fopen("/pkg.next/m.be", "r+");
     check(handle != nullptr && read_rest(handle) == "print(1)" && !write_text(handle, "x") &&
               be_fflush(handle) == -1 && be_fclose(handle) == 0,
         "r+ opens a package member read-only, as a .tapp member in Tasmota");
-    check(newmota::filesystem::remove("/ext/pkg.next") ==
-              newmota::filesystem::MutationResult::succeeded,
+    check(
+        newmota::filesystem::remove("/pkg.next") == newmota::filesystem::MutationResult::succeeded,
         "remove the test package");
     bool removed = true;
     for (const char* const path : {"/w.txt", "/a.txt", "/x.txt", "/.newmota"}) {

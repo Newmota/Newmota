@@ -6,7 +6,6 @@
 #@ solidify:Extensions
 
 class Extensions
-  static dir = "/ext/"
   var _ext    # id -> running instance
   var _cls    # id -> the manifest's class global that start() read
 
@@ -15,33 +14,20 @@ class Extensions
     self._cls = {}
   end
 
-  # Reads the map of <dir><id>.json ({} when the file is missing), runs the main file, creates
-  # `cls` with the map and registers the instance as a driver. The firmware has checked the
-  # manifest and calls this in a protected call of its own; a raise leaves the extension stopped.
+  # Runs the main file, creates `cls` and registers the instance as a driver. The firmware has
+  # checked the manifest and calls this in a protected call of its own; a raise leaves the
+  # extension stopped.
   def start(id, main, cls)
     import global
-    import json
-    import path
     if self._ext.contains(id)
       raise "value_error", "already started"
-    end
-    var settings = {}
-    var name = self.dir + id + ".json"
-    if path.exists(name)
-      var f = open(name)
-      var text = f.read()
-      f.close()
-      settings = json.load(text)
-      if !isinstance(settings, map)
-        raise "value_error", name + " is not a JSON object"
-      end
     end
     compile(main, "file")()
     var c = global.(cls)
     if type(c) != "class"
       raise "value_error", "class " + cls + " not found"
     end
-    var inst = c(settings)
+    var inst = c()
     newmota.add_driver(inst)
     self._ext[id] = inst
     self._cls[id] = cls
@@ -81,7 +67,7 @@ class Extensions
     newmota.gc()
   end
 
-  # Returns the JSON object of the Ext command: the running IDs, the stopped ones in <dir> and
+  # Returns the JSON object of the Ext command: the running IDs, the stopped ones in / and
   # the disabled ones (trailing _). A running extension whose file was disabled is in both
   # Running and Disabled.
   def list()
@@ -89,22 +75,15 @@ class Extensions
     import path
     import string
     var running = [], stopped = [], disabled = []
-    for name : path.listdir(self.dir[0..-2])
+    for name : path.listdir("/")
       var off = string.endswith(name, "_")
       var base = off ? name[0..-2] : name
-      var id
-      if string.endswith(base, ".be")
-        id = base[0..-4]
-      elif string.endswith(base, ".next")
-        id = base[0..-6]
-      end
-      if id == nil || size(id) == 0 || path.isdir(self.dir + name)
+      if !string.endswith(base, ".next") || size(base) == 5 || path.isdir("/" + name)
         continue
       end
+      var id = base[0..-6]
       var target = off ? disabled : (self._ext.contains(id) ? running : stopped)
-      if target.find(id) == nil
-        target.push(id)
-      end
+      target.push(id)
     end
     for id : self._ext.keys()
       if running.find(id) == nil

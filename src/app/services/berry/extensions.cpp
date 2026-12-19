@@ -1,5 +1,5 @@
 /*
-  extensions.cpp - Berry extensions started from /ext at boot
+  extensions.cpp - Berry extensions started at boot
 
   Copyright (C) 2026 Christian Baars and Newmota contributors
 
@@ -10,7 +10,7 @@
 */
 
 /** @file extensions.cpp
- * @brief Finds the extensions in /ext and checks their manifests; the solidified Extensions
+ * @brief Finds the extensions in / and checks their manifests; the solidified Extensions
  * class runs each one (extension_class.be).
  */
 #include "services/berry/extensions.h"
@@ -30,7 +30,6 @@ extern "C" {
 #include <array>
 #include <cstdio>
 #include <cstring>
-#include <initializer_list>
 #include <limits>
 #include <memory>
 #include <new>
@@ -38,7 +37,7 @@ extern "C" {
 namespace newmota {
 namespace {
 
-constexpr std::string_view kDirectory = "/ext";
+constexpr std::string_view kDirectory = "/";
 constexpr std::string_view kPackageSuffix = ".next";
 constexpr std::string_view kManifestPrefix = "#@ extension:";
 constexpr std::size_t kManifestCapacity = 1024U; ///< The first line, without its line end.
@@ -85,8 +84,8 @@ bool VisitMarkedExtension(void* const context, const filesystem::DirectoryEntry&
 }
 
 /** @brief Writes the ID of the extension last active before a panic or watchdog reset to
- * `work.name`. Found again in /ext each time, so nothing is kept but the marker.
- * @return false when there is none or no file in /ext has its ID.
+ * `work.name`. Found again in / each time, so nothing is kept but the marker.
+ * @return false when there is none or no file in / has its ID.
  */
 [[nodiscard]] bool FindLastActive(ExtensionWork& work) {
     if (last_active_marker == 0U) {
@@ -105,27 +104,27 @@ struct ManifestScratch final {
     std::array<support::JsonToken, kExtensionManifestTokens> tokens;
 };
 
-/** @brief Keeps the smallest extension name after `previous`; one pass per extension keeps
- * the name order without a list of names. */
+/** @brief Keeps the smallest ID after `previous`; one pass per extension keeps the order
+ * without a list of IDs. */
 bool VisitExtension(void* const context, const filesystem::DirectoryEntry& entry) {
     auto& work = *static_cast<ExtensionWork*>(context);
     const auto id = extension_id(entry.name);
     if (entry.type != filesystem::EntryType::file || id.empty()) {
         return true;
     }
-    if (entry.name.size() >= work.name.size()) {
+    if (id.size() >= work.name.size()) {
         if (!work.listed) { // The first pass visits every entry, so this logs once.
             AddLog(LogLevel::error, "EXT: %.*s: name too long", static_cast<int>(id.size()),
                 id.data());
         }
         return true;
     }
-    if ((work.listed && entry.name <= std::string_view{work.previous.data()}) ||
-        (work.found && entry.name >= std::string_view{work.name.data()})) {
+    if ((work.listed && id <= std::string_view{work.previous.data()}) ||
+        (work.found && id >= std::string_view{work.name.data()})) {
         return true;
     }
-    std::memcpy(work.name.data(), entry.name.data(), entry.name.size());
-    work.name[entry.name.size()] = '\0';
+    std::memcpy(work.name.data(), id.data(), id.size());
+    work.name[id.size()] = '\0';
     work.found = true;
     return true;
 }
@@ -169,18 +168,13 @@ bool VisitExtension(void* const context, const filesystem::DirectoryEntry& entry
  * @return nullptr when it runs as a driver, otherwise the reason.
  */
 const char* LoadExtension(BerryService& berry, ExtensionWork& work, const bool boot) {
-    const std::string_view name{work.name.data()};
-    const auto id = extension_id(name);
-    const bool package = name.substr(id.size()) == kPackageSuffix;
-    const int length =
-        package ? std::snprintf(work.main.data(), work.main.size(), "/ext/%s/%.*s.be",
-                      work.name.data(), static_cast<int>(id.size()), id.data())
-                : std::snprintf(work.main.data(), work.main.size(), "/ext/%s", work.name.data());
-    work.name[id.size()] = '\0';
     const char* const id_text = work.name.data();
+    const std::string_view id{id_text};
     if (boot && berry.extension_running(id_text)) {
         return nullptr;
     }
+    const int length =
+        std::snprintf(work.main.data(), work.main.size(), "/%s.next/%s.be", id_text, id_text);
     const ExtensionMarkerScope marker{extension_marker(id)};
     AddLog(LogLevel::info, "EXT: starting %s", id_text);
     if (length < 0 || static_cast<std::size_t>(length) >= work.main.size()) {
@@ -197,7 +191,7 @@ const char* LoadExtension(BerryService& berry, ExtensionWork& work, const bool b
                : work.error.data();
 }
 
-/** @brief Accepts a command ID that names one entry directly in /ext. */
+/** @brief Accepts a command ID that names one entry directly in /. */
 [[nodiscard]] bool valid_command_id(const std::string_view id) {
     if (id.empty() || id.size() >= kPathCapacity) {
         return false;
@@ -211,39 +205,27 @@ const char* LoadExtension(BerryService& berry, ExtensionWork& work, const bool b
     return true;
 }
 
-/** @brief Finds `/ext/<id>.be`, then `/ext/<id>.next`, and writes its name to `work.name`.
- * @return nullptr when found, otherwise the reason; "disabled" when only `<id>.be_` or
- * `<id>.next_` exists.
+/** @brief Looks for `/<id>.next`.
+ * @return nullptr when found, otherwise the reason; "disabled" when only `/<id>.next_` exists.
  */
 const char* FindExtension(const std::string_view id, ExtensionWork& work) {
-    bool disabled = false;
-    for (const char* const suffix : {".be", ".next"}) {
-        for (const char* const off : {"", "_"}) {
-            const int length = std::snprintf(work.main.data(), work.main.size(), "/ext/%.*s%s%s",
-                static_cast<int>(id.size()), id.data(), suffix, off);
-            if (length < 0 || static_cast<std::size_t>(length) >= work.main.size()) {
-                return "name too long";
-            }
-            filesystem::EntryType type{};
-            std::uint32_t size{};
-            const auto stat = filesystem::stat(work.main.data(), type, size);
-            if (stat == filesystem::ReadResult::unavailable) {
-                return "filesystem unavailable";
-            }
-            if (stat != filesystem::ReadResult::succeeded || type != filesystem::EntryType::file) {
-                continue;
-            }
-            if (*off != '\0') {
-                disabled = true;
-                continue;
-            }
-            const auto name_length = static_cast<std::size_t>(length) - kDirectory.size() - 1U;
-            std::memcpy(work.name.data(), work.main.data() + kDirectory.size() + 1U, name_length);
-            work.name[name_length] = '\0';
-            return nullptr;
+    for (const bool disabled : {false, true}) {
+        const int length = std::snprintf(work.main.data(), work.main.size(), "/%.*s.next%s",
+            static_cast<int>(id.size()), id.data(), disabled ? "_" : "");
+        if (length < 0 || static_cast<std::size_t>(length) >= work.main.size()) {
+            return "name too long";
+        }
+        filesystem::EntryType type{};
+        std::uint32_t size{};
+        const auto stat = filesystem::stat(work.main.data(), type, size);
+        if (stat == filesystem::ReadResult::unavailable) {
+            return "filesystem unavailable";
+        }
+        if (stat == filesystem::ReadResult::succeeded && type == filesystem::EntryType::file) {
+            return disabled ? "disabled" : nullptr;
         }
     }
-    return disabled ? "disabled" : "not found";
+    return "not found";
 }
 
 /** @brief Writes `{"<command>":{"Id":"<id>","Result":"<result>"}}` or, with an error,
@@ -261,12 +243,11 @@ const char* FindExtension(const std::string_view id, ExtensionWork& work) {
 } // namespace
 
 std::string_view extension_id(const std::string_view name) {
-    for (const std::string_view suffix : {std::string_view{".be"}, kPackageSuffix}) {
-        if (name.size() > suffix.size() && name.substr(name.size() - suffix.size()) == suffix) {
-            return name.substr(0U, name.size() - suffix.size());
-        }
+    if (name.size() <= kPackageSuffix.size()) {
+        return {};
     }
-    return {};
+    const std::size_t length = name.size() - kPackageSuffix.size();
+    return name.substr(length) == kPackageSuffix ? name.substr(0U, length) : std::string_view{};
 }
 
 ExtensionManifestResult parse_extension_manifest(std::string_view line, const std::string_view id,
@@ -424,6 +405,8 @@ CommandStatus dispatch_extensions(
     if (!work) {
         return WriteResult(output, command, id, nullptr, "no memory");
     }
+    std::memcpy(work->name.data(), id.data(), id.size());
+    work->name[id.size()] = '\0';
     if (start) {
         const char* error = FindExtension(id, *work);
         if (error == nullptr) {
@@ -431,8 +414,6 @@ CommandStatus dispatch_extensions(
         }
         return WriteResult(output, command, id, "Started", error);
     }
-    std::memcpy(work->name.data(), id.data(), id.size());
-    work->name[id.size()] = '\0';
     AddLog(LogLevel::info, "EXT: stopping %s", work->name.data());
     bool stopped = false;
     {

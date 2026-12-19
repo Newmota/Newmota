@@ -181,14 +181,12 @@ firmware uploads until its asynchronous download finishes. Existing browser uplo
   file browser. It lists every ID of the `Ext` command with its state (Running, Stopped,
   Disabled; a running extension whose file was disabled shows both) and offers Start or Stop
   (`ExtStart`/`ExtStop <id>` through `/api/command`) and Disable or Enable. Disable
-  renames every enabled `/ext/<id>.be` and `/ext/<id>.next` to a trailing `_`, Enable renames
-  every disabled one back, through `POST /api/filesystem/rename`; `POST /api/filesystem/list`
-  of `/ext` names the files. A rejected command, an `Error` from a command or a refused
+  renames `/<id>.next` to a trailing `_`, Enable renames it back, through
+  `POST /api/filesystem/rename`. A rejected command, an `Error` from a command or a refused
   rename is shown, and the list reloads after each action. After a panic or watchdog reset, a
   line above the list names the extension `Ext` reports as `LastActive`: the one that was last
   active, not necessarily the cause.
-  The tab uses only these existing routes. Settings stay in `/ext/<id>.json`, edited in the
-  file browser.
+  The tab uses only these existing routes.
 - The Web Console and Berry Console keep separate, page-local histories of the 20 most recent
   submitted inputs. Up/Down navigates history; Berry preserves normal caret movement inside
   multiline source and uses the keys at the source boundaries. Berry input accepts up to 64 KiB

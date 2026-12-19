@@ -95,9 +95,8 @@ struct FileMode final {
 using newmota::filesystem::FileReader;
 using newmota::filesystem::ReadResult;
 
-/** @brief A package is a `.next` file directly in this directory; `<package>/<member>` opens a
- * member. */
-constexpr std::string_view kPackageDirectory = "/ext/";
+/** @brief A package is a `.next` file in the root directory; `/<package>/<member>` opens a member.
+ */
 constexpr std::string_view kPackageSuffix = ".next";
 constexpr std::size_t kPackageIndexEntry = 14U; // offset, stored_size, raw_size, flags, name_len
 constexpr std::uint8_t kPackageTampFlag = 0x01U;
@@ -464,9 +463,8 @@ extern "C" void* be_fopen(const char* const filename, const char* const modes) {
     }
 #if USE_BERRY_EXTENSIONS
     const std::string_view path{filename};
-    if (const auto end = path.find('/', kPackageDirectory.size());
-        path.substr(0U, kPackageDirectory.size()) == kPackageDirectory &&
-        end != std::string_view::npos && end >= kPackageDirectory.size() + kPackageSuffix.size() &&
+    if (const auto end = path.find('/', 1U);
+        path.front() == '/' && end != std::string_view::npos && end > kPackageSuffix.size() &&
         path.substr(end - kPackageSuffix.size(), kPackageSuffix.size()) == kPackageSuffix) {
         // As Tasmota's ZipReadFS, any mode with an "r" opens a member, always read-only.
         return std::strchr(modes, 'r') != nullptr

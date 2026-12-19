@@ -1,5 +1,5 @@
 /*
-  extensions.h - Berry extensions started from /ext at boot
+  extensions.h - Berry extensions started at boot
 
   Copyright (C) 2026 Christian Baars and Newmota contributors
 
@@ -36,8 +36,8 @@ enum class ExtensionManifestResult : std::uint8_t {
 };
 
 /**
- * @brief Returns the ID of an `/ext` entry: `<id>.be` or `<id>.next`.
- * @return Empty for disabled files (trailing `_`), settings (`.json`) and every other name.
+ * @brief Returns the ID of the root directory entry `<id>.next`.
+ * @return Empty for disabled files (trailing `_`) and every other name.
  */
 [[nodiscard]] std::string_view extension_id(std::string_view name);
 
@@ -52,8 +52,8 @@ enum class ExtensionManifestResult : std::uint8_t {
 
 /**
  * @brief Handles the extension commands: `Ext` lists the running, stopped and disabled IDs;
- * `ExtStart <id>` starts `/ext/<id>.be` or `/ext/<id>.next` as at boot; `ExtStop <id>`
- * stops a running one. Both work live, without a restart.
+ * `ExtStart <id>` starts `/<id>.next` as at boot; `ExtStop <id>` stops a running one. Both work
+ * live, without a restart.
  * @return unknown for another command, otherwise the command status.
  */
 [[nodiscard]] CommandStatus dispatch_extensions(
@@ -109,7 +109,7 @@ class ExtensionService final {
     constexpr explicit ExtensionService(BerryService& berry) : berry_(berry) {}
 
     /**
-     * @brief Starts every extension in `/ext` once, in name order, each in its own protected
+     * @brief Starts every `/<id>.next` once, in the order of their IDs, each in its own protected
      * call; runs before autoexec.be, as Tasmota loads its `.tapp` files. Skipped, as
      * autoexec.be, when the boot guard reports a boot loop. First logs the extension that was
      * last active before a panic or watchdog reset.

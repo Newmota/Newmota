@@ -1,4 +1,4 @@
-"""Pack and check Berry extension packages, /ext/<id>.next.
+"""Pack and check Berry extension packages, /<id>.next.
 
 From the repository root:
     PYTHONPATH=tools python3 -m newmota.ext_pack <id>.next <id>.be [<member> ...]
@@ -91,8 +91,8 @@ def _check_names(package: str, names: list[str]) -> None:
         if name in seen:
             raise BuildError(f"{name}: duplicate member")
         seen.add(name)
-        if len(f"/ext/{package}/{name}") > PATH_LIMIT:
-            raise BuildError(f"/ext/{package}/{name}: longer than {PATH_LIMIT} bytes")
+        if len(f"/{package}/{name}") > PATH_LIMIT:
+            raise BuildError(f"/{package}/{name}: longer than {PATH_LIMIT} bytes")
 
 
 def pack(output: Path, members: list[Path], tool: Path) -> None:
@@ -154,7 +154,7 @@ def check(path: Path, tool: Path) -> list[tuple[str, int, bool]]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="ext_pack", description="Pack or check a Berry extension package, /ext/<id>.next."
+        prog="ext_pack", description="Pack or check a Berry extension package, /<id>.next."
     )
     parser.add_argument("--check", action="store_true", help="check the package instead")
     parser.add_argument("package", type=Path, help="the <id>.next file")

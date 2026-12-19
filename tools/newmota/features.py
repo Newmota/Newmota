@@ -1030,7 +1030,7 @@ OPTIONAL_FEATURES = {
         dependencies=("USE_BERRY",),
         profiles=STANDARD_PROFILES,
     ),
-    # Berry extensions in /ext, each run as a driver; selects the shared Tamp decompressor.
+    # Berry extensions in /<id>.next, each run as a driver; selects the shared Tamp decompressor.
     "USE_BERRY_EXTENSIONS": FeatureSpec(
         (
             "app/services/berry/extensions.cpp",

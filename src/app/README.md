@@ -559,22 +559,22 @@ newmota.add_driver(Thermostat())
 
 ### Berry extensions
 
-With `USE_BERRY_EXTENSIONS`, on in Standard and Extended builds, an extension is one Berry file
-`/ext/<id>.be` or a package `/ext/<id>.next` built with `tools/newmota/ext_pack.py`. The first
-line of the main file is its manifest, `#@ extension:{"id":"<id>","version":1,"api":1,"class":"<Class>"}`,
-whose `id` equals the file name. In the first Berry poll, before `autoexec.be`, each one starts
-in name order: Newmota checks the manifest, runs the main file, creates `<Class>(settings)` with
-the map from `/ext/<id>.json` (`{}` without one) and registers the instance as a driver. A
+With `USE_BERRY_EXTENSIONS`, on in Standard and Extended builds, an extension is one file in the
+root directory: the package `/<id>.next`, built with `tools/newmota/ext_pack.py` from the main
+file `<id>.be` and any other files. The first line of the main file is its manifest,
+`#@ extension:{"id":"<id>","version":1,"api":1,"class":"<Class>"}`, whose `id` equals the file
+name. In the first Berry poll, before `autoexec.be`, each one starts in name order: Newmota checks
+the manifest, runs the main file, creates `<Class>()` and registers the instance as a driver. A
 failure is logged with the ID and the next extension starts. From the fourth quick restart all are
 skipped, as `autoexec.be` is.
 
 | Command | Action and answer |
 | --- | --- |
 | `Ext` | Lists the IDs: `{"Ext":{"Running":[...],"Stopped":[...],"Disabled":[...]}}`. A running extension whose file was disabled is in Running and Disabled. After a panic or watchdog reset, `"LastActive":"<id>"` follows (see below) |
-| `ExtStart <id>` | Starts `/ext/<id>.be`, else `/ext/<id>.next`, as at boot, without a restart (the boot load then skips it): `{"ExtStart":{"Id":"<id>","Result":"Started"}}`. A failure answers `"Error":"<reason>"` in place of `Result`, such as `not found`, `disabled`, `already started`, a manifest error or the Berry error, which is also logged |
+| `ExtStart <id>` | Starts `/<id>.next` as at boot, without a restart (the boot load then skips it): `{"ExtStart":{"Id":"<id>","Result":"Started"}}`. A failure answers `"Error":"<reason>"` in place of `Result`, such as `not found`, `disabled`, `already started`, a manifest error or the Berry error, which is also logged |
 | `ExtStop <id>` | Stops it without a restart: removes its driver, forgets the instance, calls its `unload()` if it has one, undefines the global named by the manifest's `class` while it still holds that class, and collects garbage. `"Result":"Stopped"`, or `"Error":"not running"` |
 
-Disabling is a rename with a trailing `_`, `<id>.be_` or `<id>.next_`, in the file browser, with
+Disabling is a rename with a trailing `_`, `<id>.next_`, in the file browser, with
 `mv` or with `path.rename()`; renaming back enables. On the web page, the Extensions tab under
 Tools (on Beken, a section below the file browser in Tools) lists the extensions with their state
 and does Start, Stop, Disable and Enable with one click. A disabled file is not started at boot or by
@@ -590,7 +590,7 @@ that was active when it was added. After a panic or watchdog reset the boot logs
 Extensions page shows it above the list. It names the extension that ran, not the cause: a crash
 from a closure (timer, cron, command or callback), low memory or a native task cannot be
 attributed. After a normal restart or power-on nothing is shown. The ID is found again by its hash
-among the files in `/ext`, enabled or disabled, so a deleted file shows nothing. The marker uses
+among the `.next` files, enabled or disabled, so a deleted file shows nothing. The marker uses
 the memory of the boot guard's quick-restart count: it works on ESP32 targets that keep that count
 and on Beken builds with extensions (no-init SRAM, whose retention through the bootloader is not
 qualified yet). Bouffalo cannot tell a panic or watchdog reset from a power-on, AmebaD has no free
@@ -601,7 +601,12 @@ Author contract. All scripts share one Berry VM, so a stop is only as clean as t
 
 - The main file defines classes and helpers only. Newmota creates the instance and registers it
   as a driver; the extension does not.
-- `init(settings)` registers its resources last and undoes its partial work if it raises.
+- `init()` registers its resources last and undoes its partial work if it raises.
+- Settings are the extension's own entry in `persist`, by convention the map `<id>_settings`, read
+  in `init()`. State that the extension saves goes into another entry. `persist` writes at a
+  controlled restart, so a change by the user needs `persist.save()`:
+  `Br import persist persist.<id>_settings={"key":1} persist.save()`. An ID with a hyphen or dot
+  needs `persist.("<id>_settings")`.
 - `unload()` removes everything the extension added: commands (`newmota.remove_cmd`), timers
   and crons by ID (`newmota.remove_timer`, `newmota.remove_cron`), so every timer and cron
   needs an ID; widgets, MQTT subscriptions and BLE callbacks. It closes ports, sockets and files,
@@ -609,9 +614,9 @@ Author contract. All scripts share one Berry VM, so a stop is only as clean as t
   the stop completes.
 - Newmota removes only the driver and the class global. What `unload()` leaves, or everything
   an extension without `unload()` registered, stays until restart, as in Tasmota.
-- Resources are read by absolute path, `/ext/<id>.next/<member>`, with `load()` or
+- Resources are read by absolute path, `/<id>.next/<member>`, with `load()` or
   `compile(path, "file")`; `import` does not reach into packages, and an imported module stays
-  cached after a stop. Code never writes into `/ext`.
+  cached after a stop. A package is read-only.
 - Leak check: note `Br newmota.gc()` before `ExtStart`, then `ExtStop` and compare.
 
 ### BLE sensors

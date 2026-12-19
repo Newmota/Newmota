@@ -14,8 +14,8 @@ BERRY_ROOT = ROOT / "src/third_party/berry"
 SOURCE = ROOT / "src/app/services/berry/modules/newmota/embedded/extension_class.be"
 
 # The firmware's path module, log() and the newmota driver functions, replaced by host
-# stand-ins. The test class keeps the extensions in a temporary directory instead of /ext/; the
-# stand-ins and this runner live beside it.
+# stand-ins. A temporary directory stands for /; the main files, which the firmware reads from
+# the packages, the stand-ins and this runner live beside it.
 RUNNER = """
 import global
 import sys
@@ -31,15 +31,11 @@ newmota.gc = def () return 0 end
 global.newmota = newmota
 global.log = def (m, l) print("log", l, m) end
 compile(open(_argv[1]).read())()
-var Base = global.Extensions
-class Test : Base
-  static dir = _argv[2]
-end
-var extensions = Test()
+var extensions = global.Extensions()
 def start(id)
   try
-    extensions.start(id, extensions.dir + id + ".be", "C_" + id)
-    print(id, "started", extensions._ext[id].settings, drivers[-1] == extensions._ext[id])
+    extensions.start(id, _argv[2] + id + ".be", "C_" + id)
+    print(id, "started", drivers[-1] == extensions._ext[id])
   except .. as error, message
     print(id, error, message)
   end
@@ -52,11 +48,11 @@ def stop(id)
     print(id, error, message)
   end
 end
-for id : ["good", "good", "bare", "broken", "list", "noclass", "unl", "bad", "alias"]
+for id : ["good", "good", "noclass", "unl", "bad", "alias"]
   start(id)
 end
 print(extensions.list())
-print(extensions.running("good"), extensions.running("broken"), extensions.running("missing"))
+print(extensions.running("good"), extensions.running("noclass"), extensions.running("missing"))
 for id : ["unl", "bad", "bad", "missing", "alias"]
   stop(id)
 end
@@ -65,23 +61,19 @@ start("unl")
 print(extensions.list())
 """
 
+# Newmota creates the class without arguments.
 EXTENSION = """class C_{id}
-  var settings
-  def init(settings) self.settings = settings end
+  def init(extra) assert(extra == nil) end
 end
 """
 
 # The manifest's class is a global that names a class of another name.
 ALIAS = """class Inner
-  var settings
-  def init(settings) self.settings = settings end
 end
 C_alias = Inner
 """
 
 UNLOAD = """class C_{id}
-  var settings
-  def init(settings) self.settings = settings end
   def unload() {body} end
 end
 """
@@ -91,16 +83,17 @@ class ExtensionClassTest(unittest.TestCase):
     def test_start_stop_list(self):
         with tempfile.TemporaryDirectory() as name:
             helpers = Path(name)
-            directory = helpers / "ext"
+            directory = helpers / "main"
             directory.mkdir()
+            root = helpers / "root"
+            root.mkdir()
             (helpers / "path.be").write_text(
-                "import os\nvar path = module('path')\n"
-                "path.exists = def (p) return os.path.exists(p) end\n"
-                "path.isdir = def (p) return os.path.isdir(p) end\n"
+                f"import os\nvar path = module('path')\nvar root = '{root}'\n"
+                "path.isdir = def (p) return os.path.isdir(root + p) end\n"
                 # Sorted, as LittleFS lists a directory.
                 "path.listdir = def (p)\n"
                 "  var r = []\n"
-                "  for n : os.listdir(p)\n"
+                "  for n : os.listdir(root + p)\n"
                 "    var i = 0\n"
                 "    while i < size(r) && r[i] < n i += 1 end\n"
                 "    r.insert(i, n)\n"
@@ -109,20 +102,18 @@ class ExtensionClassTest(unittest.TestCase):
                 "end\n"
                 "return path\n"
             )
-            for extension in ("good", "bare", "broken", "list"):
-                (directory / f"{extension}.be").write_text(EXTENSION.format(id=extension))
+            (directory / "good.be").write_text(EXTENSION.format(id="good"))
             (directory / "noclass.be").write_text("")
             (directory / "alias.be").write_text(ALIAS)
             (directory / "unl.be").write_text(UNLOAD.format(id="unl", body='print("unload unl")'))
             (directory / "bad.be").write_text(
                 UNLOAD.format(id="bad", body='raise "io_error", "port busy"')
             )
-            (directory / "off.be_").write_text(EXTENSION.format(id="off"))
-            (directory / "pack.next_").write_text("")
-            (directory / "dir.be").mkdir()
-            (directory / "good.json").write_text('{"interval":5}')
-            (directory / "broken.json").write_text('{"interval":')
-            (directory / "list.json").write_text("[5]")
+            for extension in ("alias", "bad", "good", "noclass", "unl"):
+                (root / f"{extension}.next").write_text("")
+            for other in ("off.next_", ".next", "autoexec.be", "old.be_", "_persist.json"):
+                (root / other).write_text("")
+            (root / "dir.next").mkdir()
             (helpers / "runner.be").write_text(RUNNER)
             result = subprocess.run(
                 [
@@ -141,36 +132,31 @@ class ExtensionClassTest(unittest.TestCase):
                 text=True,
                 check=True,
             )
-        lines = result.stdout.replace(str(directory) + "/", "").splitlines()
+        lines = result.stdout.splitlines()
         self.assertEqual(
             lines,
             [
-                "good started {'interval': 5} true",
+                "good started true",
                 "good value_error already started",
-                "bare started {} true",
-                "broken value_error broken.json is not a JSON object",
-                "list value_error list.json is not a JSON object",
                 "noclass value_error class C_noclass not found",
-                "unl started {} true",
-                "bad started {} true",
-                "alias started {} true",
-                '{"Running":["alias","bad","bare","good","unl"],"Stopped":["broken","list","noclass"],'
-                '"Disabled":["off","pack"]}',
+                "unl started true",
+                "bad started true",
+                "alias started true",
+                '{"Running":["alias","bad","good","unl"],"Stopped":["noclass"],"Disabled":["off"]}',
                 "true false false",
                 # unload() runs after the driver is removed; the class global is undefined.
                 "unload unl",
-                "unl stopped 4 false false",
+                "unl stopped 3 false false",
                 # An error in unload() is logged and the stop completes.
                 "log 1 EXT: bad: unload failed [io_error] port busy",
-                "bad stopped 3 false false",
+                "bad stopped 2 false false",
                 "bad value_error not running",
                 "missing value_error not running",
                 # The manifest's global is undefined, not the global of the class's own name.
-                "alias stopped 2 false false",
+                "alias stopped 1 false false",
                 "Inner true",
-                "unl started {} true",
-                '{"Running":["bare","good","unl"],'
-                '"Stopped":["alias","bad","broken","list","noclass"],"Disabled":["off","pack"]}',
+                "unl started true",
+                '{"Running":["good","unl"],"Stopped":["alias","bad","noclass"],"Disabled":["off"]}',
             ],
         )
 

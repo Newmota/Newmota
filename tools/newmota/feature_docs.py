@@ -49,7 +49,7 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
     ),
     "USE_BERRY_EXTENSIONS": (
         "Core services",
-        "Berry extensions: driver files and packages in /ext.",
+        "Berry extensions: driver packages /<id>.next.",
     ),
     "USE_BERRY_ULP": (
         "Core services",

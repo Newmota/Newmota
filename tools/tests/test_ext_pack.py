@@ -70,7 +70,7 @@ class ExtPackTest(unittest.TestCase):
         with self.assertRaisesRegex(BuildError, "duplicate member"):
             self.pack("demo.next", main, self.member("demo.be", "x", "other"))
         with self.assertRaisesRegex(BuildError, "longer than 191 bytes"):
-            self.pack("demo.next", main, self.member("x" * 180, "x"))
+            self.pack("demo.next", main, self.member("x" * 181, "x"))
 
     def test_check_rejects_a_wrong_raw_size_and_a_large_window(self):
         output = self.pack("demo.next", self.member("demo.be", SOURCE))
