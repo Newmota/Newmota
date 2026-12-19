@@ -139,9 +139,10 @@ class BerryService final {
     /**
      * @brief Calls `stop(id)`: forgets the instance, removes its driver, calls its `unload()`
      * if it has one and undefines its class global.
-     * @param error Receives the exception message on failure, such as "not running".
+     * @param was_running Receives false when there was nothing to stop, which is no failure.
+     * @param error Receives the exception message on failure.
      */
-    [[nodiscard]] bool stop_extension(const char* id, BerryErrorText& error);
+    [[nodiscard]] bool stop_extension(const char* id, bool& was_running, BerryErrorText& error);
     /** @brief Calls `running(id)`; false also when Berry is not running or the call fails. */
     [[nodiscard]] bool extension_running(const char* id);
     /**

@@ -179,14 +179,13 @@ firmware uploads until its asynchronous download finishes. Existing browser uplo
   visibly disabled.
 - With `USE_BERRY_EXTENSIONS` (Standard and Extended), Tools has an Extensions tab next to the
   file browser. It lists every ID of the `Ext` command with its state (Running, Stopped,
-  Disabled; a running extension whose file was disabled shows both) and offers Start or Stop
-  (`ExtStart`/`ExtStop <id>` through `/api/command`) and Disable or Enable. Disable
-  renames `/<id>.next` to a trailing `_`, Enable renames it back, through
-  `POST /api/filesystem/rename`. A rejected command, an `Error` from a command or a refused
-  rename is shown, and the list reloads after each action. After a panic or watchdog reset, a
-  line above the list names the extension `Ext` reports as `LastActive`: the one that was last
-  active, not necessarily the cause.
-  The tab uses only these existing routes.
+  Disabled; a running extension whose file was renamed by hand shows both) and offers Start or Stop
+  and Disable or Enable, and Remove after a confirmation. Each button sends
+  `Ext start|stop|enable|disable|remove <id>` through `/api/command`. A rejected command or an
+  `Error` from a command is shown, and the list reloads after each action. After a panic or
+  watchdog reset, a line above the list names the extension `Ext` reports as `LastActive`: the one
+  that was last active, not necessarily the cause.
+  The tab uses only this existing route.
 - The Web Console and Berry Console keep separate, page-local histories of the 20 most recent
   submitted inputs. Up/Down navigates history; Berry preserves normal caret movement inside
   multiline source and uses the keys at the source boundaries. Berry input accepts up to 64 KiB
@@ -227,7 +226,7 @@ LittleFS used, free, and total space from `/api/info`.
 It retains a smaller English-only asset rather than embedding the complete generic page.
 With Berry, Home also shows Berry widgets with their markup, data and controls. With
 `USE_BERRY_EXTENSIONS`, which only Standard and Extended profiles carry,
-Tools adds the same extension list with Start, Stop, Disable and Enable, and the same
+Tools adds the same extension list with Start, Stop, Disable, Enable and Remove, and the same
 `LastActive` line, as a section below the file browser. Its only charts
 are `matrix` and, with `USE_MATTER`, `qr`; `w2`/`w3` widen a card, row spans and the update
 highlight are left out. The build keeps only the page sections

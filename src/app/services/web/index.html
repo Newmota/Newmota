@@ -3534,14 +3534,13 @@ if(typeof window!=="undefined")window.addEventListener("beforeunload",event=>{if
 document.addEventListener("click",event=>{if(event.target.type==="radio"&&(fsBusy||!fsLeave())){event.preventDefault();event.stopPropagation()}},true);
 eb("fs-up").addEventListener("click",()=>{if(filesystemPath!=="/"){const i=filesystemPath.lastIndexOf("/");openFilesystemDirectory(i<=0?"/":filesystemPath.slice(0,i))}});
 /*#if USE_BERRY_EXTENSIONS*/
-// Extensions: states from the Ext command; disable renames /<id>.next to a trailing _, enable
-// renames it back.
-const extWords={Running:{{i18n.js.ext_running}},Stopped:{{i18n.js.ext_stopped}},Disabled:{{i18n.js.ext_disabled}},start:{{i18n.js.ext_start}},stop:{{i18n.js.ext_stop}},enable:{{i18n.js.ext_enable}},disable:{{i18n.js.ext_disable}},none:{{i18n.js.ext_none}},last:{{i18n.js.ext_last}}};
+// Extensions: states and actions are the Ext command's.
+const extWords={Running:{{i18n.js.ext_running}},Stopped:{{i18n.js.ext_stopped}},Disabled:{{i18n.js.ext_disabled}},start:{{i18n.js.ext_start}},stop:{{i18n.js.ext_stop}},enable:{{i18n.js.ext_enable}},disable:{{i18n.js.ext_disable}},remove:{{i18n.js.ext_remove}},removeConfirm:{{i18n.js.ext_removeconfirm}},none:{{i18n.js.ext_none}},last:{{i18n.js.ext_last}}};
 let extBusy=false;
 async function extCommand(command){
  const result=JSON.parse(await api("/api/command",command));
  if(typeof result.Command==="string")throw new Error(result.Command);
- const data=result[command.split(" ")[0]]||{};
+ const data=result.Ext||{};
  if(data.Error)throw new Error(data.Error);
  return data;
 }
@@ -3555,23 +3554,21 @@ async function loadExtensions(message=""){
   for(const state of["Running","Stopped","Disabled"])for(const id of data[state]||[])(states.get(id)||states.set(id,[]).get(id)).push(state);
   body.replaceChildren();
   for(const[id,list]of[...states].sort((a,b)=>a[0]<b[0]?-1:1)){
-   const row=body.insertRow(),cell=document.createElement("td"),file="/"+id+".next";
-   const add=(label,action)=>{const button=document.createElement("button");button.type="button";button.className="btn btn-sm";button.textContent=label;button.addEventListener("click",()=>extAction(action));cell.append(button," ")};
+   const row=body.insertRow(),cell=document.createElement("td");
+   const add=verb=>{const button=document.createElement("button");button.type="button";button.className="btn btn-sm"+(verb==="remove"?" btn-danger":"");button.textContent=extWords[verb];button.addEventListener("click",()=>{if(verb!=="remove"||confirm(extWords.removeConfirm+"\n"+id))extAction("Ext "+verb+" "+id)});cell.append(button," ")};
    row.insertCell().textContent=id;row.insertCell().textContent=list.map(state=>extWords[state]).join(" · ");row.append(cell);
-   if(list.includes("Running"))add(extWords.stop,()=>extCommand("ExtStop "+id));
-   else if(list.includes("Stopped"))add(extWords.start,()=>extCommand("ExtStart "+id));
-   if(list.includes("Disabled"))add(extWords.enable,()=>fsRequest("rename",file+"_\n"+file));
-   else add(extWords.disable,()=>fsRequest("rename",file+"\n"+file+"_"));
+   if(list.includes("Running"))add("stop");else if(list.includes("Stopped"))add("start");
+   add(list.includes("Disabled")?"enable":"disable");add("remove");
   }
   if(!states.size)message=message||extWords.none;
  }catch(error){body.replaceChildren();message=error.message}
  finally{extBusy=false}
  eb("ext-message").textContent=message;
 }
-async function extAction(action){
+async function extAction(command){
  if(extBusy||fsBusy)return;
  extBusy=true;for(const button of eb("ext-list").querySelectorAll("button"))button.disabled=true;
- let message="";try{await action()}catch(error){message=error.message}
+ let message="";try{await extCommand(command)}catch(error){message=error.message}
  extBusy=false;await loadExtensions(message);
 }
 eb("ext-refresh").addEventListener("click",()=>loadExtensions());

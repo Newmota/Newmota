@@ -738,9 +738,9 @@ async function fsRename(path){
  await loadFilesystemPage();if(message)fsMessage(message);
 }
 /*#if USE_BERRY_EXTENSIONS*/
-// Extensions: states from Ext; disable renames /<id>.next to a trailing _, enable renames it back.
+// Extensions: states and actions are the Ext command's.
 let extBusy=false;
-async function extCommand(command){const data=(await hw(command))[command.split(" ")[0]]||{};if(data.Error)throw new Error(data.Error);return data}
+async function extCommand(command){const data=(await hw(command)).Ext||{};if(data.Error)throw new Error(data.Error);return data}
 async function loadExtensions(message=""){
  if(extBusy)return;
  extBusy=true;const body=byId("extList");for(const button of body.querySelectorAll("button"))button.disabled=true;
@@ -751,22 +751,21 @@ async function loadExtensions(message=""){
   for(const state of["Running","Stopped","Disabled"])for(const id of data[state]||[])(states.get(id)||states.set(id,[]).get(id)).push(state);
   body.replaceChildren();
   for(const[id,list]of[...states].sort((a,b)=>a[0]<b[0]?-1:1)){
-   const row=body.insertRow(),cell=document.createElement("td"),file="/"+id+".next";
-   const add=(label,action)=>{const button=document.createElement("button");button.type="button";button.textContent=label;button.addEventListener("click",()=>extAction(action));cell.append(button," ")};
+   const row=body.insertRow(),cell=document.createElement("td");
+   const add=(label,verb)=>{const button=document.createElement("button");button.type="button";button.textContent=label;button.addEventListener("click",()=>{if(verb!=="remove"||confirm("Remove this extension? Its settings are kept.\n"+id))extAction("Ext "+verb+" "+id)});cell.append(button," ")};
    row.insertCell().textContent=id;row.insertCell().textContent=list.join(" · ");row.append(cell);
-   if(list.includes("Running"))add("Stop",()=>extCommand("ExtStop "+id));
-   else if(list.includes("Stopped"))add("Start",()=>extCommand("ExtStart "+id));
-   if(list.includes("Disabled"))add("Enable",()=>fsRequest("rename",file+"_\n"+file));
-   else add("Disable",()=>fsRequest("rename",file+"\n"+file+"_"));
+   if(list.includes("Running"))add("Stop","stop");else if(list.includes("Stopped"))add("Start","start");
+   if(list.includes("Disabled"))add("Enable","enable");else add("Disable","disable");
+   add("Remove","remove");
   }
   if(!states.size)message=message||"No extensions installed.";
  }catch(error){body.replaceChildren();message=error.message}
  extBusy=false;byId("extStatus").textContent=message;
 }
-async function extAction(action){
+async function extAction(command){
  if(extBusy||fsBusy)return;
  extBusy=true;for(const button of byId("extList").querySelectorAll("button"))button.disabled=true;
- let message="";try{await action()}catch(error){message=error.message}
+ let message="";try{await extCommand(command)}catch(error){message=error.message}
  extBusy=false;await loadExtensions(message);
 }
 /*#endif*/

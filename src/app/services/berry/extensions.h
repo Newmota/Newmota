@@ -51,9 +51,9 @@ enum class ExtensionManifestResult : std::uint8_t {
     std::string_view id, char* class_name, std::size_t capacity, support::JsonToken* tokens);
 
 /**
- * @brief Handles the extension commands: `Ext` lists the running, stopped and disabled IDs;
- * `ExtStart <id>` starts `/<id>.next` as at boot; `ExtStop <id>` stops a running one. Both work
- * live, without a restart.
+ * @brief Handles `Ext`: without a payload it lists the running, stopped and disabled IDs;
+ * `Ext start|stop|enable|disable|remove <id>` acts on one, live and without a restart. start runs
+ * `/<id>.next` as at boot; enable and disable also rename it from and to `/<id>.next_`.
  * @return unknown for another command, otherwise the command status.
  */
 [[nodiscard]] CommandStatus dispatch_extensions(

@@ -570,19 +570,24 @@ skipped, as `autoexec.be` is.
 
 | Command | Action and answer |
 | --- | --- |
-| `Ext` | Lists the IDs: `{"Ext":{"Running":[...],"Stopped":[...],"Disabled":[...]}}`. A running extension whose file was disabled is in Running and Disabled. After a panic or watchdog reset, `"LastActive":"<id>"` follows (see below) |
-| `ExtStart <id>` | Starts `/<id>.next` as at boot, without a restart (the boot load then skips it): `{"ExtStart":{"Id":"<id>","Result":"Started"}}`. A failure answers `"Error":"<reason>"` in place of `Result`, such as `not found`, `disabled`, `already started`, a manifest error or the Berry error, which is also logged |
-| `ExtStop <id>` | Stops it without a restart: removes its driver, forgets the instance, calls its `unload()` if it has one, undefines the global named by the manifest's `class` while it still holds that class, and collects garbage. `"Result":"Stopped"`, or `"Error":"not running"` |
+| `Ext` | Lists the IDs: `{"Ext":{"Running":[...],"Stopped":[...],"Disabled":[...]}}`. A running extension whose file was renamed by hand is in Running and Disabled. After a panic or watchdog reset, `"LastActive":"<id>"` follows (see below) |
+| `Ext start <id>` | Starts `/<id>.next` as at boot, without a restart (the boot load then skips it): `{"Ext":{"Id":"<id>","Result":"Started"}}`. A failure of any verb answers `"Error":"<reason>"` in place of `Result`; here `not found`, `disabled`, `already started`, a manifest error or the Berry error, which is also logged |
+| `Ext stop <id>` | Stops it without a restart: removes its driver, forgets the instance, calls its `unload()` if it has one, undefines the global named by the manifest's `class` while it still holds that class, and collects garbage. `"Result":"Stopped"`, or `"Error":"not running"`. Works also when the file is gone |
+| `Ext enable <id>` | Renames `/<id>.next_` back to `/<id>.next` and starts it: `"Result":"Enabled"`, also when it runs already. When the start fails, the file stays enabled and `Error` is the start error. An existing `/<id>.next` is kept, not replaced |
+| `Ext disable <id>` | Stops it if it runs, then renames the file to `/<id>.next_`, replacing an older one: `"Result":"Disabled"` |
+| `Ext remove <id>` | Stops it if it runs, then deletes its file, enabled and disabled: `"Result":"Removed"`. Its settings in `persist` stay |
 
-Disabling is a rename with a trailing `_`, `<id>.next_`, in the file browser, with
-`mv` or with `path.rename()`; renaming back enables. On the web page, the Extensions tab under
-Tools (on Beken, a section below the file browser in Tools) lists the extensions with their state
-and does Start, Stop, Disable and Enable with one click. A disabled file is not started at boot or by
-`ExtStart`; disabling does not stop a running extension, as in Tasmota. An upgrade is `ExtStop`,
-the upload of the new file, then `ExtStart`; changed settings take effect the same way. A restart
+Start and stop last until the next restart; a disabled file is not started at boot or by
+`Ext start`. A package reads its members by path while it runs, so disable and remove stop the
+extension first; when the stop itself fails, they leave the file alone. The verbs ignore case, and
+an unknown one answers `{"Command":"Invalid arguments"}`. On the web page, the Extensions tab
+under Tools (on Beken, a section below the file browser in Tools) lists the extensions with their
+state and has a button for each verb. A rename by hand, in the file browser, with `mv` or with
+`path.rename()`, does not stop a running extension. An upgrade is `Ext stop`, the upload of the
+new file, then `Ext start`; changed settings take effect the same way. A restart
 is only the fallback for what an extension leaves behind.
 
-Crash marker. While an extension loads (boot load, `ExtStart`), stops (`ExtStop` with its
+Crash marker. While an extension loads (boot load, `Ext start`), stops (`Ext stop` with its
 `unload()`) or runs one of its driver methods, a 32-bit hash of its ID is held in RAM that a reset
 leaves intact, never in flash, and cleared when the call returns. A driver belongs to the extension
 that was active when it was added. After a panic or watchdog reset the boot logs
@@ -617,7 +622,7 @@ Author contract. All scripts share one Berry VM, so a stop is only as clean as t
 - Resources are read by absolute path, `/<id>.next/<member>`, with `load()` or
   `compile(path, "file")`; `import` does not reach into packages, and an imported module stays
   cached after a stop. A package is read-only.
-- Leak check: note `Br newmota.gc()` before `ExtStart`, then `ExtStop` and compare.
+- Leak check: note `Br newmota.gc()` before `Ext start`, then `Ext stop` and compare.
 
 ### BLE sensors
 

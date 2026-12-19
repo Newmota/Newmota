@@ -164,13 +164,14 @@ bool VisitExtension(void* const context, const filesystem::DirectoryEntry& entry
 }
 
 /** @brief Checks and starts the extension in `work.name`; a failure is logged with its ID.
- * @param boot The boot load skips an ID that ExtStart started before it, without a log line.
+ * @param skip_running Accepts an ID that runs already, without a log line, for the boot load and
+ * `Ext enable`; otherwise it is an error.
  * @return nullptr when it runs as a driver, otherwise the reason.
  */
-const char* LoadExtension(BerryService& berry, ExtensionWork& work, const bool boot) {
+const char* LoadExtension(BerryService& berry, ExtensionWork& work, const bool skip_running) {
     const char* const id_text = work.name.data();
     const std::string_view id{id_text};
-    if (boot && berry.extension_running(id_text)) {
+    if (skip_running && berry.extension_running(id_text)) {
         return nullptr;
     }
     const int length =
@@ -205,35 +206,98 @@ const char* LoadExtension(BerryService& berry, ExtensionWork& work, const bool b
     return true;
 }
 
-/** @brief Looks for `/<id>.next`.
- * @return nullptr when found, otherwise the reason; "disabled" when only `/<id>.next_` exists.
+/** @brief Looks for `/<id>.next`, then for the disabled `/<id>.next_`.
+ * @param path Receives the one found, a view of `work.main`, which holds the disabled path.
+ * @return nullptr when found, otherwise the reason.
  */
-const char* FindExtension(const std::string_view id, ExtensionWork& work) {
-    for (const bool disabled : {false, true}) {
-        const int length = std::snprintf(work.main.data(), work.main.size(), "/%.*s.next%s",
-            static_cast<int>(id.size()), id.data(), disabled ? "_" : "");
-        if (length < 0 || static_cast<std::size_t>(length) >= work.main.size()) {
-            return "name too long";
-        }
+const char* FindPackage(const std::string_view id, ExtensionWork& work, std::string_view& path) {
+    const int length = std::snprintf(
+        work.main.data(), work.main.size(), "/%.*s.next_", static_cast<int>(id.size()), id.data());
+    if (length < 0 || static_cast<std::size_t>(length) >= work.main.size()) {
+        return "name too long";
+    }
+    const std::string_view disabled{work.main.data(), static_cast<std::size_t>(length)};
+    for (const auto candidate : {disabled.substr(0U, disabled.size() - 1U), disabled}) {
         filesystem::EntryType type{};
         std::uint32_t size{};
-        const auto stat = filesystem::stat(work.main.data(), type, size);
+        const auto stat = filesystem::stat(candidate, type, size);
         if (stat == filesystem::ReadResult::unavailable) {
             return "filesystem unavailable";
         }
         if (stat == filesystem::ReadResult::succeeded && type == filesystem::EntryType::file) {
-            return disabled ? "disabled" : nullptr;
+            path = candidate;
+            return nullptr;
         }
     }
     return "not found";
 }
 
-/** @brief Writes `{"<command>":{"Id":"<id>","Result":"<result>"}}` or, with an error,
+#define NEWMOTA_EXTENSION_VERBS(X)                                                                 \
+    X(start)                                                                                       \
+    X(stop)                                                                                        \
+    X(enable)                                                                                      \
+    X(disable)                                                                                     \
+    X(remove)
+
+NEWMOTA_COMMAND_TABLE(ExtensionVerb, kExtensionVerbs, NEWMOTA_EXTENSION_VERBS);
+
+constexpr const char* kVerbResults[] = {"Started", "Stopped", "Enabled", "Disabled", "Removed"};
+
+/** @brief Runs one verb of `Ext` on the extension in `work.name`. A package reads its members by
+ * path while it runs, so disable and remove stop it before they touch the file.
+ * @return nullptr when done, otherwise the reason.
+ */
+const char* RunVerb(BerryService& berry, ExtensionWork& work, const ExtensionVerb verb) {
+    const std::string_view id{work.name.data()};
+    if (verb != ExtensionVerb::start && verb != ExtensionVerb::enable) {
+        const ExtensionMarkerScope marker{extension_marker(id)}; // unload() runs inside the stop.
+        bool was_running = false;
+        if (!berry.stop_extension(work.name.data(), was_running, work.error)) {
+            return work.error.data();
+        }
+        if (verb == ExtensionVerb::stop) {
+            return was_running ? nullptr : "not running";
+        }
+    }
+    std::string_view path;
+    if (const char* const error = FindPackage(id, work, path); error != nullptr) {
+        return error;
+    }
+    const std::string_view disabled_path{work.main.data()};
+    const bool disabled = path.size() == disabled_path.size();
+    constexpr auto kSucceeded = filesystem::MutationResult::succeeded;
+    switch (verb) {
+    case ExtensionVerb::start:
+        return disabled ? "disabled" : LoadExtension(berry, work, false);
+    case ExtensionVerb::enable:
+        if (disabled && filesystem::rename(path, path.substr(0U, path.size() - 1U)) != kSucceeded) {
+            return "rename failed";
+        }
+        return LoadExtension(berry, work, true);
+    case ExtensionVerb::disable:
+        // Replaces an older disabled file.
+        return disabled || filesystem::rename(path, disabled_path) == kSucceeded ? nullptr
+                                                                                 : "rename failed";
+    case ExtensionVerb::remove:
+        do { // Both files when an enabled and a disabled one exist.
+            if (filesystem::remove(path) != kSucceeded) {
+                return "remove failed";
+            }
+        } while (FindPackage(id, work, path) == nullptr);
+        return nullptr;
+    case ExtensionVerb::stop:
+    case ExtensionVerb::count_:
+        break;
+    }
+    return nullptr;
+}
+
+/** @brief Writes `{"Ext":{"Id":"<id>","Result":"<result>"}}` or, with an error,
  * `"Error":"<error>"` in place of the result.
  */
-[[nodiscard]] CommandStatus WriteResult(CommandOutput& output, const char* const command,
-    const std::string_view id, const char* const result, const char* const error) {
-    const bool written = output.format("{\"%s\":{\"Id\":", command) && output.json_string(id) &&
+[[nodiscard]] CommandStatus WriteResult(CommandOutput& output, const std::string_view id,
+    const char* const result, const char* const error) {
+    const bool written = output.write("{\"Ext\":{\"Id\":") && output.json_string(id) &&
                          (error == nullptr ? output.format(",\"Result\":\"%s\"}}", result)
                                            : output.write(",\"Error\":") &&
                                                  output.json_string(error) && output.write("}}"));
@@ -368,26 +432,17 @@ bool write_extension_list(
            output.write("}");
 }
 
-#define NEWMOTA_EXTENSION_COMMANDS(X)                                                              \
-    X(Ext)                                                                                         \
-    X(ExtStart)                                                                                    \
-    X(ExtStop)
+#define NEWMOTA_EXTENSION_COMMANDS(X) X(Ext)
 
 NEWMOTA_LISTED_COMMAND_TABLE(ExtensionCommand, kExtensionCommands, NEWMOTA_EXTENSION_COMMANDS);
 
 CommandStatus dispatch_extensions(
     const CommandRequest& request, BerryService& berry, CommandOutput& output) {
-    const auto selected = find_command<ExtensionCommand>(kExtensionCommands, request.name);
-    if (selected == ExtensionCommand::count_) {
+    if (find_command<ExtensionCommand>(kExtensionCommands, request.name) != ExtensionCommand::Ext) {
         return CommandStatus::unknown;
     }
-    const bool list = selected == ExtensionCommand::Ext;
-    const bool start = selected == ExtensionCommand::ExtStart;
     const std::unique_ptr<ExtensionWork> work{new (std::nothrow) ExtensionWork{}};
-    if (list) {
-        if (!request.is_query()) {
-            return CommandStatus::invalid;
-        }
+    if (request.is_query()) {
         const bool last_active = work && FindLastActive(*work);
         if (work && berry.list_extensions(output, work->error,
                         last_active ? std::string_view{work->name.data()} : std::string_view{})) {
@@ -397,31 +452,23 @@ CommandStatus dispatch_extensions(
                output.json_string(work ? work->error.data() : "no memory") && output.write("}}"));
         return CommandStatus::failed;
     }
-    const auto id = support::trim_ascii(request.payload);
-    if (request.is_query() || !valid_command_id(id)) {
+    const auto payload = support::trim_ascii(request.payload);
+    const auto separator = payload.find_first_of(" \t");
+    if (separator == std::string_view::npos) {
         return CommandStatus::invalid;
     }
-    const char* const command = command_table_name(kExtensionCommands, selected);
-    if (!work) {
-        return WriteResult(output, command, id, nullptr, "no memory");
+    const auto verb = find_command<ExtensionVerb>(kExtensionVerbs, payload.substr(0U, separator));
+    const auto id = support::trim_ascii(payload.substr(separator));
+    if (verb == ExtensionVerb::count_ || !valid_command_id(id)) {
+        return CommandStatus::invalid;
     }
-    std::memcpy(work->name.data(), id.data(), id.size());
-    work->name[id.size()] = '\0';
-    if (start) {
-        const char* error = FindExtension(id, *work);
-        if (error == nullptr) {
-            error = LoadExtension(berry, *work, false);
-        }
-        return WriteResult(output, command, id, "Started", error);
+    const char* error = "no memory";
+    if (work) {
+        std::memcpy(work->name.data(), id.data(), id.size());
+        work->name[id.size()] = '\0';
+        error = RunVerb(berry, *work, verb);
     }
-    AddLog(LogLevel::info, "EXT: stopping %s", work->name.data());
-    bool stopped = false;
-    {
-        // unload() runs inside the stop.
-        const ExtensionMarkerScope marker{extension_marker(id)};
-        stopped = berry.stop_extension(work->name.data(), work->error);
-    }
-    return WriteResult(output, command, id, "Stopped", stopped ? nullptr : work->error.data());
+    return WriteResult(output, id, kVerbResults[static_cast<std::size_t>(verb)], error);
 }
 
 } // namespace newmota

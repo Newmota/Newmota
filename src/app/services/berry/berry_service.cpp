@@ -1026,13 +1026,15 @@ bool BerryService::start_extension(const char* const id, const char* const main,
     return RunExtensionCall(vm_, call, error, main);
 }
 
-bool BerryService::stop_extension(const char* const id, BerryErrorText& error) {
-    if (vm_ == nullptr) {
-        (void)std::snprintf(error.data(), error.size(), "Berry is not running");
-        return false;
+bool BerryService::stop_extension(const char* const id, bool& was_running, BerryErrorText& error) {
+    was_running = false;
+    if (extensions_root == nullptr) { // Nothing has been started, or Berry is not running.
+        return true;
     }
     ExtensionCall call{"stop", {id, nullptr, nullptr}, 1, nullptr, false, false, {}};
-    return RunExtensionCall(vm_, call, error, nullptr);
+    const bool completed = RunExtensionCall(vm_, call, error, nullptr);
+    was_running = call.returned_true;
+    return completed;
 }
 
 bool BerryService::extension_running(const char* const id) {

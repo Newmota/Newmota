@@ -33,7 +33,7 @@ class Extensions
     self._cls[id] = cls
   end
 
-  # Reports whether the extension runs; the boot load skips one that ExtStart started first.
+  # Reports whether the extension runs; the boot load skips one that Ext start started first.
   def running(id)
     return self._ext.contains(id)
   end
@@ -41,14 +41,15 @@ class Extensions
   # Forgets the instance and removes the driver first, so the stop completes whatever unload()
   # does; then calls unload() if the instance has one, undefines the manifest's class global
   # while it still names this class, and collects garbage. What unload() leaves stays until
-  # restart.
+  # restart. Returns false when the extension does not run.
   def stop(id)
     import global
     import introspect
     var inst = self._ext.find(id)
     if inst == nil
-      raise "value_error", "not running"
+      return false
     end
+    log("EXT: stopping " + id, 2)
     var name = self._cls.find(id)
     self._ext.remove(id)
     self._cls.remove(id)
@@ -65,11 +66,12 @@ class Extensions
     end
     inst = nil
     newmota.gc()
+    return true
   end
 
   # Returns the JSON object of the Ext command: the running IDs, the stopped ones in / and
-  # the disabled ones (trailing _). A running extension whose file was disabled is in both
-  # Running and Disabled.
+  # the disabled ones (trailing _). A running extension whose file was renamed by hand is in
+  # both Running and Disabled.
   def list()
     import json
     import path

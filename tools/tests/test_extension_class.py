@@ -42,7 +42,10 @@ def start(id)
 end
 def stop(id)
   try
-    extensions.stop(id)
+    if !extensions.stop(id)
+      print(id, "not running")
+      return
+    end
     print(id, "stopped", drivers.size(), extensions._ext.contains(id), global.contains("C_" + id))
   except .. as error, message
     print(id, error, message)
@@ -145,14 +148,17 @@ class ExtensionClassTest(unittest.TestCase):
                 '{"Running":["alias","bad","good","unl"],"Stopped":["noclass"],"Disabled":["off"]}',
                 "true false false",
                 # unload() runs after the driver is removed; the class global is undefined.
+                "log 2 EXT: stopping unl",
                 "unload unl",
                 "unl stopped 3 false false",
                 # An error in unload() is logged and the stop completes.
+                "log 2 EXT: stopping bad",
                 "log 1 EXT: bad: unload failed [io_error] port busy",
                 "bad stopped 2 false false",
-                "bad value_error not running",
-                "missing value_error not running",
+                "bad not running",
+                "missing not running",
                 # The manifest's global is undefined, not the global of the class's own name.
+                "log 2 EXT: stopping alias",
                 "alias stopped 1 false false",
                 "Inner true",
                 "unl started true",
