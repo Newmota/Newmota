@@ -353,7 +353,7 @@ struct GpioDocument final {
 /** @brief Handles Module queries and persistent module selection. */
 [[nodiscard]] CommandStatus module_command(
     const CommandRequest& request, Settings& settings, RestartController&, CommandOutput& output) {
-    if (request.has_index) {
+    if (request.index == 2U) { // Tasmota's fallback module, not ported
         return CommandStatus::invalid;
     }
     if (!request.is_query()) {
@@ -383,7 +383,7 @@ struct GpioDocument final {
 /** @brief Streams every compiled module without a response-sized buffer. */
 [[nodiscard]] CommandStatus modules_command(
     const CommandRequest& request, const Settings& settings, CommandOutput& output) {
-    if (request.has_index || !request.is_query()) {
+    if (!request.is_query()) {
         return CommandStatus::invalid;
     }
     if (!output.write("{\"Modules\":{\"0\":") ||
@@ -567,7 +567,7 @@ struct GpioDocument final {
 /** @brief Reads every active resolved binding without reconfiguring its pin. */
 [[nodiscard]] CommandStatus gpio_read_command(
     const CommandRequest& request, const Settings& settings, CommandOutput& output) {
-    if (request.has_index || !request.is_query()) {
+    if (!request.is_query()) {
         return CommandStatus::invalid;
     }
     Hardware hardware{};
@@ -602,11 +602,9 @@ struct GpioDocument final {
 
 /** @brief Streams the GPIO function names compiled into this application. */
 [[nodiscard]] CommandStatus gpios_command(const CommandRequest& request, CommandOutput& output) {
-    if (request.has_index || (!request.is_query() && request.payload != "255") ||
-        !output.write("{\"GPIOs\":{")) {
-        return request.has_index || (!request.is_query() && request.payload != "255")
-                   ? CommandStatus::invalid
-                   : CommandStatus::failed;
+    if ((!request.is_query() && request.payload != "255") || !output.write("{\"GPIOs\":{")) {
+        return !request.is_query() && request.payload != "255" ? CommandStatus::invalid
+                                                               : CommandStatus::failed;
     }
     for (std::size_t index = 0; index < generated::gpio::kFunctions.size(); ++index) {
         if (index != 0U && !output.write(",")) {
@@ -668,9 +666,6 @@ struct GpioDocument final {
 /** @brief Handles Template query, copy, merge, and partial JSON forms. */
 [[nodiscard]] CommandStatus template_command(
     const CommandRequest& request, Settings& settings, RestartController&, CommandOutput& output) {
-    if (request.has_index) {
-        return CommandStatus::invalid;
-    }
     const bool json = !request.payload.empty() && request.payload.front() == '{';
     std::uint32_t selection = 0;
     if (!request.is_query() && !json &&

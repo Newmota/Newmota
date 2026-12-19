@@ -102,9 +102,6 @@ CommandStatus dispatch_network_queries(const CommandRequest& request, CommandOut
         info = platform::access_point_info();
     }
     if (hostname) {
-        if (request.has_index) {
-            return CommandStatus::invalid;
-        }
         return write_field(output, "Hostname", bounded_text(info.hostname)) ? CommandStatus::handled
                                                                             : CommandStatus::failed;
     }

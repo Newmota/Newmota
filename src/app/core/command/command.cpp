@@ -1516,8 +1516,9 @@ CommandResult CommandProcessor::execute_impl(std::string_view line, const Comman
     while (digit_start > 0 && name[digit_start - 1] >= '0' && name[digit_start - 1] <= '9') {
         --digit_start;
     }
-    // As Tasmota's XdrvMailbox: a command without digits runs as index 1, and has_index (usridx)
-    // tells the few commands that list all entries without an index whether digits were typed.
+    // As Tasmota's XdrvMailbox: a command without digits runs as index 1, has_index (usridx) tells
+    // the few commands that list all entries without an index whether digits were typed, and a
+    // command without an indexed form ignores both.
     const bool has_index = digit_start < name.size();
     std::uint16_t command_index = 1U;
     if (has_index) {

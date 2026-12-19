@@ -70,8 +70,6 @@ CommandStatus dispatch_display(const CommandRequest& request, CommandOutput& out
     const auto command = find_command<Command>(kDisplayCommands, request.name);
     if (command == Command::count_)
         return CommandStatus::unknown;
-    if (request.has_index)
-        return CommandStatus::invalid;
     const char* const name = command_table_name(kDisplayCommands, command);
 
     const bool status = command == Command::Display;

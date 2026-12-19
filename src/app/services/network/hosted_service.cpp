@@ -219,8 +219,6 @@ CommandStatus command(const CommandRequest& request, CommandOutput& output) {
         return CommandStatus::unknown;
     const bool load = selected == HostedCommand::HostedLoad;
     const bool ota = selected == HostedCommand::HostedOta;
-    if (request.has_index)
-        return CommandStatus::invalid;
     if (!load && !ota)
         return status(output);
     if (busy())

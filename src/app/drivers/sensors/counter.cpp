@@ -301,8 +301,6 @@ bool visit_readings(const SensorReadingVisitor visitor, void* context) {
 [[nodiscard]] CommandStatus debounce_command(const CommandRequest& request, const char* const name,
     std::uint16_t& setting, CommandOutput& output) {
     std::uint32_t value{};
-    if (request.has_index)
-        return CommandStatus::invalid;
     if (!request.is_query()) {
         if (!support::parse_unsigned_decimal(request.payload, kMaximumDebounceMs, value))
             return CommandStatus::invalid;

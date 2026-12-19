@@ -63,9 +63,6 @@ CommandStatus command(
     if (!support::ascii_iequals(request.name, "defer")) {
         return CommandStatus::unknown;
     }
-    if (request.has_index) {
-        return CommandStatus::invalid;
-    }
     if (request.is_query()) {
         return output.format("{\"Defer\":{\"Pending\":%u}}", pending()) ? CommandStatus::handled
                                                                         : CommandStatus::failed;

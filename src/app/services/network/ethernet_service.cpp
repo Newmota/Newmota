@@ -127,8 +127,6 @@ CommandStatus ip_command(
     if (dns) {
         const auto index = request.index == 2U ? 2U : 1U; // Tasmota treats other indexes as 1
         slot += index - 1U;
-    } else if (request.has_index) {
-        return CommandStatus::invalid;
     }
     if (!request.is_query()) {
         std::uint32_t value{};
@@ -225,8 +223,6 @@ CommandStatus command(const CommandRequest& request, CommandOutput& output) {
     const bool enable = command == Command::Ethernet;
     const bool address = command == Command::EthAddress;
     const bool type = command == Command::EthType;
-    if (request.has_index)
-        return CommandStatus::invalid;
     if (!request.is_query()) {
         std::int32_t value{};
         const std::int32_t minimum = address ? -1 : 0;

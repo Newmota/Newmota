@@ -285,8 +285,6 @@ CommandStatus dispatch_wifi_commands(
     const bool scan = command == WifiCommand::WiFiScan;
 
     if (scan) {
-        if (request.has_index)
-            return CommandStatus::invalid;
         if (request.is_query()) {
             switch (network.wifi_scan_state()) {
             case WifiScanState::scanning:

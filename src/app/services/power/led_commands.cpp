@@ -148,8 +148,6 @@ CommandStatus dispatch_leds(
                    ? CommandStatus::handled
                    : CommandStatus::failed;
     }
-    if (request.has_index) // the commands left are LedState, LedPwmOn, LedPwmOff and LedMask
-        return command != Command::count_ ? CommandStatus::invalid : CommandStatus::unknown;
     if (command == Command::LedState) {
         if (!request.is_query()) {
             std::uint32_t value = 0U;

@@ -916,7 +916,7 @@ void BerryService::save_persist() {
 
 /** @brief Compiles and executes one expression-first Br command. */
 CommandStatus BerryService::command(const CommandRequest& request, CommandOutput& output) {
-    if (request.has_index || request.is_query()) {
+    if (request.is_query()) {
         return CommandStatus::invalid;
     }
     if (execution_active) {

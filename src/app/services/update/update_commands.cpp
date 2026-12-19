@@ -25,9 +25,7 @@ namespace newmota::commands {
     }
 
     bool start = false;
-    if (request.has_index) {
-        return CommandStatus::invalid;
-    } else if (request.is_query()) {
+    if (request.is_query()) {
         return output.format("{\"Upgrade\":\"%s\",\"Progress\":%u,"
                              "\"Received\":%lu,\"Total\":%lu,\"Error\":",
                    update.state_name(), update.progress_percent(),

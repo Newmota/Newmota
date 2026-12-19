@@ -72,8 +72,7 @@ CommandStatus dispatch_reset(const CommandRequest& request, Settings& settings,
     }
 
     std::uint32_t mode = 0;
-    if (request.has_index || request.is_query() ||
-        !support::parse_unsigned_decimal(request.payload, 99, mode)) {
+    if (request.is_query() || !support::parse_unsigned_decimal(request.payload, 99, mode)) {
         return write_result(output, "1 to reset", CommandStatus::handled);
     }
     if (restart.pending()) {

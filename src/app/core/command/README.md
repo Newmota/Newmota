@@ -11,8 +11,11 @@ not contain serial, HTTP, or MQTT code.
   one runs as index 1, as in Tasmota, so `Power` is `Power1` and `PulseTime 10` sets
   `PulseTime1`. As with Tasmota's `usridx`, only `SSId`, `NtpServer`, `IPAddress`,
   `StateText`, `SwitchText`, `PulseTime`, `SetOption`, `GPIO` and `EnergyExportActive` tell
-  the two apart: they list all entries, or act on all, without an index. `Status0` reports
-  everything and any other `Status` index is ignored, as in Tasmota.
+  the two apart: they list all entries, or act on all, without an index. A command without an
+  indexed form ignores the index, as in Tasmota: `TelePeriod5 60` is `TelePeriod 60` and
+  `Upgrade1` is `Upgrade`. `Status0` reports everything and any other `Status` index is
+  ignored. The unported forms `Module2`, `Fade2`, `Speed2` and the other `Dimmer` indexes are
+  refused, because they mean something else in Tasmota.
 - Queries use an empty payload or `?` where the command supports querying.
 - `ON`, `OFF`, `TOGGLE`, `TRUE`, and `FALSE` are accepted where the command expects a state.
 - A line contains at most 16 synchronous commands separated by semicolons.
@@ -277,8 +280,8 @@ can run alongside NTP, MQTT, and `wget`. Safeboot omits Ping. Native builds and 
 tests do not establish hardware reachability qualification.
 
 The filesystem commands are `df`, `ls`, `rm`, and `mv`. Wi-Fi application images also
-provide `wget http://host[:port]/path/file`: exactly one URL, with no destination argument
-or indexed form for starts. `wget` or `wget ?` reports the current or last state, destination,
+provide `wget http://host[:port]/path/file`: exactly one URL, with no destination
+argument. `wget` or `wget ?` reports the current or last state, destination,
 received/total byte counts, and error. It downloads asynchronously to `/file`, using the URL
 path's last component without the query, or `/index.html` for an empty component. Percent
 escapes in the name remain literal. The command returns `{"wget":"Started"}`; console logs

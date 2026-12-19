@@ -1671,11 +1671,11 @@ CommandStatus dispatch_ble_sensors(const CommandRequest& request, CommandOutput&
     using Command = BleSensorCommand;
     switch (find_command<Command>(kBleSensorCommands, request.name)) {
     case Command::MI32Key:
-        return request.has_index ? CommandStatus::invalid : key_command(request, output);
+        return key_command(request, output);
     case Command::MI32Name:
         return name_command(request, output);
     case Command::MI32Cfg:
-        return request.has_index ? CommandStatus::invalid : config_command(request, output);
+        return config_command(request, output);
     case Command::MI32Option:
         return option_command(request, output);
     case Command::count_:

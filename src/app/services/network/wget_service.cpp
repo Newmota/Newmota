@@ -96,8 +96,6 @@ bool WgetService::load_url(std::string_view url) {
 
 /** @brief Reports retained status or reserves one transfer after checking application leases. */
 CommandStatus WgetService::command(const CommandRequest& request, CommandOutput& output) {
-    if (request.has_index)
-        return CommandStatus::invalid;
     if (request.is_query()) {
         return output.format("{\"wget\":{\"State\":\"%s\",\"Destination\":", state_name()) &&
                        output.json_string(destination_.data()) &&

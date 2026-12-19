@@ -181,9 +181,6 @@ namespace {
 /** @brief Queries compiled drivers or updates one named persistent probe policy. */
 CommandStatus sensor_driver_command(
     const CommandRequest& request, Settings& settings, CommandOutput& output) {
-    if (request.has_index)
-        return CommandStatus::invalid;
-
     const auto& sensors = sensor_service();
     const SensorDriverDescriptor* selected = nullptr;
     auto name = support::trim_ascii(request.payload);
@@ -293,8 +290,6 @@ enum class SensorOutputSetting : std::uint8_t {
 /** @brief Handles one persistent precision or compensation command. */
 CommandStatus sensor_output_command(const CommandRequest& request, Settings& settings,
     CommandOutput& output, const SensorOutputSetting selected) {
-    if (request.has_index)
-        return CommandStatus::invalid;
     auto value = settings.sensor_output_settings();
     if (!request.is_query()) {
         std::uint32_t resolution = 0U;
@@ -456,9 +451,6 @@ CommandStatus password_command(
 
 /** @brief Writes and updates Tasmota's persisted preferred Wi-Fi slot. */
 CommandStatus ap_command(const CommandRequest& request, Settings& settings, CommandOutput& output) {
-    if (request.has_index) {
-        return CommandStatus::invalid;
-    }
     if (!request.is_query()) {
         std::uint32_t value = 0U;
         if (!support::parse_unsigned_decimal(request.payload, 2U, value)) {
@@ -558,8 +550,6 @@ CommandStatus mqtt_command(const SettingsCommand command, const CommandRequest& 
     const auto& current = settings.mqtt_settings();
 
     if (command == SettingsCommand::Mqtt) {
-        if (request.has_index)
-            return CommandStatus::invalid;
         return request.is_query() ? (write_mqtt_settings(output, settings) ? CommandStatus::handled
                                                                            : CommandStatus::failed)
                                   : CommandStatus::invalid;
@@ -662,8 +652,7 @@ CommandStatus mqtt_command(const SettingsCommand command, const CommandRequest& 
     const auto index = request.index;
     if ((prefix && (index < 1U || index > 3U)) ||
         (group && (index < 1U || index > MqttSettings::kGroupCount)) ||
-        (fingerprint && (index < 1U || index > MqttSettings::kFingerprintCount)) ||
-        (request.has_index && !prefix && !group && !fingerprint))
+        (fingerprint && (index < 1U || index > MqttSettings::kFingerprintCount)))
         return CommandStatus::invalid;
     if (!request.is_query()) {
         bool valid = true;
@@ -791,8 +780,6 @@ CommandStatus mqtt_command(const SettingsCommand command, const CommandRequest& 
 /** @brief Handles the shared Tasmota-compatible telemetry cadence command. */
 CommandStatus tele_period_command(
     const CommandRequest& request, Settings& settings, CommandOutput& output) {
-    if (request.has_index)
-        return CommandStatus::invalid;
     if (!request.is_query()) {
         std::uint32_t value = 0U;
         if (!support::parse_unsigned_decimal(
@@ -968,9 +955,6 @@ CommandStatus set_option_command(const CommandRequest& request, Settings& settin
 /** @brief Handles the persistent relay-state save interval. */
 CommandStatus save_data_command(const CommandRequest& request, Settings& settings,
     const PowerService& power, CommandOutput& output) {
-    if (request.has_index) {
-        return CommandStatus::invalid;
-    }
     if (!request.is_query()) {
         std::uint32_t seconds = 0U;
         if (!support::parse_unsigned_decimal(request.payload, 3600U, seconds)) {
@@ -997,9 +981,6 @@ CommandStatus save_data_command(const CommandRequest& request, Settings& setting
 /** @brief Handles Tasmota's six global relay startup policies. */
 CommandStatus power_on_state_command(
     const CommandRequest& request, Settings& settings, PowerService& power, CommandOutput& output) {
-    if (request.has_index) {
-        return CommandStatus::invalid;
-    }
     if (!request.is_query()) {
         std::uint32_t value = 0U;
         if (!support::parse_unsigned_decimal(request.payload, 5U, value)) {
@@ -1085,9 +1066,6 @@ CommandStatus pulse_time_command(
 /** @brief Handles the persistent relay blink half-period. */
 CommandStatus blink_time_command(
     const CommandRequest& request, Settings& settings, PowerService& power, CommandOutput& output) {
-    if (request.has_index) {
-        return CommandStatus::invalid;
-    }
     if (!request.is_query()) {
         std::uint32_t value = 0U;
         if (!support::parse_unsigned_decimal(request.payload, 3600U, value) || value < 2U) {
@@ -1109,9 +1087,6 @@ CommandStatus blink_time_command(
 /** @brief Handles the persistent finite or continuous blink count. */
 CommandStatus blink_count_command(
     const CommandRequest& request, Settings& settings, PowerService& power, CommandOutput& output) {
-    if (request.has_index) {
-        return CommandStatus::invalid;
-    }
     if (!request.is_query()) {
         std::uint32_t value = 0U;
         if (!support::parse_unsigned_decimal(request.payload, 32000U, value)) {
@@ -1244,9 +1219,6 @@ CommandStatus blink_count_command(
 /** @brief Handles interlock enablement and group configuration. */
 CommandStatus interlock_command(
     const CommandRequest& request, Settings& settings, PowerService& power, CommandOutput& output) {
-    if (request.has_index) {
-        return CommandStatus::invalid;
-    }
     if (!request.is_query()) {
         auto groups = settings.power_settings().interlock_groups;
         bool enabled = settings.power_settings().interlock_enabled;
@@ -1276,9 +1248,6 @@ CommandStatus interlock_command(
 /** @brief Handles one persistent Tasmota log-level command. */
 CommandStatus log_level_command(
     const CommandRequest& request, Settings& settings, const bool serial, CommandOutput& output) {
-    if (request.has_index) {
-        return CommandStatus::invalid;
-    }
     if (!request.is_query()) {
         std::uint32_t value = 0U;
         if (!support::parse_unsigned_decimal(request.payload, Settings::kMaximumLogLevel, value)) {
@@ -1306,8 +1275,6 @@ CommandStatus log_level_command(
 /** @brief Handles ButtonDebounce without silently accepting unsupported AC detection. */
 CommandStatus button_debounce_command(
     const CommandRequest& request, Settings& settings, CommandOutput& output) {
-    if (request.has_index)
-        return CommandStatus::invalid;
     if (!request.is_query()) {
         std::uint32_t value = 0U;
         if (!support::parse_unsigned_decimal(
@@ -1333,8 +1300,6 @@ CommandStatus button_debounce_command(
 /** @brief Handles SwitchDebounce with the ButtonDebounce rules, rejecting AC detection. */
 CommandStatus switch_debounce_command(
     const CommandRequest& request, Settings& settings, CommandOutput& output) {
-    if (request.has_index)
-        return CommandStatus::invalid;
     if (!request.is_query()) {
         std::uint32_t value = 0U;
         if (!support::parse_unsigned_decimal(
@@ -1428,8 +1393,6 @@ CommandStatus switch_text_command(
 /** @brief Handles Tasmota's Sleep command; the main loop and Wi-Fi apply it on their next pass. */
 CommandStatus sleep_command(
     const CommandRequest& request, Settings& settings, CommandOutput& output) {
-    if (request.has_index)
-        return CommandStatus::invalid;
     if (!request.is_query()) {
         std::uint32_t value = 0U;
         if (!support::parse_unsigned_decimal(request.payload, Settings::kMaximumSleep, value))
@@ -1450,8 +1413,6 @@ CommandStatus sleep_command(
 /** @brief Handles Tasmota's WifiPower command; Wi-Fi applies it on its next pass. */
 CommandStatus wifi_power_command(
     const CommandRequest& request, Settings& settings, CommandOutput& output) {
-    if (request.has_index)
-        return CommandStatus::invalid;
     if (!request.is_query()) {
         std::uint32_t tenths = 0U;
         if (!support::parse_unsigned_tenths(request.payload, tenths))
@@ -1470,9 +1431,6 @@ CommandStatus wifi_power_command(
 /** @brief Handles the persisted Tasmota-compatible DeviceName command. */
 CommandStatus device_name_command(
     const CommandRequest& request, Settings& settings, CommandOutput& output) {
-    if (request.has_index) {
-        return CommandStatus::invalid;
-    }
     if (!request.is_query()) {
         const auto value = request.payload == "0" || request.payload == "1"
                                ? Settings::kDefaultDeviceName
@@ -1492,9 +1450,6 @@ CommandStatus device_name_command(
 /** @brief Handles the persistent Tasmota-compatible OtaUrl setting. */
 CommandStatus ota_url_command(
     const CommandRequest& request, Settings& settings, CommandOutput& output) {
-    if (request.has_index) {
-        return CommandStatus::invalid;
-    }
     if (!request.is_query()) {
         const auto value = request.payload == "0" ? std::string_view{} : request.payload;
         const auto status = update_status(settings.set_ota_url(value));
@@ -1555,8 +1510,6 @@ CommandStatus dispatch_settings(const CommandRequest& request, Settings& setting
     case Command::Password:
         return password_command(request, settings, output);
     case Command::WebPassword:
-        if (request.has_index)
-            return CommandStatus::invalid;
         if (!request.is_query()) {
             // Initial provisioning and replacement require the physical console.
             if (request.source != CommandSource::serial)

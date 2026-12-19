@@ -282,8 +282,6 @@ void poll_second(Settings& settings, const TimeService& time, RestartController&
 CommandStatus command(const CommandRequest& request, Settings& settings, CommandOutput& output) {
     if (!support::ascii_iequals(request.name, "DeepSleepTime"))
         return CommandStatus::unknown;
-    if (request.has_index)
-        return CommandStatus::invalid;
     std::uint32_t value{};
     if (!request.is_query() &&
         support::parse_unsigned_decimal(request.payload, UINT32_MAX, value) &&

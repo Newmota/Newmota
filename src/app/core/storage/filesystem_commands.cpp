@@ -92,13 +92,6 @@ enum class ArgumentResult : std::uint8_t {
 }
 
 /**
- * @brief Checks that a command has no index and carries only query syntax.
- */
-[[nodiscard]] bool valid_query_only(const CommandRequest& request) {
-    return !request.has_index && request.is_query();
-}
-
-/**
  * @brief Writes one volume's `"Mounted"` and byte usage members.
  * @return false when the space query failed; the members then carry `"Error"`.
  */
@@ -125,7 +118,7 @@ bool write_space(CommandOutput& output, const filesystem::Volume volume) {
  * With `USE_SDCARD` an `"SD"` object reports the card the same way.
  */
 CommandStatus df_command(const CommandRequest& request, CommandOutput& output) {
-    if (!valid_query_only(request)) {
+    if (!request.is_query()) {
         return CommandStatus::invalid;
     }
     bool ok = output.write("{\"df\":{") && write_space(output, filesystem::Volume::flash);
@@ -170,10 +163,6 @@ bool write_directory_entry(void* const context, const filesystem::DirectoryEntry
  * @brief Handles ls queries for the root or one supplied path.
  */
 CommandStatus ls_command(const CommandRequest& request, CommandOutput& output) {
-    if (request.has_index) {
-        return CommandStatus::invalid;
-    }
-
     std::string_view path = "/";
     if (!request.is_query()) {
         const auto result = parse_arguments(request.payload, &path, 1);
@@ -220,7 +209,7 @@ CommandStatus ls_command(const CommandRequest& request, CommandOutput& output) {
  * @brief Handles removal of one file or empty directory.
  */
 CommandStatus rm_command(const CommandRequest& request, CommandOutput& output) {
-    if (request.has_index || request.is_query()) {
+    if (request.is_query()) {
         return CommandStatus::invalid;
     }
 
@@ -254,7 +243,7 @@ CommandStatus rm_command(const CommandRequest& request, CommandOutput& output) {
  * @brief Handles renaming or moving one filesystem entry.
  */
 CommandStatus mv_command(const CommandRequest& request, CommandOutput& output) {
-    if (request.has_index || request.is_query()) {
+    if (request.is_query()) {
         return CommandStatus::invalid;
     }
 

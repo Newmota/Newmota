@@ -408,8 +408,6 @@ bool printable_name(std::string_view name) {
  * the save succeeds, so a rejected command leaves both untouched. Pins are never stored.
  */
 CommandStatus configure(const CommandRequest& request, CommandOutput& output) {
-    if (request.has_index)
-        return CommandStatus::invalid;
     auto& defaults = audio::command_config();
     const auto payload = support::trim_ascii(request.payload);
     if (!payload.empty() && payload != "?") {
@@ -688,8 +686,6 @@ CommandStatus dispatch_audio(const CommandRequest& request, CommandOutput& outpu
     const bool say = command == Command::I2SSay;
     const char* const name = command_table_name(kAudioCommands, command);
     if (stop || gain || pause) {
-        if (request.has_index)
-            return CommandStatus::invalid;
         if (stop)
             return response(output, name, audio::stop_command(), "Done");
         if (pause)
@@ -706,8 +702,6 @@ CommandStatus dispatch_audio(const CommandRequest& request, CommandOutput& outpu
                    : CommandStatus::failed;
     }
     if (stream) {
-        if (request.has_index)
-            return CommandStatus::invalid;
         if (!request.is_query()) {
             std::uint32_t enabled{};
             if (!support::parse_unsigned_decimal(support::trim_ascii(request.payload), 1, enabled))
@@ -760,8 +754,6 @@ CommandStatus dispatch_audio(const CommandRequest& request, CommandOutput& outpu
     config.loop = loop;
     if (say) {
         // SAM renders the text before returning, so this command blocks for that time.
-        if (request.has_index)
-            return CommandStatus::invalid;
         config.codec = audio::Codec::sam;
         return response(output, name, audio::start_command(config), "Started");
     }
@@ -786,8 +778,6 @@ CommandStatus dispatch_audio_say_time(
 #if USE_AUDIO_SAM && USE_TIME
     if (find_command<AudioCommand>(kAudioCommands, request.name) != AudioCommand::I2STime)
         return CommandStatus::unknown;
-    if (request.has_index)
-        return CommandStatus::invalid;
     const auto snapshot = time.snapshot(platform::monotonic_milliseconds());
     if (!snapshot.valid) {
         (void)output.write("{\"I2STime\":\"Time not set\"}");

@@ -139,10 +139,6 @@ namespace {
 /** @brief Handles Time query, response-format selection, and manual epochs. */
 [[nodiscard]] CommandStatus time_command(
     const CommandRequest& request, Settings& settings, TimeService& time, CommandOutput& output) {
-    if (request.has_index) {
-        return CommandStatus::invalid;
-    }
-
     auto format = settings.time_format();
     const auto now = platform::monotonic_milliseconds();
     if (!request.is_query()) {
@@ -217,9 +213,6 @@ namespace {
 /** @brief Handles fixed-offset and Timezone 99 automatic-DST selection. */
 [[nodiscard]] CommandStatus timezone_command(
     const CommandRequest& request, Settings& settings, CommandOutput& output) {
-    if (request.has_index) {
-        return CommandStatus::invalid;
-    }
     if (!request.is_query()) {
         SettingsUpdateResult result{};
         const auto payload = support::trim_ascii(request.payload);
@@ -314,9 +307,6 @@ namespace {
 /** @brief Handles one standard or daylight transition-rule command. */
 [[nodiscard]] CommandStatus time_rule_command(const CommandRequest& request, Settings& settings,
     CommandOutput& output, const std::uint8_t index, const char* name) {
-    if (request.has_index) {
-        return CommandStatus::invalid;
-    }
     if (!request.is_query()) {
         TimeRule rule = settings.time_rule(index);
         const auto payload = support::trim_ascii(request.payload);

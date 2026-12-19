@@ -71,8 +71,8 @@ struct CommandRequest final {
     std::string_view payload;
     /** @brief The digits after the name; 1 when none were typed, as Tasmota's index. */
     std::uint16_t index;
-    /** @brief Digits were typed, as Tasmota's usridx: for commands that list all entries without
-     * an index or refuse one. */
+    /** @brief Digits were typed, as Tasmota's usridx: only for commands that list all entries
+     * without an index. A command without an indexed form ignores its digits. */
     bool has_index;
     bool has_payload;
 

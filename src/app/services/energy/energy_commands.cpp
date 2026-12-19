@@ -203,8 +203,6 @@ CommandStatus dispatch(const CommandRequest& request, CommandOutput& output) {
         return owner.write_primary_calibration(output, field) ? CommandStatus::handled
                                                               : CommandStatus::failed;
     }
-    if (request.has_index)
-        return CommandStatus::invalid;
     if (module_address || range_config) {
         if (!request.is_query()) {
             auto value = request.payload;

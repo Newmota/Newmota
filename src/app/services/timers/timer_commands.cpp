@@ -247,8 +247,6 @@ CommandStatus dispatch_timers(
     const bool timers = command == Command::Timers;
     const bool latitude = command == Command::Latitude;
     const bool sunrise = command == Command::Sunrise;
-    if (request.has_index)
-        return CommandStatus::invalid;
     if (!request.is_query()) {
         auto candidate = settings.timer_settings();
         if (timers) {

@@ -402,9 +402,6 @@ CommandStatus dispatch_extensions(
     }
     const bool list = selected == ExtensionCommand::Ext;
     const bool start = selected == ExtensionCommand::ExtStart;
-    if (request.has_index) {
-        return CommandStatus::invalid;
-    }
     const std::unique_ptr<ExtensionWork> work{new (std::nothrow) ExtensionWork{}};
     if (list) {
         if (!request.is_query()) {

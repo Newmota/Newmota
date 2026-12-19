@@ -141,6 +141,6 @@ CommandStatus dispatch_ble(const CommandRequest& request, CommandOutput& output)
     case BleCommand::count_:
         return CommandStatus::unknown;
     }
-    return request.has_index ? CommandStatus::invalid : handler(request, output);
+    return handler(request, output);
 }
 } // namespace newmota::commands

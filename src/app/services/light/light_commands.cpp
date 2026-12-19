@@ -109,10 +109,6 @@ bool number(const CommandRequest& request, const std::uint32_t max, std::uint32_
     return support::parse_unsigned_decimal(support::trim_ascii(request.payload), max, value);
 }
 
-bool scalar_index(const CommandRequest& request) {
-    return request.index == 1U;
-}
-
 CommandStatus scalar(CommandOutput& output, const char* name, const std::uint32_t value) {
     return output.format("{\"%s\":%lu}", name, static_cast<unsigned long>(value))
                ? CommandStatus::handled
@@ -515,26 +511,22 @@ CommandStatus dispatch_light(
         return CommandStatus::unknown;
     auto next = light.intent();
 #if USE_PWM
-    auto effective_request = request;
-    if (command == Command::PWMFrequency && request.has_index)
-        return CommandStatus::invalid;
+    auto timing_request = request;
+    timing_request.has_index = false; // set with index by the channel of PWMFrequency
     if (command == Command::PWMFrequency) {
         const auto separator = request.payload.find(',');
         if (separator != std::string_view::npos) {
-            if (request.has_index)
-                return CommandStatus::invalid;
             std::uint32_t channel_index = 0U;
             if (!support::parse_unsigned_decimal(
                     support::trim_ascii(request.payload.substr(separator + 1U)), 16U,
                     channel_index) ||
                 channel_index == 0U)
                 return CommandStatus::invalid;
-            effective_request.payload = support::trim_ascii(request.payload.substr(0U, separator));
-            effective_request.has_index = true;
-            effective_request.index = static_cast<std::uint16_t>(channel_index);
+            timing_request.payload = support::trim_ascii(request.payload.substr(0U, separator));
+            timing_request.has_index = true;
+            timing_request.index = static_cast<std::uint16_t>(channel_index);
         }
     }
-    const auto& timing_request = effective_request;
 #endif
 #if USE_WS2812
     if (command == Command::Led) {
@@ -574,7 +566,7 @@ CommandStatus dispatch_light(
         return pixel_state(light, request.index, output);
     }
     if (command == Command::Pixels) {
-        if (!light.addressable() || request.has_index)
+        if (!light.addressable())
             return CommandStatus::invalid;
         if (!request.is_query()) {
             auto next = light.intent();
@@ -593,7 +585,7 @@ CommandStatus dispatch_light(
                    : CommandStatus::failed;
     }
     if (command == Command::PixelType) {
-        if (!light.addressable() || !scalar_index(request))
+        if (!light.addressable())
             return CommandStatus::invalid;
         if (!request.is_query()) {
             std::uint32_t value = 0U;
@@ -607,8 +599,6 @@ CommandStatus dispatch_light(
     }
     // WLED's automatic brightness limiter; it covers Berry strips too, so no Light is needed.
     if (command == Command::PixelsLimit) {
-        if (!scalar_index(request))
-            return CommandStatus::invalid;
         if (!request.is_query()) {
             std::uint32_t value = 0U;
             if (!number(request, UINT16_MAX, value))
@@ -624,8 +614,6 @@ CommandStatus dispatch_light(
         return scalar(output, "PixelsLimit", light.intent().strip_limit_milliamps);
     }
     if (command == Command::PixelCurrent) {
-        if (!scalar_index(request))
-            return CommandStatus::invalid;
         if (!request.is_query()) {
             std::uint32_t value = 0U;
             if (!number(request, led_strip::kMaximumLedMilliamps, value) || value == 0U)
@@ -638,7 +626,7 @@ CommandStatus dispatch_light(
         return scalar(output, "PixelCurrent", light.intent().strip_led_milliamps);
     }
     if (command == Command::Rotation) {
-        if (!light.addressable() || !scalar_index(request))
+        if (!light.addressable())
             return CommandStatus::invalid;
         if (!request.is_query()) {
             std::uint32_t value = 0U;
@@ -653,7 +641,7 @@ CommandStatus dispatch_light(
         return scalar(output, "Rotation", light.intent().strip_rotation);
     }
     if (command == Command::StepPixels) {
-        if (!light.addressable() || !scalar_index(request))
+        if (!light.addressable())
             return CommandStatus::invalid;
         if (!request.is_query()) {
             std::uint32_t value = 0U;
@@ -721,10 +709,8 @@ CommandStatus dispatch_light(
         return pwm_state(light, output) ? CommandStatus::handled : CommandStatus::failed;
     }
     if (command == Command::PWMRange || command == Command::PWMFrequency) {
-        const bool indexed_frequency = command == Command::PWMFrequency && timing_request.has_index;
-        if ((!indexed_frequency && !scalar_index(timing_request)) ||
-            (indexed_frequency && (timing_request.index == 0U || timing_request.index > 16U ||
-                                      !light.outputs().configured(timing_request.index - 1U))))
+        const bool indexed_frequency = timing_request.has_index;
+        if (indexed_frequency && !light.outputs().configured(timing_request.index - 1U))
             return CommandStatus::invalid;
         const bool range = command == Command::PWMRange;
         if (!timing_request.is_query()) {
@@ -777,8 +763,8 @@ CommandStatus dispatch_light(
     }
 #endif
     if (command == Command::Palette) {
-        if (!scalar_index(request) || !light.available() ||
-            (light.independent() && !light.addressable()) || light.channel_count() < 3U)
+        if (!light.available() || (light.independent() && !light.addressable()) ||
+            light.channel_count() < 3U)
             return CommandStatus::invalid;
         if (!request.is_query()) {
             next.palette = {};
@@ -819,8 +805,8 @@ CommandStatus dispatch_light(
         return output.write("]}") ? CommandStatus::handled : CommandStatus::failed;
     }
     if (command == Command::Scheme) {
-        if (!scalar_index(request) || !light.available() ||
-            (light.independent() && !light.addressable()) || light.channel_count() < 3U)
+        if (!light.available() || (light.independent() && !light.addressable()) ||
+            light.channel_count() < 3U)
             return CommandStatus::invalid;
         if (!request.is_query()) {
             const auto maximum = light.addressable() ? 14U : 4U;
@@ -859,8 +845,8 @@ CommandStatus dispatch_light(
         return scalar(output, "Scheme", light.intent().scheme);
     }
     if (command == Command::Wakeup) {
-        if (!scalar_index(request) || !light.available() ||
-            (light.independent() && !light.addressable()) || light.channel_count() < 3U)
+        if (!light.available() || (light.independent() && !light.addressable()) ||
+            light.channel_count() < 3U)
             return CommandStatus::invalid;
         if (request.is_query()) {
             return output.format("{\"Wakeup\":\"%s\"}",
@@ -887,7 +873,7 @@ CommandStatus dispatch_light(
                    : CommandStatus::failed;
     }
     if (command == Command::RGBWWTable) {
-        if (!scalar_index(request) || !light.available())
+        if (!light.available())
             return CommandStatus::invalid;
         if (!request.is_query()) {
             // Up to five values replace the table from the first channel on.
@@ -917,7 +903,7 @@ CommandStatus dispatch_light(
 #if USE_LED_DRIVER
     if (command == Command::LightCurrent) {
         const auto* chip = light.led_driver();
-        if (!scalar_index(request) || chip == nullptr)
+        if (chip == nullptr)
             return CommandStatus::invalid;
         if (!request.is_query()) {
             // RGB current, then white; one value sets both. Units are the chip's.
@@ -949,8 +935,8 @@ CommandStatus dispatch_light(
     }
 #endif
     if (command == Command::WakeupDuration) {
-        if (!scalar_index(request) || !light.available() ||
-            (light.independent() && !light.addressable()) || light.channel_count() < 3U)
+        if (!light.available() || (light.independent() && !light.addressable()) ||
+            light.channel_count() < 3U)
             return CommandStatus::invalid;
         if (!request.is_query()) {
             std::uint32_t value = 0U;
@@ -1152,7 +1138,8 @@ CommandStatus dispatch_light(
         return light_state(light, output);
     }
     const bool white_dimmer = dimmer && light.separate() && request.index == 2U;
-    if (!white_dimmer && !scalar_index(request))
+    // Tasmota's other Dimmer indexes, Fade2 and Speed2 have a meaning of their own, not ported.
+    if (dimmer ? !white_dimmer && request.index != 1U : (fade || speed) && request.index == 2U)
         return CommandStatus::invalid;
     if (ct) {
         if (light.independent() || (light.channel_count() != 2U && light.channel_count() != 5U))
