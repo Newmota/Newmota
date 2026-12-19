@@ -94,7 +94,10 @@ an RGBW matrix also takes as that color with white 0.
 number of coordinates up to the first nil selects 1D, 2D or 3D. Without `wide` it is `perlin8`:
 coordinates keep their low 16 bits, each lattice unit is 256 steps, the lattice wraps at 256
 units and the result is 0–255. With `wide` true it is `perlin16`: 32-bit coordinates, 65536 steps
-per unit, no wrap, a 16-bit result. Results equal WLED's for the same arguments.
+per unit, no wrap, a 16-bit result. Results equal WLED's for the same arguments. The code is
+adapted from WLED, Copyright (c) 2016-present Christian Schwinne and individual WLED contributors,
+licensed under the EUPL v. 1.2 or later, and is distributed here under the GPL v3 by that
+license's compatibility clause (Article 5).
 
 ```berry
 fire = bytes("00000000" "40800000" "80FF4000" "C0FFC000" "FFFFFFFF")

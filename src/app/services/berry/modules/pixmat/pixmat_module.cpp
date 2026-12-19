@@ -7,6 +7,14 @@
   it under the terms of the GNU General Public License as published by
   the Free Software Foundation, either version 3 of the License, or
   (at your option) any later version.
+
+  pixmat.noise() (smooth(), lerp(), gradient(), mix_hash() and Noise()) is adapted from the
+  Perlin noise functions by dedehai in WLED's wled00/util.cpp,
+  https://github.com/wled/WLED, commit 47023f4:
+    Copyright (c) 2016-present Christian Schwinne and individual WLED contributors
+    Licensed under the EUPL v. 1.2 or later
+  Modified for Newmota in 2026: one function for 1D to 3D and both widths, called from Berry.
+  Distributed here under the GPL v3 by the compatibility clause of the EUPL v. 1.2 (Article 5).
 */
 /** @file pixmat_module.cpp
  *  @brief Implements the Berry pixel matrix and framebuffer class.
@@ -611,7 +619,7 @@ std::uint32_t mix_hash(std::uint32_t h) {
 
 /** @brief WLED's perlin8() or, with `wide`, perlin16() of one to three coordinates; static.
  *
- *  Fixed-point Perlin noise by dedehai, WLED util.cpp (EUPL-1.2). A nil or omitted coordinate
+ *  Fixed-point Perlin noise; origin and license are in the file header. A nil or omitted coordinate
  *  selects fewer dimensions. perlin8 reads 16-bit coordinates and returns 0..255; perlin16
  *  reads 32-bit coordinates and returns 16 bits. Only perlin8 wraps the lattice at 256.
  */
