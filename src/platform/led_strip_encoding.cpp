@@ -17,15 +17,16 @@
 
 namespace newmota::platform::led_strip {
 namespace {
-/** @brief Writes one channel value in @p format and advances @p cursor. */
-void put(std::uint8_t*& cursor, const unsigned value, const bool symbols) {
+/** @brief Writes one channel value as wire bytes or symbols and returns the next position. */
+std::uint8_t* put(std::uint8_t* cursor, unsigned value, const bool symbols) {
     if (!symbols) {
         *cursor++ = static_cast<std::uint8_t>(value);
-        return;
+        return cursor;
     }
-    for (int bit = 7; bit > 0; bit -= 2)
-        *cursor++ = static_cast<std::uint8_t>(
-            ((value & (1U << bit) ? 0xc : 0x8) << 4) | (value & (1U << (bit - 1)) ? 0xc : 0x8));
+    // Two bits per byte, MSB first: 0x8 sends a 0, 0xc a 1.
+    for (int n = 0; n < 4; ++n, value <<= 2)
+        *cursor++ = static_cast<std::uint8_t>(0x88U | (value >> 1 & 0x40U) | (value >> 4 & 0x04U));
+    return cursor;
 }
 
 /** @brief Reads one channel value written by put(). */
@@ -59,11 +60,11 @@ Result encode(const std::uint8_t* pixels, std::size_t count, Order order, bool r
         const auto* p = pixels + (reverse ? count - 1 - i : i) * size;
         const auto* rgb = p + (rgbw ? 1 : 0);
         if (rgbw && white_first)
-            put(cursor, (p[0] * factor) >> 8U, symbols);
+            cursor = put(cursor, (p[0] * factor) >> 8U, symbols);
         for (unsigned c = 0; c < 3U; ++c)
-            put(cursor, (rgb[channels[unsigned(order)][c]] * factor) >> 8U, symbols);
+            cursor = put(cursor, (rgb[channels[unsigned(order)][c]] * factor) >> 8U, symbols);
         if (rgbw && !white_first)
-            put(cursor, (p[0] * factor) >> 8U, symbols);
+            cursor = put(cursor, (p[0] * factor) >> 8U, symbols);
     }
     return Result::success;
 }
@@ -79,7 +80,7 @@ Result rescale(std::uint8_t* frame, const std::size_t values, const Wire format,
     for (std::size_t i = 0; i < values; ++i) {
         // For from = 255 this is encode()'s own rounding; otherwise within one step of it.
         const unsigned value = get(cursor, symbols) * (to + 1U) / (from + 1U);
-        put(cursor, value > 255U ? 255U : value, symbols);
+        cursor = put(cursor, value > 255U ? 255U : value, symbols);
     }
     return Result::success;
 }

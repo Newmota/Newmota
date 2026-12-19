@@ -732,39 +732,45 @@ int Fill(bvm* vm) {
  *  f from 1 to 254; f 0 and 255 are amount 0 and 255.
  */
 int Fade(bvm* vm) {
-    const auto amount = static_cast<unsigned>(byte_arg(vm, 2));
+    const int amount = byte_arg(vm, 2);
     const auto color = be_top(vm) >= 3 ? static_cast<std::uint32_t>(be_toint(vm, 3)) : 0U;
     const auto m = matrix(vm, 1, true);
     std::uint8_t target[4]{};
     unpack(color, m.bpp, target);
     // A 1-bit matrix has no whole bytes per pixel and stays unchanged.
-    const auto bpp = static_cast<std::size_t>(m.bpp), size = bpp ? m.size() : 0;
-    const unsigned keep = 256U - amount;
-    for (std::size_t i = 0; amount && i < size; i += bpp)
-        for (std::size_t c = 0; c < bpp; ++c) {
-            const unsigned v = m.data[i + c], t = target[c];
-            m.data[i + c] = static_cast<std::uint8_t>(
-                v > t ? t + ((v - t) * keep >> 8) : t - ((t - v) * keep >> 8));
+    const auto size = amount && m.bpp ? m.size() : 0;
+    // One pass per channel; toward black all bytes are alike and one pass covers them.
+    const auto step = static_cast<std::size_t>(color ? m.bpp : 1);
+    const int keep = 256 - amount;
+    for (std::size_t c = 0; c < step; ++c) {
+        const int t = target[c];
+        for (auto* p = m.data + c; p < m.data + size; p += step) {
+            const int rest = (*p - t) * keep;
+            // rest / 256 without a division instruction: rounds toward the target.
+            *p = static_cast<std::uint8_t>(t + ((rest < 0 ? rest + 255 : rest) >> 8));
         }
+    }
     be_return_nil(vm);
 }
 
-/** @brief Runs WLED's blur kernel along one row or column, in place. */
-template <typename At> void blur_line(int count, int bpp, unsigned keep, unsigned seep, At at) {
-    unsigned carry[4]{};
-    std::uint8_t* previous{};
-    for (int n = 0; n < count; ++n) {
-        auto* p = at(n);
-        for (int c = 0; c < bpp; ++c) {
-            const unsigned part = p[c] * seep >> 8;
-            const unsigned cur = (p[c] * keep >> 8) + carry[c];
-            if (previous)
-                previous[c] = static_cast<std::uint8_t>(std::min(previous[c] + part, 255U));
-            p[c] = static_cast<std::uint8_t>(std::min(cur, 255U));
-            carry[c] = part;
-        }
-        previous = p;
+/** @brief Runs WLED's blur kernel along one channel of a row or column, in place.
+ *
+ *  The distance to the next pixel alternates between \p step and \p turn - \p step, as down a
+ *  serpentine column. A result stays below 255, because keep + 2 * seep is at most 255.
+ */
+void blur_line(
+    std::uint8_t* p, int count, std::size_t step, std::size_t turn, unsigned keep, unsigned seep) {
+    unsigned sum = *p * keep >> 8, part = *p * seep >> 8;
+    while (--count) {
+        auto* next = p + step;
+        step = turn - step;
+        const unsigned v = *next, before = part;
+        part = v * seep >> 8;
+        *p = static_cast<std::uint8_t>(sum + part);
+        sum = (v * keep >> 8) + before;
+        p = next;
     }
+    *p = static_cast<std::uint8_t>(sum);
 }
 
 /** @brief Blurs rows, then columns when there are several rows, as WLED's blur2D. */
@@ -772,10 +778,15 @@ int Blur(bvm* vm) {
     const auto amount = static_cast<unsigned>(byte_arg(vm, 2));
     const auto m = matrix(vm, 1, true);
     const unsigned keep = 255U - amount, seep = amount >> 1;
+    const auto bpp = static_cast<std::size_t>(m.bpp), row = bpp * m.width;
+    // The kernel is symmetric, so a serpentine row needs no reversal.
     for (int y = 0; amount && y < m.height; ++y)
-        blur_line(m.width, m.bpp, keep, seep, [&](int x) { return m.pixel(x, y); });
-    for (int x = 0; amount && m.height > 1 && x < m.width; ++x)
-        blur_line(m.height, m.bpp, keep, seep, [&](int y) { return m.pixel(x, y); });
+        for (std::size_t c = 0; c < bpp; ++c)
+            blur_line(m.data + y * row + c, m.width, bpp, 2 * bpp, keep, seep);
+    for (std::size_t x = 0; amount && m.height > 1 && x < row; x += bpp)
+        for (std::size_t c = 0; c < bpp; ++c)
+            blur_line(m.data + x + c, m.height, m.serpentine ? 2 * (row - x) - bpp : row, 2 * row,
+                keep, seep);
     be_return_nil(vm);
 }
 
