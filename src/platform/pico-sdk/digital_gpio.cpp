@@ -11,6 +11,11 @@
 
 #include "newmota/platform/gpio.h"
 #include "newmota/platform/gpio_detail.h"
+#include "newmota_features.h"
+#if USE_DS18X20
+#include "newmota/platform/one_wire.h"
+#include "hardware/sync.h"
+#endif
 
 #include "hardware/gpio.h"
 
@@ -98,5 +103,32 @@ GpioResult gpio_write(const PinId pin, const bool high) {
     gpio_put(static_cast<unsigned int>(pin.value()), high);
     return GpioResult::success;
 }
+
+#if USE_DS18X20
+namespace {
+struct Line : OneWireLine {
+    void drive(const bool low) const {
+        if (split())
+            gpio_put(bus.output.value(), !low);
+        else
+            gpio_set_dir(bus.output.value(), low ? GPIO_OUT : GPIO_IN);
+    }
+
+    bool high() const { return gpio_get(bus.input.value()); }
+
+    static std::uint32_t lock() { return save_and_disable_interrupts(); }
+
+    static void unlock(const std::uint32_t saved) { restore_interrupts(saved); }
+};
+} // namespace
+
+bool OneWire::reset() const {
+    return one_wire_reset(Line{{*this}});
+}
+
+bool OneWire::bit(const bool value) const {
+    return one_wire_bit(Line{{*this}}, value);
+}
+#endif
 
 } // namespace newmota::platform

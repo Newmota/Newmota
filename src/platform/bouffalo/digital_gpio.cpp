@@ -11,6 +11,13 @@
 
 #include "newmota/platform/gpio.h"
 #include "newmota/platform/gpio_detail.h"
+#include "newmota_features.h"
+#if USE_DS18X20
+#include "newmota/platform/one_wire.h"
+extern "C" {
+#include "bflb_irq.h"
+}
+#endif
 
 extern "C" {
 #include "bflb_gpio.h"
@@ -123,5 +130,38 @@ GpioResult gpio_write(const PinId pin, const bool high) {
     }
     return GpioResult::success;
 }
+
+#if USE_DS18X20
+namespace {
+struct Line : OneWireLine {
+    void drive(const bool low) const {
+        const auto pin = static_cast<std::uint8_t>(bus.output.value());
+        if (!split())
+            bflb_gpio_init(gpio_device(), pin,
+                (low ? GPIO_OUTPUT : GPIO_INPUT) | GPIO_FLOAT | GPIO_SMT_EN | GPIO_DRV_0);
+        else if (low)
+            bflb_gpio_reset(gpio_device(), pin);
+        else
+            bflb_gpio_set(gpio_device(), pin);
+    }
+
+    bool high() const {
+        return bflb_gpio_read(gpio_device(), static_cast<std::uint8_t>(bus.input.value()));
+    }
+
+    static std::uintptr_t lock() { return bflb_irq_save(); }
+
+    static void unlock(const std::uintptr_t saved) { bflb_irq_restore(saved); }
+};
+} // namespace
+
+bool OneWire::reset() const {
+    return one_wire_reset(Line{{*this}});
+}
+
+bool OneWire::bit(const bool value) const {
+    return one_wire_bit(Line{{*this}}, value);
+}
+#endif
 
 } // namespace newmota::platform

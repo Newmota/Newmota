@@ -253,6 +253,8 @@ class Hardware final {
     [[nodiscard]] const PinBinding* find_pin(PinId pin) const;
     /** @brief Finds an active binding by normalized role and one-based instance. */
     [[nodiscard]] const PinBinding* find_function(PinRole role, std::uint8_t instance) const;
+    /** @brief Returns the pin of the active binding with a wire value, or an invalid pin. */
+    [[nodiscard]] PinId assigned_pin(std::uint16_t function) const;
 
   private:
     friend class HardwareResolver;

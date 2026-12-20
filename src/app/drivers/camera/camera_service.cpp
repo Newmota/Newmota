@@ -112,18 +112,6 @@ platform::camera::Pins pins{};
 PinId pwdn{}, reset{};
 bool complete{};
 
-/** @brief Finds the one active pad assigned to a webcam function instance. */
-PinId assigned(
-    const Hardware& hardware, const std::uint16_t base, const std::uint8_t instance = 1U) {
-    const auto function = generated::gpio::encode(base, instance);
-    for (std::size_t index = 0; index < hardware.binding_count(); ++index) {
-        const auto* binding = hardware.binding(index);
-        if (binding->function == function && binding->active())
-            return binding->pin;
-    }
-    return PinId{};
-}
-
 /** @brief Sizes a JPEG frame buffer for a sensor that compresses on the chip. */
 std::size_t buffer_bytes(const std::uint16_t width, const std::uint16_t height) {
     const auto pixels = static_cast<std::size_t>(width) * height;
@@ -160,18 +148,18 @@ void initialize(const Hardware& hardware) {
     (void)load_driver_settings(kSpec, payload.data());
     saved = decode(payload.data());
 #if USE_WEBCAM
-    pins.xclk = assigned(hardware, generated::gpio::kGpioWebcamXclkBase);
-    pins.pclk = assigned(hardware, generated::gpio::kGpioWebcamPclkBase);
-    pins.vsync = assigned(hardware, generated::gpio::kGpioWebcamVsyncBase);
-    pins.href = assigned(hardware, generated::gpio::kGpioWebcamHrefBase);
+    pins.xclk = hardware.assigned_pin(generated::gpio::kGpioWebcamXclk);
+    pins.pclk = hardware.assigned_pin(generated::gpio::kGpioWebcamPclk);
+    pins.vsync = hardware.assigned_pin(generated::gpio::kGpioWebcamVsync);
+    pins.href = hardware.assigned_pin(generated::gpio::kGpioWebcamHref);
     complete = pins.xclk.valid() && pins.pclk.valid() && pins.vsync.valid() && pins.href.valid();
     for (std::size_t i = 0; i < pins.data.size(); ++i) {
-        pins.data[i] = assigned(
-            hardware, generated::gpio::kGpioWebcamDataBase, static_cast<std::uint8_t>(i + 1U));
+        pins.data[i] =
+            hardware.assigned_pin(static_cast<std::uint16_t>(generated::gpio::kGpioWebcamData + i));
         complete = complete && pins.data[i].valid();
     }
-    pwdn = assigned(hardware, generated::gpio::kGpioWebcamPwdnBase);
-    reset = assigned(hardware, generated::gpio::kGpioWebcamResetBase);
+    pwdn = hardware.assigned_pin(generated::gpio::kGpioWebcamPwdn);
+    reset = hardware.assigned_pin(generated::gpio::kGpioWebcamReset);
     if (pwdn.valid())
         (void)platform::gpio_configure_output(pwdn, true); // powered down until WcInit
     if (reset.valid())
@@ -197,8 +185,8 @@ bool configured() {
 
 #if USE_WEBCAM
 bool sccb_pins(const Hardware& hardware, PinId& scl, PinId& sda) {
-    scl = assigned(hardware, generated::gpio::kGpioWebcamSiocBase);
-    sda = assigned(hardware, generated::gpio::kGpioWebcamSiodBase);
+    scl = hardware.assigned_pin(generated::gpio::kGpioWebcamSioc);
+    sda = hardware.assigned_pin(generated::gpio::kGpioWebcamSiod);
     return scl.valid() && sda.valid();
 }
 #endif

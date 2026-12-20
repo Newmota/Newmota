@@ -49,6 +49,7 @@ static_assert(drivers.size() <= 64 - kLocalDriverBit);
 std::array<std::uint64_t, kViewers> viewer_dirty{};
 std::array<bool, kViewers> viewer_reset{};
 std::array<std::uint32_t, NEWMOTA_SENSOR_DRIVER_COUNT> driver_hash{};
+std::array<std::uint16_t, NEWMOTA_SENSOR_DRIVER_COUNT> driver_readings{};
 std::uint32_t changes{};
 
 void reset_viewers() {
@@ -136,7 +137,7 @@ void SensorService::poll(std::uint32_t now) {
                 // A local driver has no packets: new data for the dashboard is a changed value.
                 struct Digest {
                     std::uint32_t hash{2166136261U};
-                    bool any{};
+                    std::uint16_t readings{};
                 } digest;
 
                 (void)driver.hooks->visit_readings(
@@ -145,15 +146,16 @@ void SensorService::poll(std::uint32_t now) {
                         d.hash =
                             (d.hash ^ sensor_series_key(reading.sensor, reading.field)) * 16777619U;
                         d.hash = (d.hash ^ static_cast<std::uint32_t>(reading.value)) * 16777619U;
-                        d.any = true;
+                        ++d.readings;
                         return true;
                     },
                     &digest);
                 if (digest.hash != driver_hash[index]) {
                     driver_hash[index] = digest.hash;
                     mark_dirty(std::uint64_t{1} << (kLocalDriverBit + index));
-                    if (!digest.any)
-                        reset_viewers(); // its cards are gone, which a write cannot express
+                    if (digest.readings < driver_readings[index])
+                        reset_viewers(); // a card is gone, which a write cannot express
+                    driver_readings[index] = digest.readings;
                 }
             }
 #if USE_GLOBAL_TEMPERATURE

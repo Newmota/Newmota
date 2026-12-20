@@ -11,6 +11,13 @@
 
 #include "newmota/platform/gpio.h"
 #include "newmota/platform/gpio_detail.h"
+#include "newmota_features.h"
+#if USE_DS18X20
+#include "newmota/platform/one_wire.h"
+extern "C" {
+#include "rtos_pub.h"
+}
+#endif
 
 extern "C" {
 #include "gpio_pub.h"
@@ -89,5 +96,35 @@ GpioResult gpio_write(const PinId pin, const bool high) {
     gpio_output(pin.value(), high ? 1U : 0U);
     return GpioResult::success;
 }
+
+#if USE_DS18X20
+namespace {
+struct Line : OneWireLine {
+    // The BDK delay loop and GPIO calls add about 5 us up to the sample on BK7231N.
+    static constexpr std::uint32_t sample_delay = 4;
+
+    void drive(const bool low) const {
+        if (split())
+            gpio_output(bus.output.value(), !low);
+        else
+            gpio_config(bus.output.value(), low ? GMODE_OUTPUT : GMODE_INPUT);
+    }
+
+    bool high() const { return gpio_input(bus.input.value()) != 0U; }
+
+    static std::uint32_t lock() { return rtos_disable_int(); }
+
+    static void unlock(const std::uint32_t saved) { rtos_enable_int(saved); }
+};
+} // namespace
+
+bool OneWire::reset() const {
+    return one_wire_reset(Line{{*this}});
+}
+
+bool OneWire::bit(const bool value) const {
+    return one_wire_bit(Line{{*this}}, value);
+}
+#endif
 
 } // namespace newmota::platform

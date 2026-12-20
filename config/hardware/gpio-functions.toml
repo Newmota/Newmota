@@ -1897,6 +1897,24 @@ canonical = "si7021"
 modifiers = []
 
 [[function]]
+symbol = "GPIO_DSB"
+display = "DS18x20"
+instances = 4
+owner = "USE_DS18X20"
+requires = ["input"]
+canonical = "none"
+modifiers = []
+
+[[function]]
+symbol = "GPIO_DSB_OUT"
+display = "DS18x20_o"
+instances = 4
+owner = "USE_DS18X20"
+requires = ["output"]
+canonical = "none"
+modifiers = []
+
+[[function]]
 symbol = "GPIO_WS2812"
 display = "WS2812"
 instances = 1

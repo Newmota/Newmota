@@ -212,6 +212,17 @@ const PinBinding* Hardware::find_function(const PinRole role, const std::uint8_t
     return nullptr;
 }
 
+/** @brief Finds the active pin of a GPIO function by its wire value. */
+PinId Hardware::assigned_pin(const std::uint16_t function) const {
+    for (std::size_t order = 0; order < active_count_; ++order) {
+        const auto& candidate = bindings_[function_order_[order]];
+        if (candidate.function == function) {
+            return candidate.pin;
+        }
+    }
+    return PinId{};
+}
+
 /** @brief Normalizes a qualified Tasmota GPIO value using generated descriptors. */
 bool HardwareResolver::normalize(const std::uint16_t function, NormalizedFunction& output) {
     for (const FunctionDescriptor& descriptor : generated::gpio::kFunctions) {

@@ -1502,6 +1502,13 @@ OPTIONAL_FEATURES = {
         sensor=SensorSpec(2, "tc74_driver", "TC74", "Temperature", output_fields=("Temperature",)),
         dependencies=("USE_I2C",),
     ),
+    "USE_DS18X20": FeatureSpec(
+        ("app/drivers/sensors/ds18x20.cpp",),
+        sensor=SensorSpec(
+            26, "ds18x20_driver", "DS18x20", "Temperature", output_fields=("Temperature",)
+        ),
+        profiles=STANDARD_PROFILES,
+    ),
     "USE_DHT": FeatureSpec(
         ("app/drivers/sensors/dht.cpp",),
         sensor=SensorSpec(

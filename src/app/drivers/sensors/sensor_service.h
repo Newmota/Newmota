@@ -234,4 +234,7 @@ class SensorService {
 
 /** @brief Returns the singleton sensor owner. */
 SensorService& sensor_service();
+
+/** @brief Advances 1-Wire discovery or conversion by at most one device per 100 ms tick. */
+void ds18x20_tick(std::uint32_t now);
 } // namespace newmota

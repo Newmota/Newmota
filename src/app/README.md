@@ -432,6 +432,19 @@ VEML6070, INA219, SHT3X, SGP30, CCS811_V2, SCD30, HIH6, DHT12, IAQ, SCD40, SEN5X
 SEN6X, LM75AD, DHT, [COUNTER](drivers/gpio/README.md#pulse-counters) and [ANALOG](drivers/adc/README.md) are on by default in Standard and Extended builds and off in Compact; TC74 and AHT1X are off in every profile. Selected drivers form a
 generated constant registry; `USE_SENSORS` is derived from feature metadata.
 
+`USE_DS18X20` is on in Standard and Extended and optional in Compact. Assign `DS18x20`
+(`GPIO_DSB`, values 1312–1315) to up to four input/output pins. Use external sensor power
+and a pull-up on each bus. For a split interface such as a Shelly add-on, assign
+`DS18x20_o` (`GPIO_DSB_OUT`, 1344–1347) with the same index to the separate output.
+The sense pin can then be input-only.
+
+At startup the driver discovers up to **eight sensors total** in bus order. It supports
+DS18B20, DS1822, DS18S20, MAX31850 and the M1601 with a zero, mismatched ROM CRC.
+One sensor uses its model name. Multiple sensors get a global suffix, ordered by family
+(DS18S20, DS1822, DS18B20, M1601, MAX31850) and then by serial number, for example `DS18B20-1`
+and `DS18B20-2`. Each object includes the 12-digit hexadecimal `Id` and `Temperature`. Conversions start about every two seconds at the sensor's configured
+resolution. Reads are spread across 100 ms ticks and five consecutive failures expire a value.
+
 The sensor service keeps canonical samples in Celsius, percent relative humidity, and hPa,
 then applies unit conversion and precision consistently to StatusSNS, MQTT SENSOR, the
 `/api/sensors` response, and `/api/sensors/readings`. Temperature uses `SetOption8` to select
@@ -711,7 +724,8 @@ measurement fields, output routes, and enabled state; for example, `SensorDriver
 `SensorDriver AHT1X`, `SensorDriver SGP30`, `SensorDriver CCS811`, `SensorDriver SCD30`,
 `SensorDriver IAQ`, `SensorDriver SCD40`,
 `SensorDriver SEN5X`, `SensorDriver SGP4X`, `SensorDriver SEN6X`, `SensorDriver HIH`, `SensorDriver DHT12`,
-`SensorDriver VEML6070`, `SensorDriver INA219`, `SensorDriver LM75AD`, `SensorDriver DHT`, `SensorDriver COUNTER`, `SensorDriver ANALOG`, or `SensorDriver ENERGY`, which
+`SensorDriver VEML6070`, `SensorDriver INA219`, `SensorDriver LM75AD`, `SensorDriver DS18x20`,
+`SensorDriver DHT`, `SensorDriver COUNTER`, `SensorDriver ANALOG`, or `SensorDriver ENERGY`, which
 is the energy meter's Home card. Append `0` to disable a
 driver or `1` to enable and probe again. Changes are saved before they take effect.
 Disabled drivers clear current samples and perform no probing or polling, including after

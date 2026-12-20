@@ -11,6 +11,18 @@
 
 #include "newmota/platform/gpio.h"
 #include "newmota/platform/gpio_detail.h"
+#include "newmota_features.h"
+#if USE_DS18X20
+#include "newmota/platform/one_wire.h"
+#include "esp_attr.h"
+#include "esp_rom_sys.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/portmacro.h"
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+#include "hal/gpio_ll.h"
+#pragma GCC diagnostic pop
+#endif
 
 #include "driver/gpio.h"
 
@@ -101,5 +113,44 @@ GpioResult gpio_write(const PinId pin, const bool high) {
                ? GpioResult::success
                : GpioResult::failed;
 }
+
+#if USE_DS18X20
+namespace {
+portMUX_TYPE one_wire_guard = portMUX_INITIALIZER_UNLOCKED;
+
+struct Line : OneWireLine {
+    static void delay(const std::uint32_t microseconds) { esp_rom_delay_us(microseconds); }
+
+    void drive(const bool low) const {
+        auto* const gpio = GPIO_LL_GET_HW(0);
+        if (split())
+            gpio_ll_set_level(gpio, bus.output.value(), !low);
+        else if (low)
+            gpio_ll_output_enable(gpio, bus.output.value());
+        else
+            gpio_ll_output_disable(gpio, bus.output.value());
+    }
+
+    bool high() const { return gpio_ll_get_level(GPIO_LL_GET_HW(0), bus.input.value()) != 0; }
+
+    static int lock() {
+        portENTER_CRITICAL(&one_wire_guard);
+        return 0;
+    }
+
+    static void unlock(int) { portEXIT_CRITICAL(&one_wire_guard); }
+};
+} // namespace
+
+// A flash cache miss can outlast a slot, so both run from IRAM. "flatten" inlines the shared
+// timing and the pin access into them; the delay is in ROM.
+bool IRAM_ATTR __attribute__((flatten)) OneWire::reset() const {
+    return one_wire_reset(Line{{*this}});
+}
+
+bool IRAM_ATTR __attribute__((flatten)) OneWire::bit(const bool value) const {
+    return one_wire_bit(Line{{*this}}, value);
+}
+#endif
 
 } // namespace newmota::platform

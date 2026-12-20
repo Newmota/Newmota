@@ -208,6 +208,7 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
         "SEN62, SEN63C, SEN65, SEN66, SEN68 and SEN69C particulate, gas and climate sensors (I2C).",
     ),
     "USE_LM75AD": ("Sensors", "LM75AD temperature sensor (I2C)."),
+    "USE_DS18X20": ("Sensors", "DS18x20 and MAX31850 1-Wire temperature sensors."),
     "USE_DHT": ("Sensors", "DHT temperature and humidity sensor."),
     "USE_COUNTER": ("Sensors", "Pulse counters for meters and flow sensors."),
     # Display and UI

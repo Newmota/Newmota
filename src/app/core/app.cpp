@@ -2373,6 +2373,9 @@ void EnterSafebootOnBootLoop() {
         }
 #endif
         if (has_tick(ticks, ScheduledTick::every_100_ms)) {
+#if USE_DS18X20
+            ds18x20_tick(now);
+#endif
             power.poll_timers(now);
 #if USE_MESSAGE_ROUTING
 #if USE_APP_MESSAGE_ROUTING
