@@ -407,8 +407,8 @@ bool body_byte(Radio& r, std::uint8_t byte, bool& payload) {
             std::uint32_t length{};
             for (const auto c : line) {
                 const auto digit = c >= '0' && c <= '9'   ? c - '0'
-                                   : c >= 'a' && c <= 'f' ? c - 'a' + 16
-                                   : c >= 'A' && c <= 'F' ? c - 'A' + 16
+                                   : c >= 'a' && c <= 'f' ? c - 'a' + 10
+                                   : c >= 'A' && c <= 'F' ? c - 'A' + 10
                                                           : -1;
                 if (digit < 0 || length > (std::numeric_limits<std::uint32_t>::max() -
                                               static_cast<unsigned>(digit)) /
