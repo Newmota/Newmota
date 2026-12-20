@@ -153,6 +153,11 @@ def _prepare_overlay(
         )
     if context.features.enabled("USE_CRYPTO"):
         component_lines.append("CFLAGS += -DBR_LOMUL=1")
+    if any(
+        context.features.enabled(name)
+        for name in ("USE_BERRY_WEBCLIENT_TLS", "USE_MQTT_TLS", "USE_WGET_TLS")
+    ):
+        component_lines.append("CFLAGS += -DUSE_4K_RSA=1")
     if context.features.enabled("USE_MQTT"):
         component_lines.append("CFLAGS += -DMQTT_DO_NOT_USE_CUSTOM_CONFIG=1")
     if context.features.enabled("USE_BERRY"):

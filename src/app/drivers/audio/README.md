@@ -372,7 +372,7 @@ one-client port-81 microphone listener. They own their sockets and rings indepen
 of MQTT and OTA. Webradio accepts `http://` and `https://` URLs, HTTP 200 and ICY 200
 responses, content-length/connection-close/chunked bodies, and ICY metadata intervals. The
 `icy-name` header and the latest `StreamTitle` (from the first 256 bytes of each metadata
-block, cut to 127 bytes) are kept for the web player card. Its working state (about 7 KB) is
+block, cut to 127 bytes) are kept for the web player card. Its working state (about 8 KB) is
 allocated, PSRAM first, only while a stream runs.
 
 As Tasmota's stream (HTTPClient's forced redirects), 301, 302, 303, 307 and 308 responses are
@@ -385,11 +385,13 @@ buffer. Redirects and list entries together are limited to 10 per URL, HTTPClien
 (`RedirectLimit`); a list without a stream URL fails with `PlaylistEmpty`; an HLS list
 (`#EXT-X-` tags) fails with `Unsupported`. An HTTPS stream never continues over HTTP.
 
-HTTPS uses the TLS client of builds that have one (Berry webclient or MQTT TLS): TLS 1.2 with
-ECDHE and AES-128-GCM, authenticated as the MQTT broker is, by a SHA-256 pin of the server's
+HTTPS uses the TLS client of builds that have one (Berry webclient, MQTT or wget TLS): TLS 1.2
+with ECDHE and AES-128-GCM. With both fingerprint slots empty, it uses
+[CA validation](../../README.md#ca-validation), which needs valid UTC; a failure logs the error and
+the server fingerprint. With either fingerprint set, the stream is authenticated by a SHA-256 pin of the server's
 SubjectPublicKeyInfo in `I2SFingerprint1` or `I2SFingerprint2` (64 hex digits; spaces, colons
-and dashes ignored; all zeros empties a slot). No chain, date or name is checked, and there is
-no unauthenticated mode. Each handshake logs `I2S: Server fingerprint: …`; a key matching no pin
+and dashes ignored; all zeros empties a slot). Pin mode checks the key digest and requires
+no valid clock. Each pin-mode handshake logs `I2S: Server fingerprint: …`; a key matching no pin
 fails with `TlsError` and logs `I2S: TLS fingerprint mismatch, server fingerprint: …`, the
 value to pin. The pins are saved in the audio settings file; `I2SConfig reset` keeps them. The
 TLS session (about 22 KB with its full-size record buffer) exists only while an HTTPS stream

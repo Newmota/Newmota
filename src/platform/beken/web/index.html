@@ -82,7 +82,7 @@
 <div class="check-row"><input id="mqtt-state_retain" type="checkbox"><label for="mqtt-state_retain">Retain STATE</label></div>
 <div class="check-row"><input id="mqtt-status_retain" type="checkbox"><label for="mqtt-status_retain">Retain STATUS</label></div></div>
 </details>
-<p class="field-hint">TLS is unavailable in this image.</p>
+<p class="field-hint" id="mqtt-tls-deferred">TLS is unavailable in this image.</p>
 <div class="actions"><button class="primary" id="mqtt-save" type="submit">Save MQTT</button><button id="mqtt-preview" type="button">Preview topics</button><button id="mqtt-reload" type="button">Reload</button></div>
 </form>
 <p id="mqtt-message" role="status" aria-live="polite"></p><div id="mqtt-topics"></div>
@@ -473,7 +473,7 @@ async function mqttRequest(path, body, type) { return (await request(path, body 
 
 const mqttTextFields = ["host","port","client","user","topic","fulltopic","keep_alive","retry","timeout","tele_period","prefix1","prefix2","prefix3","group1","group2","group3","group4"];
 const mqttFlags = ["enabled","response_topic","offline_lwt","group_topic_mode","only_json","no_retain","power_retain","info_retain","state_retain","status_retain","power_index"];
-let mqttTimer, mqttBusy = false, mqttLoaded = false, mqttStatusBusy = false, mqttSaved = null;
+let mqttTimer, mqttBusy = false, mqttLoaded = false, mqttStatusBusy = false, mqttSaveBlocked = false, mqttSaved = null;
 unsavedWork.push(() => formChanged(mqttSaved));
 function mqttFormBody() {
   const body = new URLSearchParams();
@@ -497,8 +497,10 @@ async function loadMqtt() {
     byId("mqtt-password-action").value = "preserve";
     byId("mqtt-password").value = ""; mqttPasswordAction();
     byId("mqtt-password-state").textContent = data.password_set ? mqttStrings.passwordSet : mqttStrings.passwordEmpty;
-    byId("mqtt-message").textContent = data.tls ? mqttStrings.tlsDeferred : "";
-    byId("mqtt-save").disabled = !!data.tls;
+    mqttSaveBlocked = !!data.tls && !data.tls_supported;
+    byId("mqtt-tls-deferred").hidden = !!data.tls_supported;
+    byId("mqtt-message").textContent = mqttSaveBlocked ? mqttStrings.tlsDeferred : "";
+    byId("mqtt-save").disabled = mqttSaveBlocked;
     mqttSaved = formSnapshot([...mqttTextFields, ...mqttFlags].map(key => "mqtt-" + key).concat("mqtt-password-action", "mqtt-password"));
     mqttLoaded = true;
     pollMqttStatus();
@@ -535,7 +537,7 @@ async function submitMqtt(preview) {
       byId("mqtt-message").textContent = mqttStrings.saved;
     }
   } catch(error) { byId("mqtt-message").textContent = error.message; }
-  finally { mqttBusy = false; byId("mqtt-save").disabled = false; byId("mqtt-preview").disabled = false; }
+  finally { mqttBusy = false; byId("mqtt-save").disabled = mqttSaveBlocked; byId("mqtt-preview").disabled = false; }
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) pollMqttStatus(); });
 byId("mqtt-form").addEventListener("submit", event => { event.preventDefault(); submitMqtt(false); });

@@ -114,7 +114,7 @@ in Wi-Fi builds with Berry.
 The global [`tcpclientasync` and `tcpserver` classes](services/berry/modules/tcp/README.md)
 (`USE_BERRY_TCP`, on for Standard and Extended) open and accept TCP connections without blocking.
 The global [`webclient` class](services/berry/modules/webclient/README.md) makes HTTP requests
-from Berry and can stream responses to LittleFS. Supported builds also offer certificate-pinned HTTPS.
+from Berry and can stream responses to LittleFS. Supported builds also offer CA-validated or certificate-pinned HTTPS.
 Optional `USE_BERRY_IMAGE` adds Tasmota's global [`img` class](services/berry/modules/img/README.md):
 one image in a kept native buffer, JPEG decoding, format conversion and regions of interest.
 Optional `USE_GLOBAL_TEMPERATURE` owns canonical automatic observations independently of
@@ -196,14 +196,30 @@ RSA certificates, AES-128-GCM). The setting applies without a restart. `SetOptio
 broker by the SHA-256 of its public key (SubjectPublicKeyInfo): `MqttFingerprint1` and
 `MqttFingerprint2` each take 64 hex digits, with spaces, colons or dashes allowed between them,
 and `0` empties a slot. A match in either slot accepts the broker; no chain, date or host name is
-checked. Each connection logs `MQT: Server fingerprint: ...`, and a refused key logs the same
-value, ready to copy into a slot. The value is what
+checked. Each TLS connection logs `MQT: Server fingerprint: ...` in both modes, and a refused
+broker logs the same value, ready to copy into a slot. The value is what
 `openssl x509 -pubkey -noout -in broker.crt | openssl pkey -pubin -outform der | openssl dgst -sha256`
-prints. `SetOption132 0` (CA mode, the default) is not implemented yet, so the connection fails
-with `MQT: TLS CA mode unavailable`. A TLS failure never falls back to plain TCP. The TLS session
+prints. `SetOption132 0` (the default) uses [CA validation](#ca-validation). It connects as soon as
+UTC is valid; until then it logs the reason once and opens no connection. A TLS failure never
+falls back to plain TCP. The TLS session
 and its 16 KiB record buffer are allocated for each connection and freed when it ends; without
 memory the attempt fails and retries after `MqttRetry`. Builds without the feature and Safeboot
 report "TLS unavailable" and stay disconnected while `MqttTLS` is on.
+
+### CA validation
+
+TLS MQTT with `SetOption132 0`, HTTPS `wget`, the Berry `webclient` without a pin and HTTPS audio
+streams without a pin share one certificate validation:
+
+- **Roots:** Let's Encrypt's ISRG Root X1, X2, YR and YE are built in. `/ca.pem` on the internal
+  filesystem adds one more certificate in PEM format, at most 4 KiB, for a private CA or another
+  public root. A self-signed server certificate that is not a CA also works there, with the same date
+  and host name checks. The file is read for each connection. A file that is not exactly one certificate fails the connection with a log
+  line.
+- **Dates** need valid UTC.
+- **Host name:** the configured host must match a DNS name of the certificate, or its common name
+  when it has no alternative names. An IP address is compared as text in the same way; an
+  `iPAddress` entry does not match.
 
 Application images also provide 16 persisted Tasmota-style civil timers through `Timers`,
 `Timer1`–`Timer16`, `Latitude`, `Longitude`, and `Sunrise`. A `TimerN` query returns one

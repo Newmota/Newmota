@@ -14,7 +14,9 @@
  */
 #include "newmota/platform/tls_client.h"
 
+#include "newmota/log.h"
 #include "newmota/platform/crypto_random.h"
+#include "tls_trust_anchors.h"
 
 extern "C" {
 #include "bearssl.h"
@@ -24,7 +26,7 @@ extern "C" {
 #include <cstring>
 #include <memory>
 #include <new>
-#include <string_view>
+#include <utility>
 
 namespace newmota::platform {
 namespace {
@@ -120,6 +122,46 @@ class KeyLocator final {
     Phase phase_{Phase::header};
 };
 
+/** @brief Hashes the first certificate of a chain, or only its SubjectPublicKeyInfo. */
+struct LeafHash {
+    TlsDigest actual{};
+    br_sha256_context digest{};
+    KeyLocator locator{};
+    bool whole{};
+    bool seen{};
+    bool reading{};
+    bool hashed{};
+
+    void start_chain() { seen = reading = hashed = false; }
+
+    void start_cert() {
+        reading = !seen;
+        seen = true;
+        if (reading) {
+            br_sha256_init(&digest);
+            locator = {};
+        }
+    }
+
+    void append(const unsigned char* data, const std::size_t size) {
+        if (!reading)
+            return;
+        if (whole)
+            br_sha256_update(&digest, data, size);
+        else
+            locator.push(data, size, digest);
+    }
+
+    void end_cert() {
+        if (!reading)
+            return;
+        reading = false;
+        hashed = whole || locator.found();
+        if (hashed)
+            br_sha256_out(&digest, actual.data());
+    }
+};
+
 /**
  * @brief Accepts the leaf by a SHA-256 pin and exposes its decoded key for ECDHE signatures.
  *
@@ -129,59 +171,41 @@ class KeyLocator final {
 struct PinValidator {
     const br_x509_class* vtable{};
     std::array<TlsDigest, 2U> expected{};
-    TlsDigest actual{};
-    br_sha256_context digest{};
+    LeafHash leaf{};
     br_x509_decoder_context decoder{};
-    KeyLocator locator{};
-    bool key_pins{};
-    bool leaf_seen{};
-    bool reading_leaf{};
-    bool hashed{};
     bool matched{};
 
     static void start_chain(const br_x509_class** context, const char*) {
         auto& self = *reinterpret_cast<PinValidator*>(context);
-        self.leaf_seen = false;
-        self.reading_leaf = false;
-        self.hashed = false;
+        self.leaf.start_chain();
         self.matched = false;
     }
 
     static void start_cert(const br_x509_class** context, std::uint32_t) {
         auto& self = *reinterpret_cast<PinValidator*>(context);
-        self.reading_leaf = !self.leaf_seen;
-        self.leaf_seen = true;
-        if (self.reading_leaf) {
-            br_sha256_init(&self.digest);
+        self.leaf.start_cert();
+        if (self.leaf.reading)
             br_x509_decoder_init(&self.decoder, nullptr, nullptr, nullptr, nullptr);
-            self.locator = {};
-        }
     }
 
     static void append(
         const br_x509_class** context, const unsigned char* data, const std::size_t size) {
         auto& self = *reinterpret_cast<PinValidator*>(context);
-        if (!self.reading_leaf)
-            return;
-        if (self.key_pins)
-            self.locator.push(data, size, self.digest);
-        else
-            br_sha256_update(&self.digest, data, size);
-        br_x509_decoder_push(&self.decoder, data, size);
+        self.leaf.append(data, size);
+        if (self.leaf.reading)
+            br_x509_decoder_push(&self.decoder, data, size);
     }
 
     static void end_cert(const br_x509_class** context) {
         auto& self = *reinterpret_cast<PinValidator*>(context);
-        if (!self.reading_leaf)
+        if (!self.leaf.reading)
             return;
-        self.reading_leaf = false;
-        self.hashed = !self.key_pins || self.locator.found();
-        if (!self.hashed)
+        self.leaf.end_cert();
+        if (!self.leaf.hashed)
             return;
-        br_sha256_out(&self.digest, self.actual.data());
         bool match = false;
         for (const auto& slot : self.expected)
-            match |= slot != TlsDigest{} && slot == self.actual;
+            match |= slot != TlsDigest{} && slot == self.leaf.actual;
         self.matched = match && br_x509_decoder_last_error(&self.decoder) == 0;
     }
 
@@ -203,6 +227,124 @@ struct PinValidator {
 constexpr br_x509_class kPinValidator = {sizeof(PinValidator), PinValidator::start_chain,
     PinValidator::start_cert, PinValidator::append, PinValidator::end_cert, PinValidator::end_chain,
     PinValidator::get_key};
+
+/** @brief The user CA as a BearSSL dynamic trust anchor, whose name is the hash of its DN. */
+struct UserAnchor {
+    br_x509_trust_anchor anchor{};
+    TlsDigest name{};
+    std::array<unsigned char, BR_X509_BUFSIZE_KEY> key{};
+};
+
+/** @brief Runs BearSSL's chain validation and hashes the leaf's key for the log beside it. */
+struct CaValidator {
+    const br_x509_class* vtable{};
+    std::array<char, 128U> host{}; ///< Always checked; the engine has no name for an IP address.
+    LeafHash leaf{};
+    br_x509_minimal_context minimal{};
+    std::unique_ptr<UserAnchor> user{};
+
+    static void start_chain(const br_x509_class** context, const char*) {
+        auto& self = *reinterpret_cast<CaValidator*>(context);
+        self.leaf.start_chain();
+        self.minimal.vtable->start_chain(&self.minimal.vtable, self.host.data());
+    }
+
+    static void start_cert(const br_x509_class** context, const std::uint32_t size) {
+        auto& self = *reinterpret_cast<CaValidator*>(context);
+        self.leaf.start_cert();
+        self.minimal.vtable->start_cert(&self.minimal.vtable, size);
+    }
+
+    static void append(
+        const br_x509_class** context, const unsigned char* data, const std::size_t size) {
+        auto& self = *reinterpret_cast<CaValidator*>(context);
+        self.leaf.append(data, size);
+        self.minimal.vtable->append(&self.minimal.vtable, data, size);
+    }
+
+    static void end_cert(const br_x509_class** context) {
+        auto& self = *reinterpret_cast<CaValidator*>(context);
+        self.leaf.end_cert();
+        self.minimal.vtable->end_cert(&self.minimal.vtable);
+    }
+
+    static unsigned end_chain(const br_x509_class** context) {
+        auto& self = *reinterpret_cast<CaValidator*>(context);
+        return self.minimal.vtable->end_chain(&self.minimal.vtable);
+    }
+
+    static const br_x509_pkey* get_key(const br_x509_class* const* context, unsigned* usage) {
+        const auto& self = *reinterpret_cast<const CaValidator*>(context);
+        return self.minimal.vtable->get_pkey(&self.minimal.vtable, usage);
+    }
+};
+
+constexpr br_x509_class kCaValidator = {sizeof(CaValidator), CaValidator::start_chain,
+    CaValidator::start_cert, CaValidator::append, CaValidator::end_cert, CaValidator::end_chain,
+    CaValidator::get_key};
+
+/** @brief Working state for decoding the user CA file, freed before the session exists. */
+struct UserCaFile {
+    static constexpr std::size_t kMaximumBytes = 4096U;
+
+    std::array<char, kMaximumBytes + 1U> text{};
+    br_pem_decoder_context pem{};
+    br_x509_decoder_context certificate{};
+    br_sha256_context name{};
+
+    /** @brief Decodes exactly one PEM certificate of @p size bytes into @p user. */
+    [[nodiscard]] bool decode(std::size_t size, UserAnchor& user) {
+        br_pem_decoder_init(&pem);
+        br_sha256_init(&name);
+        br_x509_decoder_init(
+            &certificate,
+            [](void* context, const void* data, std::size_t length) {
+                br_sha256_update(static_cast<br_sha256_context*>(context), data, length);
+            },
+            &name, nullptr, nullptr);
+        text[size++] = '\n'; // BearSSL ends the last line only at a newline.
+        bool started = false;
+        bool ended = false;
+        for (std::size_t offset = 0U; offset < size;) {
+            offset += br_pem_decoder_push(&pem, text.data() + offset, size - offset);
+            const int event = br_pem_decoder_event(&pem);
+            if (event == BR_PEM_BEGIN_OBJ) {
+                if (started || std::strcmp(br_pem_decoder_name(&pem), "CERTIFICATE") != 0)
+                    return false;
+                started = true;
+                br_pem_decoder_setdest(
+                    &pem,
+                    [](void* context, const void* data, std::size_t length) {
+                        br_x509_decoder_push(
+                            static_cast<br_x509_decoder_context*>(context), data, length);
+                    },
+                    &certificate);
+            } else if (event == BR_PEM_END_OBJ) {
+                ended = true;
+            } else if (event == BR_PEM_ERROR) {
+                return false;
+            }
+        }
+        const auto* key = ended ? br_x509_decoder_get_pkey(&certificate) : nullptr;
+        if (key == nullptr)
+            return false;
+        br_sha256_out(&name, user.name.data());
+        user.anchor.dn = {user.name.data(), user.name.size()};
+        // As BearSSL's own tools: a certificate that is no CA is trusted only as the leaf.
+        user.anchor.flags = br_x509_decoder_isCA(&certificate) ? BR_X509_TA_CA : 0U;
+        user.anchor.pkey = *key;
+        // The decoder's key buffer starts with the RSA modulus, then the exponent, or the point.
+        static_assert(sizeof(certificate.pkey_data) == sizeof(user.key));
+        std::memcpy(user.key.data(), certificate.pkey_data, user.key.size());
+        if (key->key_type == BR_KEYTYPE_RSA) {
+            user.anchor.pkey.key.rsa.n = user.key.data();
+            user.anchor.pkey.key.rsa.e = user.key.data() + key->key.rsa.nlen;
+        } else {
+            user.anchor.pkey.key.ec.q = user.key.data();
+        }
+        return true;
+    }
+};
 
 /** @brief Pumps encrypted bytes until the engine can accept or deliver application data;
  * @p received counts the encrypted bytes taken from the stream. */
@@ -243,6 +385,29 @@ TcpStreamIoState advance(br_ssl_engine_context& engine, const TcpStream& stream,
 // One full-size record accommodates peers without maximum-fragment negotiation.
 using RecordBuffer = std::array<unsigned char, BR_SSL_BUFSIZE_MONO>;
 using Seed = unsigned char[32];
+std::uint32_t (*utc_clock)(){};
+TlsUserCaReader user_ca_reader{};
+
+/** @brief Loads the optional user CA; @p user stays empty without the file. */
+TlsStartResult load_user_ca(std::unique_ptr<UserAnchor>& user) {
+    if (user_ca_reader == nullptr)
+        return TlsStartResult::started;
+    const std::unique_ptr<UserCaFile> file{new (std::nothrow) UserCaFile};
+    if (!file)
+        return TlsStartResult::no_memory;
+    std::size_t size{};
+    const auto found = user_ca_reader(file->text.data(), UserCaFile::kMaximumBytes, size);
+    if (found == TlsUserCa::missing)
+        return TlsStartResult::started;
+    user.reset(new (std::nothrow) UserAnchor);
+    if (!user)
+        return TlsStartResult::no_memory;
+    if (found == TlsUserCa::loaded && file->decode(size, *user))
+        return TlsStartResult::started;
+    AddLog(LogLevel::error, "TLS: %s is not one readable PEM certificate of at most %u bytes",
+        kTlsUserCaPath, static_cast<unsigned>(UserCaFile::kMaximumBytes));
+    return TlsStartResult::failed;
+}
 
 /**
  * @brief Configures the engine shared by every validator and starts the handshake.
@@ -271,9 +436,9 @@ bool start_engine(br_ssl_client_context& client, const br_x509_class** validator
     br_ssl_engine_add_flags(&engine, BR_OPT_NO_RENEGOTIATION);
     br_ssl_engine_set_buffer(&engine, record.data(), record.size(), 0);
     br_ssl_engine_inject_entropy(&engine, entropy, sizeof(entropy));
-    const bool numeric =
-        std::string_view(host).find_first_not_of("0123456789.") == std::string_view::npos;
-    return br_ssl_client_reset(&client, numeric ? nullptr : host, 0) != 0;
+    // RFC 6066 allows no IP address as SNI; the TCP stream connects to IPv4 only.
+    const bool address = host[std::strspn(host, "0123456789.")] == '\0';
+    return br_ssl_client_reset(&client, address ? nullptr : host, 0) != 0;
 }
 
 } // namespace
@@ -281,7 +446,8 @@ bool start_engine(br_ssl_client_context& client, const br_x509_class** validator
 struct TlsClient::Session {
     TcpStream stream{};
     br_ssl_client_context client{};
-    PinValidator validator{};
+    std::unique_ptr<PinValidator> pin{};
+    std::unique_ptr<CaValidator> ca{};
     RecordBuffer record{};
     std::uint32_t received{};
 };
@@ -289,42 +455,98 @@ struct TlsClient::Session {
 TlsClient::TlsClient() = default;
 TlsClient::~TlsClient() = default;
 
+void TlsClient::bind_ca(std::uint32_t (*clock)(), const TlsUserCaReader user_ca) {
+    utc_clock = clock;
+    user_ca_reader = user_ca;
+}
+
+bool TlsClient::ca_time_ready() {
+    return utc_clock != nullptr && utc_clock() != 0U;
+}
+
 TlsStartResult TlsClient::start_session(const TcpStream stream, const char* host) {
-    close();
-    Seed entropy;
-    if (crypto_random(entropy, sizeof(entropy)) != CryptoRandomResult::success)
-        return TlsStartResult::failed;
-    session_.reset(new (std::nothrow) Session);
-    auto result = session_ ? TlsStartResult::failed : TlsStartResult::no_memory;
-    if (session_) {
-        auto& state = *session_;
-        state.stream = stream;
-        state.validator.vtable = &kPinValidator;
-        if (start_engine(state.client, &state.validator.vtable, state.record, host, entropy))
-            result = TlsStartResult::started;
-    }
+    Seed entropy{};
+    auto& state = *session_;
+    state.stream = stream;
+    auto** validator = state.pin ? &state.pin->vtable : &state.ca->vtable;
+    const bool started = crypto_random(entropy, sizeof(entropy)) == CryptoRandomResult::success &&
+                         start_engine(state.client, validator, state.record, host, entropy);
     for (volatile auto& byte : entropy)
         byte = 0U;
-    if (result != TlsStartResult::started)
+    if (!started)
         close();
-    return result;
+    return started ? TlsStartResult::started : TlsStartResult::failed;
+}
+
+TlsStartResult TlsClient::start_pinned(
+    const TcpStream stream, const char* host, const TlsKeyPins& pins, const bool key_pins) {
+    close();
+    session_.reset(new (std::nothrow) Session);
+    if (session_)
+        session_->pin.reset(new (std::nothrow) PinValidator);
+    if (!session_ || !session_->pin) {
+        close();
+        return TlsStartResult::no_memory;
+    }
+    auto& validator = *session_->pin;
+    validator.vtable = &kPinValidator;
+    validator.expected = pins.slots;
+    validator.leaf.whole = !key_pins;
+    return start_session(stream, host);
 }
 
 TlsStartResult TlsClient::start(
     const TcpStream stream, const char* host, const TlsCertificatePin& pin) {
-    const auto result = start_session(stream, host);
-    if (result == TlsStartResult::started)
-        session_->validator.expected[0] = pin;
-    return result;
+    TlsKeyPins pins{};
+    pins.slots[0] = pin;
+    return start_pinned(stream, host, pins, false);
 }
 
 TlsStartResult TlsClient::start(const TcpStream stream, const char* host, const TlsKeyPins& pins) {
-    const auto result = start_session(stream, host);
-    if (result == TlsStartResult::started) {
-        session_->validator.expected = pins.slots;
-        session_->validator.key_pins = true;
+    return start_pinned(stream, host, pins, true);
+}
+
+TlsStartResult TlsClient::start_ca(const TcpStream stream, const char* host) {
+    close();
+    // BearSSL skips the name check without a name, so a CA session needs one.
+    const std::size_t length = host == nullptr ? 0U : std::strlen(host);
+    if (length == 0U || length >= sizeof(CaValidator::host))
+        return TlsStartResult::failed;
+    const auto utc = utc_clock ? utc_clock() : 0U;
+    if (utc == 0U)
+        return TlsStartResult::time_unavailable;
+    std::unique_ptr<UserAnchor> user{};
+    if (const auto loaded = load_user_ca(user); loaded != TlsStartResult::started)
+        return loaded;
+    session_.reset(new (std::nothrow) Session);
+    if (session_)
+        session_->ca.reset(new (std::nothrow) CaValidator);
+    if (!session_ || !session_->ca) {
+        close();
+        return TlsStartResult::no_memory;
     }
-    return result;
+    session_->ca->vtable = &kCaValidator;
+    std::memcpy(session_->ca->host.data(), host, length);
+    session_->ca->user = std::move(user);
+    auto& validator = session_->ca->minimal;
+    std::size_t count{};
+    const auto* anchors = tls_trust_anchors(count);
+    br_x509_minimal_init(&validator, &br_sha256_vtable, anchors, count);
+    br_x509_minimal_set_hash(&validator, br_sha256_ID, &br_sha256_vtable);
+    br_x509_minimal_set_hash(&validator, br_sha384_ID, &br_sha384_vtable);
+    br_x509_minimal_set_hash(&validator, br_sha512_ID, &br_sha512_vtable);
+    br_x509_minimal_set_rsa(&validator, br_rsa_i15_pkcs1_vrfy);
+    br_x509_minimal_set_ecdsa(&validator, &br_ec_all_m15, br_ecdsa_i15_vrfy_asn1);
+    br_x509_minimal_set_time(&validator, 719528U + utc / 86400U, utc % 86400U);
+    br_x509_minimal_set_minrsa(&validator, 256);
+    if (session_->ca->user)
+        br_x509_minimal_set_dynamic(
+            &validator, session_->ca->user.get(),
+            [](void* context, void*, std::size_t) -> const br_x509_trust_anchor* {
+                return &static_cast<const UserAnchor*>(context)->anchor;
+            },
+            nullptr);
+    return start_session(stream, host);
 }
 
 TcpStreamIoState TlsClient::handshake() {
@@ -381,10 +603,10 @@ int TlsClient::last_error() const {
 }
 
 bool TlsClient::server_key(TlsDigest& digest) const {
-    const auto& validator = session_->validator;
-    if (!validator.key_pins || !validator.hashed)
+    const auto& leaf = session_->pin ? session_->pin->leaf : session_->ca->leaf;
+    if (leaf.whole || !leaf.hashed)
         return false;
-    digest = validator.actual;
+    digest = leaf.actual;
     return true;
 }
 

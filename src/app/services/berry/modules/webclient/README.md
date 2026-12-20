@@ -52,12 +52,12 @@ firmware fits. The eligible targets are Wi-Fi ESP32 chips with an active native
 Wi-Fi driver, Beken, Bouffalo, and RP2350. Wi-Fi ESP-Hosted, AmebaD, and RP2040
 provide HTTP. This setting is independent of the WebUI's transport setting.
 
-HTTPS uses TLS 1.2 with ECDHE and AES-128-GCM. Before a request, call
+HTTPS uses TLS 1.2 with ECDHE and AES-128-GCM. By default it uses
+[CA validation](../../../../README.md#ca-validation), which needs valid UTC. To use a certificate pin, call
 `client.tls_pin_certificate(fingerprint)` with the server's SHA-256 leaf certificate
 fingerprint in hex, with optional colon separators. The pin establishes the server's
 identity, so obtain it through a trusted channel and update it when the certificate
-changes. A missing or mismatched pin fails the request. Use an empty string to remove
-the pin.
+changes. A mismatched pin fails the request. Use an empty string to return to CA validation.
 
 ```berry
 var client = webclient()

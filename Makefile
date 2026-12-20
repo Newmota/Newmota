@@ -146,7 +146,7 @@ test-host:
 test-crypto:
 	@mkdir -p build/host
 	@$(MAKE) --no-print-directory build/host/crypto-primitives-test build/host/web-tls-server \
-		build/host/tls-client-test
+		build/host/tls-client-test build/host/tls-trust-anchors-test
 	@build/host/crypto-primitives-test
 	@if [ -f $(HOSTAP)/src/common/sae.c ]; then \
 		$(MAKE) --no-print-directory build/host/hostap-sae-test build/host/hostap-bignum-fuzz \
@@ -213,13 +213,21 @@ build/host/web-tls-server: $(BEARSSL_OBJ) $(WEB_TLS_SRC) force-crypto-host
 		-Itools/tests/crypto/web_tls $(HOST_APP_INC) -I$(BEARSSL_ROOT)/src \
 		-I$(BEARSSL_ROOT)/extensions $(WEB_TLS_SRC) $(BEARSSL_OBJ) -o $@
 
-# The real TLS client with key pins on POSIX sockets; test_tls_client.py serves it.
+# The real TLS client on POSIX sockets; test_tls_client.py serves it.
 TLS_CLIENT_SRC := src/platform/tls_client.cpp tools/tests/crypto/tls_client_test.cpp
 
 build/host/tls-client-test: $(BEARSSL_OBJ) $(TLS_CLIENT_SRC) force-crypto-host
 	@mkdir -p $(dir $@)
 	@$(HOST_CXX) $(HOST_TEST_FLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer \
-		-Isrc/platform/include -I$(BEARSSL_ROOT)/src $(TLS_CLIENT_SRC) $(BEARSSL_OBJ) -o $@
+		-Isrc/platform -Isrc/platform/include -Isrc/app/include -I$(BEARSSL_ROOT)/src $(TLS_CLIENT_SRC) $(BEARSSL_OBJ) -o $@
+
+# The firmware's trust anchor table, which the TLS client test replaces.
+TLS_ANCHORS_SRC := src/platform/tls_trust_anchors.cpp tools/tests/crypto/tls_trust_anchors_test.cpp
+
+build/host/tls-trust-anchors-test: $(BEARSSL_OBJ) $(TLS_ANCHORS_SRC) force-crypto-host
+	@mkdir -p $(dir $@)
+	@$(HOST_CXX) $(HOST_TEST_FLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer \
+		-Isrc/platform -I$(BEARSSL_ROOT)/src $(TLS_ANCHORS_SRC) $(BEARSSL_OBJ) -o $@
 
 # The ESP web adapter on the real esp_http_server of ESP-IDF 5.5 and 6.1, for the same test.
 WEB_ESP_SRC := src/platform/esp-idf/web.cpp src/platform/web_tls_socket.cpp src/platform/web_response.cpp \

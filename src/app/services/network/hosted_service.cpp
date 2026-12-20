@@ -253,6 +253,8 @@ CommandStatus command(const CommandRequest& request, CommandOutput& output) {
         return refuse(request, output, "Unavailable");
     case WgetService::StartResult::no_memory:
         return refuse(request, output, "Out of memory");
+    case WgetService::StartResult::time_unavailable:
+        return refuse(request, output, "TLS CA validation requires valid UTC");
     }
     update.state = State::downloading;
     return started(request, output);

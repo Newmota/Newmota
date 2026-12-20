@@ -1244,6 +1244,12 @@ def stage_project_sources(
     ):
         if any(context.features.enabled(feature) for feature in features):
             sources[ROOT / "src/platform/lwip" / name] = include_dir / name
+    if any(
+        context.features.enabled(feature)
+        for feature in ("USE_BERRY_WEBCLIENT_TLS", "USE_MQTT_TLS", "USE_WGET_TLS")
+    ):
+        header = ROOT / "src/platform/tls_trust_anchors.h"
+        sources[header] = include_dir / header.name
     coremqtt_root = ROOT / "src/third_party/coremqtt/v2.3.1"
     if context.features.enabled("USE_CRYPTO"):
         from newmota.crypto import BEARSSL_SOURCE_ROOT

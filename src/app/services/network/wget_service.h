@@ -13,6 +13,11 @@
 #include "core/command/command.h"
 #include "core/storage/filesystem.h"
 #include "newmota/platform/tcp_stream.h"
+#include "newmota_features.h"
+#include "support/http_url.h"
+#if USE_WGET_TLS
+#include "newmota/platform/tls_client.h"
+#endif
 
 #include <array>
 #include <cstdint>
@@ -35,7 +40,14 @@ class WgetService final {
         busy_context_ = context;
     }
 
-    enum class StartResult : std::uint8_t { started, busy, invalid_url, unavailable, no_memory };
+    enum class StartResult : std::uint8_t {
+        started,
+        busy,
+        invalid_url,
+        unavailable,
+        no_memory,
+        time_unavailable
+    };
 
     /** @brief Starts one URL download or reports the current and last transfer status. */
     [[nodiscard]] CommandStatus command(const CommandRequest& request, CommandOutput& output);
@@ -65,6 +77,10 @@ class WgetService final {
         preparing,
         closing,
         connecting,
+#if USE_WGET_TLS
+        handshaking,
+        flushing,
+#endif
         sending,
         headers,
         body,
@@ -73,10 +89,19 @@ class WgetService final {
     };
     /** @brief Reports the live phase, or the retained outcome after cleanup. */
     [[nodiscard]] const char* state_name() const;
-    /** @brief Parses bounded plaintext URLs and derives a root-level destination basename. */
+    /** @brief Parses the URL and derives a root-level destination basename. */
     [[nodiscard]] bool load_url(std::string_view url);
-    /** @brief Accepts a direct length-delimited HTTP 200 response. */
-    [[nodiscard]] bool parse_headers();
+    void prepare_request();
+    /** @name Response headers
+     * Each returns false once the response ended: after a failure or for the next hop.
+     * @{
+     */
+    [[nodiscard]] bool header_byte(char byte);
+    [[nodiscard]] bool status_line(std::string_view status);
+    [[nodiscard]] bool header_field(std::string_view line, bool whole);
+    [[nodiscard]] bool follow_redirect();
+    [[nodiscard]] bool begin_body();
+    /** @} */
     /** @brief Writes a bounded body slice and commits only after the complete body. */
     [[nodiscard]] bool consume(const std::uint8_t* bytes, std::size_t size);
     /** @brief Synchronizes staging before atomically replacing the destination. */
@@ -92,22 +117,33 @@ class WgetService final {
 
     /** @brief Working storage of one transfer, on the heap only while it runs. */
     struct Buffers {
-        std::array<char, 128> host{};
-        std::array<char, 320> path{};
-        std::array<char, 640> request{};
-        std::array<char, 1024> headers{};
+        support::HttpUrl url{};
+        /** The Location of a redirect response, until its headers end. */
+        std::unique_ptr<support::HttpUrl> next{};
+        /** The request, then one response header line at a time. */
+        std::array<char, support::HttpUrl::kTargetCapacity + support::HttpUrl::kHostCapacity + 128U>
+            text{};
+#if USE_WGET_TLS
+        platform::TlsClient tls{};
+#endif
+        std::uint32_t code{};
+        std::uint8_t redirects{};
+        bool length_seen{}, unsupported{};
     };
 
     std::unique_ptr<Buffers> buffers_{};
+#if USE_WGET_TLS
+    /** @brief Tracks encrypted input progress when TLS is waiting for a full record. */
+    void tls_progress(std::uint32_t previous, std::uint32_t now);
+#endif
     /** @brief Stays resident: status and the hosted loader read it after the transfer. */
     std::array<char, 192> destination_{};
-    std::size_t request_size_{}, sent_{}, header_size_{};
+    std::size_t request_size_{}, sent_{}, line_size_{};
     std::uint32_t started_at_{}, progress_at_{}, received_{}, expected_{};
     std::uint32_t polled_at_{}, cleanup_started_at_{};
     const char* result_{"idle"};
     const char* error_{""};
     bool cleanup_timed_out_{};
-    std::uint16_t port_{80};
     State state_{State::idle};
 };
 

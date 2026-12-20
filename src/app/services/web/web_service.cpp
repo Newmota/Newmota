@@ -565,9 +565,9 @@ bool write_mqtt_settings(CommandOutput& output, const Settings& owner) {
     const auto& mqtt = owner.mqtt_settings();
     bool okay =
         output.format(
-            "{\"enabled\":%s,\"tls\":%s,\"tls_supported\":false,\"password_set\":%s,\"host\":",
+            "{\"enabled\":%s,\"tls\":%s,\"tls_supported\":%s,\"password_set\":%s,\"host\":",
             mqtt.enabled ? "true" : "false", mqtt.secure ? "true" : "false",
-            mqtt.password().empty() ? "false" : "true") &&
+            USE_MQTT_TLS ? "true" : "false", mqtt.password().empty() ? "false" : "true") &&
         output.json_string(mqtt.host()) && output.write(",\"client\":") &&
         output.json_string(mqtt.client_id_template()) && output.write(",\"user\":") &&
         output.json_string(mqtt.username()) && output.write(",\"topic\":") &&
@@ -1717,7 +1717,7 @@ void WebService::handle(platform::WebExchange& exchange, const std::uint32_t now
                 error(response, 400, "Invalid MQTT form");
                 return;
             }
-            if (candidate.secure) {
+            if (candidate.secure && !USE_MQTT_TLS) {
                 error(response, 400, "TLS MQTT is unavailable");
                 return;
             }
@@ -1744,14 +1744,15 @@ void WebService::handle(platform::WebExchange& exchange, const std::uint32_t now
             const auto state =
                 mqtt_client_ == nullptr ? MqttTransportState::unavailable : mqtt_client_->state();
             const char* name = !stored.enabled                            ? "disabled"
-                               : stored.secure                            ? "tls_unavailable"
+                               : stored.secure && !USE_MQTT_TLS           ? "tls_unavailable"
                                : state == MqttTransportState::connected   ? "connected"
                                : state == MqttTransportState::connecting  ? "connecting"
                                : state == MqttTransportState::unavailable ? "unavailable"
                                                                           : "disconnected";
             (void)output.format(
-                "{\"state\":\"%s\",\"tls_supported\":false,\"test_allowed\":%s,\"last_error\":",
-                name, mqtt_test_allowed_ ? "true" : "false");
+                "{\"state\":\"%s\",\"tls_supported\":%s,\"test_allowed\":%s,\"last_error\":", name,
+                USE_MQTT_TLS ? "true" : "false",
+                mqtt_test_allowed_ && !stored.secure ? "true" : "false");
             (void)output.json_string(
                 mqtt_client_ == nullptr ? std::string_view{} : mqtt_client_->last_error());
             if (mqtt_client_ != nullptr) {

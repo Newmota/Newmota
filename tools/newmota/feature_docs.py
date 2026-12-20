@@ -38,7 +38,10 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
     "USE_BERRY_UDP": ("Core services", "Berry udp class for unicast and multicast datagrams."),
     "USE_BERRY_TCP": ("Core services", "Berry tcpclientasync and tcpserver classes."),
     "USE_BERRY_WEBCLIENT": ("Core services", "Berry webclient class for outbound HTTP requests."),
-    "USE_BERRY_WEBCLIENT_TLS": ("Core services", "Certificate-pinned HTTPS for Berry webclient."),
+    "USE_BERRY_WEBCLIENT_TLS": (
+        "Core services",
+        "CA-validated or certificate-pinned HTTPS for Berry webclient.",
+    ),
     "USE_BERRY_IMAGE": (
         "Core services",
         "Berry img class: one image in a kept native buffer, JPEG decoding.",
@@ -115,7 +118,7 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
     "USE_MQTT": ("Network and time", "MQTT client and commands."),
     "USE_MQTT_TLS": (
         "Network and time",
-        "MQTT over TLS with the broker pinned by its public key (MqttFingerprint, SetOption132).",
+        "MQTT over TLS with CA validation or public-key pins (MqttFingerprint, SetOption132).",
     ),
     "USE_HA_DISCOVERY": (
         "Network and time",
@@ -129,6 +132,7 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
     "USE_BEKEN_UPDATE_WEB": ("Network and time", "Firmware upload page on Beken."),
     "USE_OTA_PULL": ("Network and time", "Firmware update from a URL."),
     "USE_WGET": ("Network and time", "Wget file download."),
+    "USE_WGET_TLS": ("Network and time", "CA-validated HTTPS for wget file downloads."),
     "USE_PING": ("Network and time", "Ping command."),
     "USE_UDP": ("Network and time", "UDP sockets."),
     "USE_NTP": ("Network and time", "Network time synchronisation. Turn off with an external RTC."),
@@ -423,6 +427,7 @@ DEPENDENCY_REASONS: dict[str | tuple[str, str], str] = {
     "USE_SERIAL": "talks to its device over a UART",
     "USE_SGP4X": "the SGP4X driver covers the SGP40",
     "USE_TIME": "needs the clock",
+    ("USE_WGET_TLS", "USE_WGET"): "extends the wget file downloader",
     "USE_TUYA_MCU": "reads the data points the TuyaMCU driver receives",
     "USE_UDP": "NTP runs over UDP",
     "USE_WEB": "extends the web server",

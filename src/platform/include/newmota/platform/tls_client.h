@@ -39,7 +39,20 @@ struct TlsKeyPins final {
     std::array<TlsDigest, 2U> slots{};
 };
 
-enum class TlsStartResult : std::uint8_t { started, no_memory, failed };
+enum class TlsStartResult : std::uint8_t { started, no_memory, failed, time_unavailable };
+
+/** @brief Optional user CA certificate, one PEM certificate trusted beside the built-in roots. */
+inline constexpr char kTlsUserCaPath[] = "/ca.pem";
+
+/** @brief What the application found at kTlsUserCaPath. */
+enum class TlsUserCa : std::uint8_t {
+    missing,  ///< No file or no mounted filesystem: only the built-in roots apply.
+    loaded,   ///< The text was copied.
+    unusable, ///< Too large or unreadable: the connection fails.
+};
+
+/** @brief Copies the user CA file into caller-owned storage. */
+using TlsUserCaReader = TlsUserCa (*)(char* text, std::size_t capacity, std::size_t& size);
 
 /**
  * @brief One owner's TLS 1.2 client connection over a plain TcpStream.
@@ -47,8 +60,8 @@ enum class TlsStartResult : std::uint8_t { started, no_memory, failed };
  * Idle, the object holds only a pointer. start() allocates the session with its full-size
  * record buffer; close() and the destructor free it. Each owner keeps its own object, so
  * several sessions can exist at once. Calls are serialized by the application loop, and the
- * caller keeps the stream open while the session exists. A pin is the only check: no chain,
- * date or name is verified.
+ * caller keeps the stream open while the session exists. Pin sessions authenticate the
+ * leaf by digest; CA sessions validate its chain, dates and host name.
  */
 class TlsClient final {
   public:
@@ -59,7 +72,7 @@ class TlsClient final {
 
     /**
      * @brief Replaces any session and starts a handshake that accepts only the pinned leaf.
-     * @param host Sent as SNI unless it is a numeric address; no name is checked.
+     * @param host Sent as SNI unless it is an IP address; no name is checked.
      * @return no_memory when the session cannot be allocated; failed without random seed
      *         bytes or when the engine refuses to start. No session exists after a failure.
      */
@@ -73,6 +86,27 @@ class TlsClient final {
      * opens @p stream. server_key() reports the key seen, matched or not.
      */
     [[nodiscard]] TlsStartResult start(TcpStream stream, const char* host, const TlsKeyPins& pins);
+
+    /**
+     * @brief Binds what CA sessions need from the application.
+     * @param clock Returns UTC seconds, or zero until its time is valid.
+     * @param user_ca Reads the user CA file; called at each start_ca().
+     */
+    static void bind_ca(std::uint32_t (*clock)(), TlsUserCaReader user_ca);
+    /** @brief Reports whether the clock can currently validate certificate dates. */
+    [[nodiscard]] static bool ca_time_ready();
+    /**
+     * @brief Starts a handshake that checks chain, dates and host name.
+     *
+     * The built-in roots and the user CA file are trusted; a user CA that is not a CA
+     * certificate is trusted as the server's own, with the same date and host name checks.
+     * @param host Copied; 1 to 127 characters. Matched as text, also an IP address, against
+     *        the leaf's dNSName entries, or its CN without such entries. Sent as SNI unless it
+     *        is an IP address.
+     * @return time_unavailable before the clock is valid; failed also for an unusable user CA
+     *         file, which is logged.
+     */
+    [[nodiscard]] TlsStartResult start_ca(TcpStream stream, const char* host);
 
     /** @name Session I/O
      * Valid only between a successful start() and close().
@@ -105,8 +139,9 @@ class TlsClient final {
     [[nodiscard]] int last_error() const;
 
     /**
-     * @brief Copies the SHA-256 of the leaf's SubjectPublicKeyInfo of a key-pinned session.
-     * @return False before the leaf was received or when its key could not be found.
+     * @brief Copies the SHA-256 of the leaf's SubjectPublicKeyInfo, accepted or not.
+     * @return False before the leaf was received, when its key could not be found, or in a
+     *         session with a whole-certificate pin.
      */
     [[nodiscard]] bool server_key(TlsDigest& digest) const;
 
@@ -121,6 +156,8 @@ class TlsClient final {
     struct Session;
     std::unique_ptr<Session> session_{};
 
+    [[nodiscard]] TlsStartResult start_pinned(
+        TcpStream stream, const char* host, const TlsKeyPins& pins, bool key_pins);
     [[nodiscard]] TlsStartResult start_session(TcpStream stream, const char* host);
 };
 

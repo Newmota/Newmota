@@ -20,7 +20,7 @@
 #include "support/number.h"
 #include "support/http_url.h"
 #include "support/text.h"
-#if USE_BERRY_WEBCLIENT_TLS || USE_MQTT_TLS
+#if USE_BERRY_WEBCLIENT_TLS || USE_MQTT_TLS || USE_WGET_TLS
 /** HTTPS streams use the TLS client wherever the build has one. */
 #define NEWMOTA_AUDIO_TLS 1
 #include "drivers/audio/audio_store.h"
@@ -207,11 +207,17 @@ Result open_transport(Radio& r, std::uint32_t now) {
 #if NEWMOTA_AUDIO_TLS
         platform::TlsKeyPins pins{};
         pins.slots = stored_settings().tls_fingerprints;
-        const auto started = r.tls.start(r.stream, r.url.host.data(), pins);
+        const bool pinned =
+            pins.slots[0] != platform::TlsDigest{} || pins.slots[1] != platform::TlsDigest{};
+        const auto started = pinned ? r.tls.start(r.stream, r.url.host.data(), pins)
+                                    : r.tls.start_ca(r.stream, r.url.host.data());
         if (started != platform::TlsStartResult::started) {
-            AddLog(LogLevel::error, started == platform::TlsStartResult::no_memory
-                                        ? "I2S: no memory for a TLS session"
-                                        : "I2S: TLS session could not start");
+            if (started == platform::TlsStartResult::time_unavailable)
+                AddLog(LogLevel::error, "I2S: TLS CA validation requires valid UTC");
+            else
+                AddLog(LogLevel::error, started == platform::TlsStartResult::no_memory
+                                            ? "I2S: no memory for a TLS session"
+                                            : "I2S: TLS session could not start");
             return started == platform::TlsStartResult::no_memory ? Result::no_memory
                                                                   : Result::tls_error;
         }
@@ -539,14 +545,21 @@ Io playlist_end(Radio& r, std::uint32_t now) {
 }
 
 #if NEWMOTA_AUDIO_TLS
-/** @brief Logs why the handshake ended; a key matching no pin fails without retrying. */
+/**
+ * @brief Logs why the handshake ended and the server's key, ready to pin. A key matching no
+ * pin fails without retrying.
+ */
 Io handshake_failed(Radio& r, TcpStreamIoState state, std::uint32_t now) {
     platform::TlsDigest key{};
-    if (r.tls.server_key(key)) {
+    const bool key_seen = r.tls.server_key(key);
+    if (key_seen) {
+        bool pin_mode = false;
         bool pinned = false;
-        for (const auto& slot : stored_settings().tls_fingerprints)
-            pinned |= slot != platform::TlsDigest{} && slot == key;
-        if (!pinned) {
+        for (const auto& slot : stored_settings().tls_fingerprints) {
+            pin_mode |= slot != platform::TlsDigest{};
+            pinned |= slot == key;
+        }
+        if (pin_mode && !pinned) {
             AddLog(LogLevel::error,
                 "I2S: TLS fingerprint mismatch, server fingerprint: %s (set I2SFingerprint1)",
                 support::fingerprint_text(key).data());
@@ -558,7 +571,9 @@ Io handshake_failed(Radio& r, TcpStreamIoState state, std::uint32_t now) {
     if (state == TcpStreamIoState::closed && error == 0)
         AddLog(LogLevel::error, "I2S: TLS connection closed during the handshake");
     else
-        AddLog(LogLevel::error, "I2S: TLS handshake failed, error %d", error);
+        AddLog(LogLevel::error, "I2S: TLS handshake failed, error %d%s%s", error,
+            key_seen ? ", server fingerprint: " : "",
+            key_seen ? support::fingerprint_text(key).data() : "");
     if (r.streamed)
         return interrupted(r, now);
     close_transport(r);

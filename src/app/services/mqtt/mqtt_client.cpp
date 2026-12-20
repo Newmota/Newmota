@@ -682,9 +682,13 @@ void MqttClient::poll(const std::uint32_t now) {
         return;
     }
     if (phase_ == SessionPhase::idle || phase_ == SessionPhase::backoff) {
-        ++stats_.connect_attempts;
         const auto opened =
             stream_.open(stream_.context, config_.host(), config_.port(), config_.secure());
+        if (opened == platform::TcpStreamOpenResult::deferred) {
+            phase_ = SessionPhase::idle;
+            return;
+        }
+        ++stats_.connect_attempts;
         if (opened != platform::TcpStreamOpenResult::accepted) {
             // A TLS stream reports a session it cannot allocate as failed, like TCP.
             last_error_ = config_.secure() && opened == platform::TcpStreamOpenResult::unavailable

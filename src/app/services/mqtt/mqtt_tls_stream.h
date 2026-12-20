@@ -25,7 +25,7 @@ namespace newmota {
 
 /** @brief How a secure connection authenticates the broker (SetOption132). */
 enum class MqttTlsMode : std::uint8_t {
-    certificate_authority, ///< 0: chain to a trusted root; not implemented yet, fails closed
+    certificate_authority, ///< 0: chain to a trusted root with date and host name checks
     key_pin,               ///< 1: SHA-256 of the broker's SubjectPublicKeyInfo in a slot
 };
 
@@ -36,7 +36,8 @@ enum class MqttTlsMode : std::uint8_t {
  * session first, then opens the inner stream as plain TCP; state() runs the handshake and
  * reports connected only after it, within the adapter's own deadline. A TLS failure closes
  * the inner stream and reports closing until the client closes; the connection never
- * continues as plain TCP. close() sends close_notify where it can and frees the session,
+ * continues as plain TCP. In CA mode a secure open is deferred until the clock can validate
+ * certificate dates. close() sends close_notify where it can and frees the session,
  * so the record buffer lives only while a secure connection does. Calls are serialized by
  * the application loop.
  */
@@ -85,6 +86,7 @@ class MqttTlsStream final {
     std::uint32_t deadline_{};
     MqttTlsMode mode_{MqttTlsMode::certificate_authority};
     Phase phase_{Phase::idle};
+    bool clock_wait_logged_{};
 };
 
 } // namespace newmota

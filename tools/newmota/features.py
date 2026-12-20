@@ -322,16 +322,26 @@ OPTIONAL_FEATURES = {
         profiles=STANDARD_PROFILES,
     ),
     "USE_BERRY_WEBCLIENT_TLS": FeatureSpec(
-        ("platform/tls_client.cpp",),
-        dependencies=("USE_BERRY_WEBCLIENT",),
+        ("platform/tls_client.cpp", "platform/tls_trust_anchors.cpp"),
+        dependencies=("USE_BERRY_WEBCLIENT", "USE_TIME"),
         platforms=("esp", "beken", "bouffalo", "pico"),
         crypto=("TLS_CLIENT",),
     ),
-    # MQTT over TLS on the shared client; broker pinned by its public key (SetOption132 1).
+    # MQTT over TLS on the shared client with CA validation or public-key pins.
     # Off by default in every profile; a YAML turns it on. Safeboot stays plain.
     "USE_MQTT_TLS": FeatureSpec(
-        ("platform/tls_client.cpp", "app/services/mqtt/mqtt_tls_stream.cpp"),
-        dependencies=("USE_MQTT", "USE_WIFI"),
+        (
+            "platform/tls_client.cpp",
+            "platform/tls_trust_anchors.cpp",
+            "app/services/mqtt/mqtt_tls_stream.cpp",
+        ),
+        dependencies=("USE_MQTT", "USE_WIFI", "USE_TIME"),
+        platforms=("esp", "beken", "bouffalo", "pico"),
+        crypto=("TLS_CLIENT",),
+    ),
+    "USE_WGET_TLS": FeatureSpec(
+        ("platform/tls_client.cpp", "platform/tls_trust_anchors.cpp"),
+        dependencies=("USE_WGET", "USE_TIME"),
         platforms=("esp", "beken", "bouffalo", "pico"),
         crypto=("TLS_CLIENT",),
     ),
@@ -1690,7 +1700,10 @@ def crypto_selection(
         sources += ("src/app/services/berry/modules/crypto/crypto_spake2p.c",)
     if "RANDOM" in berry or (
         values is not None
-        and (values.get("USE_BERRY_WEBCLIENT_TLS", False) or values.get("USE_MQTT_TLS", False))
+        and any(
+            values.get(name, False)
+            for name in ("USE_BERRY_WEBCLIENT_TLS", "USE_MQTT_TLS", "USE_WGET_TLS")
+        )
     ):
         sources += (
             ("src/platform/esp-idf/crypto_random.cpp",)
@@ -2119,7 +2132,7 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
     # Matter shows the energy meter only where both are built, unless it is set.
     if "USE_MATTER_ENERGY" not in overrides:
         values["USE_MATTER_ENERGY"] = values["USE_MATTER"] and values["USE_ENERGY"]
-    for name in ("USE_BERRY_WEBCLIENT_TLS", "USE_MQTT_TLS"):
+    for name in ("USE_BERRY_WEBCLIENT_TLS", "USE_MQTT_TLS", "USE_WGET_TLS"):
         if values[name] and not webclient_entropy:
             raise BuildError(f"{name} requires a supported platform entropy source")
     # Selected native modules may add C crypto primitives to the profile's own set.
@@ -2468,7 +2481,16 @@ def resolve_features(
         '  "${NEWMOTA_ROOT}/src/third_party/bearssl/src"',
         '  "${NEWMOTA_ROOT}/src/third_party/bearssl/extensions"',
         ")",
-        "set(NEWMOTA_CRYPTO_DEFINES BR_LOMUL=1)",
+        "set(NEWMOTA_CRYPTO_DEFINES BR_LOMUL=1"
+        + (
+            " USE_4K_RSA=1"
+            if any(
+                selected_values[name]
+                for name in ("USE_BERRY_WEBCLIENT_TLS", "USE_MQTT_TLS", "USE_WGET_TLS")
+            )
+            else ""
+        )
+        + ")",
         "",
     ]
     from newmota.audio import cmake_codec_settings

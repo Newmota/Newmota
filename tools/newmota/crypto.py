@@ -214,6 +214,7 @@ PRIMITIVE_SOURCES: dict[str, tuple[str, ...]] = {
     # The TLS 1.2 PRF alone, for protocols that derive keys like TLS without its engine.
     "TLS12_PRF": ("ssl/prf.c", "ssl/prf_sha256.c"),
     "TLS_CLIENT": (
+        "codec/pemdec.c",
         "rand/hmac_drbg.c",
         "rand/sysrng.c",
         "rsa/rsa_i15_pkcs1_vrfy.c",
@@ -224,6 +225,7 @@ PRIMITIVE_SOURCES: dict[str, tuple[str, ...]] = {
         "ssl/ssl_hs_client.c",
         "ssl/ssl_rec_gcm.c",
         "x509/x509_decoder.c",
+        "x509/x509_minimal.c",
     ),
     # TLS 1.2 server with one P-256 certificate, ECDHE_ECDSA and AES-128-GCM.
     "TLS_SERVER": (
@@ -257,12 +259,11 @@ UNSELECTED_REASONS: dict[str, str] = {
     "kdf/shake.c": "SHA-3, deferred",
     "symcipher/chacha20_sse2.c": "SSE2-only ChaCha20, not a portable selection",
     "symcipher/des_": "DES is outside the required primitive surface",
-    "codec/pemdec.c": "the client authenticates leaf DER certificates by pin",
     "codec/pemenc.c": "the client does not emit certificates; the server sends DER",
     "rsa/": "outside the selected RSA signing and client verification algorithms",
     "rand/": "outside the seeded HMAC-DRBG of the TLS client and server",
     "ssl/": "outside the bounded TLS 1.2 ECDHE/GCM client and server profiles",
-    "x509/": "outside leaf certificate decoding and the selected private-key decoder",
+    "x509/": "outside the selected certificate validation, decoding and private-key decoder",
     # RFC 6979 signers derive deterministic nonces from the private key and
     # reduced message hash without external entropy. Signing is Phase 1 scope.
     "ec/ecdsa_default_sign_asn1.c": "deterministic RFC 6979 signing is Phase 1 work",
@@ -277,7 +278,7 @@ HOST_PRIMITIVES = tuple(PRIMITIVE_SOURCES)
 
 # Defines every host build of the imported sources needs: this tree carries only the
 # 15-bit objects, while its default-dispatch code references the 31-bit ones.
-HOST_DEFINES = ("BR_LOMUL=1",)
+HOST_DEFINES = ("BR_LOMUL=1", "USE_4K_RSA=1")
 
 # Local extensions live beside the pinned import, never inside its blob manifest.
 EXTENSION_SOURCES = {

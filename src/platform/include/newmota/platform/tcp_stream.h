@@ -48,6 +48,7 @@ enum class TcpStreamOpenResult : std::uint8_t {
     unavailable,
     invalid,
     failed,
+    deferred, ///< Not attempted yet; the caller asks again on its next poll.
 };
 
 /**

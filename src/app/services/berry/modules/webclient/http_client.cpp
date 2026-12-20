@@ -389,9 +389,14 @@ bool Client::expired() const {
 }
 
 int Client::open(const Url& url) {
-    if (url.secure && !certificate_)
-        return kTlsError;
     const auto stream = platform::webclient_tcp_stream();
+#if USE_BERRY_WEBCLIENT_TLS
+    if (url.secure && !certificate_ && !platform::TlsClient::ca_time_ready())
+        return kTlsError;
+#else
+    if (url.secure)
+        return kTlsError;
+#endif
     const auto start = platform::monotonic_milliseconds();
     while (true) {
         if (berry_execution_deadline_reached() || elapsed(start, connect_timeout))
@@ -422,7 +427,8 @@ int Client::open(const Url& url) {
     if (url.secure) {
         using platform::TlsStartResult;
         auto& tls = exchange_->tls;
-        const auto started = tls.start(stream, url.host.data(), *certificate_);
+        const auto started = certificate_ ? tls.start(stream, url.host.data(), *certificate_)
+                                          : tls.start_ca(stream, url.host.data());
         if (started != TlsStartResult::started)
             return started == TlsStartResult::no_memory ? kNoMemory : kTlsError;
         auto state = tls.handshake();

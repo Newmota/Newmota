@@ -56,7 +56,7 @@ Unless otherwise stated, boolean defaults are `0`.
 | 115 | 0 | Start or stop BLE when included in the build. On the classic ESP32, a change restarts the device, because the memory of unused BLE goes to the heap at boot. |
 | 127 | 0 | Disable Wi-Fi power saving where supported. Platform and Bluetooth coexistence limits apply. |
 | 129 | 0 | Select phase arrays instead of phase sums for primary legacy ENERGY output; a single channel remains scalar. |
-| 132 | 0 | With `MqttTLS 1` (`USE_MQTT_TLS`), select `1` to authenticate the broker by `MqttFingerprint1`/`2`. `0` selects CA mode, which is not implemented yet: the connection fails. Applies without restart. |
+| 132 | 0 | With `MqttTLS 1` (`USE_MQTT_TLS`), select `1` to authenticate the broker by `MqttFingerprint1`/`2`. `0` selects CA mode, checking the chain to a built-in Let's Encrypt root or `/ca.pem`, the certificate dates and the host name; it connects once UTC is valid. Applies without restart. |
 | 151 | 0 | Start Matter after the next restart when included in the build. On the classic ESP32 with BLE in the build, a change restarts the device by itself. |
 | 135 | 0 | Disable automatic LVGL startup and splash when a panel is open; Berry can still start LVGL explicitly. |
 | 139 | 0 | With slot 24 enabled, select `1` for inHg instead of `0` for mmHg. |

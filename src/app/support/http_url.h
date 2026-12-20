@@ -26,7 +26,8 @@ namespace newmota::support {
 /** @brief Validated IPv4/DNS authority and origin-form request target. */
 struct HttpUrl {
     static constexpr std::size_t kHostCapacity = 128U;
-    static constexpr std::size_t kTargetCapacity = 768U;
+    /** Fits the signed URLs of about 930 bytes that GitHub release downloads redirect to. */
+    static constexpr std::size_t kTargetCapacity = 1024U;
 
     std::array<char, kHostCapacity> host{};
     std::array<char, kTargetCapacity> target{};

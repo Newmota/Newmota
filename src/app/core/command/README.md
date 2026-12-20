@@ -287,11 +287,20 @@ path's last component without the query, or `/index.html` for an empty component
 escapes in the name remain literal. The command returns `{"wget":"Started"}`; console logs
 report completion with the saved path and byte count, or the failure reason.
 
-`wget` requires a direct HTTP 200 response with `Content-Length`. HTTPS, redirects, URL
-fragments, IPv6 literals, URL user information, chunked transfer, and compressed bodies are
-unavailable. URLs must fit the bounded host/path buffers (127/319 bytes), filenames fit 190 bytes, and response headers
-fit 1024 bytes. Transfers expire after 30 seconds without progress or five minutes overall.
-The server must close the response connection after exactly the declared body length.
+As Tasmota's `UrlFetch`, `wget` follows redirects: 301, 302, 303, 307 and 308, at most five, and the
+file keeps the name from the requested URL. Each hop opens a new connection with its own
+certificate validation. A redirect from HTTPS to HTTP is refused; one from HTTP to HTTPS needs
+`USE_WGET_TLS` and valid UTC.
+
+The final response must be HTTP 200 with `Content-Length`. Optional `USE_WGET_TLS`
+adds `https://` URLs (default port 443) on targets with supported entropy, with
+[CA validation](../../README.md#ca-validation). IPv6 literals, URL user information,
+chunked transfer, and compressed bodies are unavailable. Host names fit 127 bytes, paths with
+query 1023 bytes, which covers the signed URLs of GitHub release downloads, and filenames 190
+bytes. A transfer including its redirects expires after 30 seconds without progress or five
+minutes overall.
+Plain HTTP waits for the server to close the response connection after exactly the declared
+body length. HTTPS commits at the authenticated Content-Length and attempts a TLS close alert.
 A staging file is synchronized and atomically renamed on success; failed downloads preserve
 the previous destination. Space is needed for both the existing file and its replacement.
 MQTT pauses while the transfer owns the shared TCP stream and reconnects afterward. Browser

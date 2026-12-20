@@ -159,6 +159,9 @@
 #if USE_BLE_SENSORS
 #include "drivers/sensors/ble_sensors.h"
 #endif
+#if USE_BERRY_WEBCLIENT_TLS || USE_MQTT_TLS || USE_WGET_TLS
+#include "newmota/platform/tls_client.h"
+#endif
 #if USE_TIME
 #include "services/time/time_commands.h"
 #include "services/time/time_service.h"
@@ -1544,9 +1547,8 @@ void ApplyMqttConfiguration() {
         static_cast<int>(stored.host().size()), stored.host().data(),
         static_cast<unsigned int>(stored.port),
         !stored.secure ? ""
-        : USE_MQTT_TLS
-            ? (stored.tls_use_fingerprint ? " TLS (fingerprint)" : " TLS (CA unavailable)")
-            : " (TLS unavailable)");
+        : USE_MQTT_TLS ? (stored.tls_use_fingerprint ? " TLS (fingerprint)" : " TLS (CA)")
+                       : " (TLS unavailable)");
 }
 
 /** @brief Reconfigures MQTT and owns its runtime only while enabled. */
@@ -1663,6 +1665,22 @@ void EnterSafebootOnBootLoop() {
     boot_guard().begin(platform::monotonic_milliseconds());
 #endif
 #if USE_TIME
+#if USE_BERRY_WEBCLIENT_TLS || USE_MQTT_TLS || USE_WGET_TLS
+    platform::TlsClient::bind_ca(
+        []() { return time_service.utc_seconds(platform::monotonic_milliseconds()); },
+        [](char* text, const std::size_t capacity, std::size_t& size) {
+            using filesystem::ReadResult;
+            switch (filesystem::read_file(platform::kTlsUserCaPath, text, capacity, size)) {
+            case ReadResult::succeeded:
+                return platform::TlsUserCa::loaded;
+            case ReadResult::not_found:
+            case ReadResult::unavailable: // Unmounted: the built-in roots trust no one extra.
+                return platform::TlsUserCa::missing;
+            default:
+                return platform::TlsUserCa::unusable;
+            }
+        });
+#endif
     SetLogClock([](std::uint32_t& local_seconds, std::uint16_t& millisecond) {
         const auto now = platform::monotonic_milliseconds();
         const auto snapshot = time_service.snapshot(now);

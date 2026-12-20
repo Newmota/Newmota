@@ -10,7 +10,7 @@
 */
 
 /** @file mqtt_tls_stream.cpp
- * @brief Runs MQTT over TLS on the shared plain TCP stream, with public-key pins.
+ * @brief Runs MQTT over TLS on the shared plain TCP stream, with CA validation or public-key pins.
  */
 #include "services/mqtt/mqtt_tls_stream.h"
 
@@ -107,7 +107,8 @@ TcpStreamState MqttTlsStream::advance() {
 
 void MqttTlsStream::fail_handshake(const TcpStreamIoState state) {
     platform::TlsDigest key{};
-    if (tls_.server_key(key)) {
+    const bool key_seen = tls_.server_key(key);
+    if (key_seen && mode_ == MqttTlsMode::key_pin) {
         bool pinned = false;
         for (const auto& slot : pins_.slots)
             pinned |= slot != platform::TlsDigest{} && slot == key;
@@ -122,7 +123,8 @@ void MqttTlsStream::fail_handshake(const TcpStreamIoState state) {
     if (state == TcpStreamIoState::closed && error == 0)
         AddLog(LogLevel::error, "MQT: TLS connection closed during the handshake");
     else
-        AddLog(LogLevel::error, "MQT: TLS handshake failed, error %d", error);
+        AddLog(LogLevel::error, "MQT: TLS handshake failed, error %d%s%s", error,
+            key_seen ? ", server fingerprint: " : "", key_seen ? fingerprint_text(key).data() : "");
     fail();
 }
 
@@ -142,18 +144,22 @@ TcpStreamOpenResult MqttTlsStream::open(
         return result;
     }
     self.phase_ = Phase::idle;
-    if (self.mode_ != MqttTlsMode::key_pin) {
-        AddLog(LogLevel::error, "MQT: TLS CA mode unavailable; use SetOption132 1 with "
-                                "MqttFingerprint1");
-        return TcpStreamOpenResult::unavailable;
+    const bool pinned = self.mode_ == MqttTlsMode::key_pin;
+    if (!pinned && !platform::TlsClient::ca_time_ready()) {
+        if (!self.clock_wait_logged_)
+            AddLog(LogLevel::info, "MQT: TLS CA validation waits for valid UTC");
+        self.clock_wait_logged_ = true;
+        return TcpStreamOpenResult::deferred;
     }
+    self.clock_wait_logged_ = false;
     std::array<char, kHostCapacity> name{};
     if (host.empty() || host.size() >= name.size() || host.find('\0') != std::string_view::npos)
         return TcpStreamOpenResult::invalid;
     std::memcpy(name.data(), host.data(), host.size());
     // The session exists before any TCP work, so an allocation failure is a plain connect
     // error that the client retries after its normal backoff.
-    const auto started = self.tls_.start(self.inner_, name.data(), self.pins_);
+    const auto started = pinned ? self.tls_.start(self.inner_, name.data(), self.pins_)
+                                : self.tls_.start_ca(self.inner_, name.data());
     if (started != platform::TlsStartResult::started) {
         AddLog(LogLevel::error, started == platform::TlsStartResult::no_memory
                                     ? "MQT: no memory for a TLS session"

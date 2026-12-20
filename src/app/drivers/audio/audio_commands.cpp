@@ -601,7 +601,7 @@ void apply_audio_settings(const AudioSettings& stored) {
     audio::set_input_gain(stored.receive.present ? stored.receive.gain : kUnityInputGain);
 }
 
-#if USE_BERRY_WEBCLIENT_TLS || USE_MQTT_TLS
+#if USE_BERRY_WEBCLIENT_TLS || USE_MQTT_TLS || USE_WGET_TLS
 #define NEWMOTA_AUDIO_FINGERPRINT_COMMANDS(X) X(I2SFingerprint)
 #else
 #define NEWMOTA_AUDIO_FINGERPRINT_COMMANDS(X)
@@ -627,7 +627,7 @@ void apply_audio_settings(const AudioSettings& stored) {
 
 NEWMOTA_LISTED_COMMAND_TABLE(AudioCommand, kAudioCommands, NEWMOTA_AUDIO_COMMANDS);
 
-#if USE_BERRY_WEBCLIENT_TLS || USE_MQTT_TLS
+#if USE_BERRY_WEBCLIENT_TLS || USE_MQTT_TLS || USE_WGET_TLS
 namespace {
 /** @brief I2SFingerprint1/2: the HTTPS stream key pins, set and shown as MqttFingerprint1/2.
  * Each takes 64 hex digits (spaces, colons and dashes ignored); all zeros empties a slot.
@@ -659,7 +659,7 @@ CommandStatus dispatch_audio(const CommandRequest& request, CommandOutput& outpu
     switch (command) {
     case Command::I2SConfig:
         return configure(request, output);
-#if USE_BERRY_WEBCLIENT_TLS || USE_MQTT_TLS
+#if USE_BERRY_WEBCLIENT_TLS || USE_MQTT_TLS || USE_WGET_TLS
     case Command::I2SFingerprint:
         return fingerprint(request, output);
 #endif

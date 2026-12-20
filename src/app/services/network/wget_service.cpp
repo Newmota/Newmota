@@ -26,72 +26,51 @@ namespace {
 constexpr char kStagingPath[] = "/.newmota/wget.part";
 constexpr std::uint32_t kIdleTimeout = 30000U;
 constexpr std::uint32_t kTotalTimeout = 300000U;
+constexpr unsigned kRedirectLimit = 5U;
 
-/** @brief Accepts only DNS/IPv4 host bytes supported by the shared native stream. */
-bool host_character(char c) {
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' ||
-           c == '-' || c == '_';
+bool is_redirect(const std::uint32_t code) {
+    return code == 301 || code == 302 || code == 303 || code == 307 || code == 308;
 }
 } // namespace
 
-/** @brief Validates one HTTP URL before building a bounded identity-encoding request. */
-bool WgetService::load_url(std::string_view url) {
-    if (!support::ascii_iequals(url.substr(0, 7), "http://") ||
-        url.find('#') != std::string_view::npos)
+/** @brief Names the destination after the requested URL, also when redirects follow. */
+bool WgetService::load_url(const std::string_view url) {
+    auto& parsed = buffers_->url;
+    if (!parsed.parse(url))
         return false;
-    for (const auto c : url) {
-        if (static_cast<unsigned char>(c) <= 0x20U || static_cast<unsigned char>(c) >= 0x7fU ||
-            c == '\\' || c == '"' || c == '<' || c == '>')
-            return false;
-    }
-    const auto remainder = url.substr(7);
-    const auto end = remainder.find_first_of("/?");
-    const auto authority = remainder.substr(0, end);
-    const auto colon = authority.find(':');
-    const auto host = authority.substr(0, colon);
-    if (host.empty() || host.size() >= buffers_->host.size())
+#if !USE_WGET_TLS
+    if (parsed.secure)
         return false;
-    for (const auto c : host)
-        if (!host_character(c))
-            return false;
-    std::uint32_t port = 80;
-    if (colon != std::string_view::npos &&
-        (!support::parse_unsigned_decimal(authority.substr(colon + 1), UINT16_MAX, port) ||
-            port == 0))
-        return false;
-    auto path = end == std::string_view::npos ? std::string_view{"/"} : remainder.substr(end);
-    const bool prepend_slash = path.front() == '?';
-    if (path.size() + (prepend_slash ? 1U : 0U) >= buffers_->path.size())
-        return false;
-    buffers_->host.fill('\0');
-    std::memcpy(buffers_->host.data(), host.data(), host.size());
-    buffers_->path.fill('\0');
-    if (prepend_slash)
-        buffers_->path[0] = '/';
-    std::memcpy(buffers_->path.data() + (prepend_slash ? 1U : 0U), path.data(), path.size());
-    port_ = static_cast<std::uint16_t>(port);
-    const std::string_view target{buffers_->path.data()};
+#endif
+    const std::string_view target{parsed.target.data()};
     const auto resource = target.substr(0, target.find('?'));
     auto basename = resource.substr(resource.find_last_of('/') + 1U);
     if (basename.empty())
         basename = "index.html";
-    if (basename == "." || basename == ".." || basename == ".newmota" ||
-        basename.size() + 1U >= destination_.size())
+    if (basename == ".newmota" || basename.size() + 1U >= destination_.size())
         return false;
     destination_.fill('\0');
     destination_[0] = '/';
     std::memcpy(destination_.data() + 1, basename.data(), basename.size());
-    // Reserve enough space for every field before formatting the request.
-    const auto length = std::snprintf(buffers_->request.data(), buffers_->request.size(),
-        "GET %s HTTP/1.1\r\nHost: %s:%u\r\nAccept-Encoding: identity\r\n"
-        "Connection: close\r\nUser-Agent: Newmota-wget\r\n\r\n",
-        buffers_->path.data(), buffers_->host.data(), static_cast<unsigned int>(port_));
-    if (length < 0 || static_cast<std::size_t>(length) >= buffers_->request.size())
-        return false;
-    request_size_ = static_cast<std::size_t>(length);
-    sent_ = 0;
-    header_size_ = 0;
     return true;
+}
+
+/** @brief Clears the previous response and formats the request for the current URL. */
+void WgetService::prepare_request() {
+    auto& buffers = *buffers_;
+    const auto& url = buffers.url;
+    std::array<char, 8> port{};
+    if (url.port != url.default_port())
+        (void)std::snprintf(port.data(), port.size(), ":%u", static_cast<unsigned>(url.port));
+    const auto length = std::snprintf(buffers.text.data(), buffers.text.size(),
+        "GET %s HTTP/1.1\r\nHost: %s%s\r\nAccept-Encoding: identity\r\n"
+        "Connection: close\r\nUser-Agent: Newmota-wget\r\n\r\n",
+        url.target.data(), url.host.data(), port.data());
+    request_size_ = static_cast<std::size_t>(length); // Buffers::text fits every parsed URL.
+    sent_ = 0;
+    line_size_ = 0;
+    buffers.code = 0;
+    buffers.length_seen = buffers.unsupported = false;
 }
 
 /** @brief Reports retained status or reserves one transfer after checking application leases. */
@@ -114,11 +93,19 @@ CommandStatus WgetService::command(const CommandRequest& request, CommandOutput&
         return CommandStatus::failed;
     }
     if (started == StartResult::invalid_url) {
+#if USE_WGET_TLS
+        (void)output.write("{\"wget\":\"Invalid HTTP or HTTPS URL\"}");
+#else
         (void)output.write("{\"wget\":\"Invalid HTTP URL\"}");
+#endif
         return CommandStatus::invalid;
     }
     if (started == StartResult::unavailable) {
         (void)output.write("{\"wget\":\"Unavailable\"}");
+        return CommandStatus::failed;
+    }
+    if (started == StartResult::time_unavailable) {
+        (void)output.write("{\"wget\":\"TLS CA validation requires valid UTC\"}");
         return CommandStatus::failed;
     }
     if (started == StartResult::no_memory) {
@@ -138,16 +125,23 @@ WgetService::StartResult WgetService::start(const std::string_view url) {
         buffers_.reset();
         return StartResult::invalid_url;
     }
+    // The status names the new destination from here on, also when a check below refuses it.
+    result_ = "idle";
+    error_ = "";
+    received_ = expected_ = 0;
+#if USE_WGET_TLS
+    if (buffers_->url.secure && !platform::TlsClient::ca_time_ready()) {
+        buffers_.reset();
+        return StartResult::time_unavailable;
+    }
+#endif
     if (!filesystem::is_mounted() || stream_.state == nullptr || stream_.open == nullptr ||
         stream_.read == nullptr || stream_.write == nullptr || stream_.close == nullptr) {
         buffers_.reset();
         return StartResult::unavailable;
     }
     started_at_ = progress_at_ = polled_at_ = platform::monotonic_milliseconds();
-    result_ = "idle";
-    error_ = "";
     cleanup_timed_out_ = false;
-    received_ = expected_ = 0;
     state_ = State::preparing;
     return StartResult::started;
 }
@@ -161,8 +155,8 @@ void WgetService::release() {
     if (writer_.native != nullptr)
         (void)filesystem::close(writer_);
     (void)filesystem::remove_if_exists(kStagingPath);
-    stream_.close(stream_.context);
     buffers_.reset();
+    stream_.close(stream_.context);
     cleanup_started_at_ = polled_at_;
     state_ = State::draining;
 }
@@ -183,6 +177,10 @@ void WgetService::finish() {
         fail("File commit failed");
         return;
     }
+#if USE_WGET_TLS
+    if (buffers_->url.secure)
+        buffers_->tls.close_notify();
+#endif
     result_ = "completed";
     AddLog(LogLevel::info, "WGET: saved %s (%lu bytes)", destination_.data(),
         static_cast<unsigned long>(received_));
@@ -202,74 +200,124 @@ bool WgetService::consume(const std::uint8_t* bytes, std::size_t size) {
     return true;
 }
 
-/** @brief Parses bounded HTTP framing and opens staging only for a direct response body. */
-bool WgetService::parse_headers() {
-    const std::string_view response{buffers_->headers.data(), header_size_};
-    const auto separator = response.find("\r\n\r\n");
-    const auto headers = response.substr(0, separator);
-    const auto status_end = headers.find("\r\n");
-    const auto status = headers.substr(0, status_end);
+/** @brief Collects one header line. Long lines are cut: only short fields and Location matter. */
+bool WgetService::header_byte(const char byte) {
+    auto& text = buffers_->text;
+    if (byte != '\n') {
+        if (line_size_ < text.size())
+            text[line_size_] = byte;
+        ++line_size_;
+        return true;
+    }
+    const bool whole = line_size_ <= text.size();
+    std::string_view line{text.data(), std::min(line_size_, text.size())};
+    if (whole && !line.empty() && line.back() == '\r')
+        line.remove_suffix(1);
+    line_size_ = 0;
+    if (buffers_->code == 0)
+        return status_line(line);
+    if (line.empty())
+        return buffers_->code == 200 ? begin_body() : follow_redirect();
+    return header_field(line, whole);
+}
+
+/** @brief Accepts HTTP/1.x with status 200 or a redirect. */
+bool WgetService::status_line(const std::string_view status) {
     if (status.size() < 12 || status.substr(0, 7) != "HTTP/1." ||
         (status[7] != '0' && status[7] != '1') || status[8] != ' ' ||
-        (status.size() > 12 && status[12] != ' ')) {
+        (status.size() > 12 && status[12] != ' ') ||
+        !support::parse_unsigned_decimal(status.substr(9, 3), 999, buffers_->code)) {
         fail("Invalid HTTP status line");
         return false;
     }
-    std::uint32_t code = 0;
-    if (!support::parse_unsigned_decimal(status.substr(9, 3), 999, code)) {
-        fail("Invalid HTTP status");
+    if (buffers_->code != 200 && !is_redirect(buffers_->code)) {
+        fail("HTTP status is neither 200 nor a redirect");
         return false;
     }
-    for (const auto c : headers) {
-        if ((static_cast<unsigned char>(c) < 0x20U && c != '\r' && c != '\n' && c != '\t') ||
-            static_cast<unsigned char>(c) >= 0x7fU) {
-            fail("Invalid HTTP header text");
-            return false;
-        }
-    }
-    bool length_seen = false;
-    bool unsupported = false;
-    auto position = status_end == std::string_view::npos ? headers.size() : status_end + 2U;
-    while (position < headers.size()) {
-        const auto end = headers.find("\r\n", position);
-        const auto line = headers.substr(
-            position, end == std::string_view::npos ? headers.size() - position : end - position);
-        position = end == std::string_view::npos ? headers.size() : end + 2;
-        const auto colon = line.find(':');
-        if (colon == std::string_view::npos || colon == 0 || line.front() == ' ' ||
-            line.front() == '\t') {
-            fail("Invalid HTTP header");
-            return false;
-        }
-        const auto name = line.substr(0, colon);
-        const auto value = support::trim_ascii(line.substr(colon + 1));
-        if (support::ascii_iequals(name, "content-length")) {
-            if (length_seen || !support::parse_unsigned_decimal(
-                                   value, std::numeric_limits<std::uint32_t>::max(), expected_)) {
-                fail("Invalid Content-Length");
-                return false;
-            }
-            length_seen = true;
-        } else if (support::ascii_iequals(name, "transfer-encoding")) {
-            unsupported = true;
-        } else if (support::ascii_iequals(name, "content-encoding") &&
-                   !support::ascii_iequals(value, "identity")) {
-            unsupported = true;
-        } else if (support::ascii_iequals(name, "location")) {
-            fail("HTTP redirect locations are unavailable");
-            return false;
-        }
-    }
+    return true;
+}
 
-    if (code >= 300 && code < 400) {
-        fail("HTTP redirects are unavailable");
+/** @brief Keeps the framing of a 200 response, or the resolved Location of a redirect. */
+bool WgetService::header_field(const std::string_view line, const bool whole) {
+    auto& buffers = *buffers_;
+    const auto colon = line.find(':');
+    if (colon == std::string_view::npos || colon == 0 || line.front() == ' ' ||
+        line.front() == '\t') {
+        fail("Invalid HTTP header");
+        return false;
+    }
+    const auto name = line.substr(0, colon);
+    const auto value = support::trim_ascii(line.substr(colon + 1));
+    if (buffers.code != 200) {
+        if (!support::ascii_iequals(name, "location"))
+            return true;
+        if (!buffers.next)
+            buffers.next.reset(new (std::nothrow) support::HttpUrl);
+        if (!buffers.next) {
+            fail("Out of memory");
+            return false;
+        }
+        if (!whole || !buffers.next->parse(value, &buffers.url)) {
+            fail("Invalid or too long redirect location");
+            return false;
+        }
+    } else if (support::ascii_iequals(name, "content-length")) {
+        if (buffers.length_seen || !support::parse_unsigned_decimal(value,
+                                       std::numeric_limits<std::uint32_t>::max(), expected_)) {
+            fail("Invalid Content-Length");
+            return false;
+        }
+        buffers.length_seen = true;
+    } else if (support::ascii_iequals(name, "transfer-encoding") ||
+               (support::ascii_iequals(name, "content-encoding") &&
+                   !support::ascii_iequals(value, "identity"))) {
+        buffers.unsupported = true;
+    }
+    return true;
+}
+
+/** @brief Closes this hop; the next one opens like the first, with its own TLS validation. */
+bool WgetService::follow_redirect() {
+    auto& buffers = *buffers_;
+    const char* refused = nullptr;
+    if (!buffers.next)
+        refused = "HTTP redirect without a location";
+    else if (buffers.redirects == kRedirectLimit)
+        refused = "More than 5 HTTP redirects";
+    else if (buffers.url.secure && !buffers.next->secure)
+        refused = "Redirect from HTTPS to HTTP refused";
+#if USE_WGET_TLS
+    else if (buffers.next->secure && !platform::TlsClient::ca_time_ready())
+        refused = "TLS CA validation requires valid UTC";
+#else
+    else if (buffers.next->secure)
+        refused = "Redirect to HTTPS needs a build with USE_WGET_TLS";
+#endif
+    if (refused != nullptr) {
+        fail(refused);
+        return false;
+    }
+    ++buffers.redirects;
+    buffers.url = *buffers.next;
+    buffers.next.reset();
+    AddLog(LogLevel::info, "WGET: redirect to %s://%s", buffers.url.secure ? "https" : "http",
+        buffers.url.host.data());
+#if USE_WGET_TLS
+    buffers.tls.close();
+#endif
+    stream_.close(stream_.context);
+    state_ = State::closing;
+    progress_at_ = polled_at_;
+    return false;
+}
+
+/** @brief Opens staging for an unencoded body of known length that fits the filesystem. */
+bool WgetService::begin_body() {
+    if (!buffers_->length_seen || buffers_->unsupported) {
+        fail("HTTP requires an unencoded Content-Length body");
         return false;
     }
     filesystem::SpaceInfo space{};
-    if (code != 200 || !length_seen || unsupported) {
-        fail("HTTP requires status 200 and an unencoded Content-Length body");
-        return false;
-    }
     if (filesystem::remove_if_exists(kStagingPath) != filesystem::MutationResult::succeeded ||
         !filesystem::space(space) || space.used_bytes > space.total_bytes ||
         expected_ > space.total_bytes - space.used_bytes ||
@@ -278,19 +326,8 @@ bool WgetService::parse_headers() {
         fail("Insufficient storage or staging file unavailable");
         return false;
     }
-    state_ = State::body;
-    if (expected_ == 0) {
-        if (response.size() != separator + 4) {
-            fail("Unexpected response body");
-            return false;
-        }
-        state_ = State::checking_end;
-        return true;
-    }
-    const auto offset = separator + 4;
-    return offset == response.size() ||
-           consume(reinterpret_cast<const std::uint8_t*>(response.data() + offset),
-               response.size() - offset);
+    state_ = expected_ == 0 ? State::checking_end : State::body;
+    return true;
 }
 
 /** @brief Keeps the last outcome queryable after the active transport phases finish. */
@@ -304,6 +341,12 @@ const char* WgetService::state_name() const {
         return "closing-connection";
     case State::connecting:
         return "connecting";
+#if USE_WGET_TLS
+    case State::handshaking:
+        return "tls-handshake";
+    case State::flushing:
+        return "sending-request";
+#endif
     case State::sending:
         return "sending-request";
     case State::headers:
@@ -317,6 +360,13 @@ const char* WgetService::state_name() const {
     }
     return "failed";
 }
+
+#if USE_WGET_TLS
+void WgetService::tls_progress(std::uint32_t previous, std::uint32_t now) {
+    if (buffers_->tls.received() != previous)
+        progress_at_ = now;
+}
+#endif
 
 /** @brief Performs one nonblocking operation and bounds inactivity, total time, and cleanup. */
 void WgetService::poll(std::uint32_t now, bool network_ready, bool restart_pending) {
@@ -357,8 +407,21 @@ void WgetService::poll(std::uint32_t now, bool network_ready, bool restart_pendi
         if (now - progress_at_ >= 5000U) {
             fail("TCP close or network readiness timeout");
         } else if (native == platform::TcpStreamState::idle && network_ready) {
-            const auto opened = stream_.open(stream_.context, buffers_->host.data(), port_, false);
+            const auto& url = buffers_->url;
+            const auto opened = stream_.open(stream_.context, url.host.data(), url.port, false);
             if (opened == platform::TcpStreamOpenResult::accepted) {
+                prepare_request();
+#if USE_WGET_TLS
+                if (url.secure) {
+                    const auto started = buffers_->tls.start_ca(stream_, url.host.data());
+                    if (started != platform::TlsStartResult::started) {
+                        fail(started == platform::TlsStartResult::no_memory
+                                 ? "Out of memory for TLS session"
+                                 : "TLS session could not start");
+                        return;
+                    }
+                }
+#endif
                 state_ = State::connecting;
                 progress_at_ = now;
             } else if (opened != platform::TcpStreamOpenResult::busy) {
@@ -371,50 +434,86 @@ void WgetService::poll(std::uint32_t now, bool network_ready, bool restart_pendi
     }
     if (state_ == State::connecting) {
         if (native == platform::TcpStreamState::connected) {
+#if USE_WGET_TLS
+            state_ = buffers_->url.secure ? State::handshaking : State::sending;
+#else
             state_ = State::sending;
+#endif
             progress_at_ = now;
         } else if (native != platform::TcpStreamState::connecting) {
             fail("HTTP connection failed");
         }
         return;
     }
+#if USE_WGET_TLS
+    if (state_ == State::handshaking || state_ == State::flushing) {
+        const bool handshake = state_ == State::handshaking;
+        const auto previous = buffers_->tls.received();
+        const auto result = handshake ? buffers_->tls.handshake() : buffers_->tls.flush();
+        tls_progress(previous, now);
+        if (result == platform::TcpStreamIoState::progressed) {
+            state_ = handshake ? State::sending : State::headers;
+            progress_at_ = now;
+        } else if (result != platform::TcpStreamIoState::would_block) {
+            AddLog(LogLevel::error, "WGET: TLS error %d", buffers_->tls.last_error());
+            fail(handshake ? "TLS handshake failed" : "TLS request failed");
+        }
+        return;
+    }
+#endif
     if (state_ == State::sending) {
-        const auto written = stream_.write(stream_.context,
-            reinterpret_cast<const std::uint8_t*>(buffers_->request.data() + sent_),
-            request_size_ - sent_);
+        const auto* data = reinterpret_cast<const std::uint8_t*>(buffers_->text.data() + sent_);
+#if USE_WGET_TLS
+        const auto written = buffers_->url.secure
+                                 ? buffers_->tls.write(data, request_size_ - sent_)
+                                 : stream_.write(stream_.context, data, request_size_ - sent_);
+#else
+        const auto written = stream_.write(stream_.context, data, request_size_ - sent_);
+#endif
         if (written.state == platform::TcpStreamIoState::progressed && written.size > 0 &&
             written.size <= request_size_ - sent_) {
             sent_ += written.size;
             progress_at_ = now;
-            if (sent_ == request_size_)
+            if (sent_ == request_size_) {
+#if USE_WGET_TLS
+                state_ = buffers_->url.secure ? State::flushing : State::headers;
+#else
                 state_ = State::headers;
+#endif
+            }
         } else if (written.state != platform::TcpStreamIoState::would_block) {
             fail("HTTP request failed");
         }
         return;
     }
     std::array<std::uint8_t, 512> body{};
-    const bool reading_headers = state_ == State::headers;
-    const auto capacity = reading_headers ? buffers_->headers.size() - header_size_ : body.size();
-    if (capacity == 0) {
-        fail("HTTP headers exceed 1024 bytes");
-        return;
-    }
-    auto* target = reading_headers
-                       ? reinterpret_cast<std::uint8_t*>(buffers_->headers.data() + header_size_)
-                       : body.data();
-    const auto read = stream_.read(stream_.context, target, capacity);
+#if USE_WGET_TLS
+    const auto previous = buffers_->url.secure ? buffers_->tls.received() : 0U;
+    const auto read = buffers_->url.secure
+                          ? buffers_->tls.read(body.data(), body.size())
+                          : stream_.read(stream_.context, body.data(), body.size());
+    if (buffers_->url.secure)
+        tls_progress(previous, now);
+#else
+    const auto read = stream_.read(stream_.context, body.data(), body.size());
+#endif
     if (read.state == platform::TcpStreamIoState::progressed && read.size > 0 &&
-        read.size <= capacity) {
+        read.size <= body.size()) {
         progress_at_ = now;
-        if (reading_headers) {
-            header_size_ += read.size;
-            if (std::string_view{buffers_->headers.data(), header_size_}.find("\r\n\r\n") !=
-                std::string_view::npos)
-                (void)parse_headers();
-        } else {
-            (void)consume(body.data(), read.size);
+        std::size_t offset = 0;
+        while (state_ == State::headers) {
+            if (offset == read.size)
+                return;
+            if (!header_byte(static_cast<char>(body[offset++])))
+                return;
         }
+        if (offset < read.size)
+            (void)consume(body.data() + offset, read.size - offset);
+#if USE_WGET_TLS
+        // TLS authenticates the exact length-delimited body. A peer may omit close_notify.
+        if (state_ == State::checking_end && buffers_->url.secure)
+            finish();
+#endif
     } else if (read.state == platform::TcpStreamIoState::closed && state_ == State::checking_end) {
         finish();
     } else if (read.state != platform::TcpStreamIoState::would_block) {
