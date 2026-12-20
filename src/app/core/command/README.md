@@ -14,7 +14,7 @@ not contain serial, HTTP, or MQTT code.
   the two apart: they list all entries, or act on all, without an index. A command without an
   indexed form ignores the index, as in Tasmota: `TelePeriod5 60` is `TelePeriod 60` and
   `Upgrade1` is `Upgrade`. `Status0` reports everything and any other `Status` index is
-  ignored. The unported forms `Module2`, `Fade2`, `Speed2` and the other `Dimmer` indexes are
+  ignored. The unported forms `Module2`, `Fade2`, `Speed2` and `Dimmer` indexes above 3 are
   refused, because they mean something else in Tasmota.
 - Queries use an empty payload or `?` where the command supports querying.
 - `ON`, `OFF`, `TOGGLE`, `TRUE`, and `FALSE` are accepted where the command expects a state.
@@ -464,9 +464,14 @@ Light channel. Numeric presets `1..12` select RGB colors for three-, four-, and 
 layouts; `200..203` select white levels for two-channel CW, four-channel RGBW, and five-channel
 RGBCW layouts. Preset `203` starts at 50% dimmer on CW/RGBCW and 13% on RGBW under Newmota's
 peak-based normalization. `Color2` retains brightness. `Dimmer` and `Channel` also accept
-`+`/`-` in steps of ten. Power OFF retains brightness and color. Accepted Light and raw
-duty intent uses `SaveData` persistence and is flushed before orderly restart; fade samples
-are transient.
+`+`/`-` in steps of ten. As in Tasmota, `Dimmer0` sets the RGB and the white dimmer and
+`Dimmer3` does so without fading, whatever `Fade` is; with `SetOption37 128` a query of either
+reports the larger one, and on other lights both act as `Dimmer`. `Dimmer2` needs
+`SetOption37 128`. Every `Dimmer` also takes `+<step>`, `-<step>`, `<` for 1, `>` for 100 and
+`!`, which stops a running fade at its current brightness. As in Tasmota, that is the level of
+the brightest channel, RGB or white, also with separate dimmers. Power OFF retains brightness
+and color. Accepted Light and raw duty intent uses `SaveData` persistence and is flushed before
+orderly restart; fade samples are transient.
 
 `HsbColor` requires exactly three unsigned values: hue `0..360`, saturation `0..100`, and
 brightness `0..100`. Queries report hue and saturation derived from retained RGB channels

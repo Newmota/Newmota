@@ -32,8 +32,10 @@ pin and then written only by these commands; a write drops the parameters of pin
 
 An ADC Button is pressed at or below its threshold, an ADC Button_i at or above it. Both behave
 like GPIO buttons of the same number. An ADC Input with direct mode above 0 moves the light
-instead of showing a value: Dimmer, the RGB (input 1) and white dimmers with `SetOption37 128`, or
-Channel<x> with `SetOption68 1`. It leaves the light alone until the input moves after startup.
+instead of showing a value, with Tasmota's commands: `Dimmer0`, or `Dimmer3` without fading in mode
+3. With `SetOption37 128` and more than one such input, input 1 moves `Dimmer1` (RGB) and the others
+`Dimmer2` (white); with `SetOption68 1`, each input moves its `Channel<x>`. In these two cases mode
+3 is the same as mode 1. The light stays as it is until the input moves after startup.
 
 With `USE_ENERGY_ANALOG` and no other meter, ADC Voltage 1 and ADC Current 1 together select the
 [energy meter](../energy/README.md), which then owns these pins; `AdcParam` does not count them and

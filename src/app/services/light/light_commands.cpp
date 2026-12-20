@@ -427,6 +427,31 @@ bool percent(const CommandRequest& request, const std::uint32_t old, std::uint32
     return number(request, 100U, value);
 }
 
+/** @brief Reads a Dimmer value in the forms of Tasmota's CmndDimmer: 0..100, +, -, +<step>,
+ * -<step>, < for 1, > for 100 and ! for where the running fade is.
+ */
+bool dimmer_percent(const CommandRequest& request, const LightService& light,
+    const std::uint32_t old, std::uint32_t& value) {
+    const auto text = request.payload;
+    if (text == "!")
+        value = light.fade_dimmer();
+    else if (text == "<")
+        value = 1U;
+    else if (text == ">")
+        value = 100U;
+    else if (text.size() > 1U && (text.front() == '+' || text.front() == '-')) {
+        std::uint32_t step = 0U;
+        if (!support::parse_unsigned_decimal(text.substr(1U), UINT32_MAX, step) || step == 0U)
+            return false;
+        step = std::min<std::uint32_t>(step, 100U);
+        value = text.front() == '+' ? std::min<std::uint32_t>(100U, old + step)
+                : old > step        ? old - step
+                                    : 1U;
+    } else
+        return percent(request, old, value);
+    return true;
+}
+
 #if USE_WS2812
 /** @brief Consumes one blank-separated LED color, preserving the command's token rules. */
 std::string_view next_pixel_color(std::string_view& text) {
@@ -1138,8 +1163,11 @@ CommandStatus dispatch_light(
         return light_state(light, output);
     }
     const bool white_dimmer = dimmer && light.separate() && request.index == 2U;
+    // Dimmer0 and Dimmer3 set the RGB and the white dimmer, Dimmer3 without fading.
+    const bool both_dimmers = dimmer && (request.index == 0U || request.index == 3U);
     // Tasmota's other Dimmer indexes, Fade2 and Speed2 have a meaning of their own, not ported.
-    if (dimmer ? !white_dimmer && request.index != 1U : (fade || speed) && request.index == 2U)
+    if (dimmer ? !white_dimmer && !both_dimmers && request.index != 1U
+               : (fade || speed) && request.index == 2U)
         return CommandStatus::invalid;
     if (ct) {
         if (light.independent() || (light.channel_count() != 2U && light.channel_count() != 5U))
@@ -1165,10 +1193,15 @@ CommandStatus dispatch_light(
         return scalar(output, "CT", light.intent().color_temperature);
     }
     if (dimmer || speed) {
-        if (!request.is_query()) {
+        const bool split_both = both_dimmers && light.separate();
+        const auto level = white_dimmer ? next.white_dimmer
+                           : split_both ? std::max(next.dimmer, next.white_dimmer)
+                                        : next.dimmer;
+        // Without a running fade, Dimmer ! only reports.
+        if (!request.is_query() && !(dimmer && request.payload == "!" && !light.transitioning())) {
             std::uint32_t value = 0U;
             if (dimmer) {
-                if (!percent(request, white_dimmer ? next.white_dimmer : next.dimmer, value))
+                if (!dimmer_percent(request, light, level, value))
                     return CommandStatus::invalid;
             } else if (request.payload == "+")
                 value = next.speed > 1U ? next.speed - 1U : 1U;
@@ -1177,16 +1210,17 @@ CommandStatus dispatch_light(
             else if (!number(request, 40U, value) || value == 0U)
                 return CommandStatus::invalid;
             if (dimmer) {
-                if (white_dimmer)
+                if (white_dimmer || split_both)
                     next.white_dimmer = static_cast<std::uint8_t>(value);
-                else
+                if (!white_dimmer)
                     next.dimmer = static_cast<std::uint8_t>(value);
                 if (light.channel_count() == 1U)
                     next.channels[0] = 255U;
             } else
                 next.speed = static_cast<std::uint8_t>(value);
-            const auto applied = light.update(
-                next, dimmer, light.separate() && dimmer ? (white_dimmer ? 4U : 1U) : 0U);
+            const auto applied = light.update(next, dimmer,
+                light.separate() && dimmer && !split_both ? (white_dimmer ? 4U : 1U) : 0U, 256U,
+                !dimmer || request.index != 3U);
             if (applied != platform::PwmResult::success)
                 return result(applied, output);
             if (dimmer)
@@ -1196,9 +1230,7 @@ CommandStatus dispatch_light(
             white_dimmer ? "Dimmer2"
             : dimmer     ? "Dimmer"
                          : "Speed",
-            white_dimmer ? light.intent().white_dimmer
-            : dimmer     ? light.intent().dimmer
-                         : light.intent().speed);
+            dimmer ? level : light.intent().speed);
     }
     if (!request.is_query()) {
         const auto state = parse_command_state(request.payload);

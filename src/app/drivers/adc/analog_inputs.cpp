@@ -101,7 +101,7 @@ struct Input {
     bool valid{}; ///< The members below hold a current measurement.
     std::uint16_t value{};
     std::uint8_t mq_next{kMqSamples}; ///< kMqSamples before the first sample.
-    std::int16_t direct{-1}; ///< Last percentage in direct mode; -1 before the first.
+    std::int16_t direct{-1};          ///< Last percentage in direct mode; -1 before the first.
     float amperes{};
     std::uint32_t conversion{}; ///< Last one that read_button() took.
     std::uint32_t energy_at{};
@@ -127,8 +127,7 @@ std::size_t input_count{};
 /** @brief Copies the last averaged window; false while there is no recent one. */
 [[nodiscard]] bool sample(const Input& input, adc::Snapshot& snapshot) {
     return input.open && adc::snapshot(input.handle, snapshot) == adc::Result::success &&
-           snapshot.valid &&
-           platform::monotonic_milliseconds() - snapshot.completed_at <= kStaleMs;
+           snapshot.valid && platform::monotonic_milliseconds() - snapshot.completed_at <= kStaleMs;
 }
 
 // Payload per input: kind (1), pin (1), parameters (4 each).
@@ -207,8 +206,8 @@ void measure_current(Input& input, const adc::Snapshot& snapshot, const std::uin
     }
     const float milliwatts = input.amperes * static_cast<float>(p[2]) * 100.0F; // p[2]: 0.1 V
     if (input.energy_at != 0 && milliwatts > 0.0F)
-        input.energy += static_cast<std::uint64_t>(
-            milliwatts * static_cast<float>(now - input.energy_at));
+        input.energy +=
+            static_cast<std::uint64_t>(milliwatts * static_cast<float>(now - input.energy_at));
     input.energy_at = now;
 }
 
@@ -348,6 +347,7 @@ struct Emitter {
     const float volts = static_cast<float>(input.parameters[2]) / 10.0F;
     const float watts = volts * input.amperes;
     const auto kilowatt_hours = static_cast<float>(static_cast<double>(input.energy) / 3.6e12);
+
     const struct {
         const char* name;
         SensorQuantity quantity;
@@ -358,6 +358,7 @@ struct Emitter {
         {"Voltage", SensorQuantity::voltage, volts},
         {"Current", SensorQuantity::current, input.amperes},
     };
+
     ObjectText object;
     CommandOutput output{ObjectText::write, &object};
     for (const auto& row : rows) {
@@ -417,12 +418,12 @@ bool visit_readings(const SensorReadingVisitor visitor, void* context) {
             break;
         }
         case Kind::voltage:
-            more = emit(
-                "Voltage", SensorQuantity::voltage, std::max(0.0F, ranged(input) / 10000.0F));
+            more =
+                emit("Voltage", SensorQuantity::voltage, std::max(0.0F, ranged(input) / 10000.0F));
             break;
         case Kind::current:
-            more = emit(
-                "Current", SensorQuantity::current, std::max(0.0F, ranged(input) / 10000.0F));
+            more =
+                emit("Current", SensorQuantity::current, std::max(0.0F, ranged(input) / 10000.0F));
             break;
         case Kind::none:
         case Kind::button:
@@ -449,8 +450,8 @@ bool visit_readings(const SensorReadingVisitor visitor, void* context) {
 void run(CommandProcessor& processor, const char* const name, const unsigned index,
     const std::int32_t value) {
     std::array<char, 24> line{};
-    const int size = std::snprintf(
-        line.data(), line.size(), "%s%u %ld", name, index, static_cast<long>(value));
+    const int size =
+        std::snprintf(line.data(), line.size(), "%s%u %ld", name, index, static_cast<long>(value));
     CommandOutput output{[](void*, std::string_view) { return true; }, nullptr};
     (void)processor.execute(
         {line.data(), static_cast<std::size_t>(size)}, CommandSource::internal, output);
@@ -464,8 +465,8 @@ void run(CommandProcessor& processor, const char* const name, const unsigned ind
     Parameters parsed{};
     for (std::size_t p = 0; p < parsed.size() && !text.empty(); ++p) {
         const auto comma = text.find(',');
-        if (!support::parse_fixed(support::trim_ascii(text.substr(0, comma)),
-                info(kind).decimals[p], parsed[p]))
+        if (!support::parse_fixed(
+                support::trim_ascii(text.substr(0, comma)), info(kind).decimals[p], parsed[p]))
             return false;
         text = comma == text.npos ? std::string_view{} : text.substr(comma + 1);
         if (comma != std::string_view::npos && text.empty())
@@ -576,9 +577,7 @@ void poll(CommandProcessor& processor, const LightMode& light) {
         } else if (light.separate && direct > 1) {
             run(processor, "Dimmer", input.instance == 1 ? 1 : 2, value);
         } else {
-            run(processor, "Dimmer", 1, value);
-            if (light.separate)
-                run(processor, "Dimmer", 2, value);
+            run(processor, "Dimmer", input.parameters[3] == 3 ? 3 : 0, value);
         }
     }
 }
@@ -664,6 +663,6 @@ CommandStatus command(const CommandRequest& request, CommandOutput& output) {
 
 namespace newmota {
 /** The inputs stay open with the driver turned off, as ADC buttons and dimmers need them. */
-extern const SensorDriverHooks analog_driver{analog::reset, [](std::uint32_t, const Hardware*) {},
-    analog::refresh, analog::visit_readings};
+extern const SensorDriverHooks analog_driver{
+    analog::reset, [](std::uint32_t, const Hardware*) {}, analog::refresh, analog::visit_readings};
 } // namespace newmota

@@ -462,8 +462,24 @@ std::array<std::uint16_t, 16> LightService::target() const {
     return duties;
 }
 
+std::uint8_t LightService::fade_dimmer() const {
+    std::uint32_t level = 0U;
+    std::uint32_t peak = 0U;
+    for (std::size_t i = 0U; i < channel_count_; ++i) {
+        level = std::max<std::uint32_t>(level, current_[channel_indices_[i]]);
+        peak = std::max<std::uint32_t>(peak, intent().channels[i]);
+    }
+    // Dimmer scales the channel values, which Channel can leave below full scale. Effects and a
+    // single channel under Dimmer use full scale.
+    if (peak == 0U || active_scheme_ != 0U || channel_count_ == 1U)
+        peak = 255U;
+    const auto scale = peak * 65535U;
+    return static_cast<std::uint8_t>(
+        std::clamp<std::uint32_t>((level * 25500U + scale / 2U) / scale, 1U, 100U));
+}
+
 platform::PwmResult LightService::retarget(
-    const std::uint32_t now, const std::uint16_t selected, const bool announce) {
+    const std::uint32_t now, const std::uint16_t selected, const bool announce, const bool fade) {
     if ((transition_mask_ & selected) != 0U) {
         const auto result = sample(now, static_cast<std::uint16_t>(transition_mask_ & selected));
         if (result != platform::PwmResult::success)
@@ -490,7 +506,7 @@ platform::PwmResult LightService::retarget(
         const auto speed = std::min<std::uint32_t>(intent().speed, kMaximumFadeSpeed);
         // The MCU fades on its own, so it gets the target at once.
         // Led values are not faded, as in Tasmota.
-        duration_[i] = (intent().fade && active_scheme_ != 1U && !tuya_ &&
+        duration_[i] = (fade && intent().fade && active_scheme_ != 1U && !tuya_ &&
                            !(addressable_ && active_scheme_ == 14U))
                            ? (distance * speed * 500U + 65534U) / 65535U
                            : 0U;
@@ -617,7 +633,7 @@ void LightService::poll(const std::uint32_t now) {
 }
 
 platform::PwmResult LightService::update(const LightSettings& value, const bool turn_on,
-    const std::uint8_t channel, const std::uint16_t effect_start) {
+    const std::uint8_t channel, const std::uint16_t effect_start, const bool fade) {
     if (effect_start > 256U || (effect_start < 256U && value.scheme < 2U))
         return platform::PwmResult::invalid_request;
     if (!available() || !value.valid() || channel > channel_count_)
@@ -767,14 +783,15 @@ platform::PwmResult LightService::update(const LightSettings& value, const bool 
         start_effect_at(effect_start);
     transition_mask_ &= static_cast<std::uint16_t>(~selected);
     const auto now = platform::monotonic_milliseconds();
-    if (turn_on && next.scheme >= 2U && next.scheme < 5U &&
-        (selected & endpoint_channels(1U)) != 0U &&
+    // A due effect step can only stand in for a change to exactly the channels it retargets.
+    if (fade && turn_on && next.scheme >= 2U && next.scheme < 5U &&
+        selected == (separate_ ? endpoint_channels(1U) : channel_mask_) &&
         static_cast<std::int32_t>(now - next_effect_) >= 0) {
         ++revision_;
         effect_step(now);
         return last_result_;
     }
-    return retarget(now, selected, true);
+    return retarget(now, selected, true, fade);
 }
 
 platform::PwmResult LightService::raw_write(const std::size_t index, const std::uint16_t value) {

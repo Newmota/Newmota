@@ -82,9 +82,12 @@ class LightService final {
     void start_effect_at(std::uint16_t color);
     /** @brief Appends the current Light state fields to a command response. */
     [[nodiscard]] bool write_state_fields(CommandOutput& output, bool comma = true) const;
-    /** @brief Applies new Light settings and begins the requested transition. */
+    /** @brief Applies new Light settings and begins the requested transition.
+     * @param fade false goes to the new state at once whatever Fade is, as Tasmota's
+     *        skip_light_fade; the Fade setting stays as given in @p intent.
+     */
     [[nodiscard]] platform::PwmResult update(const LightSettings& intent, bool turn_on,
-        std::uint8_t channel = 0U, std::uint16_t effect_start = 256U);
+        std::uint8_t channel = 0U, std::uint16_t effect_start = 256U, bool fade = true);
     /** @brief Writes one raw electrical-linear PWM value. */
     [[nodiscard]] platform::PwmResult raw_write(std::size_t index, std::uint16_t value);
     /** @brief Applies timing-related settings to the selected PWM outputs. */
@@ -162,6 +165,9 @@ class LightService final {
     /** @brief Reports whether any output is partway through a transition. */
     [[nodiscard]] bool transitioning() const { return transition_mask_ != 0U; }
 
+    /** @brief Returns the dimmer, 1..100, that holds the brightest channel where its fade is. */
+    [[nodiscard]] std::uint8_t fade_dimmer() const;
+
     /** @brief Returns the number of resolved Light channels. */
     [[nodiscard]] std::uint8_t channel_count() const { return channel_count_; }
 
@@ -182,7 +188,7 @@ class LightService final {
   private:
     /** @brief Starts fades to target(); an intent change republishes now and once it settles. */
     [[nodiscard]] platform::PwmResult retarget(
-        std::uint32_t now, std::uint16_t selected, bool announce);
+        std::uint32_t now, std::uint16_t selected, bool announce, bool fade = true);
     [[nodiscard]] platform::PwmResult sample(std::uint32_t now, std::uint16_t selected);
     [[nodiscard]] std::array<std::uint16_t, 16> target() const;
     [[nodiscard]] std::uint16_t endpoint_channels(std::uint8_t instance) const;

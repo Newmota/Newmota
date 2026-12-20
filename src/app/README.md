@@ -179,7 +179,8 @@ an 8-bit wheel position or one-based palette entry for schemes 2–4. Configured
 belong to Light by default; `SetOption15 0` selects raw PWM after restart, while PWM6–PWM16
 remain raw outputs. `SetOption68 1` selects independent Light power endpoints after restart.
 `SetOption37 128` selects separate RGB and white power/brightness endpoints for four/five
-channel Lights after restart, with `Dimmer1` for RGB and `Dimmer2`/`White` for white.
+channel Lights after restart, with `Dimmer1` for RGB, `Dimmer2`/`White` for white, and
+`Dimmer0` or, without fading, `Dimmer3` for both.
 `SetOption37` values 0–119 reorder the PWM Light channels after restart, as in Tasmota.
 SetOption68 takes precedence. Light on/off uses the existing command and browser power controls. Safeboot reuses the small portable core but gets a reduced feature map, a separate
 recovery-only web page when networking is enabled, and no normal application UI or Berry
