@@ -129,7 +129,8 @@ implementation and qualification work is complete:
   the scale they accept; Tasmota prints the pH and MQ values it stores (`9.18` as `0.0918`,
   `574.25` as `57425`). A single value sets a button or joystick threshold, where Tasmota restores
   the default, and malformed numbers are command errors. Joystick and ADC Input have no Rules
-  events, as Newmota has no Rules.
+  events, as Newmota has no Rules. `SensorDriver ANALOG 0` also stops ADC buttons and direct mode and
+  frees the ADC, so the ULP coprocessor can use ADC1.
 - GPIO switches support `SwitchMode 0..16`, `SwitchDebounce`, `SetOption114` Actions,
   `SwitchTopic`, `SwitchRetain`, `SwitchText` and switch states in SENSOR and Status 8. AC
   detection remains open (`SwitchDebounce` values ending in 9 are rejected). An out-of-range

@@ -39,8 +39,13 @@ instead of showing a value, with Tasmota's commands: `Dimmer0`, or `Dimmer3` wit
 
 With `USE_ENERGY_ANALOG` and no other meter, ADC Voltage 1 and ADC Current 1 together select the
 [energy meter](../energy/README.md), which then owns these pins; `AdcParam` does not count them and
-`EnergyConfig` sets their parameters. `SensorDriver ANALOG 0` stops the values; buttons and direct
-mode go on. No function is tested on hardware yet.
+`EnergyConfig` sets their parameters. No function is tested on hardware yet.
+
+`SensorDriver ANALOG 0` turns all these functions off, buttons and direct mode included, and frees
+their pins and the ADC, also after a restart. On ESP chips the ULP coprocessor can then use ADC1.
+`AdcParam` and `AdcGpio` still work. `SensorDriver ANALOG 1` opens the pins again, which fails with a
+log message while the ULP has ADC1; it keeps ADC1 until a restart. The energy meter's pins are not
+affected and keep the ADC.
 
 ## Sampling
 

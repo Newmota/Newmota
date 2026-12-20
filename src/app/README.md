@@ -715,7 +715,8 @@ measurement fields, output routes, and enabled state; for example, `SensorDriver
 is the energy meter's Home card. Append `0` to disable a
 driver or `1` to enable and probe again. Changes are saved before they take effect.
 Disabled drivers clear current samples and perform no probing or polling, including after
-restart. The shared I2C buses remain available for other drivers and Berry.
+restart. The shared I2C buses remain available for other drivers and Berry. `SensorDriver ANALOG 0`
+also frees the [ADC](drivers/adc/README.md), for example for the ULP coprocessor.
 To add a sensor, register its source, never-reused ID, display name, output fields and route
 surfaces in `tools/newmota/features.py`; the generator composes the service table from that
 metadata. Each driver supplies `reset`, `initialize`, `poll` and `visit_readings` hooks, so

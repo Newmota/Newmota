@@ -33,9 +33,10 @@ struct LightMode {
     bool independent{}; ///< SetOption68: every PWM pin is a channel of its own.
 };
 
-/** @brief Opens every configured analog pin once at startup; holds no memory without one.
+/** @brief Finds the configured analog pins and loads their parameters; holds no memory without one.
  *
- * Call it after the energy service: pins that the analog energy meter took stay with it.
+ * Call it after the energy service: pins that the analog energy meter took stay with it. The sensor
+ * service then opens the pins, unless the ANALOG driver is turned off.
  */
 void initialize(const Hardware& hardware);
 
@@ -44,7 +45,8 @@ void poll(CommandProcessor& processor, const LightMode& light);
 
 /** @brief Reads one ADC button from a new conversion.
  * @param instance One-based button number.
- * @param pressed Receives the state, with the inversion of the pin function applied.
+ * @param pressed Receives the state, with the inversion of the pin function applied; false while
+ * the pin is not open.
  * @return false without such a button or without a conversion since the last call.
  */
 [[nodiscard]] bool read_button(std::uint8_t instance, bool& pressed);

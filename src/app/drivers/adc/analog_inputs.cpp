@@ -221,11 +221,29 @@ void add_mq_sample(Input& input) {
     input.mq_next = static_cast<std::uint8_t>((input.mq_next + 1U) % kMqSamples);
 }
 
-/** @brief Forgets the last values, so CT Power adds no energy for the time the driver was off. */
+/** @brief Frees the pins and the ADC; CT Power adds no energy for the time the driver is off. */
 void reset() {
     for (std::size_t i = 0; i < input_count; ++i) {
-        (*inputs)[i].valid = false;
-        (*inputs)[i].energy_at = 0;
+        auto& input = (*inputs)[i];
+        if (adc::close(input.handle) != adc::Result::success)
+            AddLog(LogLevel::error, "ADC: GPIO%u not released", unsigned(input.pin.value()));
+        input.open = input.valid = false;
+        input.energy_at = 0;
+    }
+}
+
+/** @brief Opens the inputs at startup and when the driver is turned on again. */
+void open_inputs(std::uint32_t, const Hardware*) {
+    for (std::size_t i = 0; i < input_count; ++i) {
+        auto& input = (*inputs)[i];
+        const auto result = adc::open(input.pin, input.handle, input.kind == Kind::ct_power);
+        input.open = result == adc::Result::success;
+        input.conversion = 0;
+        input.direct = -1;
+        input.mq_next = kMqSamples;
+        if (!input.open)
+            AddLog(LogLevel::error, "ADC: GPIO%u failed (%u)", unsigned(input.pin.value()),
+                unsigned(result));
     }
 }
 
@@ -543,14 +561,6 @@ void initialize(const Hardware& hardware) {
     std::sort(inputs->begin(), inputs->begin() + input_count,
         [](const Input& a, const Input& b) { return a.pin.value() < b.pin.value(); });
     load();
-    for (std::size_t i = 0; i < input_count; ++i) {
-        auto& input = (*inputs)[i];
-        const auto result = adc::open(input.pin, input.handle, input.kind == Kind::ct_power);
-        input.open = result == adc::Result::success;
-        if (!input.open)
-            AddLog(LogLevel::error, "ADC: GPIO%u failed (%u)", unsigned(input.pin.value()),
-                unsigned(result));
-    }
 }
 
 void poll(CommandProcessor& processor, const LightMode& light) {
@@ -587,8 +597,12 @@ bool read_button(const std::uint8_t instance, bool& pressed) {
         auto& input = (*inputs)[i];
         if (input.kind != Kind::button || input.instance != instance)
             continue;
+        if (!input.open) {
+            pressed = false; // A button held while the driver is turned off is released.
+            return true;
+        }
         adc::Snapshot snapshot{};
-        if (!input.open || adc::snapshot(input.handle, snapshot) != adc::Result::success ||
+        if (adc::snapshot(input.handle, snapshot) != adc::Result::success ||
             snapshot.conversions == input.conversion)
             return false;
         input.conversion = snapshot.conversions;
@@ -662,7 +676,7 @@ CommandStatus command(const CommandRequest& request, CommandOutput& output) {
 } // namespace newmota::analog
 
 namespace newmota {
-/** The inputs stay open with the driver turned off, as ADC buttons and dimmers need them. */
+/** The inputs are open only while the driver is on, so SensorDriver ANALOG 0 frees the ADC. */
 extern const SensorDriverHooks analog_driver{
-    analog::reset, [](std::uint32_t, const Hardware*) {}, analog::refresh, analog::visit_readings};
+    analog::reset, analog::open_inputs, analog::refresh, analog::visit_readings};
 } // namespace newmota
