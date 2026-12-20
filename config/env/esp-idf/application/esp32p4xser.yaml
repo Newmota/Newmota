@@ -7,3 +7,4 @@ language: en_GB
 # Browsers handle web audio and video better over HTTPS (plan 01, decided 2026-12-15).
 features:
   USE_WEB_HTTPS: true
+  USE_WGET_TLS: true # HostedOta over HTTPS

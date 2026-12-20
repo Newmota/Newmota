@@ -10,6 +10,7 @@
 */
 
 #include "newmota_features.h"
+#include "newmota/platform/crypto_random.h"
 #include "newmota/platform/web.h"
 #include "esp_http_server.h"
 #include "esp_httpd_priv.h"
@@ -358,8 +359,13 @@ void web_complete() {
 bool web_random(void* destination, const std::size_t size) {
     if (destination == nullptr)
         return false;
+#if CONFIG_IDF_TARGET_ESP32P4
+    // No radio feeds the P4's RNG; see crypto_random_p4.cpp.
+    return crypto_random(destination, size) == CryptoRandomResult::success;
+#else
     esp_fill_random(destination, size);
     return true;
+#endif
 }
 
 } // namespace newmota::platform

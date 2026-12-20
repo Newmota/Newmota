@@ -24,6 +24,7 @@
 
 #include "newmota_features.h"
 #include "newmota/log.h"
+#include "newmota/platform/crypto_random.h"
 
 #include "bearssl.h"
 #include "esp_random.h"
@@ -364,10 +365,11 @@ bool append_message(std::uint8_t* flight, std::size_t& position, const std::size
 /** @brief ServerHello, Certificate, ServerKeyExchange and ServerHelloDone in one datagram. */
 bool send_server_flight() {
     const br_ec_impl* ec = br_ec_get_default();
-    esp_fill_random(rtc->server_random, 32);
     br_hmac_drbg_context rng;
     std::uint8_t seed[48];
-    esp_fill_random(seed, sizeof(seed));
+    if (crypto_random(rtc->server_random, 32) != CryptoRandomResult::success ||
+        crypto_random(seed, sizeof(seed)) != CryptoRandomResult::success)
+        return false;
     br_hmac_drbg_init(&rng, &br_sha256_vtable, seed, sizeof(seed));
     if (br_ec_keygen(&rng.vtable, ec, &rtc->ecdhe_key, rtc->ecdhe_private, BR_EC_secp256r1) == 0)
         return false;
@@ -918,15 +920,22 @@ void base64(
     out[o] = '\0';
 }
 
-/** @brief Fresh per-session state: ICE credentials, fingerprint, tracks and handshake. */
-void reset_session() {
+/**
+ * @brief Fresh per-session state: ICE credentials, fingerprint, tracks and handshake.
+ * @return Whether the secrets were drawn.
+ */
+bool reset_session() {
     auto& s = *rtc;
     const auto keep_peer = s.peer;
     std::memset(&s, 0, sizeof(s));
     s.peer = keep_peer;
-    std::snprintf(s.ice_ufrag, sizeof(s.ice_ufrag), "%08X", unsigned(esp_random()));
-    std::snprintf(s.ice_pwd, sizeof(s.ice_pwd), "%08X%08X%08X%08X", unsigned(esp_random()),
-        unsigned(esp_random()), unsigned(esp_random()), unsigned(esp_random()));
+    std::uint32_t ice[5];
+    if (crypto_random(ice, sizeof(ice)) != CryptoRandomResult::success ||
+        crypto_random(s.cookie_secret, sizeof(s.cookie_secret)) != CryptoRandomResult::success)
+        return false;
+    std::snprintf(s.ice_ufrag, sizeof(s.ice_ufrag), "%08X", unsigned(ice[0]));
+    std::snprintf(s.ice_pwd, sizeof(s.ice_pwd), "%08X%08X%08X%08X", unsigned(ice[1]),
+        unsigned(ice[2]), unsigned(ice[3]), unsigned(ice[4]));
     br_sha256_context hash;
     br_sha256_init(&hash);
     br_sha256_update(&hash, kCertificateDer, sizeof(kCertificateDer));
@@ -938,7 +947,6 @@ void reset_session() {
     s.certificate_key.curve = BR_EC_secp256r1;
     s.certificate_key.x = s.certificate_key_bytes;
     s.certificate_key.xlen = sizeof(kCertificateKey);
-    esp_fill_random(s.cookie_secret, sizeof(s.cookie_secret));
     s.video.payload_type = 96;
     s.video.ssrc = esp_random();
     s.video.sequence = static_cast<std::uint16_t>(esp_random());
@@ -949,6 +957,7 @@ void reset_session() {
     s.audio.timestamp = esp_random();
     s.hs = Handshake::wait_hello;
     s.state = State::idle;
+    return true;
 }
 
 /** @brief Reads the remote H.264 payload type; Chrome assigns it dynamically. */
@@ -996,7 +1005,10 @@ bool webrtc_start() {
         webrtc_stop();
         return false;
     }
-    reset_session();
+    if (!reset_session()) {
+        webrtc_stop();
+        return false;
+    }
     task_running.store(true);
     if (xTaskCreatePinnedToCore(
             handshake_loop, "camera-dtls", 12288, nullptr, 5, &handshake_task, 0) != pdPASS) {
@@ -1125,7 +1137,8 @@ std::size_t webrtc_answer(const char* offer, const std::size_t offer_size,
     text[offer_size] = '\0';
     if (!std::strstr(text.get(), "v=0"))
         return 0;
-    reset_session();
+    if (!reset_session())
+        return 0;
     parse_offer(text.get());
     const std::size_t size = describe("passive", local_ip, answer, capacity);
     if (size != 0U)
@@ -1137,7 +1150,8 @@ std::size_t webrtc_offer(const std::uint32_t local_ip, char* offer, const std::s
     using namespace detail;
     if (!rtc)
         return 0;
-    reset_session();
+    if (!reset_session())
+        return 0;
     const std::size_t size = describe("actpass", local_ip, offer, capacity);
     if (size != 0U)
         rtc->state = State::offer;

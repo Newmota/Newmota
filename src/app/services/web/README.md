@@ -26,6 +26,9 @@ firmware uploads until its asynchronous download finishes. Existing browser uplo
   reads and mutations. Browsers warn because the certificate is not issued by a trusted CA.
   A damaged identity is regenerated and atomically replaced. Storage, generation, or TLS
   startup failures leave the listener unavailable; they do not fall back to HTTP.
+- To create a new key, run `rm /.newmota/web-identity.bin` on the console and restart. Do this once on
+  an ESP32-P4 whose key is older than its [boot-seeded generator](../../../platform/README.md#esp32-p4-random-numbers).
+  Browsers then warn again.
 - On ESP, Beken and Bouffalo the HTTPS server runs on BearSSL. It accepts TLS 1.2 with ECDHE on
   P-256, ECDSA and AES-128-GCM (`TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256`), which current browsers
   offer, and refuses everything else. Each connection uses about 22 KiB of heap, on ESP in PSRAM if

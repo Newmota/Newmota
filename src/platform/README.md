@@ -123,6 +123,16 @@ Unsupported native routes and controllers are rejected before configuration.
 Optional `USE_UNIVERSAL_TOUCH` adds a bounded descriptor compiler and I2C executor
 using the shared bus, with cooperative samples for Berry and LVGL pointer input.
 
+### ESP32-P4 random numbers
+
+The P4 has no radio to feed its random number generator, and ESP-IDF's bootloader switches the other
+noise sources (SAR ADC, on revision 3 also a ring oscillator) off before the application starts.
+`esp-idf/crypto_random_p4.cpp`, which only P4 and P4X builds compile, therefore switches them on once
+during startup, before anything uses the ADC, and seeds a SHA-256 HMAC-DRBG with 64 bytes.
+`crypto_random()` and `web_random()` read that generator. It is seeded again only by a restart: NIST
+SP 800-90A allows 2^48 requests per seed. Without a seed both calls fail. Other ESP chips keep
+`esp-idf/crypto_random.cpp`, which needs a running Wi-Fi driver.
+
 ### ESP-IDF SPI hosts
 
 `esp-idf/spi_host.cpp` alone initializes and frees the GPSPI controllers. Display SPI and

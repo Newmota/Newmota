@@ -44,8 +44,8 @@ checks that each selected class has all of its methods, and ends with
 `PASS inventory: <selected> of <total> classes`. For timings, see the
 [`examples/crypto/crypto_bench.be`](../../../../../../../examples/crypto/crypto_bench.be) runtime example.
 
-`random.be` checks the API and lengths, and reports nonempty adapter availability. The
-supported ESP-IDF target must return bytes after the station driver starts; other current
-platform adapters intentionally report `UNAVAILABLE`. This cannot establish entropy quality. Record the firmware revision, environment, exact board, operation and results for
+`random.be` checks the API and lengths, and reports nonempty adapter availability. An
+ESP-IDF target with its own radio must return bytes after the station driver starts, an ESP32-P4
+at any time; other current platform adapters intentionally report `UNAVAILABLE`. This cannot establish entropy quality. Record the firmware revision, environment, exact board, operation and results for
 hardware qualification. Host-side BearSSL known-answer and unavailable-entropy checks live
 under `tools/tests/crypto/` and run with `make test-crypto`.

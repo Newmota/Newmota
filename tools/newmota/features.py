@@ -1664,6 +1664,10 @@ def crypto_selection(
         and values.get("USE_WEB_HTTPS", False)
     ):
         primitives.add("TLS_SERVER")
+    # The P4's crypto_random() is a generator seeded at boot, which web_random() uses as well.
+    p4_random = environment.sdk_target == "esp32p4"
+    if p4_random:
+        primitives.update({"HMAC", "SHA224_SHA256"})
     # The prebuilt Beken supplicant and the Bouffalo Wi-Fi 6 supplicant built with
     # CONFIG_WIFI6_EXTERNAL_CRYPTO take HMAC, PBKDF2-SHA1 and SHA-384/512 from their backend
     # (src/platform/crypto/hostap_hash_bearssl.c); ESP-IDF compiles hostap's own.
@@ -1698,7 +1702,12 @@ def crypto_selection(
         sources += ("src/app/services/berry/modules/crypto/crypto_module.cpp",)
     if "SPAKE2P_MATTER" in berry:
         sources += ("src/app/services/berry/modules/crypto/crypto_spake2p.c",)
-    if "RANDOM" in berry or (
+    if p4_random:
+        sources += (
+            "src/platform/esp-idf/crypto_random_p4.cpp",
+            "src/third_party/bearssl/src/rand/hmac_drbg.c",
+        )
+    elif "RANDOM" in berry or (
         values is not None
         and any(
             values.get(name, False)
@@ -1909,7 +1918,10 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
     use_wifi = environment.capabilities.get("wifi") is True or use_hosted
     webclient_entropy = use_wifi and (
         environment.platform in {"beken", "bouffalo"}
-        or (environment.platform == "esp" and not use_hosted)
+        or (
+            environment.platform == "esp"
+            and (not use_hosted or environment.sdk_target == "esp32p4")
+        )
         or (environment.platform == "pico" and environment.chip == "rp2350")
     )
     use_mqtt = use_wifi and environment.platform in {"esp", "beken", "bouffalo", "amebad", "pico"}

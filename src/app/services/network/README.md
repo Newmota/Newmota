@@ -15,7 +15,7 @@ and `Hosted reset` functions replace them. The device ID comes from the P4's bas
 | Command | Action |
 | --- | --- |
 | `Hosted` | `{"Hosted":{"Host":..,"Hosted":..,"MCU":..,"Update":..}}`: library and companion versions, companion chip, update state |
-| `HostedOta [url\|version]` | Downloads with `wget` and loads the image. Without an argument the URL is `OtaUrl` up to its last `/`, then `/coprocessor/network_adapter_<chip>.bin`; a version such as `v2.12.13` adds `/v2.12.13`. Plain HTTP only |
+| `HostedOta [url\|version]` | Downloads with `wget` and loads the image. Without an argument the URL is `OtaUrl` up to its last `/`, then `/coprocessor/network_adapter_<chip>.bin`; a version such as `v2.12.13` adds `/v2.12.13`. HTTPS and redirects as with [`wget`](../../core/command/README.md); the P4 environments turn `USE_WGET_TLS` on |
 | `HostedLoad [file\|version]` | Loads `/coprocessor[/version]/network_adapter_<chip>.bin` or the given file from the filesystem |
 
 A successful update restarts the device, since the companion reboots into its new firmware.

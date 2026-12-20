@@ -49,7 +49,7 @@ connection that is still closing), -12 for TLS failure, and -14 for allocation f
 `USE_BERRY_WEBCLIENT_TLS` defaults on for Standard and Extended builds with a supported
 hardware entropy source. It can be enabled in eligible Compact builds where the
 firmware fits. The eligible targets are Wi-Fi ESP32 chips with an active native
-Wi-Fi driver, Beken, Bouffalo, and RP2350. Wi-Fi ESP-Hosted, AmebaD, and RP2040
+Wi-Fi driver, ESP32-P4, Beken, Bouffalo, and RP2350. AmebaD and RP2040
 provide HTTP. This setting is independent of the WebUI's transport setting.
 
 HTTPS uses TLS 1.2 with ECDHE and AES-128-GCM. By default it uses
