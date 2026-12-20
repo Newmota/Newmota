@@ -62,6 +62,7 @@
 #endif
 #if USE_ADC
 #include "drivers/adc/adc_service.h"
+#include "drivers/adc/analog_inputs.h"
 #endif
 #if USE_SERIAL
 #include "drivers/serial/serial_service.h"
@@ -2054,6 +2055,9 @@ void EnterSafebootOnBootLoop() {
 #if USE_COUNTER
     counter::bind(settings, time_service);
 #endif
+#if USE_ADC
+    analog::initialize(hardware_runtime.hardware());
+#endif
 #if USE_SENSORS
     sensor_service().initialize(platform::monotonic_milliseconds(), settings.sensor_settings(),
         &hardware_runtime.hardware());
@@ -2354,6 +2358,12 @@ void EnterSafebootOnBootLoop() {
 #ifndef NEWMOTA_IMAGE_SAFEBOOT
         PollInputs(now);
 #endif
+#if USE_ADC && (USE_PWM || USE_WS2812)
+        if (has_tick(ticks, ScheduledTick::every_250_ms)) {
+            analog::poll(
+                command_processor, {light.available(), light.separate(), light.independent()});
+        }
+#endif
 #if USE_TUYA_MCU
         tuya::poll(now, TuyaLinkState());
 #endif
@@ -2575,6 +2585,9 @@ void EnterSafebootOnBootLoop() {
         while (static_cast<std::int32_t>(wait_until - platform::monotonic_milliseconds()) > 0) {
 #ifndef NEWMOTA_IMAGE_SAFEBOOT
             PollInputs(platform::monotonic_milliseconds());
+#endif
+#if USE_ADC
+            adc::poll(platform::monotonic_milliseconds()); // One conversion per call.
 #endif
 #if USE_BERRY
             berry.fast_loop(true); // Tasmota's FUNC_SLEEP_LOOP: keeps Sleep for everything else

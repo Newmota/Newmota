@@ -32,6 +32,9 @@ struct Handle {
 /** @brief Coherent completed 32-sample window; timestamps wrap in milliseconds. */
 struct Snapshot {
     std::uint32_t millivolts{}, raw{}, completed_at{}, sequence{}, errors{};
+    std::uint32_t minimum{}, maximum{}; ///< Lowest and highest millivolts of the same window.
+    std::uint32_t latest{};      ///< Millivolts of the last conversion, also between windows.
+    std::uint32_t conversions{}; ///< Counts every conversion behind latest; 0 before the first.
     Reference reference{Reference::nominal};
     bool valid{};
 };
@@ -39,9 +42,11 @@ struct Snapshot {
 /** @brief Opens one input after reserving its runtime pad.
  * @param pin Native ADC-capable physical pad.
  * @param handle Receives the retained generation on success or quarantined failure.
+ * @param burst Converts one window per second without other inputs in between, so minimum and
+ * maximum cover a whole mains period however many inputs are open.
  * @return Native route/claim result; failed cleanup retains ownership.
  */
-Result open(PinId pin, Handle& handle);
+Result open(PinId pin, Handle& handle, bool burst = false);
 /** @brief Cancels pending sampling and releases a pad only after confirmed native cleanup. */
 Result close(Handle handle);
 /** @brief Returns the last completed floor-mean window, never a partial accumulation. */

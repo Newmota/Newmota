@@ -71,6 +71,15 @@ bool counter_authorized(Owner token, PinId pin) {
     return token.kind == OwnerKind::edge_capture && binding && binding->role == PinRole::counter;
 }
 
+/** @brief Lets the ADC owner take an active analog pin, which only the analog inputs open. */
+bool analog_authorized(Owner token, PinId pin) {
+    const auto* binding = hardware ? hardware->find_pin(pin) : nullptr;
+    return token.kind == OwnerKind::adc && binding && binding->active() &&
+           ((binding->role >= PinRole::adc_input && binding->role <= PinRole::adc_mq) ||
+               binding->role == PinRole::energy_voltage ||
+               binding->role == PinRole::energy_current);
+}
+
 struct Claim {
     PinId pin{};
     Owner owner{};
@@ -147,7 +156,8 @@ bool claim(Owner token, const PinId* pins, std::size_t count) {
     for (std::size_t i = 0; i < count; ++i) {
         if (!pins[i].valid() || !platform::gpio_available(pins[i]) ||
             (configured(pins[i]) && !energy_authorized(token, pins[i]) &&
-                !script_authorized(token, pins[i]) && !counter_authorized(token, pins[i])))
+                !script_authorized(token, pins[i]) && !counter_authorized(token, pins[i]) &&
+                !analog_authorized(token, pins[i])))
             return false;
         for (std::size_t j = 0; j < i; ++j)
             if (pins[i].value() == pins[j].value())

@@ -78,6 +78,15 @@ static_assert(kMaximumHardwarePins <= 64U);
     case PinRole::i2c_sda:
     case PinRole::pwm:
     case PinRole::counter:
+    case PinRole::adc_input:
+    case PinRole::adc_temperature:
+    case PinRole::adc_light:
+    case PinRole::adc_button:
+    case PinRole::adc_range:
+    case PinRole::adc_ct_power:
+    case PinRole::adc_joystick:
+    case PinRole::adc_ph:
+    case PinRole::adc_mq:
     case PinRole::none:
     case PinRole::button:
     case PinRole::switch_input:

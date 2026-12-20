@@ -62,41 +62,7 @@ bool integer(std::string_view text, std::int32_t& output) {
 
 /** @brief Parses engineering endpoints at source precision, truncating extra decimal digits. */
 bool fixed4(std::string_view text, std::int32_t& output) {
-    text = trim(text);
-    bool negative = false;
-    if (!text.empty() && (text.front() == '-' || text.front() == '+')) {
-        negative = text.front() == '-';
-        text.remove_prefix(1);
-    }
-    if (text.empty())
-        return false;
-    std::uint64_t whole{}, fraction{};
-    unsigned digits{};
-    bool decimal{}, any{};
-    for (const char c : text) {
-        if (c == '.' && !decimal) {
-            decimal = true;
-            continue;
-        }
-        if (c < '0' || c > '9')
-            return false;
-        any = true;
-        if (!decimal) {
-            whole = whole * 10 + c - '0';
-            if (whole > 214748)
-                return false;
-        } else if (digits < 4) {
-            fraction = fraction * 10 + c - '0';
-            ++digits;
-        }
-    }
-    while (digits++ < 4)
-        fraction *= 10;
-    const auto value = whole * 10000 + fraction;
-    if (!any || value > std::uint64_t(INT32_MAX) + (negative ? 1 : 0))
-        return false;
-    output = static_cast<std::int32_t>(negative ? -static_cast<std::int64_t>(value) : value);
-    return true;
+    return support::parse_fixed(trim(text), 4, output);
 }
 
 bool valid(const Parameters& value) {

@@ -2095,6 +2095,15 @@ canonical = "energy-tx"
 modifiers = []
 
 [[function]]
+symbol = "GPIO_ADC_JOY"
+display = "ADC Joystick"
+instances = 8
+owner = "USE_ADC"
+requires = ["analog"]
+canonical = "adc-joystick"
+modifiers = []
+
+[[function]]
 symbol = "GPIO_ADE7953_IRQ"
 display = "ADE7953 IRQ"
 instances = 6
@@ -2218,6 +2227,69 @@ instances = 1
 owner = "USE_ENERGY"
 requires = ["output"]
 canonical = "energy-tx"
+modifiers = []
+
+[[function]]
+symbol = "GPIO_ADC_INPUT"
+display = "ADC Input"
+instances = 8
+owner = "USE_ADC"
+requires = ["analog"]
+canonical = "adc-input"
+modifiers = []
+
+[[function]]
+symbol = "GPIO_ADC_TEMP"
+display = "ADC Temp"
+instances = 8
+owner = "USE_ADC"
+requires = ["analog"]
+canonical = "adc-temperature"
+modifiers = []
+
+[[function]]
+symbol = "GPIO_ADC_LIGHT"
+display = "ADC Light"
+instances = 8
+owner = "USE_ADC"
+requires = ["analog"]
+canonical = "adc-light"
+modifiers = []
+
+[[function]]
+symbol = "GPIO_ADC_BUTTON"
+display = "ADC Button"
+instances = 32
+owner = "USE_ADC"
+requires = ["analog"]
+canonical = "adc-button"
+modifiers = []
+
+[[function]]
+symbol = "GPIO_ADC_BUTTON_INV"
+display = "ADC Button_i"
+instances = 32
+owner = "USE_ADC"
+requires = ["analog"]
+canonical = "adc-button"
+modifiers = ["inverted"]
+
+[[function]]
+symbol = "GPIO_ADC_RANGE"
+display = "ADC Range"
+instances = 8
+owner = "USE_ADC"
+requires = ["analog"]
+canonical = "adc-range"
+modifiers = []
+
+[[function]]
+symbol = "GPIO_ADC_CT_POWER"
+display = "ADC CT Power"
+instances = 8
+owner = "USE_ADC"
+requires = ["analog"]
+canonical = "adc-ct-power"
 modifiers = []
 
 [[function]]
@@ -2392,6 +2464,15 @@ canonical = "none"
 modifiers = []
 
 [[function]]
+symbol = "GPIO_ADC_PH"
+display = "ADC pH"
+instances = 8
+owner = "USE_ADC"
+requires = ["analog"]
+canonical = "adc-ph"
+modifiers = []
+
+[[function]]
 symbol = "GPIO_SDM72_TX"
 display = "SDM72 TX"
 instances = 1
@@ -2533,6 +2614,15 @@ instances = 1
 owner = "USE_SDM230"
 requires = ["input"]
 canonical = "energy-rx"
+modifiers = []
+
+[[function]]
+symbol = "GPIO_ADC_MQ"
+display = "ADC MQ"
+instances = 8
+owner = "USE_ADC"
+requires = ["analog"]
+canonical = "adc-mq"
 modifiers = []
 
 [[function]]
@@ -2737,7 +2827,7 @@ modifiers = []
 symbol = "GPIO_ADC_VOLTAGE"
 display = "ADC VOLTAGE"
 instances = 7
-owner = "USE_ENERGY_ANALOG"
+owner = "USE_ADC"
 requires = ["analog"]
 canonical = "energy-voltage"
 modifiers = []
@@ -2746,7 +2836,7 @@ modifiers = []
 symbol = "GPIO_ADC_CURRENT"
 display = "ADC CURRENT"
 instances = 7
-owner = "USE_ENERGY_ANALOG"
+owner = "USE_ADC"
 requires = ["analog"]
 canonical = "energy-current"
 modifiers = []

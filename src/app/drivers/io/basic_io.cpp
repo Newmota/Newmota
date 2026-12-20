@@ -19,6 +19,9 @@
 
 #include "drivers/io/basic_io.h"
 #include "newmota_features.h"
+#if USE_ADC
+#include "drivers/adc/analog_inputs.h"
+#endif
 #if USE_ZERO_CROSS
 #include "drivers/gpio/zero_cross.h"
 #endif
@@ -151,6 +154,21 @@ BasicIoInitializationResult BasicIoDriver::initialize(const Hardware& hardware) 
         case PinRole::switch_input:
             continue; // The pin stays unconfigured without USE_SWITCHES.
 #endif
+#if USE_ADC
+        case PinRole::adc_button:
+            // The ADC owner opens the pin. Bindings come sorted by function, so a digital button
+            // of the same number is already there and wins, as in Tasmota.
+            if (channel < buttons_.pins.size() && !buttons_.pins[channel].valid()) {
+                buttons_.pins[channel] = binding->pin;
+                set_mask_bit(buttons_.analog, channel, true);
+                ++buttons_.count;
+                ++result.button_count;
+            }
+            continue;
+#else
+        case PinRole::adc_button:
+            continue;
+#endif
         case PinRole::status_led:
             if (channel >= led_pins_.size()) {
                 break;
@@ -177,6 +195,14 @@ BasicIoInitializationResult BasicIoDriver::initialize(const Hardware& hardware) 
         case PinRole::i2c_scl:
         case PinRole::buzzer:
         case PinRole::counter:
+        case PinRole::adc_input:
+        case PinRole::adc_temperature:
+        case PinRole::adc_light:
+        case PinRole::adc_range:
+        case PinRole::adc_ct_power:
+        case PinRole::adc_joystick:
+        case PinRole::adc_ph:
+        case PinRole::adc_mq:
         case PinRole::gps_rx:
         case PinRole::gps_tx:
         case PinRole::energy_rx:
@@ -372,11 +398,21 @@ void BasicIoDriver::probe(InputBank& bank, const std::uint32_t now, const std::u
         if (!bank.pins[index].valid()) {
             continue;
         }
-        bool high = false;
-        if (platform::gpio_read(bank.pins[index], high) != platform::GpioResult::success) {
-            continue;
+        bool pressed = false;
+#if USE_ADC
+        if (mask_bit(bank.analog, index)) {
+            if (!analog::read_button(static_cast<std::uint8_t>(index + 1U), pressed)) {
+                continue;
+            }
+        } else
+#endif
+        {
+            bool high = false;
+            if (platform::gpio_read(bank.pins[index], high) != platform::GpioResult::success) {
+                continue;
+            }
+            pressed = high == mask_bit(bank.inverted, index);
         }
-        const bool pressed = high == mask_bit(bank.inverted, index);
         auto& count = bank.filters[index];
         const bool filtered_pressed = mask_bit(bank.filtered_pressed, index);
         if (!pressed) { // Logical HIGH, after normal/inverted polarity is applied.

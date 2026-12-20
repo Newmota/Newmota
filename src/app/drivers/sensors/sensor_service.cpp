@@ -443,7 +443,7 @@ bool write_field(void* opaque, const SensorReading& reading) {
     auto& c = *static_cast<FieldWriter*>(opaque);
     if (!reading.sensor || std::strlen(reading.sensor) >= sizeof(c.sensor))
         return false;
-    if (reading.dashboard_only && !c.dashboard)
+    if (c.dashboard ? reading.object != nullptr : reading.dashboard_only)
         return true;
     std::int64_t value = 0;
     unsigned precision = 0;
@@ -468,6 +468,9 @@ bool write_field(void* opaque, const SensorReading& reading) {
         c.dashboard &&
         (reading.quantity == SensorQuantity::other ||
             reading.quantity == SensorQuantity::volatile_organic_parts || reading.own_unit);
+    if (reading.object)
+        return c.output.json_string(reading.field) && c.output.write(":") &&
+               c.output.write(reading.object);
     return c.output.json_string(reading.field) && c.output.write(own_unit ? ":{\"v\":" : ":") &&
            number(c.output, value, precision) &&
            (!own_unit || (c.output.write(",\"u\":") &&
@@ -620,6 +623,8 @@ bool SensorService::write_readings(CommandOutput& output) const {
                     auto& c = *static_cast<Context*>(opaque);
                     if (!reading.sensor || std::strlen(reading.sensor) >= sizeof(c.sensor))
                         return false;
+                    if (reading.object)
+                        return true;
                     std::int64_t value = 0;
                     unsigned precision = 0;
                     if (!c.ambient.project(reading, c.settings, value, precision))

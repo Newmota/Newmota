@@ -32,7 +32,7 @@
 
 namespace newmota {
 /** @brief Largest payload a driver file can hold. */
-inline constexpr std::size_t kDriverSettingsMaximumPayload = 128;
+inline constexpr std::size_t kDriverSettingsMaximumPayload = 144;
 
 /** @brief Identity and layout of one driver's settings file. */
 struct DriverSettingsSpec final {

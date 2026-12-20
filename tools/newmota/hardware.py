@@ -92,6 +92,15 @@ CANONICAL_ROLES = {
     "switch": 32,
     "buzzer": 33,
     "counter": 34,
+    "adc-input": 35,
+    "adc-temperature": 36,
+    "adc-light": 37,
+    "adc-button": 38,
+    "adc-range": 39,
+    "adc-ct-power": 40,
+    "adc-joystick": 41,
+    "adc-ph": 42,
+    "adc-mq": 43,
 }
 MODIFIER_BITS = {
     "inverted": 1 << 0,

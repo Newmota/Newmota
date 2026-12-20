@@ -1,15 +1,57 @@
-# Configured ADC sampling
+# Analog inputs
 
-`USE_ADC` selects the configured input owner. `USE_ENERGY_ANALOG` selects it
-implicitly; existing profiles do not enable either feature. The portable API is
-`adc_service.h`, with native conversions behind `newmota/platform/adc.h`.
+`USE_ADC` (on for Standard and Extended) builds Tasmota's analog GPIO functions
+(`analog_inputs.h`) and the sampling owner below. `USE_ENERGY_ANALOG` also selects it.
+
+## Functions
+
+Up to eight pins take one of these functions; the pin picker offers them on pins with ADC.
+Values appear under `ANALOG` in StatusSNS, MQTT SENSOR and on Home, numbered by the function's
+index. They use Tasmota's scale of 0..4095 for 0..3.3 V on every platform.
+
+| Function | Value | Parameters (defaults) |
+| --- | --- | --- |
+| ADC Input | `A1` | low, high, margin, direct mode (`0,4095,5,0`) |
+| ADC Temp | `Temperature1` | bridge resistor, NTC resistance, beta, NTC to 3.3 V (`32000,10000,3350,0`) |
+| ADC Light | `Illuminance1` | bridge resistor, lux scalar, lux exponent (`10000,12518931,-1.405,0`) |
+| ADC Button, Button_i | button events | threshold (`511`) |
+| ADC Range | `Range1`, decimals by `FreqRes` | low, high, value at low, value at high (`0,4095,0,100`) |
+| ADC CT Power | `CTEnergy1` with `Energy`, `Power`, `Voltage`, `Current` | zero point or `0` for peak to peak, amperes per count x 100000, volts / 1000, least amperes (`0,2146,0.23,0`) |
+| ADC Joystick | `Joy1` | threshold (`1465`) |
+| ADC pH | `pH1` | pH and count of two solutions (`4,282,9.18,435`) |
+| ADC MQ | `MQ2_1` in ppm, one-minute mean | type, regression a and b, clean-air ratio (`2,574.25,-2.22,15`) |
+| ADC Voltage, Current | `Voltage1`, `Current1` | low, high, value at low, value at high (`0,4095,0,3.3`) |
+
+`AdcGpio<gpio> <parameters>` sets the parameters of one pin; `AdcParam<x> 1,<parameters>` does the
+same for the x-th analog pin, counted from GPIO0. `1` alone restores the defaults, and no value
+shows the parameters. An MQ type of 2, 4, 7 or 131 followed by `0,0,0` takes that sensor's
+regression values. CT Power parameters starting with `1`, as in `1,2146,0.23`, use `0` and clear
+the energy of every CT input, which counts from startup. The commands exist only while an analog
+pin is configured. Parameters are kept per pin and function in `/.newmota/adc.a` and `/.newmota/adc.b`, created at the first start with an analog
+pin and then written only by these commands; a write drops the parameters of pins no longer used.
+
+An ADC Button is pressed at or below its threshold, an ADC Button_i at or above it. Both behave
+like GPIO buttons of the same number. An ADC Input with direct mode above 0 moves the light
+instead of showing a value: Dimmer, the RGB (input 1) and white dimmers with `SetOption37 128`, or
+Channel<x> with `SetOption68 1`. It leaves the light alone until the input moves after startup.
+
+With `USE_ENERGY_ANALOG` and no other meter, ADC Voltage 1 and ADC Current 1 together select the
+[energy meter](../energy/README.md), which then owns these pins; `AdcParam` does not count them and
+`EnergyConfig` sets their parameters. `SensorDriver ANALOG 0` stops the values; buttons and direct
+mode go on. No function is tested on hardware yet.
+
+## Sampling
+
+The portable API is `adc_service.h`, with native conversions behind `newmota/platform/adc.h`.
 
 The owner reserves each physical pin with a generation-safe `adc` runtime token.
-There are 16 configured input slots across all clients; the energy provider can use
-at most eight. Configured GPIO/console/display/serial reservations remain exclusive.
-Only configured inputs are sampled; energy drivers allocate no unconfigured
+There are 16 configured input slots across all clients; the energy provider and the
+functions above can each use at most eight. Configured GPIO/console/display/serial
+reservations remain exclusive. Only configured inputs are sampled; energy drivers allocate no unconfigured
 instances. Call `poll(now)` from the application task. One conversion is outstanding
 at a time, with round-robin scheduling and at least 1 ms between conversion starts.
+A burst input (CT Power) instead takes one whole window per second without the other inputs in
+between: 32 ms, more than a mains period, when the loop makes its 1 ms passes.
 Native SDKs may synchronously perform a bounded single conversion (ESP-IDF) or
 report busy until ready (the other families); no 32-sample wait runs in the loop.
 Beken's SDK FIFO/open/close routines and Bouffalo's initial ADC trim retain their
@@ -32,6 +74,7 @@ battery/temperature inputs, DMA streaming and custom attenuation are not exposed
 | Beken BK7231N | SDK channels 1..6 on GPIO26/24/23/28/22/21. The shared SARADC busy flag arbitrates with SDK consumers; IRQ-updated completion is read under the native interrupt lock, then the descriptor is closed before reuse. SDK `saradc_format_data` and `saradc_calculate` supply millivolts. |
 | Beken BK7238 | SDK channels 1..6 on GPIO26/24/20/28/1/10, with native accuracy adjustment and `saradc_calculate`. Board routing/reservations can expose fewer pads. |
 | Bouffalo BL602 | External CH0/1/2/3/4/5/7/9/10/11 on GPIO12/4/14/13/5/6/9/10/11/15 (CH6/8 reserved aliases), 16-bit conversions with 3.2-V reference, SDK trim/result conversion. FIFO readiness is polled without waiting. GPIO12's optional external-reference role is not enabled. |
+| Bouffalo BL616/BL618 | External CH0..10 on GPIO20/19/2/3/14/13/12/10/1/0/27, as in the SDK's `bl616dk` board file; conversion as on BL602. BL618DG has no route. |
 | AmebaD | PB4..PB7 are channels 0..3, PB1..PB3 channels 4..6 (native pin numbers 36..39 and 33..35). SDK calibration converts FIFO results to millivolts. ADC trigger/FIFO state is shared by the one application owner. |
 | Pico SDK | RP2040/RP2350A GPIO26..29; RP2350B GPIO40..47. Board topology can reserve more pins. Pico W/2 W GPIO29 is excluded because it is also the SDK Wi-Fi clock/VSYS pad. Reference is nominal 3300 mV, not factory-calibrated. |
 

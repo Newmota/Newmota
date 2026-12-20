@@ -78,6 +78,15 @@ enum class PinRole : std::uint8_t {
     switch_input,
     buzzer, ///< Idle from startup, then driven by Berry: gpio.set_pwm() or digital output.
     counter,
+    adc_input,
+    adc_temperature,
+    adc_light,
+    adc_button,
+    adc_range,
+    adc_ct_power,
+    adc_joystick,
+    adc_ph,
+    adc_mq,
 };
 
 enum class PinModifier : std::uint8_t {

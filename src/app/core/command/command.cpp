@@ -44,6 +44,9 @@
 #if USE_COUNTER
 #include "drivers/sensors/counter.h"
 #endif
+#if USE_ADC
+#include "drivers/adc/analog_inputs.h"
+#endif
 #if USE_PING
 #include "services/network/ping_service.h"
 #endif
@@ -900,6 +903,10 @@ namespace counter {
 extern const char kCounterCommands[];
 }
 
+namespace analog {
+extern const char kAnalogCommands[];
+}
+
 namespace energy {
 extern const char kPrecisionCommands[];
 }
@@ -1001,6 +1008,9 @@ constexpr const char* kHelpTables[] = {
     ,
 #if USE_COUNTER
     counter::kCounterCommands,
+#endif
+#if USE_ADC
+    analog::kAnalogCommands,
 #endif
 #if USE_DEEPSLEEP
     "DeepSleepTime\0",
@@ -1223,6 +1233,11 @@ CommandStatus CommandProcessor::dispatch(const CommandRequest& request, CommandO
     const auto counter_status = counter::command(request, output);
     if (counter_status != CommandStatus::unknown)
         return counter_status;
+#endif
+#if USE_ADC
+    const auto analog_status = analog::command(request, output);
+    if (analog_status != CommandStatus::unknown)
+        return analog_status;
 #endif
 #if USE_DEEPSLEEP
     const auto deep_sleep_status = deep_sleep::command(request, settings_, output);

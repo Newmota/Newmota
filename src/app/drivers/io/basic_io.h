@@ -175,6 +175,9 @@ class BasicIoDriver final {
     struct InputBank final {
         std::array<PinId, kMaximumButtons> pins{};
         std::uint32_t inverted{};
+#if USE_ADC
+        std::uint32_t analog{}; ///< ADC buttons, read through the analog inputs.
+#endif
         std::uint32_t pressed{};
         std::uint32_t filtered_pressed{};
         std::uint32_t probe_at{};

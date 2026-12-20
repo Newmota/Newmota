@@ -327,8 +327,8 @@ OPTIONAL_FEATURES = {
         platforms=("esp", "beken", "bouffalo", "pico"),
         crypto=("TLS_CLIENT",),
     ),
-    # MQTT over TLS on the shared client with CA validation or public-key pins.
-    # Off by default in every profile; a YAML turns it on. Safeboot stays plain.
+    # MQTT over TLS on the shared client with CA validation or public-key pins; MqttTLS turns it
+    # on at runtime. Safeboot stays plain.
     "USE_MQTT_TLS": FeatureSpec(
         (
             "platform/tls_client.cpp",
@@ -527,7 +527,33 @@ OPTIONAL_FEATURES = {
         dependencies=("USE_ENERGY", "USE_ADC"),
         energy=EnergySpec(33, "create_analog_energy", "Analog voltage/current", 7),
     ),
-    "USE_ADC": FeatureSpec(("app/drivers/adc/adc_service.cpp",), profiles=STANDARD_PROFILES),
+    # The shared sampling owner and Tasmota's xsns_02_analog functions on it.
+    "USE_ADC": FeatureSpec(
+        (
+            "app/drivers/adc/adc_service.cpp",
+            "app/drivers/adc/analog_inputs.cpp",
+            "app/core/storage/driver_settings_file.cpp",
+        ),
+        sensor=SensorSpec(
+            25,
+            "analog_driver",
+            "ANALOG",
+            "A1,Temperature1,Illuminance1,Range1,CTEnergy1,Joy1,pH1,MQ2_1,Voltage1,Current1",
+            output_fields=(
+                "A1",
+                "Temperature1",
+                "Illuminance1",
+                "Range1",
+                "CTEnergy1",
+                "Joy1",
+                "pH1",
+                "MQ2_1",
+                "Voltage1",
+                "Current1",
+            ),
+        ),
+        profiles=STANDARD_PROFILES,
+    ),
     "USE_BL0939": FeatureSpec(
         ("app/drivers/energy/bl09xx.cpp",),
         dependencies=("USE_ENERGY", "USE_ENERGY_POWER_POLICY", "USE_SERIAL"),
@@ -2036,9 +2062,13 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
             for name, spec in OPTIONAL_FEATURES.items()
         }
     )
-    values["USE_BERRY_WEBCLIENT_TLS"] = (
-        use_berry and webclient_entropy and environment.profile in STANDARD_PROFILES
+    tls_client = (
+        environment.role == "application"
+        and webclient_entropy
+        and environment.profile in STANDARD_PROFILES
     )
+    values["USE_BERRY_WEBCLIENT_TLS"] = use_berry and tls_client
+    values["USE_WGET_TLS"] = values["USE_MQTT_TLS"] = tls_client
     # ESP Wi-Fi builds (ESP-IDF 5.5 and 6.1) that keep WPA3 run it on BearSSL, with the hardware
     # SHA-1, SHA-256 and P-256 providers the target has. Beken and Bouffalo Wi-Fi builds run the
     # SDK's supplicant on the same backend. Off elsewhere; each can be turned off per build.

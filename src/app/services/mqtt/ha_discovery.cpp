@@ -131,7 +131,7 @@ void fnv(std::uint32_t& hash, const std::string_view text) {
 
 #if USE_SENSORS || USE_ENERGY
 [[nodiscard]] bool usable(const SensorReading& reading) {
-    if (reading.quantity == SensorQuantity::state)
+    if (reading.quantity == SensorQuantity::state || reading.object != nullptr)
         return false;
     // The energy meter's readings are dashboard-only; its MQTT fields carry the same names.
     return !reading.dashboard_only || std::string_view{reading.sensor} == "ENERGY";

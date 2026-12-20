@@ -25,13 +25,20 @@ bflb_device_s* device{};
 bool pending{};
 std::uint32_t opened{};
 
-/** @brief BL602 external routes; skip reserved channel aliases 6/8 and non-ADC pads. */
+/** @brief External routes by channel; BL602 skips reserved channel aliases 6/8. */
 int channel(PinId pin) {
+#if defined(BL602) || defined(BL616)
 #if defined(BL602)
     constexpr unsigned pins[]{12, 4, 14, 13, 5, 6, 255, 9, 255, 10, 11, 15};
-    for (unsigned i = 0; i < 12; ++i)
-        if (pins[i] == pin.value())
-            return i;
+#else
+    constexpr unsigned pins[]{20, 19, 2, 3, 14, 13, 12, 10, 1, 0, 27}; // SDK board_adc_gpio_init()
+#endif
+    int index = 0;
+    for (const auto candidate : pins) {
+        if (candidate == pin.value())
+            return index;
+        ++index;
+    }
 #endif
     return -1;
 }

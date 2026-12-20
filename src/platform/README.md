@@ -253,7 +253,7 @@ without relying on POSIX time headers for incidental inclusion.
 use Standard applications with HTTPS and exact paired Safeboot images.
 BL616 PWM-v2 drives single-ended positive outputs: GPIO n uses channel n % 4, and all
 four channels share one divider and period, so concurrent outputs need compatible carriers.
-BL618DG PWM-v2 and both targets' ADC, auxiliary UART, and native display SPI routes are
+BL618DG PWM-v2 and ADC, and both targets' auxiliary UART and native display SPI routes are
 rejected; general GPIO display transports remain available.
 WS2812 and I2S feature selection is rejected until native transports are implemented.
 Wi-Fi, storage, TLS, recovery, GPIO and peripheral behavior still need hardware trials.

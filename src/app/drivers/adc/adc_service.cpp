@@ -17,15 +17,18 @@
 #include "core/hardware/runtime_pin_claims.h"
 #include "support/slot_table.h"
 
+#include <algorithm>
+
 namespace newmota::adc {
 namespace {
 struct Input {
     runtime_pins::Owner owner{};
     PinId pin{};
     std::uint32_t generation{}, sum_mv{}, sum_raw{}, window_at{};
+    std::uint32_t minimum{}, maximum{};
     std::uint8_t samples{};
     Snapshot snapshot{};
-    bool active{}, fault{};
+    bool active{}, fault{}, burst{};
 };
 
 /** Held from the first open until the last close; a faulted input stays active and keeps it. */
@@ -54,7 +57,7 @@ void fail(Input& input) {
 }
 } // namespace
 
-Result open(PinId pin, Handle& handle) {
+Result open(PinId pin, Handle& handle, const bool burst) {
     handle = {};
     if (!pin.valid() || generation == UINT32_MAX)
         return Result::invalid_argument;
@@ -73,6 +76,7 @@ Result open(PinId pin, Handle& handle) {
         input.owner = owner;
         input.pin = pin;
         input.generation = generation;
+        input.burst = burst;
         input.active = true;
         handle = {generation, static_cast<std::uint8_t>(i)};
         const auto result = platform::adc::open(pin);
@@ -140,20 +144,29 @@ void poll(std::uint32_t now) {
             else {
                 if (input.samples && now - input.window_at > 2000)
                     fail(input);
-                if (!input.samples)
+                if (!input.samples) {
                     input.window_at = now;
+                    input.minimum = input.maximum = reading.millivolts;
+                }
+                input.minimum = std::min(input.minimum, reading.millivolts);
+                input.maximum = std::max(input.maximum, reading.millivolts);
+                input.snapshot.latest = reading.millivolts;
+                ++input.snapshot.conversions;
                 input.sum_mv += reading.millivolts;
                 input.sum_raw += reading.raw;
                 if (++input.samples == 32) {
                     input.snapshot.millivolts = input.sum_mv / 32;
                     input.snapshot.raw = input.sum_raw / 32;
+                    input.snapshot.minimum = input.minimum;
+                    input.snapshot.maximum = input.maximum;
                     input.snapshot.completed_at = now;
                     input.snapshot.reference = reading.reference;
                     input.snapshot.valid = true;
                     ++input.snapshot.sequence;
                     input.samples = 0;
                     input.sum_mv = input.sum_raw = 0;
-                }
+                } else if (input.burst)
+                    next = pending; // The window goes on before any other input.
             }
         }
         pending = kMaximumInputs;
@@ -164,7 +177,9 @@ void poll(std::uint32_t now) {
         const auto index = next;
         next = (next + 1) % inputs.size();
         auto& input = inputs[index];
-        if (!input.active || input.fault)
+        if (!input.active || input.fault ||
+            (input.burst && !input.samples && input.snapshot.valid &&
+                now - input.snapshot.completed_at < 1000))
             continue;
         const auto result = platform::adc::start(input.pin);
         last_start = now;

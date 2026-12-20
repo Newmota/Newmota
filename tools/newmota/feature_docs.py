@@ -163,7 +163,7 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
     "USE_I2C": ("Buses and I/O", "I2C bus service and commands."),
     "USE_SERIAL": ("Buses and I/O", "Shared UART service for serial peripherals."),
     "USE_DEVICE_SPI": ("Buses and I/O", "SPI bus service for peripheral drivers."),
-    "USE_ADC": ("Buses and I/O", "Analog input service."),
+    "USE_ADC": ("Buses and I/O", "Tasmota's analog GPIO functions, AdcParam and AdcGpio."),
     "USE_EDGE_CAPTURE": ("Buses and I/O", "GPIO edge capture for pulse and timing drivers."),
     "USE_SDCARD": ("Buses and I/O", "SD card as a FAT volume at /sd."),
     "USE_ZERO_CROSS": ("Buses and I/O", "Mains zero-crossing capture."),

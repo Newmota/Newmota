@@ -47,6 +47,15 @@ namespace newmota::support {
  */
 [[nodiscard]] bool parse_unsigned_tenths(std::string_view text, std::uint32_t& value);
 
+/**
+ * @brief Parses a signed decimal fraction into a scaled integer, dropping further digits.
+ * @param text Optional sign and ASCII digits with at most one '.', and at least one digit.
+ * @param decimals Decimal places to keep, at most 9: "1.25" with 4 gives 12500.
+ * @param value Receives the scaled value only on success.
+ * @return true when the complete input is valid and fits.
+ */
+[[nodiscard]] bool parse_fixed(std::string_view text, unsigned decimals, std::int32_t& value);
+
 /** @brief NUL-terminated text of a 64-bit integer, with its length. */
 struct IntegerText {
     char text[21];         ///< Up to 20 characters ("-9223372036854775808", UINT64_MAX) and a NUL.

@@ -191,7 +191,7 @@ and power-state consumers, and holds its ordered response queue only while MQTT 
 
 ### TLS MQTT
 
-With `USE_MQTT_TLS`, `MqttTLS 1` runs the broker connection over TLS 1.2 (ECDHE with ECDSA or
+With `USE_MQTT_TLS` (on for Standard and Extended except on AmebaD and RP2040), `MqttTLS 1` runs the broker connection over TLS 1.2 (ECDHE with ECDSA or
 RSA certificates, AES-128-GCM). The setting applies without a restart. `SetOption132 1` pins the
 broker by the SHA-256 of its public key (SubjectPublicKeyInfo): `MqttFingerprint1` and
 `MqttFingerprint2` each take 64 hex digits, with spaces, colons or dashes allowed between them,
@@ -428,7 +428,7 @@ on all five platform families when assigned to a pin with digital input and outp
 Use the matching `GPIO_DHT11`, `GPIO_DHT22`, or `GPIO_SI7021` assignment. The DHT driver
 supports one assignment of each model. As in Tasmota's `tasmota32` build, HTU, BH1750, BME280,
 VEML6070, INA219, SHT3X, SGP30, CCS811_V2, SCD30, HIH6, DHT12, IAQ, SCD40, SEN5X, SGP40, SGP4X,
-SEN6X, LM75AD, DHT and [COUNTER](drivers/gpio/README.md#pulse-counters) are on by default in Standard and Extended builds and off in Compact; TC74 and AHT1X are off in every profile. Selected drivers form a
+SEN6X, LM75AD, DHT, [COUNTER](drivers/gpio/README.md#pulse-counters) and [ANALOG](drivers/adc/README.md) are on by default in Standard and Extended builds and off in Compact; TC74 and AHT1X are off in every profile. Selected drivers form a
 generated constant registry; `USE_SENSORS` is derived from feature metadata.
 
 The sensor service keeps canonical samples in Celsius, percent relative humidity, and hPa,
@@ -710,7 +710,7 @@ measurement fields, output routes, and enabled state; for example, `SensorDriver
 `SensorDriver AHT1X`, `SensorDriver SGP30`, `SensorDriver CCS811`, `SensorDriver SCD30`,
 `SensorDriver IAQ`, `SensorDriver SCD40`,
 `SensorDriver SEN5X`, `SensorDriver SGP4X`, `SensorDriver SEN6X`, `SensorDriver HIH`, `SensorDriver DHT12`,
-`SensorDriver VEML6070`, `SensorDriver INA219`, `SensorDriver LM75AD`, `SensorDriver DHT`, `SensorDriver COUNTER`, or `SensorDriver ENERGY`, which
+`SensorDriver VEML6070`, `SensorDriver INA219`, `SensorDriver LM75AD`, `SensorDriver DHT`, `SensorDriver COUNTER`, `SensorDriver ANALOG`, or `SensorDriver ENERGY`, which
 is the energy meter's Home card. Append `0` to disable a
 driver or `1` to enable and probe again. Changes are saved before they take effect.
 Disabled drivers clear current samples and perform no probing or polling, including after

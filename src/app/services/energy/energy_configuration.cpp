@@ -67,8 +67,6 @@ void Service::select_hardware(const Hardware& hardware, const Settings& settings
         {85, 34},  // GPIO_HJL_CF
         {108, 35}, // GPIO_ADE7953_IRQ
         {272, 22}, // GPIO_ADE7880_IRQ
-        {352, 33}, // GPIO_ADC_VOLTAGE
-        {353, 33}, // GPIO_ADC_CURRENT
         {194, 30}, // GPIO_OPTION_A, left as a binding only on an invalid pin
     };
     Configuration selected{};
@@ -99,8 +97,7 @@ void Service::select_hardware(const Hardware& hardware, const Settings& settings
                 }
                 id = 34 + variant;
             }
-            if (selected.identity.driver &&
-                (selected.identity.driver != id || (id != 33 && id != 22)))
+            if (selected.identity.driver && (selected.identity.driver != id || id != 22))
                 conflict = true;
             selected.identity.driver = id;
             if (!binding->active()) {
@@ -129,6 +126,11 @@ void Service::select_hardware(const Hardware& hardware, const Settings& settings
         selected.identity.driver = 32;
     }
 #endif
+    // ADC Voltage and Current are a meter only together and without another one, as in Tasmota.
+    if (built_one_of<33>(33) && !selected.identity.driver &&
+        hardware.find_function(PinRole::energy_voltage, 1) &&
+        hardware.find_function(PinRole::energy_current, 1))
+        selected.identity.driver = 33;
     auto& retained = provider_;
     if (conflict) {
         AddLog(LogLevel::error, "NRG: multiple energy providers in template; no provider opened");
@@ -219,11 +221,15 @@ void Service::select_hardware(const Hardware& hardware, const Settings& settings
             role = binding->instance == 1 ? PinFunction::spi_cs : PinFunction::spi_cs2;
             break;
         case PinRole::energy_voltage:
+            if (!built_one_of<33>(id))
+                break; // Shown as ANALOG beside another meter.
             role = static_cast<PinFunction>(
                 unsigned(PinFunction::adc_voltage1) + binding->instance - 1);
             selected.channels = std::max<std::uint8_t>(selected.channels, binding->instance);
             break;
         case PinRole::energy_current:
+            if (!built_one_of<33>(id))
+                break;
             role = static_cast<PinFunction>(
                 unsigned(PinFunction::adc_current1) + binding->instance - 1);
             selected.channels = std::max<std::uint8_t>(selected.channels, binding->instance);

@@ -6,6 +6,7 @@ paths = [
   "drivers/lhal/include/bflb_gpio.h",
   "drivers/soc/bl616/std/include/bl616_gpio.h",
   "bsp/board/bl616dk/board.c",
+  "bsp/board/bl616dk/board_gpio.c",
 ]
 
 [architecture]
@@ -23,3 +24,47 @@ default_capabilities = ["input", "output", "pull-up", "pull-down", "interrupt"]
 owner = "console-uart0"
 pins = [21, 22]
 sdk_boards = ["bl616dk"]
+
+[[pin]]
+id = 0
+capabilities = ["input", "output", "pull-up", "pull-down", "interrupt", "analog"]
+
+[[pin]]
+id = 1
+capabilities = ["input", "output", "pull-up", "pull-down", "interrupt", "analog"]
+
+[[pin]]
+id = 2
+capabilities = ["input", "output", "pull-up", "pull-down", "interrupt", "analog"]
+
+[[pin]]
+id = 3
+capabilities = ["input", "output", "pull-up", "pull-down", "interrupt", "analog"]
+
+[[pin]]
+id = 10
+capabilities = ["input", "output", "pull-up", "pull-down", "interrupt", "analog"]
+
+[[pin]]
+id = 12
+capabilities = ["input", "output", "pull-up", "pull-down", "interrupt", "analog"]
+
+[[pin]]
+id = 13
+capabilities = ["input", "output", "pull-up", "pull-down", "interrupt", "analog"]
+
+[[pin]]
+id = 14
+capabilities = ["input", "output", "pull-up", "pull-down", "interrupt", "analog"]
+
+[[pin]]
+id = 19
+capabilities = ["input", "output", "pull-up", "pull-down", "interrupt", "analog"]
+
+[[pin]]
+id = 20
+capabilities = ["input", "output", "pull-up", "pull-down", "interrupt", "analog"]
+
+[[pin]]
+id = 27
+capabilities = ["input", "output", "pull-up", "pull-down", "interrupt", "analog"]

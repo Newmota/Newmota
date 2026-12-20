@@ -292,8 +292,8 @@ file keeps the name from the requested URL. Each hop opens a new connection with
 certificate validation. A redirect from HTTPS to HTTP is refused; one from HTTP to HTTPS needs
 `USE_WGET_TLS` and valid UTC.
 
-The final response must be HTTP 200 with `Content-Length`. Optional `USE_WGET_TLS`
-adds `https://` URLs (default port 443) on targets with supported entropy, with
+The final response must be HTTP 200 with `Content-Length`. `USE_WGET_TLS` (on for Standard and
+Extended) adds `https://` URLs (default port 443) on targets with supported entropy, with
 [CA validation](../../README.md#ca-validation). IPv6 literals, URL user information,
 chunked transfer, and compressed bodies are unavailable. Host names fit 127 bytes, paths with
 query 1023 bytes, which covers the signed URLs of GitHub release downloads, and filenames 190

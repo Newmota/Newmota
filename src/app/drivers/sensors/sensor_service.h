@@ -94,6 +94,9 @@ struct SensorReading {
     // The dashboard gets this reading's unit (empty for an index) instead of its unit table's
     // entry for the field name, which means something else (SGP4x TVOC, a VOC index).
     bool own_unit{};
+    // Preformatted JSON value that StatusSNS and MQTT SENSOR carry instead of the number; the
+    // dashboard leaves this reading out. Lives for the call.
+    const char* object{};
 };
 
 struct SensorPresentation {

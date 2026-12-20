@@ -116,4 +116,44 @@ bool parse_unsigned_tenths(const std::string_view text, std::uint32_t& value) {
     return true;
 }
 
+/** @brief Parses a signed decimal fraction into a scaled integer, dropping further digits. */
+bool parse_fixed(std::string_view text, const unsigned decimals, std::int32_t& value) {
+    const bool negative = !text.empty() && text.front() == '-';
+    if (negative || (!text.empty() && text.front() == '+')) {
+        text.remove_prefix(1);
+    }
+    const std::uint64_t limit = std::uint64_t{std::numeric_limits<std::int32_t>::max()} + negative;
+    std::uint64_t parsed = 0;
+    unsigned kept = 0;
+    bool any_digit = false;
+    bool in_fraction = false;
+    for (const char character : text) {
+        if (character == '.' && !in_fraction) {
+            in_fraction = true;
+            continue;
+        }
+        if (character < '0' || character > '9') {
+            return false;
+        }
+        any_digit = true;
+        if (in_fraction && kept == decimals) {
+            continue;
+        }
+        kept += in_fraction;
+        parsed = parsed * 10U + static_cast<unsigned>(character - '0');
+        if (parsed > limit) {
+            return false;
+        }
+    }
+    for (; kept < decimals; ++kept) {
+        parsed *= 10U;
+    }
+    if (!any_digit || parsed > limit) {
+        return false;
+    }
+    const auto scaled = static_cast<std::int64_t>(parsed);
+    value = static_cast<std::int32_t>(negative ? -scaled : scaled);
+    return true;
+}
+
 } // namespace newmota::support
