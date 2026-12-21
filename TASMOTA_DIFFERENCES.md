@@ -119,9 +119,10 @@ implementation and qualification work is complete:
   Wi-Fi actions remain open. The native 2 ms AC pulse detector selected by values ending in 9 remains open; those values
   are explicitly rejected. Cooperative probes can be delayed by blocking application work.
 - [Infrared remotes](src/app/drivers/gpio/README.md#infrared-remotes) support NEC and Samsung
-  32-bit codes, Sony SIRC at 12, 15 and 20 bits, and raw timings. Other protocols, HVAC,
-  file overrides and native IR peripherals remain open. Newmota requires the selected
-  transmit channel to exist, reports the receive channel and adds `IrReceiveEnable`.
+  32-bit codes, Sony SIRC at 12, 15 and 20 bits, standard 12-bit RC5 and raw timings.
+  RC5X, other protocols, HVAC, file overrides and native IR peripherals remain open.
+  Newmota requires the selected transmit channel to exist, reports the receive channel
+  and adds `IrReceiveEnable`.
   Carrier timing and receiver operation still need hardware qualification.
 - [RF remotes](src/app/drivers/gpio/README.md#rf-remotes) (`USE_RC_SWITCH`) support the fixed-code
   protocols 1, 2, 4, 5, 6, 8, 17 and 26 with Tasmota's numbers. The other protocols of its

@@ -43,6 +43,9 @@ struct Protocol {
 
     enum Check : std::uint8_t { none, inverse, duplicate_and_inverse } check;
 
+    /** RC5 uses Manchester half-bits instead of the leader and pulse pairs. */
+    std::uint16_t rc5_half_us{};
+
     /** @brief Accepts only explicitly supported scalar widths. */
     bool accepts(unsigned width) const {
         return width && (width == bits[0] || width == bits[1] || width == bits[2]);
@@ -56,6 +59,7 @@ inline constexpr Protocol protocols[]{
         Protocol::duplicate_and_inverse},
     {"SONY", {2400, 600}, {600, 600}, {1200, 600}, 0, 0, 40000, 45000, {12, 15, 20}, 3,
         Protocol::none},
+    {"RC5", {}, {}, {}, 0, 0, 36000, 113778, {12}, 1, Protocol::none, 889},
 };
 
 struct Frame {

@@ -88,6 +88,7 @@ busy resource fails the send. Carrier and edge timing still need hardware checks
 IRSend {"Protocol":"NEC","Bits":32,"Data":"0x4BB640BF","Channel":3,"Repeat":2}
 IRSend {"Protocol":"SAMSUNG","Bits":32,"Data":"0xE0E09966"}
 IRSend {"Protocol":"SONY","Bits":12,"Data":"0x750"}
+IRSend {"Protocol":"RC5","Bits":12,"Data":"0x942","Repeat":2}
 IRSend 38000,9000,2250,560
 IRSend {"RawData":"+9000-2250+560","Frequency":38000,"Channel":3}
 IrReceiveEnable OFF
@@ -97,6 +98,12 @@ IrReceiveEnable OFF
 - `Data` accepts decimal or hexadecimal in transmission order, most significant bit
   first. Alternatively use `DataLSB` with the bits reversed within each byte.
   NEC and Samsung use 32 bits at 38 kHz. Sony SIRC uses 12, 15 or 20 bits at 40 kHz.
+- Standard RC5 uses 12 bits at 36 kHz. `Data` contains the toggle bit (`0x800`),
+  five address bits and six command bits. The driver adds the two start bits.
+  To simulate holding a button, use `Repeat` to resend the same value. For a new
+  press, flip the toggle bit yourself, for example from `0x942` to `0x142`.
+  `Repeat` is at most 12 for RC5 because of the 1.5 s limit per send.
+  Each received RC5 frame includes the toggle bit and reports `Repeat: 0`.
 - `Repeat` counts extra transmissions. `IRSend3` requests at least three transmissions.
   Sony always sends at least three. NEC uses short repeats. `Done` acknowledges the
   first frame. Further sends return `Busy` until the last repeat. Both receivers

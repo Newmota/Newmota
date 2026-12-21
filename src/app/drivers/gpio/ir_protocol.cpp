@@ -28,6 +28,55 @@ bool matches(unsigned actual, unsigned nominal) {
 bool valid_duration(unsigned us) {
     return us >= 100 && us <= 65530;
 }
+
+/** @brief Two start ones precede the scalar. The first space and any last space are idle.
+ * Consecutive bits with different values share a double-length mark or space.
+ */
+void encode_rc5(Frame& frame, const Code& code) {
+    const auto half = code.protocol->rc5_half_us;
+    frame.us[frame.count++] = half;
+    frame.us[frame.count++] = half;
+    frame.us[frame.count++] = half;
+    bool previous = true;
+    for (auto bit = code.bits; bit; --bit) {
+        const bool one = (code.data >> (bit - 1)) & 1U;
+        if (one == previous)
+            frame.us[frame.count++] = half;
+        else
+            frame.us[frame.count - 1] += half;
+        if (bit > 1 || one)
+            frame.us[frame.count++] = half;
+        previous = one;
+    }
+}
+
+/** @brief Walk between mid-bit transitions. A single long run flips the bit,
+ * two short runs preserve it. Only a final one has a visible trailing half-bit.
+ */
+Code decode_rc5(const RawView& frame, const Protocol& p) {
+    const unsigned half = p.rc5_half_us;
+    unsigned i{};
+    auto take = [&](unsigned us) {
+        if (i == frame.count || !matches(frame[i], us))
+            return false;
+        ++i;
+        return true;
+    };
+    if (!take(half) || !take(half))
+        return {};
+    bool one = true;
+    std::uint32_t data{};
+    for (unsigned bit = 0; bit < p.bits[0]; ++bit) {
+        if (take(2 * half))
+            one = !one;
+        else if (!take(half) || !take(half))
+            return {};
+        data = (data << 1) | one;
+    }
+    if ((one && !take(half)) || i != frame.count)
+        return {};
+    return {&p, p.bits[0], data, false};
+}
 } // namespace
 
 RawView next_frame(const RawView& view, bool idle, std::uint16_t& consumed) {
@@ -55,6 +104,10 @@ bool encode(Frame& frame, const Code& code) {
         return false;
     const auto& p = *code.protocol;
     frame.count = 0;
+    if (p.rc5_half_us) {
+        encode_rc5(frame, code);
+        return true;
+    }
     frame.us[frame.count++] = p.leader.mark;
     if (code.repeat && p.repeat_space)
         frame.us[frame.count++] = p.repeat_space;
@@ -76,6 +129,11 @@ Code decode(const RawView& frame) {
     if (frame.lost || frame.first_high || frame.count < 3 || !(frame.count & 1U))
         return {};
     for (const auto& p : protocols) {
+        if (p.rc5_half_us) {
+            if (const auto code = decode_rc5(frame, p); code.protocol)
+                return code;
+            continue;
+        }
         if (!matches(frame[0], p.leader.mark))
             continue;
         if (p.repeat_space && frame.count == 3 && matches(frame[1], p.repeat_space) &&
