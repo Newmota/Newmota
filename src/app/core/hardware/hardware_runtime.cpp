@@ -78,6 +78,11 @@ static_assert(kMaximumHardwarePins <= 64U);
     case PinRole::i2c_sda:
     case PinRole::pwm:
     case PinRole::counter:
+    case PinRole::rf_send:
+    case PinRole::rf_receive:
+    case PinRole::rf_sensor:
+    case PinRole::ir_send:
+    case PinRole::ir_receive:
     case PinRole::adc_input:
     case PinRole::adc_temperature:
     case PinRole::adc_light:

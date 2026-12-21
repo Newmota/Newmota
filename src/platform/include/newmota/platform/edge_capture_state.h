@@ -54,7 +54,8 @@ class Slots {
      */
     Result reserve(const Configuration& config, Handle& handle) {
         handle = {};
-        if (!config.pin.valid() || unsigned(config.edge) > unsigned(Edge::both) ||
+        if (!config.valid_raw() || !config.pin.valid() ||
+            unsigned(config.edge) > unsigned(Edge::both) ||
             unsigned(config.pull) > unsigned(GpioPull::down) ||
             (config.maximum_interval_us &&
                 config.maximum_interval_us < config.minimum_interval_us) ||
@@ -86,7 +87,7 @@ class Slots {
 /** @brief Updates one integer-only capture inside the adapter's interrupt exclusion guard.
  * @param state Active retained capture state protected by the native interrupt guard.
  * @param now Current monotonic microsecond timestamp.
- * @param high Pin level after the edge; used only by a level-filtered capture.
+ * @param high Pin level after the edge; required for raw and level-filtered capture.
  */
 #if defined(__GNUC__)
 __attribute__((always_inline))
@@ -96,6 +97,21 @@ inline void record(State& state, std::uint64_t now, bool high = false) {
     if (!state.active || state.faulted)
         return;
     const auto& config = state.configuration;
+    if (auto* ring = config.raw) {
+        if (!ring->seen) {
+            ring->first_high = high;
+            ring->seen = true;
+        } else if (ring->count > ring->mask ||
+                   high == (ring->first_high != ((ring->count & 1U) != 0))) {
+            // Never overwrite borrowed data. Freeze the ring on overflow or a missed edge.
+            ring->lost = true;
+        } else if (!ring->lost) {
+            const auto elapsed = now - sample.last_edge_us;
+            ring->samples[(ring->head + ring->count) & ring->mask] =
+                elapsed >= UINT16_MAX ? UINT16_MAX : static_cast<std::uint16_t>(elapsed);
+            ++ring->count;
+        }
+    }
     if (config.level_filter) {
         // The same level again follows an edge that came too early.
         if (high == state.level ||
@@ -131,6 +147,28 @@ inline void record(State& state, std::uint64_t now, bool high = false) {
     }
     sample.last_edge_us = now;
     sample.seen = true;
+}
+
+/** @brief Only advance the head under the native guard. The ISR appends behind this view. */
+inline Result raw_view(State* state, std::uint16_t consumed, RawView& output) {
+    if (!state || !state->active || state->faulted || !state->configuration.raw)
+        return Result::invalid_argument;
+    auto& ring = *state->configuration.raw;
+    if (ring.lost || consumed == UINT16_MAX) {
+        output = {};
+        output.lost = ring.lost;
+        ring.count = 0;
+        ring.seen = ring.lost = false;
+        return Result::success;
+    }
+    if (consumed > ring.count)
+        return Result::invalid_argument;
+    ring.head = (ring.head + consumed) & ring.mask;
+    ring.count -= consumed;
+    ring.first_high ^= (consumed & 1U) != 0;
+    output = {ring.samples, ring.mask, ring.head, ring.count, ring.first_high, false,
+        state->captured.last_edge_us};
+    return Result::success;
 }
 
 /** @brief Rearms collection only while the native adapter excludes its capture interrupt. */

@@ -42,7 +42,9 @@ struct OneWireLine {
      * the call overhead, the sample must be at most 15 us after the falling edge.
      */
     static constexpr std::uint32_t sample_delay = 9;
+
     static void delay(std::uint32_t microseconds) { delay_microseconds(microseconds); }
+
     bool split() const { return bus.output.value() != bus.input.value(); }
 };
 

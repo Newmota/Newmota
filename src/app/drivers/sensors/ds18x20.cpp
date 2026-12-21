@@ -269,8 +269,8 @@ bool visit(SensorReadingVisitor visitor, void* context) {
         char id[20];
         std::snprintf(id, sizeof id, "\"Id\":\"%02X%02X%02X%02X%02X%02X\"", r[6], r[5], r[4], r[3],
             r[2], r[1]);
-        if (!visitor(context,
-                {sensor, "Temperature", SensorQuantity::temperature, device.temperature, false, id}))
+        if (!visitor(context, {sensor, "Temperature", SensorQuantity::temperature,
+                                  device.temperature, false, id}))
             return false;
     }
     return true;

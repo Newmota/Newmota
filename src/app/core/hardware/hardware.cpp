@@ -38,6 +38,11 @@ static_assert(static_cast<std::uint8_t>(PinRole::button) == generated::gpio::kRo
 static_assert(static_cast<std::uint8_t>(PinRole::switch_input) == generated::gpio::kRoleSwitch);
 static_assert(static_cast<std::uint8_t>(PinRole::buzzer) == generated::gpio::kRoleBuzzer);
 static_assert(static_cast<std::uint8_t>(PinRole::counter) == generated::gpio::kRoleCounter);
+static_assert(static_cast<std::uint8_t>(PinRole::rf_send) == generated::gpio::kRoleRfSend);
+static_assert(static_cast<std::uint8_t>(PinRole::rf_receive) == generated::gpio::kRoleRfReceive);
+static_assert(static_cast<std::uint8_t>(PinRole::rf_sensor) == generated::gpio::kRoleRfSensor);
+static_assert(static_cast<std::uint8_t>(PinRole::ir_send) == generated::gpio::kRoleIrSend);
+static_assert(static_cast<std::uint8_t>(PinRole::ir_receive) == generated::gpio::kRoleIrReceive);
 static_assert(static_cast<std::uint8_t>(PinRole::relay) == generated::gpio::kRoleRelay);
 static_assert(static_cast<std::uint8_t>(PinRole::status_led) == generated::gpio::kRoleStatusLed);
 static_assert(static_cast<std::uint8_t>(PinRole::link_led) == generated::gpio::kRoleLinkLed);

@@ -40,7 +40,7 @@ void interrupt(std::uint8_t pin) {
     for (auto& state : slots.states)
         if (state.active && state.configuration.pin.value() == pin)
             detail::record(state, now,
-                state.configuration.level_filter &&
+                (state.configuration.level_filter || state.configuration.raw) &&
                     bflb_gpio_read(bflb_device_get_by_name("gpio"), pin));
 }
 } // namespace
@@ -87,6 +87,11 @@ Result open(const Configuration& config, Handle& handle) {
 Result window(Handle handle, const Window& config) {
     Guard guard;
     return detail::window(slots.find(handle), config);
+}
+
+Result raw_view(Handle handle, std::uint16_t consumed, RawView& output) {
+    Guard guard;
+    return detail::raw_view(slots.find(handle), consumed, output);
 }
 
 Result snapshot(Handle handle, Snapshot& snapshot) {

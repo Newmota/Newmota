@@ -101,6 +101,11 @@ CANONICAL_ROLES = {
     "adc-joystick": 41,
     "adc-ph": 42,
     "adc-mq": 43,
+    "rf-send": 44,
+    "rf-receive": 45,
+    "rf-sensor": 46,
+    "ir-send": 47,
+    "ir-receive": 48,
 }
 MODIFIER_BITS = {
     "inverted": 1 << 0,

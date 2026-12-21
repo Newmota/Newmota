@@ -50,6 +50,7 @@ enum class PwmOutputOwner : std::uint16_t {
     display = 2U,
     status_led = 3U,
     berry = 4U,
+    infrared = 5U,
 };
 
 /** @brief Stable logical owner and instance identity supplied by a service. */

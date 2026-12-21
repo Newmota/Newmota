@@ -118,6 +118,23 @@ implementation and qualification work is complete:
   SO73 Action messages. SO1/SO40 hold modifiers, extended SO13 escape, reset and six-press
   Wi-Fi actions remain open. The native 2 ms AC pulse detector selected by values ending in 9 remains open; those values
   are explicitly rejected. Cooperative probes can be delayed by blocking application work.
+- [Infrared remotes](src/app/drivers/gpio/README.md#infrared-remotes) support NEC and Samsung
+  32-bit codes, Sony SIRC at 12, 15 and 20 bits, and raw timings. Other protocols, HVAC,
+  file overrides and native IR peripherals remain open. Newmota requires the selected
+  transmit channel to exist, reports the receive channel and adds `IrReceiveEnable`.
+  Carrier timing and receiver operation still need hardware qualification.
+- [RF remotes](src/app/drivers/gpio/README.md#rf-remotes) (`USE_RC_SWITCH`) support the fixed-code
+  protocols 1, 2, 4, 5, 6, 8, 17 and 26 with Tasmota's numbers. The other protocols of its
+  library, the serial RF bridge and rolling codes remain open. `RfSend` allows up to 20
+  transmissions, 150 ms per frame and 1.5 s in total, and answers `Busy` while repeats are pending.
+  Malformed numbers, unknown JSON fields and `RfTimeOut` values below 10 are command errors.
+  `RfProtocol 0` stays set after a restart, where Tasmota enables all protocols again.
+  `RfReceived` has no `Time` field. Beken, BL602 and BL702 only transmit, as they have no both-edge
+  interrupt. Operation still needs hardware qualification.
+- The [Alecto V2 receiver](src/app/drivers/gpio/README.md#alecto-v2) (`USE_RF_SENSOR`) reports one
+  outdoor station with Tasmota's fields and wind factor. It captures edges in the background, where
+  Tasmota blocks while it samples a signal. Theo V2 sensors remain open. Beken, BL602 and BL702
+  cannot receive. Operation still needs hardware qualification.
 - Pulse counters (`USE_COUNTER`) keep Tasmota's commands, `COUNTER` fields and Berry functions.
   As in Tasmota, changed values are saved at local midnight and before a restart or deep sleep.
   Tasmota also keeps the live count in RTC memory across a crash; Newmota does not, so a crash, like

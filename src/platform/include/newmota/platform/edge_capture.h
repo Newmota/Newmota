@@ -16,12 +16,43 @@
 #pragma once
 #include "newmota/platform/gpio.h"
 #include <cstdint>
+#include <cstdlib>
 
 namespace newmota::platform::edge_capture {
 /** @brief Native capture outcomes; failed cleanup retains ownership until restart. */
 enum class Result : std::uint8_t { success, invalid_argument, unsupported, busy, failed };
 /** @brief Signal transition counted by a native capture slot. */
 enum class Edge : std::uint8_t { rising, falling, both };
+
+/** @brief Storage owned by one raw input until close. Only the native adapter changes it. */
+struct RawBuffer {
+    std::uint16_t* samples{};
+    std::uint16_t mask{}, head{}, count{};
+    bool first_high{}, seen{}, lost{};
+};
+
+/** @brief Read-only until the next handoff. Samples alternate levels and saturate at 65535 us. */
+struct RawView {
+    const std::uint16_t* samples{};
+    std::uint16_t mask{}, head{}, count{};
+    bool first_high{}, lost{};
+    std::uint64_t last_edge_us{};
+
+    /** @brief Duration at a zero-based offset below count. */
+    std::uint16_t operator[](unsigned offset) const { return samples[(head + offset) & mask]; }
+
+    /** @brief Level during a duration, or the current level at offset count. */
+    bool high(unsigned offset) const { return first_high != ((offset & 1U) != 0); }
+};
+
+#if defined(ESP_PLATFORM)
+/** @brief Allocates ISR-accessible internal memory, released with free(). */
+std::uint16_t* allocate_samples(std::uint16_t capacity);
+#else
+inline std::uint16_t* allocate_samples(std::uint16_t capacity) {
+    return static_cast<std::uint16_t*>(std::malloc(capacity * sizeof(std::uint16_t)));
+}
+#endif
 
 /** @brief Pin and timing policy for one exclusive native input capture. */
 struct Configuration {
@@ -38,6 +69,14 @@ struct Configuration {
     bool count_rising{};
     std::uint32_t minimum_low_us{};
     std::uint32_t minimum_high_us{};
+    RawBuffer* raw{}; ///< Optional unfiltered both-edge ring in interrupt-accessible RAM.
+
+    /** @brief Raw capture needs every transition and a power-of-two capacity. */
+    bool valid_raw() const {
+        return !raw ||
+               (edge == Edge::both && !level_filter && !minimum_interval_us && raw->samples &&
+                   raw->mask && raw->mask != UINT16_MAX && !(raw->mask & (raw->mask + 1U)));
+    }
 };
 
 /** @brief Generation-safe native capture slot identifier. */
@@ -93,6 +132,10 @@ Result open(const Configuration& configuration, Handle& handle);
  * @return success when the handle is active, otherwise invalid_argument.
  */
 Result snapshot(Handle handle, Snapshot& output);
+/** @brief Releases a consumed prefix and borrows remaining durations under the IRQ guard.
+ * Pass UINT16_MAX to discard all data and restart at the next edge.
+ */
+Result raw_view(Handle handle, std::uint16_t consumed, RawView& output);
 /** @brief Disables capture and completes callback cleanup before returning success.
  * @param handle Open capture slot.
  * @return success when native resources are released; failure retains the slot.

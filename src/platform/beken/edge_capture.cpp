@@ -76,6 +76,11 @@ Result window(Handle handle, const Window& config) {
     return detail::window(slots.find(handle), config);
 }
 
+Result raw_view(Handle handle, std::uint16_t consumed, RawView& output) {
+    Guard guard;
+    return detail::raw_view(slots.find(handle), consumed, output);
+}
+
 Result snapshot(Handle handle, Snapshot& snapshot) {
     Guard guard;
     auto* state = slots.find(handle);

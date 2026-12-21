@@ -41,6 +41,12 @@
 #if USE_BLE_SENSORS
 #include "drivers/sensors/ble_sensors.h"
 #endif
+#if USE_RC_SWITCH
+#include "drivers/gpio/rc_switch.h"
+#endif
+#if USE_IR_FULL || USE_IR_SMALL
+#include "drivers/gpio/infrared.h"
+#endif
 #if USE_COUNTER
 #include "drivers/sensors/counter.h"
 #endif
@@ -899,6 +905,14 @@ extern const char kTimerCommands[];
 extern const char kWifiCommands[];
 } // namespace commands
 
+namespace ir {
+extern const char kIrCommands[];
+}
+
+namespace rc_switch {
+extern const char kRfCommands[];
+}
+
 namespace counter {
 extern const char kCounterCommands[];
 }
@@ -1006,6 +1020,12 @@ constexpr const char* kHelpTables[] = {
     "Upgrade\0"
 #endif
     ,
+#if USE_RC_SWITCH
+    rc_switch::kRfCommands,
+#endif
+#if USE_IR_FULL || USE_IR_SMALL
+    ir::kIrCommands,
+#endif
 #if USE_COUNTER
     counter::kCounterCommands,
 #endif
@@ -1228,6 +1248,16 @@ CommandStatus CommandProcessor::dispatch(const CommandRequest& request, CommandO
             return update_status;
         }
     }
+#endif
+#if USE_RC_SWITCH
+    const auto rf_status = rc_switch::command(request, output);
+    if (rf_status != CommandStatus::unknown)
+        return rf_status;
+#endif
+#if USE_IR_FULL || USE_IR_SMALL
+    const auto ir_status = ir::command(request, output);
+    if (ir_status != CommandStatus::unknown)
+        return ir_status;
 #endif
 #if USE_COUNTER
     const auto counter_status = counter::command(request, output);

@@ -1870,6 +1870,42 @@ canonical = "none"
 modifiers = []
 
 [[function]]
+symbol = "GPIO_IRSEND"
+display = "IRsend"
+instances = 4
+owner = "USE_IR_FULL|USE_IR_SMALL"
+requires = ["output"]
+canonical = "ir-send"
+modifiers = []
+
+[[function]]
+symbol = "GPIO_IRRECV"
+display = "IRrecv"
+instances = 2
+owner = "USE_IR_FULL|USE_IR_SMALL"
+requires = ["input", "interrupt"]
+canonical = "ir-receive"
+modifiers = []
+
+[[function]]
+symbol = "GPIO_RFSEND"
+display = "RFSend"
+instances = 1
+owner = "USE_RC_SWITCH"
+requires = ["output"]
+canonical = "rf-send"
+modifiers = []
+
+[[function]]
+symbol = "GPIO_RFRECV"
+display = "RFrecv"
+instances = 1
+owner = "USE_RC_SWITCH"
+requires = ["input", "interrupt"]
+canonical = "rf-receive"
+modifiers = []
+
+[[function]]
 symbol = "GPIO_DHT11"
 display = "DHT11"
 instances = 1
@@ -2011,6 +2047,15 @@ instances = 1
 owner = "USE_TUYA_MCU"
 requires = ["input"]
 canonical = "none"
+modifiers = []
+
+[[function]]
+symbol = "GPIO_RF_SENSOR"
+display = "RF Sensor"
+instances = 1
+owner = "USE_RF_SENSOR"
+requires = ["input", "interrupt"]
+canonical = "rf-sensor"
 modifiers = []
 
 [[function]]

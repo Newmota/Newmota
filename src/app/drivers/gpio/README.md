@@ -74,3 +74,127 @@ BL602/BL702 support rising or falling hardware capture, but not native CHANGE/bo
 edges. Both HLW CF and CF1 use FALLING in the pinned source and work through that
 route. CHANGE-based zero-cross mappings still reject those targets; software edge
 polarity switching is not advertised as lossless hardware both-edge capture.
+
+## Infrared remotes
+
+Configure `IRsend1`–`IRsend4` (1056–1059) on PWM-capable outputs and
+`IRrecv1`–`IRrecv2` (1088–1089) on active-low demodulator inputs, then restart.
+Either direction can run alone. RX requires both-edge interrupts, available on
+ESP-IDF, Pico, AmebaD and BL616/BL618DG. Beken, BL602 and BL702 support TX only.
+The transmitter requests a hardware PWM carrier for each send. A missing route or
+busy resource fails the send. Carrier and edge timing still need hardware checks.
+
+```text
+IRSend {"Protocol":"NEC","Bits":32,"Data":"0x4BB640BF","Channel":3,"Repeat":2}
+IRSend {"Protocol":"SAMSUNG","Bits":32,"Data":"0xE0E09966"}
+IRSend {"Protocol":"SONY","Bits":12,"Data":"0x750"}
+IRSend 38000,9000,2250,560
+IRSend {"RawData":"+9000-2250+560","Frequency":38000,"Channel":3}
+IrReceiveEnable OFF
+```
+
+- `Channel` defaults to 1. If only output 3 exists, specify 3. CSV always uses output 1.
+- `Data` accepts decimal or hexadecimal in transmission order, most significant bit
+  first. Alternatively use `DataLSB` with the bits reversed within each byte.
+  NEC and Samsung use 32 bits at 38 kHz. Sony SIRC uses 12, 15 or 20 bits at 40 kHz.
+- `Repeat` counts extra transmissions. `IRSend3` requests at least three transmissions.
+  Sony always sends at least three. NEC uses short repeats. `Done` acknowledges the
+  first frame. Further sends return `Busy` until the last repeat. Both receivers
+  ignore local transmissions. The application loop schedules repeats and can extend gaps.
+- Raw sends take a frequency in Hz (20000–60000, JSON default 38000) and up to 255
+  alternating mark and space durations in µs (100–65530). The last two send examples
+  emit the same NEC repeat. In compact data, `+` starts a mark and `-` starts a space.
+  Letters reuse the first 26 literal durations in order, uppercase for marks and
+  lowercase for spaces. Each send allows up to 20 frames, 150 ms per frame and
+  1.5 s total nominal duration including repeat gaps.
+- Query `IrReceiveEnable` or use `ON`, `OFF` or `TOGGLE`. It controls both inputs
+  and starts enabled after every reboot.
+
+Each input has a 256-duration ring. An 8 ms high gap ends the frame. Overflow
+discards the damaged frame. A short NEC repeat needs a recent valid code on that
+input. Check bytes must match for NEC and Samsung. Other frames can produce
+`Protocol` **UNKNOWN** and a timing `Hash` subject to SO38.
+
+```json
+{"IrReceived":{"Protocol":"NEC","Bits":32,"Data":"0x4BB640BF","DataLSB":"0xD26D02FD","Repeat":0,"Channel":1}}
+```
+
+Reports go to `tele/<topic>/RESULT` or, with SO4 enabled, `tele/<topic>/IRRECEIVED`.
+The Berry hook `ir_received(self, cmd, idx, payload)` receives the same JSON.
+SO29 selects decimal output. In FULL, SO58 adds `RawData` rounded to 5 µs and
+`RawDataInfo`. If timing limits or the 1024-byte report limit prevent complete
+replay, the report contains `RawDataOmitted` instead. To replay a captured code,
+pass the inner object to `IRSend` and choose the output channel. Known protocols
+use their own timings. For unknown codes, set the carrier to match the remote.
+
+## RF remotes
+
+`USE_RC_SWITCH` sends and receives fixed-code remotes using Tasmota protocol numbers.
+Connect an external RF module's **data** pin to the corresponding GPIO. The module
+sets the carrier frequency. Use `RFSend` (1120), `RFrecv` (1152) or both and restart.
+Each function takes one GPIO. These are digital pulse signals. Serial RF Bridge
+commands and rolling codes are outside this driver.
+
+| Command | Behavior |
+| --- | --- |
+| `RfSend 0x501014,24,1,10,350` | Data, bits, protocol, transmissions and pulse length in µs, separated by commas or spaces. Only Data is required. `0` selects a field's default. |
+| `RfSend {"Data":"0x501014","Repeat":3}` | The same fields as JSON, with optional `Bits`, `Protocol`, `Repeat` and `Pulse`. |
+| `RfProtocol` | List enabled receive protocols. Set a decimal or hex mask (bit 0 for 1, bit 1 for 2, bit 5 for 6), `A` for all or `0` for none. Bits of unsupported protocols are ignored. |
+| `RfProtocol6 0` | Disable protocol 6. Use `1` to enable it. `OFF` and `ON` work as well. |
+| `RfTimeOut 1000` | Ignore further reports for this many milliseconds, even for a different code. Range 10–65535, default 1000. |
+
+Send nonzero decimal or hex data fitting 1–64 bits. Defaults are 24 bits, protocol 1,
+ten transmissions and the protocol's pulse length. Select the row that matches
+your remote's timing. Protocols 6 and 8 use inverted pulses.
+
+| Protocol | Default pulse (µs) | Pulse range (µs) |
+| --- | ---: | ---: |
+| 1 (Princeton) | 350 | 100–700 |
+| 2 | 650 | 220–700 |
+| 4 | 380 | 367–700 |
+| 5 | 500 | 158–700 |
+| 6 (HT6P20B) | 450 | 100–700 |
+| 8 | 320 | 100–700 |
+| 17 | 500 | 100–700 |
+| 26 | 385 | 130–700 |
+
+A send accepts at most 20 transmissions, 150 ms per frame and 1.5 s total nominal
+airtime. The application waits for the whole send before `Done`, about half a second
+with the defaults. A sync gap of 15 ms or more leaves time for other work: then only
+the first frame runs before `Done`, repeats run one per application pass and another
+send returns `Busy` until the last one. Local RC reception resumes with a fresh
+baseline. The mask and timeout persist in `/.newmota/rf.a` and `/.newmota/rf.b`,
+including an empty mask. They have no effect on transmission. After a firmware
+update, use `RfProtocol A` to include new protocols in a previously saved mask.
+
+Reception needs a sync interval and at least eight bits. Use a repeating remote.
+Protocols 1 and 17 differ only in the pulse lengths of ones and zeros. With both
+enabled, a code of ones only, such as `0xFFFFFF`, is reported as protocol 1.
+A non-retained report goes to `tele/<topic>/RESULT` or `tele/<topic>/RFRECEIVED` with
+`SetOption4 1`. The Berry driver hook `rf_received(self, cmd, idx, payload)` receives
+the same JSON on the next Berry poll. `SetOption28 1` selects decimal data.
+
+```json
+{"RfReceived":{"Data":"0x501014","Bits":24,"Protocol":1,"Pulse":350}}
+```
+
+## Alecto V2
+
+`USE_RF_SENSOR` uses its own `RF Sensor` input (2400). Match the receiver to the
+station's frequency and modulation. Alecto stations commonly use 868 MHz OOK.
+`SensorDriver AlectoV2` (ID 27) reports a single outdoor station in StatusSNS and
+SENSOR. A new report also requests an immediate sensor event. Temperature, humidity
+and dew point use the usual sensor settings. Outdoor temperature stays separate
+from the device's global temperature.
+
+Both 80-bit and 88-bit frames carry wind and gust in km/h and rain in mm. The longer
+frame adds compass direction. Wind uses Tasmota's 1.22 km/h per count pending
+calibration. Rain starts at zero on boot or a station change, adds 0.30 mm per tip
+and clears at local midnight with a valid clock. After 30 minutes without a fresh
+report only the last local `RfReceived` timestamp remains, if known.
+
+Both receivers need both-edge GPIO on ESP-IDF, Pico, AmebaD, BL616 or BL618DG.
+Beken and BL602 support transmission only. Each open receiver allocates 512 bytes
+for 256 durations. Loss of phase or overflow discards the partial capture. A pulse
+outside the Alecto timing ends a frame, so most frames next to noise are still found.
+The RF drivers have no hardware qualification yet.

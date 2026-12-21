@@ -87,6 +87,11 @@ enum class PinRole : std::uint8_t {
     adc_joystick,
     adc_ph,
     adc_mq,
+    rf_send,
+    rf_receive,
+    rf_sensor,
+    ir_send,
+    ir_receive,
 };
 
 enum class PinModifier : std::uint8_t {

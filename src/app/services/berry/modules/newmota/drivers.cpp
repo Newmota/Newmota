@@ -36,7 +36,8 @@ using newmota::BerryDriverWord;
 constexpr std::size_t kHookCount = static_cast<std::size_t>(BerryDriverHook::count);
 constexpr std::array<const char*, kHookCount> kHookNames{"every_50ms", "every_100ms", "every_250ms",
     "every_second", "any_key", "switch_action", "button_pressed", "button_multi_pressed",
-    "set_power_handler", "network_up", "network_down", "audio", "save_before_restart"};
+    "set_power_handler", "network_up", "network_down", "audio", "ir_received", "rf_received",
+    "save_before_restart"};
 constexpr std::array<const char*, 5> kWords{"", "power", "rate", "tx", "rx"};
 constexpr std::uint8_t kTickHooks = 0x0FU;
 // One Power event per output for a Power0 burst, plus room for input events.
@@ -53,6 +54,14 @@ std::array<BerryDriverEvent, kInputCapacity> inputs{};
 std::size_t input_head{};
 std::size_t input_count{};
 std::size_t batch_inputs{}; ///< Inputs this poll may still deliver.
+#if USE_RC_SWITCH
+const char* rf_json{};
+bool rf_pending{};
+#endif
+#if USE_IR_FULL || USE_IR_SMALL
+const char* ir_json{};
+bool ir_pending{};
+#endif
 std::uint8_t pending_ticks{};
 std::uint8_t tick_hooks{}; ///< Tick hooks a driver defined at the last refresh.
 bool refresh_pending{};
@@ -187,7 +196,28 @@ void queue_berry_driver_event(const BerryDriverHook hook, const std::uint32_t id
     inputs[(input_head + input_count++) % inputs.size()] = {hook, cmd, payload, idx};
 }
 
+#if USE_RC_SWITCH
+void queue_berry_rf(const char* json) {
+    rf_json = json;
+    rf_pending = drivers_present();
+}
+#endif
+#if USE_IR_FULL || USE_IR_SMALL
+void queue_berry_ir(const char* json) {
+    ir_json = json;
+    ir_pending = drivers_present();
+}
+#endif
+
 bool berry_drivers_pending() {
+#if USE_RC_SWITCH
+    if (rf_pending)
+        return true;
+#endif
+#if USE_IR_FULL || USE_IR_SMALL
+    if (ir_pending)
+        return true;
+#endif
     return input_count != 0U || network_pending != BerryDriverHook::count || pending_ticks != 0U ||
            refresh_pending;
 }
@@ -212,6 +242,20 @@ bool next_berry_driver_event(BerryDriverEvent& event) {
         --batch_inputs;
         return true;
     }
+#if USE_RC_SWITCH
+    if (rf_pending) {
+        rf_pending = false;
+        event = {BerryDriverHook::rf_received, {}, {}, 0U};
+        return true;
+    }
+#endif
+#if USE_IR_FULL || USE_IR_SMALL
+    if (ir_pending) {
+        ir_pending = false;
+        event = {BerryDriverHook::ir_received, {}, {}, 0U};
+        return true;
+    }
+#endif
     if (network_pending != BerryDriverHook::count) {
         event = {network_pending, {}, {}, 0U};
         network_pending = BerryDriverHook::count;
@@ -281,7 +325,16 @@ int dispatch_berry_driver(bvm* const vm) {
     be_pushvalue(vm, instance);
     be_pushstring(vm, kWords[static_cast<std::size_t>(event->cmd)]);
     be_pushint(vm, static_cast<bint>(static_cast<std::int32_t>(event->idx)));
-    be_pushstring(vm, kWords[static_cast<std::size_t>(event->payload)]);
+    const char* payload = kWords[static_cast<std::size_t>(event->payload)];
+#if USE_RC_SWITCH
+    if (event->hook == BerryDriverHook::rf_received)
+        payload = rf_json;
+#endif
+#if USE_IR_FULL || USE_IR_SMALL
+    if (event->hook == BerryDriverHook::ir_received)
+        payload = ir_json;
+#endif
+    be_pushstring(vm, payload);
     be_call(vm, 4);
     done = be_tobool(vm, function);
     be_return_nil(vm);
@@ -335,6 +388,14 @@ void remove_berry_drivers(bvm* const vm) {
     driver_markers = nullptr;
 #endif
     input_head = input_count = batch_inputs = 0U;
+#if USE_RC_SWITCH
+    rf_pending = false;
+    rf_json = nullptr;
+#endif
+#if USE_IR_FULL || USE_IR_SMALL
+    ir_pending = false;
+    ir_json = nullptr;
+#endif
     pending_ticks = tick_hooks = 0U;
     refresh_pending = false;
     dispatching = false;

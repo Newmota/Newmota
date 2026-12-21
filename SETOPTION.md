@@ -37,12 +37,16 @@ Unless otherwise stated, boolean defaults are `0`.
 | 21 | 0 | Allow the supported primary energy drivers to observe measurements when all logical Power outputs are off. Does not turn an output on. |
 | 24 | 0 | Select pressure units: `0` hPa, `1` mercury units; slot 139 selects which mercury unit. |
 | 26 | 0 | Always number POWER, including a single output: MQTT topics, STATE, command results and the log. |
+| 28 | 0 | With `USE_RC_SWITCH`, select `RfReceived.Data` format. `0` sends a quoted hexadecimal string and `1` sends a decimal number. |
+| 29 | 0 | Select hexadecimal strings with `0` or decimal numbers with `1` for `IrReceived.Data` and `Hash`. Hex reports for known codes also include `DataLSB`. |
 | 31 | 0 | Disable network and MQTT problem blinks on the link LED. |
 | 33 | 5 | Maximum-power protection retry count, when `USE_ENERGY_MAX_POWER` is enabled. With that feature, updates accept `1..250`; other values return the retained value. |
 | 37 | 0 | Bits 0–6 (0–119) reorder the PWM Light channels with Tasmota's permutation; a value that would leave one of the Light's outputs dark keeps the default order, and WS2812 strips use `PixelType`. Bit 128 splits RGB and white power/brightness endpoints on four- or five-channel Lights; slot 68 takes precedence. Takes effect after restart. |
+| 38 | 0 | Minimum raw entry count for unknown infrared frames, including one leading gap. The effective minimum is six. Known codes bypass this threshold. |
 | 39 | 0 | Primary CSE invalid-power retry threshold; also the hardware-total plausibility bandwidth in whole kWh when `USE_ENERGY_COUNTER_FILTER` is enabled. For the filter, `1..127` enables the bandwidth and other values disable it. Primary CSE replaces zero with 128 at startup. |
 | 42 | 90 | Primary energy overtemperature threshold in Celsius (`0..255`), when `USE_ENERGY_OVERTEMP` and an opted-in driver are enabled. |
 | 52 | 0 | Append the timezone offset to valid formatted `Time` command responses. |
+| 58 | 0 | With `USE_IR_FULL`, include compact raw timings in [infrared reports](src/app/drivers/gpio/README.md#infrared-remotes) when the complete waveform fits. |
 | 60 | 0 | Select normal loop sleep instead of dynamic sleep. |
 | 65 | 0 | Keep power-on and brownout resets out of the boot-loop count (Tasmota: disable quick power cycle detection). Takes effect at the next boot. |
 | 68 | 0 | Give each Light channel an independent Power endpoint. Takes effect after restart. |

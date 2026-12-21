@@ -213,6 +213,15 @@
 #endif
 #endif
 
+#if USE_RC_SWITCH
+#include "drivers/gpio/rc_switch.h"
+#endif
+#if USE_IR_FULL || USE_IR_SMALL
+#include "drivers/gpio/infrared.h"
+#endif
+#if USE_RF_SENSOR
+#include "drivers/sensors/alecto.h"
+#endif
 #if USE_EDGE_CAPTURE
 #include "drivers/gpio/edge_capture_service.h"
 #endif
@@ -2052,6 +2061,12 @@ void EnterSafebootOnBootLoop() {
     berry.autostart_lvgl(); // LVGL's autostart needs the panel, so it follows the display.
 #endif
 #endif
+#if USE_RC_SWITCH
+    rc_switch::initialize(hardware_runtime.hardware());
+#endif
+#if USE_IR_FULL || USE_IR_SMALL
+    ir::initialize(hardware_runtime.hardware());
+#endif
 #if USE_COUNTER
     counter::bind(settings, time_service);
 #endif
@@ -2497,6 +2512,35 @@ void EnterSafebootOnBootLoop() {
 #endif
 #if USE_EDGE_CAPTURE
         edges::poll();
+#endif
+#if USE_RC_SWITCH
+        if (const char* event = rc_switch::poll(now, settings)) {
+#if USE_BERRY_DRIVERS
+            queue_berry_rf(event);
+#endif
+#if USE_MQTT
+            if (!mqtt_runtime ||
+                !mqtt_runtime->service.queue_telemetry_event(
+                    settings.mqtt_settings().response_topic ? "RFRECEIVED" : "RESULT", event))
+#endif
+                AddLog(LogLevel::debug, "RF: %s", event);
+        }
+#endif
+#if USE_IR_FULL || USE_IR_SMALL
+        if (const char* event = ir::poll(now, settings)) {
+#if USE_BERRY_DRIVERS
+            queue_berry_ir(event);
+#endif
+#if USE_MQTT
+            if (!mqtt_runtime ||
+                !mqtt_runtime->service.queue_telemetry_event(
+                    settings.mqtt_settings().response_topic ? "IRRECEIVED" : "RESULT", event))
+#endif
+                AddLog(LogLevel::debug, "IR: %s", event);
+        }
+#endif
+#if USE_RF_SENSOR
+        alecto::receive(now, time_service);
 #endif
 #if USE_ENERGY
         energy::service().poll(now);

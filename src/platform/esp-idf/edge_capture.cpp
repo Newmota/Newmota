@@ -59,13 +59,14 @@ portMUX_TYPE capture_lock = portMUX_INITIALIZER_UNLOCKED;
 std::uint32_t generation{1};
 bool service_installed{};
 
-/** @brief Captures integer counters only; protocol work stays on the application task. */
+/** @brief Captures counters and optional raw durations; protocol work stays on the application
+ * task. */
 void IRAM_ATTR interrupt(void* argument) {
     auto& state = *static_cast<State*>(argument);
     const auto now = static_cast<std::uint64_t>(esp_timer_get_time());
     portENTER_CRITICAL_ISR(&capture_lock);
     // The LL read is inline: this handler also runs while the flash cache is off.
-    const bool high = state.configuration.level_filter &&
+    const bool high = (state.configuration.level_filter || state.configuration.raw) &&
                       gpio_ll_get_level(GPIO_LL_GET_HW(0), state.configuration.pin.value()) != 0;
     detail::record(state, now, high);
     portEXIT_CRITICAL_ISR(&capture_lock);
@@ -94,13 +95,19 @@ State* find_locked(Handle handle) {
 }
 } // namespace
 
+std::uint16_t* allocate_samples(std::uint16_t capacity) {
+    return static_cast<std::uint16_t*>(
+        heap_caps_malloc(capacity * sizeof(std::uint16_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+}
+
 std::uint64_t monotonic_microseconds() {
     return static_cast<std::uint64_t>(esp_timer_get_time());
 }
 
 Result open(const Configuration& configuration, Handle& handle) {
     handle = {};
-    if (!configuration.pin.valid() || unsigned(configuration.edge) > unsigned(Edge::both) ||
+    if (!configuration.valid_raw() || !configuration.pin.valid() ||
+        unsigned(configuration.edge) > unsigned(Edge::both) ||
         unsigned(configuration.pull) > unsigned(GpioPull::down) ||
         (configuration.maximum_interval_us &&
             configuration.maximum_interval_us < configuration.minimum_interval_us) ||
@@ -191,6 +198,13 @@ Result open(const Configuration& configuration, Handle& handle) {
 Result window(Handle handle, const Window& config) {
     portENTER_CRITICAL(&capture_lock);
     const auto result = detail::window(find_locked(handle), config);
+    portEXIT_CRITICAL(&capture_lock);
+    return result;
+}
+
+Result raw_view(Handle handle, std::uint16_t consumed, RawView& output) {
+    portENTER_CRITICAL(&capture_lock);
+    const auto result = detail::raw_view(find_locked(handle), consumed, output);
     portEXIT_CRITICAL(&capture_lock);
     return result;
 }

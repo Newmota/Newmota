@@ -10,12 +10,14 @@ not contain serial, HTTP, or MQTT code.
 - Names are case-insensitive and may carry a decimal index, such as `Power1`. A name without
   one runs as index 1, as in Tasmota, so `Power` is `Power1` and `PulseTime 10` sets
   `PulseTime1`. As with Tasmota's `usridx`, only `SSId`, `NtpServer`, `IPAddress`,
-  `StateText`, `SwitchText`, `PulseTime`, `SetOption`, `GPIO` and `EnergyExportActive` tell
+  `StateText`, `SwitchText`, `PulseTime`, `SetOption`, `GPIO`, [`RfProtocol`](../../drivers/gpio/README.md#rf-remotes) and `EnergyExportActive` tell
   the two apart: they list all entries, or act on all, without an index. A command without an
   indexed form ignores the index, as in Tasmota: `TelePeriod5 60` is `TelePeriod 60` and
   `Upgrade1` is `Upgrade`. `Status0` reports everything and any other `Status` index is
   ignored. The unported forms `Module2`, `Fade2`, `Speed2` and `Dimmer` indexes above 3 are
   refused, because they mean something else in Tasmota.
+- [`IRSend`](../../drivers/gpio/README.md#infrared-remotes) uses its index for the minimum
+  transmission count. The JSON `Channel` selects the output. `IrReceiveEnable` controls both inputs.
 - Queries use an empty payload or `?` where the command supports querying.
 - `ON`, `OFF`, `TOGGLE`, `TRUE`, and `FALSE` are accepted where the command expects a state.
 - A line contains at most 16 synchronous commands separated by semicolons.

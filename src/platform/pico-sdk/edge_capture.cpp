@@ -52,8 +52,11 @@ void interrupt() {
         if (pending) {
             gpio_acknowledge_irq(pin, pending);
             // A coalesced pair cannot be reconstructed as two timestamped edges.
-            if (pending == (GPIO_IRQ_EDGE_RISE | GPIO_IRQ_EDGE_FALL))
+            if (pending == (GPIO_IRQ_EDGE_RISE | GPIO_IRQ_EDGE_FALL)) {
                 state.captured.overflow = true;
+                if (state.configuration.raw)
+                    state.configuration.raw->lost = true;
+            }
             detail::record(state, now, gpio_get(pin));
         }
     }
@@ -96,6 +99,11 @@ Result open(const Configuration& config, Handle& handle) {
 Result window(Handle handle, const Window& config) {
     Guard guard;
     return detail::window(slots.find(handle), config);
+}
+
+Result raw_view(Handle handle, std::uint16_t consumed, RawView& output) {
+    Guard guard;
+    return detail::raw_view(slots.find(handle), consumed, output);
 }
 
 Result snapshot(Handle handle, Snapshot& snapshot) {

@@ -42,6 +42,8 @@ enum class BerryDriverHook : std::uint8_t {
     network_up,
     network_down,
     audio,               ///< Tasmota's audio(cmd, idx, payload): I2S power and rate per direction.
+    ir_received,         ///< One IrReceived event, with JSON in payload.
+    rf_received,         ///< One RfReceived event, with JSON in payload.
     save_before_restart, ///< Once when a restart or deep sleep is accepted, before its delay.
     count,
 };
@@ -90,6 +92,10 @@ void observe_berry_audio(bool tx, std::uint32_t tx_rate, bool rx, std::uint32_t 
 /** @brief Queues one input event while any driver is registered; overflow drops it. */
 void queue_berry_driver_event(BerryDriverHook hook, std::uint32_t idx,
     BerryDriverWord cmd = BerryDriverWord::none, BerryDriverWord payload = BerryDriverWord::none);
+/** @brief Defer the latest RF report. Its buffer stays valid until the next report. */
+void queue_berry_rf(const char* json);
+/** @brief Defer the latest IR report. Its buffer stays valid until the next report. */
+void queue_berry_ir(const char* json);
 /** @brief Reports whether a hook call is pending. */
 [[nodiscard]] bool berry_drivers_pending();
 /** @brief Limits the following next_berry_driver_event() calls to the events queued now, so

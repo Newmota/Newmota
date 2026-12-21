@@ -32,6 +32,8 @@ class Driver
   var network_up
   var network_down
   var audio
+  var ir_received
+  var rf_received
 
   def add_cmd(c, f)
     newmota.add_cmd(c, / cmd, idx, payload, payload_json -> f(self, cmd, idx, payload, payload_json))

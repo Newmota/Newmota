@@ -42,7 +42,7 @@ constexpr std::array<SensorDriverDescriptor, NEWMOTA_SENSOR_DRIVER_COUNT> driver
 SensorService service;
 
 // Dashboard change tracking, one mask per web session: bit n is remote device slot n, bit 32 + n
-// is local driver n.
+// is driver n when it has no device slots.
 constexpr std::size_t kViewers = 2;
 constexpr unsigned kLocalDriverBit = 32;
 static_assert(drivers.size() <= 64 - kLocalDriverBit);
@@ -133,8 +133,8 @@ void SensorService::poll(std::uint32_t now) {
         const auto& driver = drivers[index];
         if (settings_.enabled(driver.id)) {
             driver.hooks->poll(now);
-            if (!driver.remote) {
-                // A local driver has no packets: new data for the dashboard is a changed value.
+            if (!has_device_walk(driver)) {
+                // A driver with no device slots uses one change bit, including remote stations.
                 struct Digest {
                     std::uint32_t hash{2166136261U};
                     std::uint16_t readings{};
@@ -146,6 +146,9 @@ void SensorService::poll(std::uint32_t now) {
                         d.hash =
                             (d.hash ^ sensor_series_key(reading.sensor, reading.field)) * 16777619U;
                         d.hash = (d.hash ^ static_cast<std::uint32_t>(reading.value)) * 16777619U;
+                        if (reading.members)
+                            d.hash =
+                                (d.hash ^ sensor_series_key(nullptr, reading.members)) * 16777619U;
                         ++d.readings;
                         return true;
                     },

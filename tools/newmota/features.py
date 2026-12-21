@@ -309,6 +309,8 @@ I2C_SENSOR_FRAME = (
     "app/drivers/i2c/i2c_device_claims.cpp",
 )
 
+IR_SOURCES = ("app/drivers/gpio/infrared.cpp", "app/drivers/gpio/ir_protocol.cpp")
+
 # Optional modules, off unless their profiles name the environment's profile. Extend this
 # registry when a module is added; native adapters translate the resolved requirements only.
 OPTIONAL_FEATURES = {
@@ -1238,6 +1240,41 @@ OPTIONAL_FEATURES = {
     "USE_RX8130": FeatureSpec(("app/drivers/rtc/epson.cpp",), dependencies=("USE_RTC_CHIPS",)),
     # Upstream spells RX8130CE as RX8030; both names select one physical model.
     "USE_RX8030": FeatureSpec((), dependencies=("USE_RX8130",)),
+    "USE_IR_FULL": FeatureSpec(
+        IR_SOURCES, dependencies=("USE_EDGE_CAPTURE", "USE_PWM"), profiles=STANDARD_PROFILES
+    ),
+    "USE_IR_SMALL": FeatureSpec(IR_SOURCES, dependencies=("USE_EDGE_CAPTURE", "USE_PWM")),
+    "USE_RC_SWITCH": FeatureSpec(
+        (
+            "app/drivers/gpio/rc_switch.cpp",
+            "app/drivers/gpio/rc_protocol.cpp",
+            "app/core/storage/driver_settings_file.cpp",
+        ),
+        dependencies=("USE_EDGE_CAPTURE",),
+        profiles=STANDARD_PROFILES,
+    ),
+    "USE_RF_SENSOR": FeatureSpec(
+        ("app/drivers/sensors/alecto.cpp",),
+        sensor=SensorSpec(
+            27,
+            "alecto_driver",
+            "AlectoV2",
+            "Temperature,Humidity,DewPoint,Rain,Wind,Gust,Direction,RfReceived",
+            output_fields=(
+                "Temperature",
+                "Humidity",
+                "DewPoint",
+                "Rain",
+                "Wind",
+                "Gust",
+                "Direction",
+                "RfReceived",
+            ),
+            remote=True,
+        ),
+        dependencies=("USE_EDGE_CAPTURE", "USE_TIME"),
+        profiles=STANDARD_PROFILES,
+    ),
     # Tasmota's xsns_01_counter: pulse counters on up to four pins.
     "USE_COUNTER": FeatureSpec(
         (
@@ -1930,6 +1967,12 @@ def _requirements(
     return tuple(f"src/{source}" for source in sources), tuple(sdk_requirements), native_settings
 
 
+def gpio_both_edges(environment: Environment) -> bool:
+    """The native GPIO adapters that can timestamp both polarities without rearming."""
+
+    return environment.platform != "beken" and environment.sdk_target not in {"bl602", "bl702"}
+
+
 def feature_values(environment: Environment, layout: LayoutFacts | None = None) -> dict[str, bool]:
     """Apply role and profile defaults, explicit overrides, and dependencies."""
 
@@ -2069,6 +2112,8 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
             for name, spec in OPTIONAL_FEATURES.items()
         }
     )
+    if not gpio_both_edges(environment):
+        values["USE_RF_SENSOR"] = False
     tls_client = (
         environment.role == "application"
         and webclient_entropy
@@ -2218,6 +2263,8 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
         raise BuildError("USE_CSI_WEBCAM requires a board with PSRAM for its frame buffers")
     if values["USE_BERRY_IMAGE"] and environment.board_data.get("psram") is None:
         raise BuildError("USE_BERRY_IMAGE requires a board with PSRAM for its image buffers")
+    if values["USE_IR_FULL"] and values["USE_IR_SMALL"]:
+        raise BuildError("USE_IR_FULL and USE_IR_SMALL exclude each other")
     if values["USE_WEBCAM"] and values["USE_CSI_WEBCAM"]:
         raise BuildError("USE_WEBCAM and USE_CSI_WEBCAM exclude each other: one camera per device")
     if values["USE_MATTER"] and environment.chip == "rp2040":
@@ -2498,6 +2545,7 @@ def resolve_features(
             "#pragma once",
             "",
             *(f"#define {name} {1 if enabled else 0}" for name, enabled in assignments),
+            f"#define NEWMOTA_GPIO_BOTH_EDGES {int(gpio_both_edges(environment))}",
             f"#define NEWMOTA_WEB_REQUEST_BODY_SIZE {web_request_body_size}",
             *([f"#define NEWMOTA_PSRAM_MODE {json.dumps(psram_mode)}"] if psram_mode else []),
             *feature_setting_lines(environment.features),

@@ -27,6 +27,8 @@ enum class OwnerKind : std::uint8_t {
     display,
     audio,
     edge_capture,
+    rf_send,
+    ir_send,
     energy,
     /** @brief General device SPI bus-wire and chip-select generations. */
     device_spi,
@@ -48,6 +50,8 @@ struct Owner {
         case OwnerKind::display:
         case OwnerKind::audio:
         case OwnerKind::edge_capture:
+        case OwnerKind::rf_send:
+        case OwnerKind::ir_send:
         case OwnerKind::energy:
         case OwnerKind::device_spi:
         case OwnerKind::adc:

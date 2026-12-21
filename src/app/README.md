@@ -473,7 +473,7 @@ instance, without a limit; `newmota.remove_driver(obj)` removes it. For each eve
 up the method name on every driver, in registration order, as Tasmota does: a class method or
 any member that holds a function, also one assigned after `add_driver()`. It calls the function
 as `f(obj, cmd, idx, payload, raw)` with `raw` nil; `cmd` and `payload` are empty strings except
-for `audio`. Berry ignores unused arguments. Adding a driver twice does nothing. The global `Driver` class is
+for `audio` and the payloads of `rf_received` and `ir_received`. Berry ignores unused arguments. Adding a driver twice does nothing. The global `Driver` class is
 Tasmota's: an instance with one variable per hook, so `d = Driver()`, `d.every_second = def
 (self) ... end` and `newmota.add_driver(d)` work in any order.
 
@@ -486,6 +486,8 @@ Tasmota's: an instance with one variable per hook, so `d = Driver()`, `d.every_s
 | `button_multi_pressed` | Completed one to five presses; not a `SetOption13` immediate press | `count<<8 \| index` |
 | `set_power_handler` | Each Power command, interlock step or group write, changed or not, as Tasmota's SetDevicePower | Bit mask of all Power states after it, bit 0 Power1 |
 | `network_up`, `network_down` | Station or Ethernet address gained or lost | 0 |
+| `ir_received` | With either IR feature, the latest [infrared report](drivers/gpio/README.md#infrared-remotes) as JSON in `payload`, even when MQTT is offline. Read `IrReceived.Channel` for the input number. | 0 |
+| `rf_received` | With `USE_RC_SWITCH`, the latest [RF report](drivers/gpio/README.md#rf-remotes) as JSON in `payload`, even when MQTT is offline | 0 |
 | `audio` | With `USE_I2S`: an I2S direction starts, changes its rate or stops; output stops when it ends, played out, stopped or failed, and while paused. `cmd` `"rate"` comes first on a start or rate change, then `"power"`; `payload` is `"tx"` or `"rx"` | The sample rate for `rate`; 1 on start, 0 on stop for `power` |
 | `save_before_restart` | Once when a restart or deep sleep is accepted (`Restart 1` and `3`, `Reset`, web and URL updates, restarts after settings changes, `DeepSleepTime`), about a second before it, as Tasmota; not for `Restart 99` | 0 |
 

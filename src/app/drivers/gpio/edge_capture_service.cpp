@@ -15,6 +15,7 @@
 
 #include "drivers/gpio/edge_capture_service.h"
 #include "core/hardware/runtime_pin_claims.h"
+#include "newmota/platform/platform.h"
 #include "support/slot_table.h"
 #include <limits>
 
@@ -32,6 +33,7 @@ struct State {
 /** Held from the first open until the last close; a faulted slot keeps it. */
 support::SlotTable<State, 16> states;
 std::uint32_t generation{1};
+std::uint64_t poll_us{};
 
 void release_unused() {
     states.release_unused([](const State& entry) { return entry.active || entry.faulted; });
@@ -49,8 +51,73 @@ runtime_pins::Owner token(std::uint32_t generation) {
 }
 } // namespace
 
+Result RawInput::open(PinId pin, std::uint16_t capacity) {
+    if (ring_.samples)
+        return Result::busy;
+    if (capacity < 2 || (capacity & (capacity - 1U)))
+        return Result::invalid_argument;
+    ring_.samples = native::allocate_samples(capacity);
+    if (!ring_.samples)
+        return Result::busy;
+    ring_.mask = capacity - 1U;
+    Configuration config{pin, native::Edge::both};
+    config.raw = &ring_;
+    const auto result = edges::open(config, handle_);
+    if (result != Result::success && result != Result::failed) {
+        std::free(ring_.samples);
+        ring_ = {};
+    }
+    return result;
+}
+
+RawView RawInput::read(std::uint16_t consumed) {
+    RawView view{};
+    if (auto* entry = state(handle_); entry && !entry->faulted)
+        (void)native::raw_view(entry->native_handle, consumed, view);
+    return view;
+}
+
+void RawInput::discard() {
+    if (*this)
+        (void)read(UINT16_MAX);
+}
+
+void RawInput::close() {
+    if (!*this)
+        return;
+    if (edges::close(handle_) == Result::success) {
+        std::free(ring_.samples);
+        ring_ = {};
+    }
+    handle_ = {};
+}
+
 void poll() {
-    (void)native::monotonic_microseconds();
+    poll_us = native::monotonic_microseconds();
+}
+
+bool idle_low(const RawView& view, std::uint32_t minimum_us) {
+    return idle_level(view, false, minimum_us);
+}
+
+bool idle_level(const RawView& view, bool high, std::uint32_t minimum_us) {
+    // An edge between the handoff and a later clock read could otherwise look like idle.
+    return view.high(view.count) == high && poll_us >= view.last_edge_us &&
+           poll_us - view.last_edge_us >= minimum_us;
+}
+
+void hold(std::uint32_t microseconds) {
+    constexpr std::uint32_t step = 1500;
+    if (microseconds > step) {
+        // The clock absorbs the interrupts and tasks that run between two steps.
+        const auto end = native::monotonic_microseconds() + microseconds;
+        while (microseconds > step) {
+            platform::delay_microseconds(step);
+            const auto now = native::monotonic_microseconds();
+            microseconds = now < end ? static_cast<std::uint32_t>(end - now) : 0;
+        }
+    }
+    platform::delay_microseconds(microseconds);
 }
 
 Result open(const Configuration& configuration, Handle& handle) {
