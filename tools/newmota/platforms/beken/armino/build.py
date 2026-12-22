@@ -38,6 +38,7 @@ from newmota.host import (
 )
 from newmota.model import (
     ROOT,
+    ApplicationUpdate,
     Artifact,
     BoardDefinition,
     BuildContext,
@@ -52,11 +53,12 @@ from newmota.model import (
 from newmota.package import LayoutFacts
 from newmota.platforms.beken.armino.images import (
     load_ota_keys,
+    package_armino,
     partition_table,
     resolve_layout,
     validate_images,
 )
-from newmota.sizes import check_slot_fit, linker_ram_usage
+from newmota.sizes import application_update, check_slot_fit, linker_ram_usage
 
 NATIVE_SOURCE = ROOT / "src" / "platform" / "beken" / "armino"
 # Remove together with its use in _sources() once BK7258 has a platform layer: until then only
@@ -155,6 +157,8 @@ class ArminoAdapter(PlatformAdapter):
         # The SDK names the CP image after the chip and the AP image after chip and suffix.
         self.cp = self.output / target
         self.ap = self.output / f"{target}_ap"
+        self.factory_image = self.output / "package" / "all-app.bin"
+        self.ota_image = self.output / "package" / "app_pack.rbl"
         self.command: list[str] = []
         self.environment: dict[str, str] = {}
 
@@ -306,8 +310,8 @@ class ArminoAdapter(PlatformAdapter):
                 for image in (self.ap, self.cp)
                 for suffix, role in (("elf", "debug"), ("map", "debug"), ("bin", "native"))
             ),
-            Artifact(self.output / "package" / "all-app.bin", "factory-image"),
-            Artifact(self.output / "package" / "app_pack.rbl", "ota-image"),
+            Artifact(self.factory_image, "factory-image"),
+            Artifact(self.ota_image, "ota-image"),
         )
 
     def ram_usage(self) -> tuple[MemoryUsage, ...]:
@@ -322,19 +326,31 @@ class ArminoAdapter(PlatformAdapter):
             for image, name in ((self.ap, "app"), (self.cp, "cp"))
         )
 
-    def package(self) -> PackageResult:
-        """Validate the SDK's images; no flashable package exists without a programmer."""
-
-        package = self.output / "package"
+    def _validate_images(self) -> None:
         validate_images(
-            (package / "all-app.bin").read_bytes(),
-            (package / "app_pack.rbl").read_bytes(),
+            self.factory_image.read_bytes(),
+            self.ota_image.read_bytes(),
             (self.cp / "app.bin").read_bytes(),
             (self.ap / "app.bin").read_bytes(),
             self._layout(),
             load_ota_keys(self.context.environment),
         )
-        return PackageResult.unqualified()
+
+    def build_application(self) -> None:
+        """Build everything: the OTA image holds both SDK images."""
+
+        self.build()
+
+    def application_update(self) -> ApplicationUpdate:
+        """Describe the OTA image, which the bootloader installs over both code regions."""
+
+        self._validate_images()
+        ota = self._layout().region("ota")
+        return application_update(self.ota_image, "Beken OTA", "ota", ota.offset, ota.size)
+
+    def package(self) -> PackageResult:
+        self._validate_images()
+        return package_armino(self.context, self._layout(), self.factory_image, self.ota_image)
 
 
 def native_requirements(

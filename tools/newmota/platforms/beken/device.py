@@ -7,7 +7,7 @@ import json
 import os
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as package_version
 from pathlib import Path
@@ -52,8 +52,8 @@ def _normalized_chip(value: object) -> str:
     return "".join(character for character in str(value).lower() if character.isalnum())
 
 
-def _serial_class() -> type[Any]:
-    sdk = load_sdk_version("beken")
+def _serial_class(sdk_key: str = "beken") -> type[Any]:
+    sdk = load_sdk_version(sdk_key)
     if sdk.programmer != PROGRAMMER_PACKAGE:
         raise DeviceError(
             f"Beken SDK pin selects {sdk.programmer!r}, expected {PROGRAMMER_PACKAGE!r}"
@@ -108,8 +108,14 @@ def _program(
 
 
 @contextmanager
-def _connected(port: str, baud: int | None) -> Iterator[Any]:
-    serial_class = _serial_class()
+def _connected(
+    port: str,
+    baud: int | None,
+    serial_class: type[Any] | None = None,
+    repeat_reset: bool = False,
+) -> Iterator[Any]:
+    if serial_class is None:
+        serial_class = _serial_class()
     device = serial_class(port, baudrate=baud or DEFAULT_BAUD)
     device.info = _log_info
     device.warn = _log_warning
@@ -128,6 +134,8 @@ def _connected(port: str, baud: int | None) -> Iterator[Any]:
             notice(
                 f"Beken: no answer. Reset the chip now: {RESET_HINT} ({round(remaining)} s left)"
             )
+            if repeat_reset:
+                device.hw_reset()
         device.connect()
         notice("Beken: bootloader connected")
     except Exception as error:
@@ -410,8 +418,13 @@ class BekenFlasher(DeviceAdapter):
     platform_name = "Beken"
     default_monitor_baud = DEFAULT_MONITOR_BAUD
 
+    def _open(self, port: str, baud: int | None) -> AbstractContextManager[Any]:
+        """Connect for the operations that every Beken SDK shares: probe and backup."""
+
+        return _connected(port, baud)
+
     def probe(self, environment: Environment, port: str, baud: int | None) -> ProbeResult:
-        with _connected(port, baud) as device:
+        with self._open(port, baud) as device:
             return self._probe_connected(device, environment, port)
 
     @staticmethod
@@ -473,7 +486,7 @@ class BekenFlasher(DeviceAdapter):
                 raise DeviceError(f"refusing to overwrite backup path: {candidate}")
         output.parent.mkdir(parents=True, exist_ok=True)
         try:
-            with _connected(port, baud) as device, temporary.open("wb") as stream:
+            with self._open(port, baud) as device, temporary.open("wb") as stream:
                 probe = self._probe_connected(device, environment, port)
                 progress = Progress("Reading flash", probe.flash_bytes)
                 for chunk in device.flash_read(0, probe.flash_bytes, crc_check=True):

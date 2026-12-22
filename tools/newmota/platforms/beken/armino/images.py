@@ -3,12 +3,24 @@
 from __future__ import annotations
 
 import binascii
+import json
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from newmota.host import SdkVersion, load_toml
-from newmota.model import ROOT, BuildError, Environment
-from newmota.package import LayoutFacts, LayoutRegion, write_layout_facts
+from newmota.factory_package import write_factory_package
+from newmota.host import SdkVersion, load_toml, sha256, source_state
+from newmota.model import ROOT, Artifact, BuildContext, BuildError, Environment, PackageResult
+from newmota.package import (
+    PACKAGE_SCHEMA,
+    LayoutFacts,
+    LayoutRegion,
+    _artifact,
+    create_filesystem_image,
+    load_package,
+    package_manifest_path,
+    write_layout_facts,
+)
 from newmota.platforms.beken.codec import (
     RBL_SERIALIZED_SIZE,
     BekenRblHeader,
@@ -45,6 +57,13 @@ PARTITIONS = {
     "rf": NativePartition("sys_rf", "data", "vendor-metadata"),
     "net": NativePartition("sys_net", "data", "vendor-metadata"),
 }
+
+
+# The SDK appends the partition table to the bootloader, so a factory flash writes both. Every
+# other region is preserved.
+FACTORY_REGIONS = ("bootloader", "cp", "application", "filesystem")
+# The bootloader unpacks the image from here over cp and application.
+UPDATE_REGIONS = ("ota",)
 
 
 @dataclass(frozen=True)
@@ -108,7 +127,7 @@ def resolve_layout(environment: Environment, sdk: SdkVersion, work_dir: Path) ->
             erase_size=int(document["erase_size"]),
             regions=tuple(regions),
             overlaps=(),
-            application_update_reach=("ota",),
+            application_update_reach=UPDATE_REGIONS,
             settings_filesystem_preserved=True,
             source_files=(path.relative_to(ROOT),),
             destination=work_dir / "config" / "layout_facts.json",
@@ -182,3 +201,139 @@ def validate_images(
         wrapped = factory[region.offset : region.offset + len(padded) // 32 * 34]
         if crc_unwrap(wrapped, len(padded)) != padded:
             raise ArminoLayoutError(f"factory image does not hold the linked {region.name} image")
+
+
+def package_armino(
+    context: BuildContext, layout: LayoutFacts, factory_image: Path, ota_image: Path
+) -> PackageResult:
+    """Package the SDK's validated factory and OTA images with a fresh LittleFS image."""
+
+    item = context.environment
+    filesystem = layout.region("filesystem")
+    ota = layout.region("ota")
+    staging = context.work_dir / "package-staging"
+    if staging.exists():
+        shutil.rmtree(staging)
+    (staging / "factory").mkdir(parents=True)
+    (staging / "ota").mkdir()
+    firmware = Path(shutil.copy2(factory_image, staging / "factory" / "firmware.bin"))
+    littlefs = staging / "factory" / "littlefs.bin"
+    create_filesystem_image(littlefs, filesystem.size, item.filesystem)
+    update = Path(shutil.copy2(ota_image, staging / "ota" / "application.rbl"))
+
+    layout_metadata = {
+        **layout.metadata(),
+        "file": str(layout.manifest.relative_to(ROOT)),
+        "sha256": sha256(layout.manifest),
+    }
+    manifest: dict[str, object] = {
+        "schema": PACKAGE_SCHEMA,
+        "product": "newmota",
+        "version": context.version,
+        "source": source_state(),
+        "target": {
+            "environment": item.name,
+            "board": item.board,
+            "chip": item.chip,
+            "platform": item.platform,
+            "profile": item.profile,
+            "language": item.language,
+            "flash_bytes": item.flash_kb * 1024,
+            "psram_bytes": item.psram_kb * 1024 if item.psram_kb is not None else None,
+            "console": item.console,
+            "sdk_target": item.sdk_target,
+            "role": item.role,
+            "safeboot": item.safeboot,
+        },
+        "sdk": {
+            "name": context.sdk.name,
+            "version": context.sdk.version,
+            "revision": context.sdk.revision,
+            "programmer": context.sdk.programmer,
+            "programmer_version": context.sdk.programmer_version,
+            "programmer_status": context.sdk.programmer_status,
+            "programmer_sha256": context.sdk.programmer_sha256,
+        },
+        "host_tools": {"bk7231tools": context.sdk.programmer_version},
+        "configuration": {
+            "environment": item.configuration_provenance(),
+            "identity": context.native_config.identity,
+            "features": context.features.identity,
+            "hardware": context.hardware.identity,
+            "layout": layout_metadata,
+        },
+        "layout": layout_metadata,
+        "qualification": {
+            "factory": "armino-bk7231tools-raw",
+            "safeboot": "not-applicable",
+            "ota": "armino-rbl",
+            "deployment": "unqualified",
+        },
+        "flashable": True,
+        "deployable": False,
+        "signing": {"status": "unsigned-development"},
+        "ota": {
+            "status": "armino-rbl",
+            "artifacts": [
+                {
+                    "role": "application-update",
+                    "format": "rbl",
+                    "path": str(update.relative_to(staging)),
+                    "offset": ota.offset,
+                    "size": update.stat().st_size,
+                    "size_limit": ota.size,
+                }
+            ],
+            "erases": [],
+            "preserves": [
+                region.name
+                for region in layout.regions
+                if region.name not in ("cp", "application", *UPDATE_REGIONS)
+            ],
+        },
+        "flash": {
+            "protocol": "bk7231tools-python",
+            "protocol_version": context.sdk.programmer_version,
+            "before": "hardware-reset-or-manual",
+            "after": "chip-reboot",
+            "preserves": [
+                region.name for region in layout.regions if region.name not in FACTORY_REGIONS
+            ],
+            "components": [
+                {
+                    "name": path.name,
+                    "role": role,
+                    "path": str(path.relative_to(staging)),
+                    "offset": offset,
+                }
+                for path, role, offset in (
+                    (firmware, "factory", 0),
+                    (littlefs, "factory-component", filesystem.offset),
+                )
+            ],
+        },
+        "monitor": {"baud": 115200},
+        "artifacts": [
+            _artifact(staging, firmware, "factory", offset=0),
+            _artifact(staging, littlefs, "factory-component", offset=filesystem.offset),
+            _artifact(
+                staging, update, "application-update", offset=ota.offset, size_limit=ota.size
+            ),
+        ],
+    }
+    (staging / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+    destination = package_manifest_path(item.name, context.version).parent
+    if destination.exists():
+        shutil.rmtree(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    staging.rename(destination)
+    print(f"Firmware package: {(destination / 'manifest.json').relative_to(ROOT)}")
+
+    package = load_package(destination / "manifest.json")
+    print(f"Factory package: {write_factory_package(package).relative_to(ROOT)}")
+    artifacts = tuple(
+        Artifact(package.file(str(record["path"])), str(record["role"]))
+        for record in package.data["artifacts"]
+    )
+    return PackageResult(status="flashable", flashable=True, deployable=False, artifacts=artifacts)

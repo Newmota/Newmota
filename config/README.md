@@ -47,7 +47,7 @@ ship with a vendor bootloader names that map with `flash_layout`, which selects
 `<size>-<sdk_target>-<flash_layout>.<ext>`; CB2S, CB3S and CBU use `"tuya"`, so
 `beken/2m-bk7231n-tuya.toml`. WB2S uses the BK7231T Tuya map at
 `beken/2m-bk7231t-tuya.toml`. A planned Beken chip without its own layout has none until it is
-built. Every Beken layout keeps LittleFS outside the update area, and the factory flasher refuses
+built. Every BDK layout keeps LittleFS outside the update area, and the factory flasher refuses
 a module whose RF calibration is not where the layout says.
 
 `beken/8m-bk7258.toml` is for the Armino SDK. It keeps every offset of the SDK's own table, because

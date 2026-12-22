@@ -96,8 +96,8 @@ Pico switches a running Newmota image to BOOTSEL itself; otherwise it repeats "h
 while reconnecting USB" for up to 15 s, and `picotool` shows its own load, verify, and read
 progress. ESP-IDF uses `esptool`'s own connection retries and progress output.
 
-For Beken, `flash`, `flash-monitor`, and both `flash-only` forms install fresh Newmota
-configuration: they initialize LittleFS and remove Newmota's credentials from NET. Native
+For Beken except BK7258, `flash`, `flash-monitor`, and both `flash-only` forms install fresh
+Newmota configuration: they initialize LittleFS and remove Newmota's credentials from NET. Native
 NET vendor records are retained; foreign non-TLV configuration is replaced with an empty
 native table. A damaged native table or insufficient credential space stops the operation
 before any write. Bootloader, RF calibration, device identity, and BLE bonding are preserved.
@@ -107,6 +107,7 @@ Existing packages without the factory NET initialization policy must be rebuilt.
 | --- | --- | --- |
 | AmebaD | 230400 | 115200 |
 | Beken | 1500000 | 115200 |
+| Beken BK7258 | 921600 | 115200 |
 | Bouffalo | 500000 | 2000000 |
 | ESP-IDF | 460800 | 115200 |
 | Pico SDK | Programmer default | 115200 |
@@ -125,6 +126,10 @@ never exceeds 115200; a lower `BAUD` is honored there too.
 - **Beken:** there is no Safeboot. `update` preserves Wi-Fi credentials and the web password
   in NET, but RBL staging may overwrite LittleFS and its other settings/files. Network OTA
   has the same storage limitation.
+- **Beken BK7258:** `flash` writes the bootloader, both firmware images, and a fresh LittleFS;
+  `update` writes only the OTA region, and the bootloader installs the image on the next start.
+  Both keep the SDK settings, RF calibration, and MAC regions, and refuse another chip or flash
+  size. There is no RF calibration check, because the record's format is not confirmed.
 - **Bouffalo:** operations use the pinned `blflashcommand` Python package, so Apple Silicon
   needs no Rosetta. Writes are verified by the loader's SHA-256 check. `flash` passes both
   partition-table copies with variants whose final `lfs` entry reaches each larger flash
@@ -144,6 +149,6 @@ never exceeds 115200; a lower `BAUD` is honored there too.
 | ESP-IDF | Reference |
 | Pico SDK | Factory and application flashing tested on hardware |
 | Beken, Bouffalo, AmebaD | Implemented; not yet tested on hardware |
-| Beken BK7258 (Armino SDK) | Not implemented: the build makes images but no flashable package. It needs `cmake` and `ninja` in `PATH` |
+| Beken BK7258 (Armino SDK) | Implemented; not yet tested on hardware. The build needs `cmake` and `ninja` in `PATH` |
 
 Network OTA and Safeboot recovery are not yet qualified on any platform.

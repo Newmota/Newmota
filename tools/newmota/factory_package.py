@@ -11,6 +11,7 @@ from itertools import pairwise
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from newmota.catalog import load_chips
 from newmota.package import FirmwarePackage, PackageError
 
 FACTORY_FORMAT = "newmota-factory"
@@ -76,7 +77,8 @@ def factory_package_path(package: FirmwarePackage) -> Path:
 
 def _steps(package: FirmwarePackage, flash: dict[str, Any]) -> list[dict[str, Any]]:
     steps: list[dict[str, Any]] = []
-    if package.platform == "beken":
+    # Only the BDK's record format is known, so packages for the other Beken SDK carry no check.
+    if package.platform == "beken" and load_chips()[f"beken/{package.chip}"].sdk_key == "beken":
         rf = [region for region in package.data["layout"]["regions"] if region["name"] == "rf"]
         if len(rf) != 1:
             raise PackageError("Beken package layout has no single RF calibration region")
