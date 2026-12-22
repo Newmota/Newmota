@@ -1,6 +1,6 @@
 # Fast native cross-platform test matrix used by `make test`.
-esp32c2-2m
+esp32c3-4m
 bl602-2m
 cb2s-2m
-bw16-2m
+bw16-4m
 pico2-w
