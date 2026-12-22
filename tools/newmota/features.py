@@ -1241,7 +1241,9 @@ OPTIONAL_FEATURES = {
     # Upstream spells RX8130CE as RX8030; both names select one physical model.
     "USE_RX8030": FeatureSpec((), dependencies=("USE_RX8130",)),
     "USE_IR_FULL": FeatureSpec(
-        IR_SOURCES, dependencies=("USE_EDGE_CAPTURE", "USE_PWM"), profiles=STANDARD_PROFILES
+        (*IR_SOURCES, "app/drivers/gpio/ir_daikin160.cpp"),
+        dependencies=("USE_EDGE_CAPTURE", "USE_PWM"),
+        profiles=STANDARD_PROFILES,
     ),
     "USE_IR_SMALL": FeatureSpec(IR_SOURCES, dependencies=("USE_EDGE_CAPTURE", "USE_PWM")),
     "USE_RC_SWITCH": FeatureSpec(

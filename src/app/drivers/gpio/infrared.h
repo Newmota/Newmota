@@ -24,7 +24,7 @@ namespace ir {
 void initialize(const Hardware& hardware);
 /** @brief Services repeats and returns one received event valid until the next report. */
 const char* poll(std::uint32_t now, const Settings& settings);
-/** @brief Handles IRSend and IrReceiveEnable. */
+/** @brief Handles IRSend, IrReceiveEnable and the FULL-only IRHVAC command. */
 CommandStatus command(const CommandRequest& request, CommandOutput& output);
 } // namespace ir
 } // namespace newmota

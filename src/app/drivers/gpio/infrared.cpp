@@ -18,6 +18,9 @@
 #include "core/message/message.h"
 #include "drivers/gpio/edge_capture_service.h"
 #include "drivers/gpio/ir_protocol.h"
+#if USE_IR_FULL
+#include "drivers/gpio/ir_daikin160.h"
+#endif
 #include "newmota/log.h"
 #include "newmota/platform/platform.h"
 #include "newmota/platform/pwm.h"
@@ -41,6 +44,10 @@ struct Receiver {
     edges::RawInput input;
     std::uint16_t consumed{};
     bool dropping{};
+#if USE_IR_FULL
+    bool daikin_pending{};
+    std::uint8_t daikin_first[daikin160::kFirstBytes]{};
+#endif
     std::uint32_t last_ms{};
     Code previous{};
 };
@@ -51,6 +58,10 @@ struct Transmission {
     unsigned channel{}, frequency{}, remaining{}, period{};
     std::uint64_t next_us{};
     platform::PwmHandle carrier;
+#if USE_IR_FULL
+    bool daikin{};
+    daikin160::State state;
+#endif
 };
 
 PinId pins[4];
@@ -64,6 +75,9 @@ void discard() {
         rx.input.discard();
         rx.consumed = 0;
         rx.previous = {};
+#if USE_IR_FULL
+        rx.daikin_pending = false;
+#endif
         rx.dropping = true;
     }
 }
@@ -85,7 +99,21 @@ bool scalar(std::string_view text, std::uint32_t& result) {
     return parsed.ec == std::errc{} && parsed.ptr == end;
 }
 
-bool parse_json(std::string_view text, Transmission& out) {
+#if USE_IR_FULL
+bool parse_hvac(std::string_view text, Transmission& out, bool& send) {
+    daikin160::Command command;
+    if (!out.state.pack(text, command))
+        return false;
+    out.channel = command.channel;
+    out.frequency = 38000;
+    out.daikin = true;
+    send = command.send;
+    return true;
+}
+#endif
+
+/** @brief Kept out of parse() so its tokens never share the stack with IRHVAC's. */
+[[gnu::noinline]] bool parse_json(std::string_view text, Transmission& out) {
     using namespace support;
     JsonToken tokens[28]{};
     JsonReader json{text, tokens, 28};
@@ -122,14 +150,26 @@ bool parse_json(std::string_view text, Transmission& out) {
     }
     std::uint32_t ch = 1, hz = 38000, extra{}, width{};
     if ((fields[channel] && !json_decimal(json, fields[channel], 4, ch)) || !ch ||
-        (fields[repeat] && !json_decimal(json, fields[repeat], 19, extra)) ||
-        (fields[frequency] && !json_decimal(json, fields[frequency], 60000, hz)))
+        (fields[protocol] && tokens[fields[protocol]].kind != JsonKind::string))
         return false;
     out.channel = ch;
-    out.remaining = extra + 1;
-    if (fields[protocol] && tokens[fields[protocol]].kind != JsonKind::string)
-        return false;
     const auto name = json.text(fields[protocol]);
+#if USE_IR_FULL
+    if (fields[protocol] && ascii_iequals(name, "DAIKIN160")) {
+        // Like Tasmota's path for more than 64 bits: any 20-byte state, sent once.
+        const auto value = fields[data] ? fields[data] : fields[lsb];
+        out.frequency = 38000;
+        out.daikin = true;
+        return value && !fields[frequency] && json_decimal(json, fields[bits], 160, width) &&
+               width >= 153 &&
+               (tokens[value].kind == JsonKind::string || tokens[value].kind == JsonKind::number) &&
+               out.state.parse(json.text(value), !fields[data], width);
+    }
+#endif
+    if ((fields[repeat] && !json_decimal(json, fields[repeat], 19, extra)) ||
+        (fields[frequency] && !json_decimal(json, fields[frequency], 60000, hz)))
+        return false;
+    out.remaining = extra + 1;
     if (!fields[protocol] || ascii_iequals(name, "UNKNOWN")) {
         out.frequency = hz;
         return tokens[fields[raw]].kind == JsonKind::string &&
@@ -153,15 +193,28 @@ bool parse_json(std::string_view text, Transmission& out) {
     return false;
 }
 
-bool parse(const CommandRequest& request, Transmission& out) {
+/** @brief Leaves send false for an IRHVAC that only stores its state, as Tasmota's StoreOnly. */
+bool parse(const CommandRequest& request, Transmission& out, bool hvac, bool& send) {
     auto text = support::trim_ascii(request.payload);
-    if (text.empty() || !request.index || request.index > 20)
+    const unsigned minimum = hvac ? 1 : request.index;
+    if (text.empty() || !minimum || minimum > 20)
         return false;
     out.code = {};
+#if USE_IR_FULL
+    out.daikin = false;
+#endif
     out.period = 0;
     out.remaining = 1;
     out.channel = 1;
-    if (text.front() == '{') {
+    send = true;
+    if (hvac) { // Never set in SMALL.
+#if USE_IR_FULL
+        if (!parse_hvac(text, out, send))
+            return false;
+        if (!send)
+            return true;
+#endif
+    } else if (text.front() == '{') {
         if (!parse_json(text, out))
             return false;
     } else {
@@ -176,7 +229,11 @@ bool parse(const CommandRequest& request, Transmission& out) {
     }
     if (!pins[out.channel - 1].valid() || out.frequency < 20000)
         return false;
-    out.remaining = std::max<unsigned>(request.index, out.remaining);
+#if USE_IR_FULL
+    if (out.daikin)
+        return true;
+#endif
+    out.remaining = std::max(minimum, out.remaining);
     unsigned total{};
     for (unsigned i = 0; i < out.frame.count; ++i)
         total += out.frame.us[i];
@@ -191,10 +248,8 @@ bool gate(bool mark) {
            result.result == platform::PwmResult::success;
 }
 
-/** @brief Use absolute edge deadlines to account for PWM register writes. Leave gaps to poll(). */
-bool send_frame() {
-    const auto start = monotonic_microseconds();
-    auto deadline = start;
+/** @brief Use absolute edge deadlines to account for PWM register writes. */
+bool emit(std::uint64_t deadline) {
     bool ok = true;
     for (unsigned i = 0; ok && i < tx->frame.count; ++i) {
         ok = gate(!(i & 1U));
@@ -205,7 +260,27 @@ bool send_frame() {
         if (ok)
             edges::hold(static_cast<unsigned>(deadline - now));
     }
-    ok = gate(false) && ok;
+    return gate(false) && ok;
+}
+
+bool send_frame() {
+#if USE_IR_FULL
+    if (tx->daikin)
+        tx->state.encode(tx->frame, false);
+#endif
+    const auto start = monotonic_microseconds();
+    bool ok = emit(start);
+#if USE_IR_FULL
+    if (ok && tx->daikin) {
+        // The two sections form one message. Poll latency must not stretch this gap.
+        const auto next = monotonic_microseconds() + daikin160::kGapUs;
+        tx->state.encode(tx->frame, true);
+        const auto now = monotonic_microseconds();
+        if (now < next)
+            edges::hold(static_cast<unsigned>(next - now));
+        ok = emit(next);
+    }
+#endif
     if (ok && --tx->remaining) {
         tx->next_us = start + tx->period;
         if (tx->code.protocol && tx->code.protocol->repeat_space) {
@@ -242,6 +317,25 @@ bool start() {
 }
 
 #if USE_IR_FULL
+/** @brief Adds Tasmota's decoded IRHVAC state after Repeat. */
+bool report_daikin(const daikin160::State& state, unsigned channel, const Settings& settings) {
+    char value[43];
+    state.format(value);
+    const int head = std::snprintf(event, kCapacity,
+        "{\"IrReceived\":{\"Protocol\":\"DAIKIN160\",\"Bits\":160,\"Data\":\"%s\","
+        "\"Repeat\":0,\"IRHVAC\":",
+        value);
+    if (head <= 0 || static_cast<unsigned>(head) >= kCapacity)
+        return false;
+    const unsigned hvac = state.format_hvac(event + head, kCapacity - head);
+    const unsigned size = head + hvac;
+    std::uint8_t raw{};
+    (void)settings.option(58, raw);
+    const int tail = std::snprintf(event + size, kCapacity - size, ",\"Channel\":%u%s}}", channel,
+        raw ? ",\"RawDataOmitted\":true" : "");
+    return hvac && tail > 0 && static_cast<unsigned>(tail) < kCapacity - size;
+}
+
 /** @brief Keep the scalar report intact when a complete raw replay would not fit. */
 void append_raw(unsigned offset, const RawView& frame) {
     constexpr char prefix[] = ",\"RawData\":\"";
@@ -312,6 +406,9 @@ bool receive(Receiver& rx, unsigned channel, std::uint32_t now, const Settings& 
     if (view.lost) {
         rx.dropping = true;
         rx.previous = {};
+#if USE_IR_FULL
+        rx.daikin_pending = false;
+#endif
         return false;
     }
     // After losing phase the first level is unknown until another edge. A quiet
@@ -328,6 +425,27 @@ bool receive(Receiver& rx, unsigned channel, std::uint32_t now, const Settings& 
         const auto frame = next_frame(view, idle, rx.consumed);
         if (!frame.count)
             return false;
+#if USE_IR_FULL
+        if (!rx.dropping) {
+            const bool pending = rx.daikin_pending;
+            const unsigned gap = pending && view.first_high ? view[0] : 0;
+            rx.daikin_pending = false;
+            daikin160::State state;
+            const auto match =
+                daikin160::decode(frame, gap, pending ? rx.daikin_first : nullptr, state);
+            if (match != daikin160::Match::other) {
+                rx.previous = {};
+                rx.daikin_pending = match == daikin160::Match::first;
+                if (rx.daikin_pending)
+                    std::memcpy(rx.daikin_first, state.bytes, sizeof(rx.daikin_first));
+                // Leave the gap at the head of the next read even if it already ended.
+                if (rx.daikin_pending && !view.high(rx.consumed))
+                    --rx.consumed;
+                return match == daikin160::Match::complete &&
+                       report_daikin(state, channel, settings);
+            }
+        }
+#endif
         if (!rx.dropping && report(rx, channel, frame, now, settings))
             return true;
         rx.dropping = false;
@@ -390,19 +508,32 @@ const char* poll(std::uint32_t now, const Settings& settings) {
     return nullptr;
 }
 
-#define NEWMOTA_IR_COMMANDS(X) X(IRSend) X(IrReceiveEnable)
+#if USE_IR_FULL
+#define NEWMOTA_IR_HVAC(X) X(IRHVAC)
+#else
+#define NEWMOTA_IR_HVAC(X)
+#endif
+#define NEWMOTA_IR_COMMANDS(X) X(IRSend) X(IrReceiveEnable) NEWMOTA_IR_HVAC(X)
 NEWMOTA_LISTED_COMMAND_TABLE(IrCommand, kIrCommands, NEWMOTA_IR_COMMANDS);
 
 CommandStatus command(const CommandRequest& request, CommandOutput& output) {
     const auto cmd = find_command<IrCommand>(kIrCommands, request.name);
-    if (cmd == IrCommand::IRSend && tx) {
+#if USE_IR_FULL
+    const bool hvac = cmd == IrCommand::IRHVAC;
+#else
+    constexpr bool hvac = false;
+#endif
+    if ((cmd == IrCommand::IRSend || hvac) && tx) {
+        const auto* name = command_table_name(kIrCommands, cmd);
         if (tx->carrier.valid())
-            return output.write("{\"IRSend\":\"Busy\"}") ? CommandStatus::handled
-                                                         : CommandStatus::failed;
-        if (!parse(request, *tx))
+            return output.format("{\"%s\":\"Busy\"}", name) ? CommandStatus::handled
+                                                            : CommandStatus::failed;
+        bool send{};
+        if (!parse(request, *tx, hvac, send))
             return CommandStatus::invalid;
-        return start() && output.write("{\"IRSend\":\"Done\"}") ? CommandStatus::handled
-                                                                : CommandStatus::failed;
+        return (!send || start()) && output.format("{\"%s\":\"Done\"}", name)
+                   ? CommandStatus::handled
+                   : CommandStatus::failed;
     }
     if (cmd != IrCommand::IrReceiveEnable || !event)
         return CommandStatus::unknown;

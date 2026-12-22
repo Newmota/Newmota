@@ -95,8 +95,9 @@ IrReceiveEnable OFF
 ```
 
 - `Channel` defaults to 1. If only output 3 exists, specify 3. CSV always uses output 1.
-- `Data` accepts decimal or hexadecimal in transmission order, most significant bit
-  first. Alternatively use `DataLSB` with the bits reversed within each byte.
+- For scalar codes, `Data` accepts decimal or hexadecimal in transmission order,
+  most significant bit first. Alternatively use `DataLSB` with the bits reversed
+  within each byte.
   NEC and Samsung use 32 bits at 38 kHz. Sony SIRC uses 12, 15 or 20 bits at 40 kHz.
 - Standard RC5 uses 12 bits at 36 kHz. `Data` contains the toggle bit (`0x800`),
   five address bits and six command bits. The driver adds the two start bits.
@@ -112,8 +113,8 @@ IrReceiveEnable OFF
   alternating mark and space durations in µs (100–65530). The last two send examples
   emit the same NEC repeat. In compact data, `+` starts a mark and `-` starts a space.
   Letters reuse the first 26 literal durations in order, uppercase for marks and
-  lowercase for spaces. Each send allows up to 20 frames, 150 ms per frame and
-  1.5 s total nominal duration including repeat gaps.
+  lowercase for spaces. Raw and scalar sends allow up to 20 frames, 150 ms per
+  frame and 1.5 s total nominal duration including repeat gaps.
 - Query `IrReceiveEnable` or use `ON`, `OFF` or `TOGGLE`. It controls both inputs
   and starts enabled after every reboot.
 
@@ -128,11 +129,72 @@ input. Check bytes must match for NEC and Samsung. Other frames can produce
 
 Reports go to `tele/<topic>/RESULT` or, with SO4 enabled, `tele/<topic>/IRRECEIVED`.
 The Berry hook `ir_received(self, cmd, idx, payload)` receives the same JSON.
-SO29 selects decimal output. In FULL, SO58 adds `RawData` rounded to 5 µs and
-`RawDataInfo`. If timing limits or the 1024-byte report limit prevent complete
-replay, the report contains `RawDataOmitted` instead. To replay a captured code,
-pass the inner object to `IRSend` and choose the output channel. Known protocols
-use their own timings. For unknown codes, set the carrier to match the remote.
+SO29 selects decimal output for scalar codes and hashes. In FULL, SO58 adds
+`RawData` rounded to 5 µs and `RawDataInfo`. If timing limits or the 1024-byte
+report limit prevent complete replay, the report contains `RawDataOmitted`
+instead. To replay a captured code, pass the inner object to `IRSend` and
+choose the output channel. Known protocols use their own timings. For unknown
+codes, set the carrier to match the remote.
+
+### Daikin160 air conditioners
+
+With `USE_IR_FULL`, use `IRHVAC` to send settings or `IRSend` to replay a
+captured state. These two commands send the same power-off message.
+
+```text
+IRHVAC {"Vendor":"DAIKIN160","Power":"Off","Mode":"Cool","Temp":25,"FanSpeed":"Auto","SwingV":"Lowest"}
+IRSend {"Protocol":"DAIKIN160","Bits":160,"Data":"0x11DA27F00D000F11DA2700D3301100001E0A0856"}
+```
+
+`IRHVAC` reads its fields as Tasmota and IRremoteESP8266 do and sends one
+complete state. Each call starts with the defaults below. It never remembers
+the last command or the state received from a remote, so `Incremental` has no effect.
+
+| Field | Accepted values | Default |
+| --- | --- | --- |
+| `Vendor` or `Protocol` | `DAIKIN160` or its number 65. `Protocol` wins when both are present | Required |
+| `Power` | `On`, `1`, `Yes`, `True`, true or a non-zero number switch on. Other text switches off | Off |
+| `Mode` | `Auto`, `Automatic`; `Cool`, `Cooling`; `Heat`, `Heating`; `Dry`, `Drying`, `Dehumidify`; `Fan`, `fan-only`, `fan_only`, `Fan Only`, `FanOnly`. `Off` and `Stop` switch off. Other values select Auto | Off |
+| `Temp` | A number or numeric text, truncated to whole degrees and limited to 10–32 °C | 25 |
+| `Celsius` | `Off` reads `Temp` in °F | On |
+| `FanSpeed` | `Auto`, `Automatic`; `Min`, `Minimum`, `Lowest`; `Low`, `Lo`; `Medium`, `Med`, `Mid`; `High`, `Hi`; `Max`, `Maximum`, `Highest`; or 1–6 for Min, Low, Medium, Med-High, High and Max. `Med-High`, `Quiet` and other values select Auto | Auto |
+| `SwingV` | `Lowest`, `Min`, `Minimum`, `Bottom`, `Down`; `Low`; `Middle`, `Mid`, `Med`, `Medium`, `Centre`; `High`, `Hi`; `Highest`, `Max`, `Maximum`, `Top`, `Up`. `Auto`, `Off` and other values swing automatically | Auto |
+| `StateMode` | `StoreOnly` replies `Done` without sending | Send |
+| `Channel` | A configured output from 1 to 4 | 1 |
+
+Keys and text values ignore case. The first occurrence of a key counts. Other keys,
+such as `Model`, `SwingH`, `Quiet`, `Turbo`, `Econo`, `Light`, `Filter`,
+`Clean`, `Beep`, `Sleep`, `Clock`, `iFeel` and `SensorTemp`, are ignored because
+Daikin160 has no such settings. Invalid JSON, a document of more than 64 JSON tokens
+(31 plain members), another vendor or an invalid `Channel` rejects the command.
+`{"IRHVAC":"Done"}` confirms transmission. Both commands return `Busy` while a send is active.
+
+For `IRSend`, `Data` takes `0x` followed by 40 hex digits in byte order, quoted or
+not, with `Bits` from 153 to 160. The bytes are sent as given, without checks,
+least significant bit first at 38 kHz. `DataLSB` applies Tasmota's reversal for
+long states. That reversal keeps only the first ten bytes, bit-reversed, and mirrors
+them into the second half, so it cannot carry a complete Daikin160 state. As in Tasmota,
+`Repeat` and the command index are ignored and each command sends the state once.
+Each transmission occupies the application loop through both sections and their
+29.65 ms gap, about 270 ms for the example.
+
+The receiver processes the sections separately in the same 256-entry ring. As in
+IRremoteESP8266, timings may differ by 35 percent after adding 50 µs to marks and
+removing it from spaces. One `IrReceived` event follows once both sections arrive
+on the same input with a matching gap and both checksums hold. Other bytes are not
+checked. Sections that do not complete a message produce no event. If the application
+cannot drain the first section before the ring fills, the message is lost. `Data`
+stays hexadecimal regardless of SO29. After `Repeat` the event adds Tasmota's
+decoded `IRHVAC` state:
+
+```json
+{"IrReceived":{"Protocol":"DAIKIN160","Bits":160,"Data":"0x11DA27F00D000F11DA2700D3301100001E0A0856","Repeat":0,"IRHVAC":{"Vendor":"DAIKIN160","Model":-1,"Command":"Control","Mode":"Cool","Power":"Off","Celsius":"On","Temp":25,"FanSpeed":"Auto","SwingV":"Lowest","SwingH":"Off","Quiet":"Off","Turbo":"Off","Econo":"Off","Light":"Off","Filter":"Off","Clean":"Off","Beep":"Off","Sleep":-1,"iFeel":"Off","SensorTemp":null},"Channel":1}}
+```
+
+The decoded fan speed follows IRremoteESP8266 and reads one step higher than sent
+for `Min` and `Low`: they appear as `Low` and `Medium`, and the remote's quiet
+setting appears as `Min`. With SO58 the event includes `RawDataOmitted` because
+both sections together exceed the raw send limit. Replay the state with `IRSend`.
 
 ## RF remotes
 

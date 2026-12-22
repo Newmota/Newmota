@@ -120,7 +120,16 @@ implementation and qualification work is complete:
   are explicitly rejected. Cooperative probes can be delayed by blocking application work.
 - [Infrared remotes](src/app/drivers/gpio/README.md#infrared-remotes) support NEC and Samsung
   32-bit codes, Sony SIRC at 12, 15 and 20 bits, standard 12-bit RC5 and raw timings.
-  RC5X, other protocols, HVAC, file overrides and native IR peripherals remain open.
+  FULL also supports Daikin160: reception with the decoded `IRHVAC` state, `IRSend` of a
+  20-byte state and [`IRHVAC`](src/app/drivers/gpio/README.md#daikin160-air-conditioners).
+  `IRHVAC` keeps no state between calls, so `Incremental` and `StateMode` `SendStore`
+  have no effect and a received state is not remembered. It replies `Done` instead of the
+  state, rejects invalid JSON and documents over 64 tokens, and limits temperatures that
+  Tasmota cannot convert to whole degrees (below 0 or from 256) to 10–32 °C. `IRSend`
+  takes exactly 20 bytes for DAIKIN160, where Tasmota also sends shorter or longer states.
+  Daikin160 sections that do not complete a message produce no event, where Tasmota
+  would report the capture as `UNKNOWN`.
+  RC5X, other protocols, file overrides and native IR peripherals remain open.
   Newmota requires the selected transmit channel to exist, reports the receive channel
   and adds `IrReceiveEnable`.
   Carrier timing and receiver operation still need hardware qualification.
