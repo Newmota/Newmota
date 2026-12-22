@@ -11,7 +11,7 @@ transport. The portable application sees only the interfaces under `include/newm
 | --- | --- | --- |
 | `esp-idf/` | Espressif ESP-IDF; ESP32 reference environments | ESP32-S3 web and console smoke testing; optional descriptor-driven SPI, I2C, EPD, I80, RGB and DSI display transports compile on supported chips; display hardware qualification remains open |
 | `beken/` | Pinned Beken BDK profiles; BK7231N, BK7231T, BK7238, BK7252 and BK7252N | XH-CB3S/BK7238 hardware check now passes: console `WiFiScan` and `WifiTest` work, and the setup SoftAP starts and is operational. Shared scan/AP recovery changes pass the native test matrix but need device qualification; browser onboarding submission and OTA qualification remain open. BK7231T (WB2S), BK7252 and BK7252N have native builds only; bk7231tools 2.1.2 cannot identify BK7252N, so `newmota flash` refuses it |
-| `beken/armino/` | Beken Armino AVDK SMP 3.1; BK7258 | Native entry only: it starts the SDK and logs the Newmota version. Both SDK images (CP for the radio, AP for the application) build natively, with PSRAM off in the AP image. No platform layer yet and not run on hardware; the BDK adapters in `beken/` are not compiled for it |
+| `beken/armino/` | Beken Armino AVDK SMP 3.1; BK7258 | Compile-tested only, not run on hardware. Newmota runs in the SDK's AP image on two cores with PSRAM off; the CP image, which owns the radio, flash and UART0, stays the SDK's own. No network, display, LED strip or audio adapter yet. It shares `filesystem.cpp` and `pwm_timing.h` with the BDK adapters in `beken/` |
 | `bouffalo/` | BouffaloSDK; BL602, BL616, BL618DG | Native build/package and initial hardware smoke: factory write/read-back and boot to setup AP/HTTP listener; LittleFS/settings were unavailable in this trial, and browser UI, recovery, and application-update qualification remain open; BL616/BL618DG application/Safeboot pairs are compile-tested |
 | `amebad/` | Realtek AmebaD; RTL8720DN/BW16 | Latest BW16 log confirms STA/AP, `192.168.4.1`, DHCP, and scan results; onboarding routes and AP restart mode need hardware retest, and MCC scan warnings/client stability remain open |
 | `pico-sdk/` | Raspberry Pi Pico SDK; RP2040/Pico W and RP2350/Pico 2 W | Both targets have positive hardware smoke tests; update and recovery qualification remain open |
@@ -54,6 +54,9 @@ warm-reset paths, cold starts and stable-window clearing still need hardware che
 The boot guard continues to report retention unavailable, so Beken does not reduce a
 boot. The diagnostic count makes no flash writes.
 
+BK7258 keeps the same record in the AP image's no-init SRAM and also reports retention
+unavailable, because nothing shows yet that the bootloader and the CP image leave it alone.
+
 Bouffalo maintains the same diagnostic record in the SDK's no-init SRAM region on
 BL602, BL616 and BL618DG. Unknown resets continue a valid count; deep-sleep wakes
 and invalid records start at 1. The count saturates at 255 and clears after ten
@@ -93,6 +96,7 @@ reported as `Deep Sleep`:
 | --- | --- | --- | --- |
 | ESP-IDF | `esp_deep_sleep_start` with the RTC timer; `USE_BERRY_ULP` adds the ULP wake | No-init RTC memory; nothing on the C2, which has none | Unlimited |
 | Beken | The BDK's deep sleep with its RTC wake from the internal 32 kHz oscillator | Nothing: the only retention register holds the SDK's reset source | 0x1ffff s, about 36 hours |
+| Beken BK7258 | The CP image's forced deep sleep with its RTC wake, requested from the AP image | Nothing | 131,071 s, about 36 hours |
 | Bouffalo | HBN level 0 with the RC 32 kHz RTC; the HBN entry flag marks the wake | Nothing: the HBN registers belong to the SDK and boot ROM | 32-bit ticks, about 36 hours, on BL602/BL702; BL616/BL618DG much longer |
 | AmebaD | KM4 asks the KM0 firmware for deep sleep on the AON timer over IPC | AON backup registers 1, 4 and 5, which the SDK leaves to users | 32-bit milliseconds, about 49 days |
 | Pico | RP2350: POWMAN powers every domain down until its LPOSC alarm. RP2040: all clocks but the RTC's stop until the RTC alarm, then a watchdog reboot | RP2350: POWMAN scratch 0–4. RP2040: uninitialized RAM | Unlimited |
@@ -123,6 +127,32 @@ Unsupported native routes and controllers are rejected before configuration.
 [transport table and pin routes](../app/drivers/display/README.md#transport-support).
 Optional `USE_UNIVERSAL_TOUCH` adds a bounded descriptor compiler and I2C executor
 using the shared bus, with cooperative samples for Berry and LVGL pointer input.
+
+### BK7258 console
+
+The CP image owns UART0 on GPIO10 and GPIO11, the port that also flashes the chip, at 115200 baud.
+Newmota runs in the AP image, so its text and its commands pass through the SDK's log and shell
+channels between the images:
+
+- Output needs nothing special. The SDK's own log lines appear in between.
+- Type `ap_cmd` and a space before each command: `ap_cmd Status 0`. The CP image forwards the
+  rest of the line unchanged. A line without the prefix goes to the CP image's own command line,
+  which knows only SDK commands.
+- A command can have 157 characters. A longer one is dropped.
+
+A template that uses GPIO10 or GPIO11 turns the console off and takes the pads from the CP image.
+
+### BK7258 peripherals
+
+- **PWM:** six outputs at most. Each hardware timer drives two pads, GPIO18/19, 8/9, 24/25, 32/33,
+  34/35, and 36/37, and the SDK gives both the same duty, so only one pad of a pair can be used.
+- **Serial:** GPIO0 (Tx) with GPIO1 (Rx), or GPIO31 (Tx) with GPIO30 (Rx). The SDK connects both
+  pads of a UART, so both must be assigned.
+- **ADC:** GPIO0, 1, 8, 12, 13, 21 to 25, and 28, with the factory calibration. A conversion blocks
+  the main loop while the two images exchange a few messages.
+- **Edge capture:** one edge polarity per pin, with timestamps in steps of about 31 us.
+- **Flash:** the CP image carries out every access and refuses regions that its partition table
+  does not mark as writable.
 
 ### ESP32-P4 random numbers
 

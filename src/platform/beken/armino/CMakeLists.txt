@@ -1,9 +1,70 @@
 # Newmota component of the AP image. The build adapter stages this file as the generated
-# project's ap/CMakeLists.txt and writes newmota.cmake beside it.
+# project's ap/CMakeLists.txt and writes newmota.cmake, which sets the NEWMOTA_* values, beside it.
 include("${CMAKE_CURRENT_LIST_DIR}/newmota.cmake")
+include("${NEWMOTA_FEATURE_DIR}/requirements.cmake")
 
-armino_component_register(SRCS ${NEWMOTA_SOURCES})
+set(newmota_includes
+  ${NEWMOTA_CRYPTO_INCLUDE_DIRS}
+  "${NEWMOTA_ROOT}/src/app"
+  "${NEWMOTA_ROOT}/src/app/include"
+  "${NEWMOTA_ROOT}/src/platform/include"
+  "${NEWMOTA_ROOT}/src/platform/beken"
+  "${NEWMOTA_ROOT}/src/third_party/littlefs"
+  "${NEWMOTA_FEATURE_DIR}"
+  "${NEWMOTA_HARDWARE_DIR}"
+)
+if(NEWMOTA_USE_MQTT)
+  list(APPEND newmota_includes
+    "${NEWMOTA_ROOT}/src/third_party/coremqtt/v2.3.1/include"
+    "${NEWMOTA_ROOT}/src/third_party/coremqtt/v2.3.1/interface"
+  )
+endif()
+if(NEWMOTA_USE_BERRY)
+  list(APPEND newmota_includes
+    "${NEWMOTA_ROOT}/src/third_party/berry/src"
+    "${NEWMOTA_BERRY_GENERATED_DIR}"
+  )
+endif()
 
-# The SDK compiles C++ as gnu++11; the target option follows it, so it wins.
-target_compile_options(${COMPONENT_LIB} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++17>)
-target_compile_definitions(${COMPONENT_LIB} PRIVATE NEWMOTA_VERSION="${NEWMOTA_VERSION}")
+armino_component_register(
+  SRCS ${NEWMOTA_SOURCES}
+  PRIV_INCLUDE_DIRS ${newmota_includes}
+)
+
+target_compile_options(${COMPONENT_LIB} PRIVATE
+  # The SDK compiles C++ as gnu++11; the target option follows it, so it wins.
+  $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++17>
+  $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>
+  $<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>
+)
+target_compile_definitions(${COMPONENT_LIB} PRIVATE
+  ${NEWMOTA_CRYPTO_DEFINES}
+  NEWMOTA=1
+  NEWMOTA_IMAGE_APPLICATION=1
+  NEWMOTA_TARGET_NAME="${NEWMOTA_ENV}"
+  NEWMOTA_CHIP_NAME="${NEWMOTA_CHIP}"
+  NEWMOTA_SDK_VERSION="${NEWMOTA_SDK_VERSION}"
+  NEWMOTA_SDK_REVISION="${NEWMOTA_SDK_REVISION}"
+  NEWMOTA_FRAMEWORK_VERSION="${NEWMOTA_VERSION}"
+  NEWMOTA_BUILD_DATE="${NEWMOTA_BUILD_DATE}"
+  NEWMOTA_BUILD_TIME="${NEWMOTA_BUILD_TIME}"
+  NEWMOTA_FLASH_BYTES=${NEWMOTA_FLASH_BYTES}
+  NEWMOTA_APPLICATION_IMAGE_LIMIT=${NEWMOTA_APPLICATION_IMAGE_LIMIT}
+  # Enable the shared mount implementation and its LittleFS 2.0 disk-version field.
+  NEWMOTA_FILESYSTEM_ENABLED=1
+  LFS_MULTIVERSION
+  NEWMOTA_FILESYSTEM_OFFSET=${NEWMOTA_FILESYSTEM_OFFSET}
+  NEWMOTA_FILESYSTEM_SIZE=${NEWMOTA_FILESYSTEM_SIZE}
+  NEWMOTA_FILESYSTEM_BLOCK_SIZE=4096
+)
+if(NEWMOTA_USE_MQTT)
+  target_compile_definitions(${COMPONENT_LIB} PRIVATE MQTT_DO_NOT_USE_CUSTOM_CONFIG=1)
+endif()
+# Imported BearSSL and Berry intentionally test undefined macros.
+foreach(source IN LISTS NEWMOTA_SOURCES)
+  if(source MATCHES "^${NEWMOTA_ROOT}/src/third_party/(bearssl|berry)/src/")
+    set_property(SOURCE "${source}" APPEND PROPERTY COMPILE_OPTIONS -Wno-undef)
+  endif()
+endforeach()
+
+target_link_libraries(${COMPONENT_LIB} INTERFACE m)

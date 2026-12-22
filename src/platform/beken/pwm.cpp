@@ -10,6 +10,7 @@
 */
 
 #include "newmota/platform/pwm_detail.h"
+#include "pwm_timing.h"
 
 extern "C" {
 #include "include.h"
@@ -46,8 +47,6 @@ constexpr std::size_t kGroupCount =
 #else
     PWM_GROUP_NUM;
 #endif
-constexpr std::uint32_t kPwmClockHz = 26'000'000U;
-constexpr std::uint32_t kMaximumPeriod = kPwmClockHz;
 #if NEWMOTA_BEKEN_PWM_UNITS
 char kPwmDeviceName[] = "pwm";
 #endif
@@ -59,15 +58,6 @@ struct NativeOutput {
     PwmRequest request{};
     PwmEffectiveSettings effective{};
     std::uint16_t duty{};
-};
-
-struct Timing {
-    bool valid{};
-    std::uint32_t period{};
-    std::uint8_t resolution{};
-    PwmFrequency frequency{};
-    std::uint64_t error_numerator{};
-    std::uint64_t error_denominator{1U};
 };
 
 struct PlanEntry {
@@ -137,55 +127,6 @@ std::unique_ptr<NativePlan> g_plan;
     default:
         return false;
     }
-}
-
-void consider_period(const PwmRequest& request, const std::uint32_t period, Timing& selected) {
-    if (period < 2U || period > kMaximumPeriod) {
-        return;
-    }
-    const PwmFrequency frequency{kPwmClockHz, period};
-    if (!pwm_frequency_meets_request(frequency, request)) {
-        return;
-    }
-    const auto target = static_cast<std::uint64_t>(request.frequency_hz) * period;
-    const auto error = kPwmClockHz > target ? kPwmClockHz - target : target - kPwmClockHz;
-    const auto resolution = pwm_resolution_bits(period);
-    if (resolution < request.min_resolution_bits) {
-        return;
-    }
-    const auto error_order =
-        compare_fractions(error, target, selected.error_numerator, selected.error_denominator);
-    const bool better =
-        !selected.valid || error_order < 0 ||
-        (error_order == 0 && (resolution > selected.resolution ||
-                                 (resolution == selected.resolution && period > selected.period)));
-    if (better) {
-        selected = {true, period, resolution, frequency, error, target};
-    }
-}
-
-/** @brief Selects the most accurate accepted 26 MHz period. */
-[[nodiscard]] bool plan_timing(const PwmRequest& request, Timing& selected) {
-    const auto ideal = static_cast<std::uint64_t>(kPwmClockHz) / request.frequency_hz;
-    const auto resolution_floor = pwm_minimum_intervals(request.min_resolution_bits);
-    const auto minimum_period = resolution_floor < 2U ? 2U : resolution_floor;
-    if (ideal < 2U) {
-        consider_period(request, minimum_period, selected);
-        return selected.valid;
-    }
-    if (ideal > kMaximumPeriod) {
-        consider_period(request, kMaximumPeriod, selected);
-        return selected.valid;
-    }
-    if (ideal < minimum_period) {
-        consider_period(request, minimum_period, selected);
-        return selected.valid;
-    }
-    consider_period(request, static_cast<std::uint32_t>(ideal), selected);
-    if (ideal < kMaximumPeriod) {
-        consider_period(request, static_cast<std::uint32_t>(ideal + 1U), selected);
-    }
-    return selected.valid;
 }
 
 [[nodiscard]] std::uint32_t group_control(const std::uint8_t group) {

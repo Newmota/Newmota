@@ -9,13 +9,48 @@
   (at your option) any later version.
 */
 
+#include "newmota/app.h"
+
+#include <cstdint>
+
+extern "C" {
 #include <bk_private/bk_init.h>
 #include <components/log.h>
+#include <driver/flash.h>
+#include <os/os.h>
+
+// Bounds of the C++ constructor list, from init_array_sections.ld.
+extern void (*__init_array_start[])();
+extern void (*__init_array_end[])();
+}
+
+namespace {
+
+// rtos_create_thread() takes bytes. The same size as on the other Beken SDK.
+constexpr std::uint32_t kNewmotaStackSize = 12288U;
+
+/** @brief Runs Newmota in its own AP task, on whichever of the two cores is free. */
+void newmota_task(void*) {
+    // The SDK startup runs no C++ constructors.
+    for (auto constructor = __init_array_start; constructor != __init_array_end; ++constructor) {
+        (*constructor)();
+    }
+    newmota::run();
+}
+
+} // namespace
 
 /** @brief Starts the SDK services of the AP image; the SDK's main task calls this once. */
 int main() {
     bk_init();
-    // The raw form prints at every SDK_LOG_LEVEL.
-    BK_LOG_RAW("Newmota %s\r\n", NEWMOTA_VERSION);
+    // The flash client creates its lock on first use without protection against a second caller,
+    // so it is opened here, before any task can use flash.
+    (void)bk_flash_driver_init();
+    const auto status = rtos_create_thread(
+        nullptr, BEKEN_APPLICATION_PRIORITY, "newmota", newmota_task, kNewmotaStackSize, nullptr);
+    if (status != kNoErr) {
+        // The raw form prints at every SDK_LOG_LEVEL.
+        BK_LOG_RAW("RTM: Newmota task creation failed (%d)\r\n", static_cast<int>(status));
+    }
     return 0;
 }

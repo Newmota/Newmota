@@ -14,6 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from newmota.berry import generate_berry
 from newmota.config import SDK_LOG_LEVEL_VALUES
 from newmota.host import (
     SdkVersion,
@@ -61,9 +62,6 @@ from newmota.platforms.beken.armino.images import (
 from newmota.sizes import application_update, check_slot_fit, linker_ram_usage
 
 NATIVE_SOURCE = ROOT / "src" / "platform" / "beken" / "armino"
-# Remove together with its use in _sources() once BK7258 has a platform layer: until then only
-# the native entry is compiled, not the portable application or the BDK adapters.
-ENTRY_ONLY_UNTIL_PLATFORM_LAYER = True
 
 
 def setup_issue(_chips: list[str]) -> str | None:
@@ -119,6 +117,16 @@ def _write_config(
     write_if_changed(generated, content)
 
 
+def _linker_script(stock: Path, sections: Path) -> str:
+    """Return the SDK's AP linker script with Newmota's sections before the unwind tables."""
+
+    marker = "    .ARM.extab :"
+    text = stock.read_text(encoding="utf-8")
+    if text.count(marker) != 1:
+        raise BuildError(f"{display_path(stock)}: expected one {marker.strip()} section")
+    return text.replace(marker, sections.read_text(encoding="utf-8") + marker)
+
+
 class ArminoAdapter(PlatformAdapter):
     native_config = NativeConfigSpec("beken", "defconfig")
 
@@ -167,10 +175,30 @@ class ArminoAdapter(PlatformAdapter):
             raise BuildError("Armino build requires its resolved layout facts")
         return self.context.layout
 
-    def _sources(self) -> tuple[str, ...]:
-        if ENTRY_ONLY_UNTIL_PLATFORM_LAYER:
-            return ("platform/beken/armino/entry.cpp",)
-        return tuple(self.context.features.sources)
+    def _component_settings(self) -> str:
+        """Render the values that CMakeLists.txt of the AP component reads."""
+
+        context = self.context
+        layout = self._layout()
+        filesystem = layout.region("filesystem")
+        settings = {
+            "ROOT": ROOT,
+            "ENV": context.environment.name,
+            "CHIP": context.environment.chip,
+            "SDK_VERSION": context.sdk.version,
+            "SDK_REVISION": context.sdk.revision,
+            "VERSION": context.version,
+            "BUILD_DATE": context.build_date,
+            "BUILD_TIME": context.build_time,
+            "FEATURE_DIR": context.features.header.parent,
+            "HARDWARE_DIR": context.hardware.header.parent,
+            "BERRY_GENERATED_DIR": context.work_dir / "generated" / "berry",
+            "FLASH_BYTES": layout.flash_bytes,
+            "APPLICATION_IMAGE_LIMIT": layout.region("application").image_budget,
+            "FILESYSTEM_OFFSET": filesystem.offset,
+            "FILESYSTEM_SIZE": filesystem.size,
+        }
+        return "".join(f'set(NEWMOTA_{name} "{value}")\n' for name, value in settings.items())
 
     def prepare(self) -> None:
         # CMakeCache.txt keeps SDK paths, so a checkout/archive switch needs a fresh tree.
@@ -202,10 +230,15 @@ class ArminoAdapter(PlatformAdapter):
         for relative in ("CMakeLists.txt", "pj_config.mk", "cp/CMakeLists.txt", "cp/cp_main.c"):
             copy_if_changed(stock / relative, self.project / relative)
         copy_if_changed(NATIVE_SOURCE / "CMakeLists.txt", self.project / "ap" / "CMakeLists.txt")
-        sources = " ".join(f'"{ROOT / "src" / source}"' for source in self._sources())
+        write_if_changed(self.project / "ap" / "newmota.cmake", self._component_settings())
+        # A script of this name in the project replaces the SDK's own.
+        script = f"{target}_ap_bsp.ld"
         write_if_changed(
-            self.project / "ap" / "newmota.cmake",
-            f'set(NEWMOTA_VERSION "{self.context.version}")\nset(NEWMOTA_SOURCES {sources})\n',
+            self.project / script,
+            _linker_script(
+                self.context.sdk.source / "ap/middleware/soc" / f"{target}_ap" / script,
+                NATIVE_SOURCE / "init_array_sections.ld",
+            ),
         )
 
         partitions = Path("partitions") / target
@@ -270,7 +303,7 @@ class ArminoAdapter(PlatformAdapter):
         ]
 
     def pre_build(self) -> None:
-        """Generate nothing: the native entry uses no Berry or web assets."""
+        generate_berry(self.context)
 
     def build(self) -> None:
         try:
@@ -358,8 +391,24 @@ def native_requirements(
 ) -> tuple[tuple[str, ...], tuple[str, ...], dict[str, str]]:
     """Translate common feature selection into this SDK's sources and settings."""
 
-    del environment, values, layout
-    return ("platform/beken/armino/entry.cpp",), (), {}
+    if layout is None:
+        raise BuildError(f"{environment.name}: Armino requires a flash layout")
+    sources = [
+        "app/core/storage/littlefs_crc.cpp",
+        "app/support/crc32_portable.cpp",
+        "platform/beken/armino/digital_gpio.cpp",
+        "platform/beken/armino/entry.cpp",
+        "platform/beken/armino/flash_access.cpp",
+        "platform/beken/armino/libc_runtime.cpp",
+        "platform/beken/armino/platform.cpp",
+        "platform/beken/filesystem.cpp",
+        "third_party/littlefs/lfs.c",
+    ]
+    if values.get("USE_PWM", False):
+        sources.append("platform/beken/armino/pwm.cpp")
+    if values.get("USE_DEEPSLEEP", False):
+        sources.append("platform/beken/armino/deep_sleep.cpp")
+    return tuple(sources), (), {}
 
 
 def native_target_issue(board: BoardDefinition) -> str | None:

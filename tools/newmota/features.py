@@ -219,6 +219,16 @@ FEATURE_DEPENDENCIES = {
 }
 
 
+# Features that the chip and the role allow, but whose native adapter an SDK does not have yet, with
+# the reason that build errors show. What depends on them is off as well.
+SDK_MISSING_FEATURES: dict[str, dict[str, str]] = {
+    "armino": {
+        "USE_WIFI": "BK7258 has no network adapter yet",
+        "USE_DISPLAY": "BK7258 has no display adapter yet",
+    },
+}
+
+
 @dataclass(frozen=True)
 class SensorSpec:
     """Stable runtime identity and typed telemetry composition for one driver."""
@@ -1793,6 +1803,8 @@ def crypto_selection(
             if environment.platform == "pico"
             else ("src/platform/beken/crypto_random.cpp",)
             if environment.sdk_key == "beken"
+            else ("src/platform/beken/armino/crypto_random.cpp",)
+            if environment.sdk_key == "armino"
             else ("src/platform/bouffalo/crypto_random.cpp",)
             if environment.platform == "bouffalo"
             and values is not None
@@ -1818,7 +1830,10 @@ def _requirements(
                 raise BuildError(f"{feature} requires {name}: {dependency_reason(feature, name)}")
     from newmota.platforms import platform_for_build
 
+    # The two Beken SDKs have separate adapters.
     platform = environment.platform_directory
+    if environment.sdk_key == "armino":
+        platform += "/armino"
     native_sources, sdk_requirements, native_settings = platform_for_build(
         environment
     ).build.native_requirements(environment, values, layout)
@@ -1826,11 +1841,11 @@ def _requirements(
     # ESP-IDF stubs the exception runtime and Beken links libstdc++_nano; these
     # toolchains would otherwise link libstdc++'s throwing helpers. Pico's SDK
     # already provides non-throwing static guards.
-    if environment.platform in {"bouffalo", "amebad", "pico"}:
+    if environment.platform in {"bouffalo", "amebad", "pico"} or environment.sdk_key == "armino":
         sources.append("platform/cxx_runtime.cpp")
     # Without exceptions, libstdc++'s nothrow operator new aborts on failure.
     sources.append("platform/cxx_nothrow_new.cpp")
-    if environment.platform in {"bouffalo", "amebad"}:
+    if environment.platform in {"bouffalo", "amebad"} or environment.sdk_key == "armino":
         sources.append("platform/cxx_guard.cpp")
     for feature, owned in {
         **FEATURE_SOURCES,
@@ -1993,7 +2008,10 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
         and environment.capabilities.get("wifi") is not True
         and environment.capabilities.get("wifi-hosted") is True
     )
-    use_wifi = environment.capabilities.get("wifi") is True or use_hosted
+    missing = SDK_MISSING_FEATURES.get(environment.sdk_key, {})
+    use_wifi = (
+        environment.capabilities.get("wifi") is True or use_hosted
+    ) and "USE_WIFI" not in missing
     webclient_entropy = use_wifi and (
         environment.sdk_key in {"beken", "bouffalo"}
         or (
@@ -2158,18 +2176,18 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
     overrides = environment.features
     if not isinstance(overrides, dict):
         raise BuildError("features must be a mapping of USE_* names to booleans")
-    disabled = set()
+    # As if turned off by hand: what builds on them by default goes too.
+    disabled = set(missing)
+    values.update(dict.fromkeys(missing, False))
     for name, requested in overrides.items():
         if not isinstance(name, str) or name not in values or not name.startswith("USE_"):
             raise BuildError(f"unknown feature '{name}'")
         if name in crypto_flags:
             raise BuildError(f"{name} is selected through crypto, not features")
         enabled = _requested_enabled(name, requested)
-        if enabled and name in CORE_FEATURES and not values[name]:
-            raise BuildError(
-                f"{name} is unavailable for this environment: "
-                f"{unavailable_reason(name, environment.role)}"
-            )
+        if enabled and (name in missing or name in CORE_FEATURES) and not values[name]:
+            reason = _missing_reason(name, missing) or unavailable_reason(name, environment.role)
+            raise BuildError(f"{name} is unavailable for this environment: {reason}")
         values[name] = enabled
         if not enabled:
             disabled.add(name)
@@ -2196,8 +2214,10 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
                 if dependency in disabled:
                     # Name the explicit setting that turned the dependency off.
                     blocker = dependency
-                    while blocker not in overrides:
+                    while blocker not in overrides and blocker not in missing:
                         blocker = next(d for d in FEATURE_DEPENDENCIES[blocker] if d in disabled)
+                    if blocker in missing:
+                        raise BuildError(f"{name} requires {blocker}: {missing[blocker]}")
                     raise BuildError(
                         f"{name} requires {dependency}"
                         + (f", off because {blocker} is" if blocker != dependency else ",")
@@ -2305,6 +2325,15 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
         values[name] for name in ENERGY_INJECT_FEATURES
     )
     return values
+
+
+def _missing_reason(name: str, missing: dict[str, str]) -> str:
+    """Return why the SDK lacks a feature or one that it needs, or '' when it lacks none."""
+
+    if name in missing:
+        return missing[name]
+    reasons = (_missing_reason(needed, missing) for needed in FEATURE_DEPENDENCIES.get(name, ()))
+    return next((reason for reason in reasons if reason), "")
 
 
 def _requested_enabled(name: object, value: object) -> bool:
