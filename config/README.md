@@ -126,7 +126,7 @@ Standard and Extended applications take the `tasmota32` defaults that Newmota im
 | Feature | Default | Notes |
 | --- | --- | --- |
 | `USE_I2C`, `USE_BH1750`, `USE_BME280`, `USE_MCP23008`, `USE_DHT`, `USE_DS18X20` | On for Standard and Extended | Off for Compact; other sensors such as `USE_TC74` are off. [I2C](../src/app/drivers/i2c/README.md), [sensors](../src/app/README.md) |
-| `USE_IR_FULL` | On for Standard and Extended | [Infrared remotes](../src/app/drivers/gpio/README.md#infrared-remotes) with Daikin160 state replay, `IRHVAC` and optional raw reports. TX only on Beken, BL602 and BL702. |
+| `USE_IR_FULL` | On for Standard and Extended | [Infrared remotes](../src/app/drivers/gpio/README.md#infrared-remotes) with Daikin160 and 72-bit Haier AC state replay, `IRHVAC` and optional raw reports. TX only on Beken, BL602 and BL702. |
 | `USE_IR_SMALL` | Off | Scalar and raw `IRSend`, `IrReceiveEnable` and scalar reception. Set `USE_IR_FULL: false` when selecting SMALL. Both variants require PWM and edge capture and are application-only. |
 | `USE_RC_SWITCH` | On for Standard and Extended | Fixed-code RF remotes. TX only on Beken and BL602. [RF commands](../src/app/drivers/gpio/README.md#rf-remotes) |
 | `USE_RF_SENSOR` | On for Standard and Extended with both-edge GPIO | [Alecto V2](../src/app/drivers/gpio/README.md#alecto-v2) outdoor weather reports. Off by default on Beken and BL602. |

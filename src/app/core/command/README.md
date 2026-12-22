@@ -17,8 +17,10 @@ not contain serial, HTTP, or MQTT code.
   ignored. The unported forms `Module2`, `Fade2`, `Speed2` and `Dimmer` indexes above 3 are
   refused, because they mean something else in Tasmota.
 - [`IRSend`](../../drivers/gpio/README.md#infrared-remotes) uses its index for the minimum
-  transmission count, except for Daikin160 states, which are sent once. FULL also supports [`IRHVAC`](../../drivers/gpio/README.md#daikin160-air-conditioners)
-  for one complete Daikin160 state per call. The JSON `Channel` selects the output for both commands.
+  transmission count, except for air conditioner states, which are sent once. FULL also supports
+  `IRHVAC` for one complete [Daikin160](../../drivers/gpio/README.md#daikin160-air-conditioners)
+  or [Haier AC](../../drivers/gpio/README.md#haier-air-conditioners) state per call.
+  The JSON `Channel` selects the output for both commands.
   `IrReceiveEnable` controls both inputs.
 - Queries use an empty payload or `?` where the command supports querying.
 - `ON`, `OFF`, `TOGGLE`, `TRUE`, and `FALSE` are accepted where the command expects a state.

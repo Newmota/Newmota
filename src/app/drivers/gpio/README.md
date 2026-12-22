@@ -134,7 +134,9 @@ SO29 selects decimal output for scalar codes and hashes. In FULL, SO58 adds
 report limit prevent complete replay, the report contains `RawDataOmitted`
 instead. To replay a captured code, pass the inner object to `IRSend` and
 choose the output channel. Known protocols use their own timings. For unknown
-codes, set the carrier to match the remote.
+codes, set the carrier to match the remote. For air conditioners, `IRSend`
+uses the original `Data` bytes and ignores the nested `IRHVAC` object. To
+change the settings, send that nested object to `IRHVAC` with your edits.
 
 ### Daikin160 air conditioners
 
@@ -195,6 +197,42 @@ The decoded fan speed follows IRremoteESP8266 and reads one step higher than sen
 for `Min` and `Low`: they appear as `Low` and `Medium`, and the remote's quiet
 setting appears as `Min`. With SO58 the event includes `RawDataOmitted` because
 both sections together exceed the raw send limit. Replay the state with `IRSend`.
+
+### Haier air conditioners
+
+`USE_IR_FULL` supports the 72-bit `HAIER_AC` protocol (HSU07-HEA03). The
+YRW02, 160-bit and 176-bit variants use different states and are unsupported.
+These commands send the same message.
+
+```text
+IRHVAC {"Vendor":"HAIER_AC","Power":"On","Mode":"Cool","Temp":24,"FanSpeed":"Medium","SwingV":"High","Filter":"On","Sleep":480,"Clock":825}
+IRSend {"Protocol":"HAIER_AC","Bits":72,"Data":"0xA5816D2D2C802040CC"}
+```
+
+`IRHVAC` accepts `HAIER_AC` or 38 as `Vendor` or `Protocol`. It uses the
+[Daikin160 command defaults and aliases](#daikin160-air-conditioners) with
+these Haier settings. Include both `Power` and `Mode` to turn the unit on.
+
+| Field | Haier behavior |
+| --- | --- |
+| `Temp` | Whole degrees, limited to 16–30 °C after any Fahrenheit conversion. |
+| `FanSpeed` | Min and Low select low, Medium selects medium, High and Max select high. Auto and numeric 4 select automatic. |
+| `SwingV` | Off by default. Lowest and Low point down. Middle, High and Highest point up. Auto, Automatic, On, Swing and Upper-Middle select automatic swing. |
+| `Filter` | Controls Health. Defaults to Off. |
+| `Sleep` | A nonnegative number enables sleep. The device stores only an on/off flag. Defaults to −1 (off). |
+| `Clock` | Minutes since midnight. Defaults to 0 and stops at 1439. |
+
+`IRSend` sends the nine bytes once at 38 kHz, most significant bit first
+within each byte. Use 18 hex digits after `0x` and `Bits` from 65 to 72.
+The same long-state rules for `DataLSB`, `Repeat` and command indexes apply
+as for Daikin160. Use `Data` for exact replay.
+
+Reception checks the double header, bit timings, `A5` prefix and additive
+checksum. `IrReceived` includes the hex bytes regardless of SO29. SO58 adds
+the raw timings when they fit. The decoded `IRHVAC` object reports low and
+high fan as Min and Max, up and down as Highest and Lowest, and sleep as
+0 or −1. As in Tasmota, it reports Beep On and omits the clock. Only the
+original bytes preserve the remote's button code and timer fields.
 
 ## RF remotes
 

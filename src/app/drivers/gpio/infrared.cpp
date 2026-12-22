@@ -19,7 +19,7 @@
 #include "drivers/gpio/edge_capture_service.h"
 #include "drivers/gpio/ir_protocol.h"
 #if USE_IR_FULL
-#include "drivers/gpio/ir_daikin160.h"
+#include "drivers/gpio/ir_hvac.h"
 #endif
 #include "newmota/log.h"
 #include "newmota/platform/platform.h"
@@ -46,7 +46,7 @@ struct Receiver {
     bool dropping{};
 #if USE_IR_FULL
     bool daikin_pending{};
-    std::uint8_t daikin_first[daikin160::kFirstBytes]{};
+    std::uint8_t daikin_first[hvac::kFirstBytes]{};
 #endif
     std::uint32_t last_ms{};
     Code previous{};
@@ -59,8 +59,7 @@ struct Transmission {
     std::uint64_t next_us{};
     platform::PwmHandle carrier;
 #if USE_IR_FULL
-    bool daikin{};
-    daikin160::State state;
+    hvac::State state;
 #endif
 };
 
@@ -101,12 +100,11 @@ bool scalar(std::string_view text, std::uint32_t& result) {
 
 #if USE_IR_FULL
 bool parse_hvac(std::string_view text, Transmission& out, bool& send) {
-    daikin160::Command command;
+    hvac::Command command;
     if (!out.state.pack(text, command))
         return false;
     out.channel = command.channel;
     out.frequency = 38000;
-    out.daikin = true;
     send = command.send;
     return true;
 }
@@ -115,8 +113,10 @@ bool parse_hvac(std::string_view text, Transmission& out, bool& send) {
 /** @brief Kept out of parse() so its tokens never share the stack with IRHVAC's. */
 [[gnu::noinline]] bool parse_json(std::string_view text, Transmission& out) {
     using namespace support;
-    JsonToken tokens[28]{};
-    JsonReader json{text, tokens, 28};
+    // FULL accepts the complete inner IrReceived object, including IRHVAC and SO58.
+    constexpr unsigned kTokens = USE_IR_FULL ? 64 : 28;
+    JsonToken tokens[kTokens]{};
+    JsonReader json{text, tokens, kTokens};
     std::size_t root{};
     if (!json.parse(root) || tokens[root].kind != JsonKind::object)
         return false;
@@ -133,11 +133,28 @@ bool parse_hvac(std::string_view text, Transmission& out, bool& send) {
         info,
         hash,
         omitted,
+#if USE_IR_FULL
+        hvac_info,
+#endif
         count
     };
 
-    constexpr std::string_view keys[]{"Protocol", "Bits", "Data", "DataLSB", "Repeat", "Channel",
-        "Frequency", "RawData", "RawDataInfo", "Hash", "RawDataOmitted"};
+    constexpr std::string_view keys[]{
+        "Protocol",
+        "Bits",
+        "Data",
+        "DataLSB",
+        "Repeat",
+        "Channel",
+        "Frequency",
+        "RawData",
+        "RawDataInfo",
+        "Hash",
+        "RawDataOmitted",
+#if USE_IR_FULL
+        "IRHVAC",
+#endif
+    };
     std::size_t fields[count]{};
     for (auto k = json.first(root); k < json.token_count();) {
         unsigned key{};
@@ -155,13 +172,12 @@ bool parse_hvac(std::string_view text, Transmission& out, bool& send) {
     out.channel = ch;
     const auto name = json.text(fields[protocol]);
 #if USE_IR_FULL
-    if (fields[protocol] && ascii_iequals(name, "DAIKIN160")) {
-        // Like Tasmota's path for more than 64 bits: any 20-byte state, sent once.
+    out.state.type = hvac::protocol(name);
+    if (out.state.type != hvac::Type::none) {
+        // Like Tasmota's path for more than 64 bits: any full state, sent once.
         const auto value = fields[data] ? fields[data] : fields[lsb];
         out.frequency = 38000;
-        out.daikin = true;
         return value && !fields[frequency] && json_decimal(json, fields[bits], 160, width) &&
-               width >= 153 &&
                (tokens[value].kind == JsonKind::string || tokens[value].kind == JsonKind::number) &&
                out.state.parse(json.text(value), !fields[data], width);
     }
@@ -201,7 +217,7 @@ bool parse(const CommandRequest& request, Transmission& out, bool hvac, bool& se
         return false;
     out.code = {};
 #if USE_IR_FULL
-    out.daikin = false;
+    out.state.type = hvac::Type::none;
 #endif
     out.period = 0;
     out.remaining = 1;
@@ -230,7 +246,7 @@ bool parse(const CommandRequest& request, Transmission& out, bool hvac, bool& se
     if (!pins[out.channel - 1].valid() || out.frequency < 20000)
         return false;
 #if USE_IR_FULL
-    if (out.daikin)
+    if (out.state.type != hvac::Type::none)
         return true;
 #endif
     out.remaining = std::max(minimum, out.remaining);
@@ -265,15 +281,15 @@ bool emit(std::uint64_t deadline) {
 
 bool send_frame() {
 #if USE_IR_FULL
-    if (tx->daikin)
+    if (tx->state.type != hvac::Type::none)
         tx->state.encode(tx->frame, false);
 #endif
     const auto start = monotonic_microseconds();
     bool ok = emit(start);
 #if USE_IR_FULL
-    if (ok && tx->daikin) {
+    if (ok && tx->state.type == hvac::Type::daikin160) {
         // The two sections form one message. Poll latency must not stretch this gap.
-        const auto next = monotonic_microseconds() + daikin160::kGapUs;
+        const auto next = monotonic_microseconds() + hvac::kDaikinGapUs;
         tx->state.encode(tx->frame, true);
         const auto now = monotonic_microseconds();
         if (now < next)
@@ -317,28 +333,12 @@ bool start() {
 }
 
 #if USE_IR_FULL
-/** @brief Adds Tasmota's decoded IRHVAC state after Repeat. */
-bool report_daikin(const daikin160::State& state, unsigned channel, const Settings& settings) {
-    char value[43];
-    state.format(value);
-    const int head = std::snprintf(event, kCapacity,
-        "{\"IrReceived\":{\"Protocol\":\"DAIKIN160\",\"Bits\":160,\"Data\":\"%s\","
-        "\"Repeat\":0,\"IRHVAC\":",
-        value);
-    if (head <= 0 || static_cast<unsigned>(head) >= kCapacity)
-        return false;
-    const unsigned hvac = state.format_hvac(event + head, kCapacity - head);
-    const unsigned size = head + hvac;
-    std::uint8_t raw{};
-    (void)settings.option(58, raw);
-    const int tail = std::snprintf(event + size, kCapacity - size, ",\"Channel\":%u%s}}", channel,
-        raw ? ",\"RawDataOmitted\":true" : "");
-    return hvac && tail > 0 && static_cast<unsigned>(tail) < kCapacity - size;
-}
-
-/** @brief Keep the scalar report intact when a complete raw replay would not fit. */
+/** @brief Keep the decoded report intact when a complete raw replay would not fit. */
 void append_raw(unsigned offset, const RawView& frame) {
     constexpr char prefix[] = ",\"RawData\":\"";
+    constexpr char omitted[] = ",\"RawDataOmitted\":true}}";
+    if (offset > kCapacity - sizeof(omitted))
+        return;
     auto* out = event + offset;
     std::memcpy(out, prefix, sizeof(prefix) - 1);
     const auto pos = offset + sizeof(prefix) - 1;
@@ -351,7 +351,30 @@ void append_raw(unsigned offset, const RawView& frame) {
         if (length > 0 && static_cast<unsigned>(length) < left)
             return;
     }
-    std::strcpy(out, ",\"RawDataOmitted\":true}}");
+    std::memcpy(out, omitted, sizeof(omitted));
+}
+
+/** @brief Adds Tasmota's decoded IRHVAC state after Repeat. */
+bool report_hvac(const hvac::State& state, const RawView& frame, unsigned channel, bool raw) {
+    char value[43];
+    state.format(value);
+    const int head = std::snprintf(event, kCapacity,
+        "{\"IrReceived\":{\"Protocol\":\"%s\",\"Bits\":%u,\"Data\":\"%s\","
+        "\"Repeat\":0,\"IRHVAC\":",
+        state.name(), state.size() * 8, value);
+    if (head <= 0 || static_cast<unsigned>(head) >= kCapacity)
+        return false;
+    const unsigned length = state.format_hvac(event + head, kCapacity - head);
+    const unsigned size = head + length;
+    const int tail = std::snprintf(event + size, kCapacity - size, ",\"Channel\":%u}}", channel);
+    if (!length || tail <= 0 || static_cast<unsigned>(tail) >= kCapacity - size)
+        return false;
+    if (raw) {
+        // Only a single-section state fits the raw replay buffer.
+        append_raw(size + static_cast<unsigned>(tail) - 2,
+            state.type == hvac::Type::haier ? frame : RawView{});
+    }
+    return true;
 }
 #endif
 
@@ -430,19 +453,20 @@ bool receive(Receiver& rx, unsigned channel, std::uint32_t now, const Settings& 
             const bool pending = rx.daikin_pending;
             const unsigned gap = pending && view.first_high ? view[0] : 0;
             rx.daikin_pending = false;
-            daikin160::State state;
-            const auto match =
-                daikin160::decode(frame, gap, pending ? rx.daikin_first : nullptr, state);
-            if (match != daikin160::Match::other) {
+            hvac::State state;
+            const auto match = hvac::decode(frame, gap, pending ? rx.daikin_first : nullptr, state);
+            if (match != hvac::Match::other) {
                 rx.previous = {};
-                rx.daikin_pending = match == daikin160::Match::first;
+                rx.daikin_pending = match == hvac::Match::first;
                 if (rx.daikin_pending)
                     std::memcpy(rx.daikin_first, state.bytes, sizeof(rx.daikin_first));
                 // Leave the gap at the head of the next read even if it already ended.
                 if (rx.daikin_pending && !view.high(rx.consumed))
                     --rx.consumed;
-                return match == daikin160::Match::complete &&
-                       report_daikin(state, channel, settings);
+                if (match != hvac::Match::complete)
+                    return false;
+                std::uint8_t raw{};
+                return report_hvac(state, frame, channel, settings.option(58, raw) && raw);
             }
         }
 #endif

@@ -1,5 +1,5 @@
 /*
-  ir_daikin160.h - Two-section Daikin160 infrared states
+  ir_hvac.h - Daikin160 and Haier AC infrared states
 
   Copyright (C) 2026 Christian Baars and Newmota contributors
 
@@ -8,8 +8,8 @@
   the Free Software Foundation, either version 3 of the License, or
   (at your option) any later version.
 */
-/** @file ir_daikin160.h
- * @brief Daikin160 full-state transmission and reception.
+/** @file ir_hvac.h
+ * @brief Full-state air conditioner transmission and reception.
  */
 #pragma once
 #include "drivers/gpio/ir_protocol.h"
@@ -17,9 +17,15 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace newmota::ir::daikin160 {
-inline constexpr unsigned kGapUs = 29650;
-inline constexpr unsigned kFirstBytes = 7;
+namespace newmota::ir::hvac {
+inline constexpr unsigned kDaikinGapUs = 29650;
+inline constexpr unsigned kFirstBytes = 7; ///< First section of Daikin160.
+
+/** @brief IRremoteESP8266 protocol numbers accepted by IRHVAC. */
+enum class Type : std::uint8_t { none, haier = 38, daikin160 = 65 };
+
+/** @brief Looks up a full-state protocol by name for IRSend. */
+Type protocol(std::string_view name);
 
 /** @brief Fields of an IRHVAC command besides the state itself. */
 struct Command {
@@ -28,13 +34,17 @@ struct Command {
 };
 
 struct State {
+    Type type{};
     std::uint8_t bytes[20];
-    /** @brief Packs an IRHVAC object as Tasmota and IRac::daikin160 do: unknown keys and values
-     * fall back to defaults. Fails for invalid JSON, a vendor other than DAIKIN160 or an
-     * invalid `Channel`.
-     */
+
+    const char* name() const { return type == Type::haier ? "HAIER_AC" : "DAIKIN160"; }
+
+    unsigned size() const { return type == Type::haier ? 9 : sizeof(bytes); }
+
+    /** @brief Packs a complete IRHVAC command using Tasmota's field defaults. */
     bool pack(std::string_view json, Command& command);
-    /** @brief Accepts `0x` and 40 hex digits; `lsb` applies Tasmota's DataLSB bit reversal. */
+    /** @brief Reads exactly size() hex bytes for the selected type, with Tasmota's DataLSB option.
+     */
     bool parse(std::string_view text, bool lsb, unsigned bits);
     /** @brief Formats a replayable state in byte order, including leading zeroes. */
     void format(char (&text)[43]) const;
@@ -46,9 +56,9 @@ struct State {
 
 enum class Match { other, first, complete, fragment };
 
-/** @brief Classifies one section by IRremoteESP8266's Daikin timings.
- * A first section fills bytes 0-6 of @p state. A second section completes the state only
+/** @brief Matches a Haier state or one Daikin160 section.
+ * The first Daikin section fills bytes 0-6 of @p state. The second completes the state only
  * with the pending @p first section, a matching @p gap_us and both checksums.
  */
 Match decode(const RawView& frame, unsigned gap_us, const std::uint8_t* first, State& state);
-} // namespace newmota::ir::daikin160
+} // namespace newmota::ir::hvac

@@ -38,7 +38,7 @@ Unless otherwise stated, boolean defaults are `0`.
 | 24 | 0 | Select pressure units: `0` hPa, `1` mercury units; slot 139 selects which mercury unit. |
 | 26 | 0 | Always number POWER, including a single output: MQTT topics, STATE, command results and the log. |
 | 28 | 0 | With `USE_RC_SWITCH`, select `RfReceived.Data` format. `0` sends a quoted hexadecimal string and `1` sends a decimal number. |
-| 29 | 0 | Select hexadecimal strings with `0` or decimal numbers with `1` for scalar `IrReceived.Data` and `Hash`. Hex reports for known scalar codes include `DataLSB`. Daikin160 states always use hex bytes. |
+| 29 | 0 | Select hexadecimal strings with `0` or decimal numbers with `1` for scalar `IrReceived.Data` and `Hash`. Hex reports for known scalar codes include `DataLSB`. Daikin160 and Haier AC states always use hex bytes. |
 | 31 | 0 | Disable network and MQTT problem blinks on the link LED. |
 | 33 | 5 | Maximum-power protection retry count, when `USE_ENERGY_MAX_POWER` is enabled. With that feature, updates accept `1..250`; other values return the retained value. |
 | 37 | 0 | Bits 0–6 (0–119) reorder the PWM Light channels with Tasmota's permutation; a value that would leave one of the Light's outputs dark keeps the default order, and WS2812 strips use `PixelType`. Bit 128 splits RGB and white power/brightness endpoints on four- or five-channel Lights; slot 68 takes precedence. Takes effect after restart. |

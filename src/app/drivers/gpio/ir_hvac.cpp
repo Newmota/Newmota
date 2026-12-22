@@ -1,5 +1,5 @@
 /*
-  ir_daikin160.cpp - Two-section Daikin160 infrared states
+  ir_hvac.cpp - Daikin160 and Haier AC infrared states
 
   Copyright (C) 2026 Christian Baars and Newmota contributors
 
@@ -8,38 +8,53 @@
   the Free Software Foundation, either version 3 of the License, or
   (at your option) any later version.
 */
-/** @file ir_daikin160.cpp
- * @brief Daikin160 states as IRremoteESP8266 and Tasmota's IRHVAC handle them.
+/** @file ir_hvac.cpp
+ * @brief Full-state IR codes and Tasmota's IRHVAC fields.
  */
-#include "drivers/gpio/ir_daikin160.h"
+#include "drivers/gpio/ir_hvac.h"
 #include "support/json.h"
 #include "support/text.h"
 
 #include <cstdio>
 #include <cstring>
 
-namespace newmota::ir::daikin160 {
+namespace newmota::ir::hvac {
 namespace {
 using support::JsonKind;
 
-constexpr unsigned kLeader = 5000, kSpace = 2145, kMark = 342, kZero = 700, kOne = 1786;
+struct Timing {
+    std::uint16_t leader, space, mark, zero, one;
+};
 
-/** IRremoteESP8266 allows Daikin timings 35 percent off after adding 50 µs to marks and
+constexpr Timing kDaikin{5000, 2145, 342, 700, 1786};
+constexpr Timing kHaier{3000, 4300, 520, 650, 1650};
+
+/** IRremoteESP8266 allows 35 percent for Daikin and 25 for Haier after adding 50 µs to marks and
  * removing it from spaces, computed as in IRrecv::ticksLow() and ticksHigh().
  */
 struct Window {
     unsigned low, high;
+
     constexpr bool operator()(unsigned us) const { return us >= low && us <= high; }
 };
 
-constexpr Window window(unsigned us) {
-    return {static_cast<unsigned>(us * (1.0 - 35 / 100.0)),
-        static_cast<unsigned>(us * (1.0 + 35 / 100.0)) + 1};
+constexpr Window window(unsigned us, unsigned tolerance) {
+    return {static_cast<unsigned>(us * (1.0 - tolerance / 100.0)),
+        static_cast<unsigned>(us * (1.0 + tolerance / 100.0)) + 1};
 }
 
-constexpr Window kLeaderMark = window(kLeader + 50), kLeaderSpace = window(kSpace - 50),
-                 kBitMark = window(kMark + 50), kZeroSpace = window(kZero - 50),
-                 kOneSpace = window(kOne - 50), kGap = window(kGapUs - 50);
+struct Windows {
+    Window leader, space, mark, zero, one;
+
+    constexpr Windows(Timing t, unsigned tolerance)
+        : leader(window(t.leader + 50, tolerance)), space(window(t.space - 50, tolerance)),
+          mark(window(t.mark + 50, tolerance)), zero(window(t.zero - 50, tolerance)),
+          one(window(t.one - 50, tolerance)) {}
+};
+
+constexpr Windows kDaikinRx{kDaikin, 35}, kHaierRx{kHaier, 25};
+constexpr Window kGap = window(kDaikinGapUs - 50, 35);
+constexpr Window kHaierFirstSpace = window(kHaier.leader - 50, 25);
 
 constexpr std::uint8_t checksum(const std::uint8_t* bytes, unsigned count) {
     std::uint8_t sum{};
@@ -48,25 +63,29 @@ constexpr std::uint8_t checksum(const std::uint8_t* bytes, unsigned count) {
     return sum;
 }
 
-bool valid_checksums(const std::uint8_t (&bytes)[20]) {
+bool valid_daikin_checksums(const std::uint8_t (&bytes)[20]) {
     return checksum(bytes, kFirstBytes - 1) == bytes[kFirstBytes - 1] &&
            checksum(bytes + kFirstBytes, sizeof(bytes) - kFirstBytes - 1) == bytes[19];
 }
 
-bool unpack(const RawView& frame, std::uint8_t* out, unsigned count) {
-    if (frame.lost || frame.first_high || frame.count != 3 + count * 16 ||
-        !kLeaderMark(frame[0]) || !kLeaderSpace(frame[1]) || !kBitMark(frame[frame.count - 1]))
+bool unpack(const RawView& frame, std::uint8_t* out, unsigned count, bool haier = false) {
+    const auto& w = haier ? kHaierRx : kDaikinRx;
+    unsigned pos = haier ? 2 : 0;
+    if (frame.lost || frame.first_high || frame.count != pos + 3 + count * 16 ||
+        !w.leader(frame[pos]) || !w.space(frame[pos + 1]) || !w.mark(frame[frame.count - 1]))
         return false;
-    unsigned pos = 2;
+    if (haier && (!w.leader(frame[0]) || !kHaierFirstSpace(frame[1])))
+        return false;
+    pos += 2;
     for (unsigned i = 0; i < count; ++i) {
         unsigned byte{};
         for (unsigned bit = 0; bit < 8; ++bit) {
-            if (!kBitMark(frame[pos++]))
+            if (!w.mark(frame[pos++]))
                 return false;
             const auto space = frame[pos++];
-            if (kOneSpace(space))
-                byte |= 1U << bit;
-            else if (!kZeroSpace(space))
+            if (w.one(space))
+                byte |= haier ? 0x80U >> bit : 1U << bit;
+            else if (!w.zero(space))
                 return false;
         }
         out[i] = static_cast<std::uint8_t>(byte);
@@ -75,24 +94,41 @@ bool unpack(const RawView& frame, std::uint8_t* out, unsigned count) {
 }
 
 /** Name groups as in IRac::strToOpmode(), strToFanspeed() and strToSwingV(): a control
- * character sets the native value of the names after it. Unlisted names get the fallback.
+ * character groups synonyms by Daikin value. Haier maps the groups to its own codes.
  */
 constexpr std::uint8_t kModeOff = 1;
-constexpr char kModes[] = "\1" "Off\0Stop\0"
-                          "\3" "Cool\0Cooling\0"
-                          "\4" "Heat\0Heating\0"
-                          "\2" "Dry\0Drying\0Dehumidify\0"
-                          "\6" "Fan\0fan-only\0fan_only\0Fan Only\0FanOnly\0";
-constexpr char kFans[] = "\3" "Min\0Minimum\0Lowest\0"
-                         "\4" "Low\0Lo\0"
-                         "\5" "Med\0Medium\0Mid\0"
-                         "\6" "High\0Hi\0"
-                         "\7" "Max\0Maximum\0Highest\0";
-constexpr char kSwings[] = "\1" "Min\0Minimum\0Lowest\0Bottom\0Down\0"
-                           "\2" "Low\0"
-                           "\3" "Mid\0Middle\0Med\0Medium\0Centre\0"
-                           "\4" "High\0Hi\0"
-                           "\5" "Highest\0Max\0Maximum\0Top\0Up\0";
+constexpr char kModes[] = "\1"
+                          "Off\0Stop\0"
+                          "\3"
+                          "Cool\0Cooling\0"
+                          "\4"
+                          "Heat\0Heating\0"
+                          "\2"
+                          "Dry\0Drying\0Dehumidify\0"
+                          "\6"
+                          "Fan\0fan-only\0fan_only\0Fan Only\0FanOnly\0";
+constexpr char kFans[] = "\3"
+                         "Min\0Minimum\0Lowest\0"
+                         "\4"
+                         "Low\0Lo\0"
+                         "\5"
+                         "Med\0Medium\0Mid\0"
+                         "\6"
+                         "High\0Hi\0"
+                         "\7"
+                         "Max\0Maximum\0Highest\0";
+constexpr char kSwings[] = "\17"
+                           "Auto\0Automatic\0On\0Swing\0Upper-Middle\0"
+                           "\1"
+                           "Min\0Minimum\0Lowest\0Bottom\0Down\0"
+                           "\2"
+                           "Low\0"
+                           "\3"
+                           "Mid\0Middle\0Med\0Medium\0Centre\0"
+                           "\4"
+                           "High\0Hi\0"
+                           "\5"
+                           "Highest\0Max\0Maximum\0Top\0Up\0";
 /** Tasmota's FanSpeed 1-6: Min, Low, Medium, Medium-High (Auto on Daikin160), High, Max. */
 constexpr std::uint8_t kFanNumbers[]{3, 4, 5, 10, 6, 7};
 constexpr unsigned kFanAuto = 10, kSwingAuto = 15;
@@ -209,9 +245,11 @@ struct Reader {
         return kind == JsonKind::object || kind == JsonKind::array ? std::string_view{}
                                                                    : json.text(token);
     }
+
     bool is(std::size_t token, std::string_view literal) const {
         return json.token(token).kind == JsonKind::other && json.text(token) == literal;
     }
+
     /** strToBool(): booleans and numbers by value, strings by IRac::strToBool(). */
     bool boolean(std::size_t token, bool fallback) const {
         if (!token)
@@ -220,25 +258,35 @@ struct Reader {
         case JsonKind::number:
             return c_strtoul(json.text(token)) != 0;
         case JsonKind::string:
-            return lookup(json.text(token), "\1On\0" "1\0Yes\0True\0", 0) != 0;
+            return lookup(json.text(token),
+                       "\1On\0"
+                       "1\0Yes\0True\0",
+                       0) != 0;
         default:
             return is(token, "true") || (!is(token, "false") && fallback);
         }
     }
+
     /** getUInt(). */
     std::uint32_t unsigned_value(std::size_t token) const {
         return is(token, "true") ? 1 : c_strtoul(text(token));
     }
+
+    /** Optional signed minutes as stored in stdAc::state_t. */
+    int minutes(std::size_t token) const {
+        return token ? static_cast<std::int16_t>(unsigned_value(token)) : -1;
+    }
+
     /** getFloat(). */
     float real(std::size_t token) const {
         return is(token, "true") ? 1.0f : static_cast<float>(json_strtof(text(token)));
     }
 };
 
-/** @brief strToDecodeType() for DAIKIN160: its name or atoi() of its number 65. */
-bool daikin160_type(std::string_view name) {
-    if (support::ascii_iequals(name, "DAIKIN160"))
-        return true;
+/** @brief IRHVAC also accepts the decimal protocol number with atoi semantics. */
+Type vendor_type(std::string_view name) {
+    if (const auto type = protocol(name); type != Type::none)
+        return type;
     std::size_t i = 0;
     while (i < name.size() && c_space(name[i]))
         ++i;
@@ -246,17 +294,47 @@ bool daikin160_type(std::string_view name) {
     if (i < name.size() && (name[i] == '-' || name[i] == '+'))
         ++i;
     std::uint32_t value{};
-    for (; i < name.size() && name[i] >= '0' && name[i] <= '9' && value <= 65; ++i)
+    for (; i < name.size() && name[i] >= '0' && name[i] <= '9' &&
+           value <= static_cast<unsigned>(Type::daikin160);
+        ++i)
         value = value * 10 + static_cast<unsigned>(name[i] - '0');
-    return !negative && value == 65 && (i == name.size() || name[i] < '0' || name[i] > '9');
+    if (!negative && (value == static_cast<unsigned>(Type::haier) ||
+                         value == static_cast<unsigned>(Type::daikin160)))
+        return static_cast<Type>(value);
+    return Type::none;
 }
 } // namespace
 
+Type protocol(std::string_view name) {
+    if (support::ascii_iequals(name, "DAIKIN160"))
+        return Type::daikin160;
+    if (support::ascii_iequals(name, "HAIER_AC"))
+        return Type::haier;
+    return Type::none;
+}
+
 bool State::pack(std::string_view text, Command& command) {
     using namespace support;
-    enum Field { vendor, protocol, power, mode, temp, fan, swing, celsius, state_mode, channel, count };
+
+    enum Field {
+        vendor,
+        protocol,
+        power,
+        mode,
+        temp,
+        fan,
+        swing,
+        celsius,
+        state_mode,
+        channel,
+        filter,
+        sleep,
+        clock,
+        count
+    };
+
     static constexpr std::string_view keys[count]{"Vendor", "Protocol", "Power", "Mode", "Temp",
-        "FanSpeed", "SwingV", "Celsius", "StateMode", "Channel"};
+        "FanSpeed", "SwingV", "Celsius", "StateMode", "Channel", "Filter", "Sleep", "Clock"};
     // Room for Tasmota's whole IRHVAC state plus the request-only keys.
     constexpr std::size_t kTokens = 64;
     JsonToken tokens[kTokens]{};
@@ -276,18 +354,19 @@ bool State::pack(std::string_view text, Command& command) {
         k = json.next(root, value);
     }
     const Reader read{json};
-    const auto type = fields[protocol] ? fields[protocol] : fields[vendor];
+    const auto vendor_field = fields[protocol] ? fields[protocol] : fields[vendor];
     command = {};
-    if (!type || !daikin160_type(read.text(type)) ||
-        (fields[channel] && (!json_decimal(json, fields[channel], 4, command.channel) ||
-                                !command.channel)))
+    type = vendor_type(read.text(vendor_field));
+    if (type == Type::none ||
+        (fields[channel] &&
+            (!json_decimal(json, fields[channel], 4, command.channel) || !command.channel)))
         return false;
     command.send = !(fields[state_mode] && tokens[fields[state_mode]].kind == JsonKind::string &&
                      ascii_iequals(json.text(fields[state_mode]), "StoreOnly"));
 
     // stdAc::state_t defaults: power and mode off, 25 degrees, automatic fan, swing off.
     const unsigned operation = fields[mode] ? lookup(read.text(fields[mode]), kModes, 0) : kModeOff;
-    // IRac::cleanState() turns the power off with the mode; IRDaikin160 has no off mode.
+    // IRac::cleanState() turns the power off when the mode is Off.
     const bool on = read.boolean(fields[power], false) && operation != kModeOff;
     unsigned speed = kFanAuto;
     if (fields[fan]) {
@@ -295,21 +374,47 @@ bool State::pack(std::string_view text, Command& command) {
         speed = number >= 1 && number <= 6 ? kFanNumbers[number - 1]
                                            : lookup(read.text(fields[fan]), kFans, kFanAuto);
     }
-    const unsigned position =
-        fields[swing] ? lookup(read.text(fields[swing]), kSwings, kSwingAuto) : kSwingAuto;
+    const unsigned position = lookup(read.text(fields[swing]), kSwings, 0);
     float degrees = fields[temp] ? read.real(fields[temp]) : 25.0f;
     if (!read.boolean(fields[celsius], true))
         degrees = static_cast<float>((degrees - 32.0) * 5.0 / 9.0); // fahrenheitToCelsius()
-    // IRDaikin160::setTemp() truncates to whole degrees and clamps to 10..32. Values its
-    // uint8_t conversion cannot represent clamp the same way.
-    const unsigned whole = !(degrees >= 10) ? 10 : degrees >= 32 ? 32 : static_cast<unsigned>(degrees);
+    // Clamp before integer conversion, including temperatures outside the uint8_t range.
+    const bool haier = type == Type::haier;
+    const unsigned low = haier ? 16 : 10, high = haier ? 30 : 32;
+    const unsigned whole = !(degrees >= low) ? low
+                           : degrees >= high ? high
+                                             : static_cast<unsigned>(degrees);
+
+    if (haier) {
+        // Translate the common name groups into Haier's wire values. Auto and Off
+        // use the same mode. The low nibble holds the final On/Off command.
+        static constexpr std::uint8_t modes[]{0, 0, 2, 1, 3, 0, 4};
+        static constexpr std::uint8_t fans[]{3, 3, 2, 1, 1};     // Min through Max
+        static constexpr std::uint8_t vanes[]{0, 2, 2, 1, 1, 1}; // Off, Lowest through Highest
+        const unsigned fan_bits = speed == kFanAuto ? 0 : fans[speed - 3];
+        const unsigned vane = position == kSwingAuto ? 3 : vanes[position];
+        const auto time = read.minutes(fields[clock]);
+        const unsigned minutes = time < 0 ? 0 : time > 1439 ? 1439 : time;
+        const bool sleeping = read.minutes(fields[sleep]) >= 0;
+        bytes[0] = 0xA5;
+        bytes[1] = static_cast<std::uint8_t>((whole - 16) << 4 | on);
+        bytes[2] = static_cast<std::uint8_t>(vane << 6 | 0x20 | (minutes / 60));
+        bytes[3] = static_cast<std::uint8_t>(minutes % 60);
+        // IRHaierAC resets the disabled off timer to noon.
+        bytes[4] = read.boolean(fields[filter], false) ? 0x2C : 0x0C;
+        bytes[5] = static_cast<std::uint8_t>(fan_bits << 6);
+        bytes[6] = static_cast<std::uint8_t>(modes[operation] << 5);
+        bytes[7] = sleeping ? 0x40 : 0;
+        bytes[8] = checksum(bytes, 8);
+        return true;
+    }
 
     // IRDaikin160::stateReset() and its setters.
     static constexpr std::uint8_t base[]{0x11, 0xDA, 0x27, 0xF0, 0x0D, 0x00, 0x00, 0x11, 0xDA, 0x27,
         0x00, 0xD3, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x08};
     std::memcpy(bytes, base, sizeof(base));
     bytes[12] = static_cast<std::uint8_t>((operation == kModeOff ? 0 : operation) << 4 | on);
-    bytes[13] = static_cast<std::uint8_t>(position << 4 | 1);
+    bytes[13] = static_cast<std::uint8_t>((position ? position : kSwingAuto) << 4 | 1);
     bytes[16] = static_cast<std::uint8_t>((whole - 10) << 1);
     bytes[17] = static_cast<std::uint8_t>(speed);
     bytes[kFirstBytes - 1] = checksum(bytes, kFirstBytes - 1);
@@ -318,9 +423,10 @@ bool State::pack(std::string_view text, Command& command) {
 }
 
 bool State::parse(std::string_view text, bool lsb, unsigned bits) {
-    if (text.size() != 2 + 2 * sizeof(bytes) || !support::ascii_iequals(text.substr(0, 2), "0x"))
+    if (type == Type::none || (bits + 7U) / 8 != size() || text.size() != 2 + 2 * size() ||
+        !support::ascii_iequals(text.substr(0, 2), "0x"))
         return false;
-    for (unsigned i = 0; i < sizeof(bytes); ++i) {
+    for (unsigned i = 0; i < size(); ++i) {
         const int high = digit(text[2 + 2 * i]), low = digit(text[3 + 2 * i]);
         if (high < 0 || low < 0)
             return false;
@@ -336,7 +442,8 @@ void State::format(char (&text)[43]) const {
     auto* p = text;
     *p++ = '0';
     *p++ = 'x';
-    for (auto byte : bytes) {
+    for (unsigned i = 0; i < size(); ++i) {
+        const auto byte = bytes[i];
         *p++ = digits[byte >> 4];
         *p++ = digits[byte & 15];
     }
@@ -344,58 +451,80 @@ void State::format(char (&text)[43]) const {
 }
 
 unsigned State::format_hvac(char* out, std::size_t capacity) const {
-    // IRDaikin160::toCommon() through IRDaikinESP::toCommonMode() and toCommonFanSpeed().
     const char* mode;
-    switch (bytes[12] >> 4 & 7) {
-    case 3: mode = "Cool"; break;
-    case 4: mode = "Heat"; break;
-    case 2: mode = "Dry"; break;
-    case 6: mode = "Fan"; break;
-    default: mode = "Auto";
-    }
-    auto fan = static_cast<std::uint8_t>(bytes[17] & 15);
-    if (fan != 10 && fan != 11)
-        fan = static_cast<std::uint8_t>(fan - 2);
     const char* speed;
-    switch (fan) {
-    case 5: speed = "Max"; break;
-    case 4: speed = "High"; break;
-    case 3:
-    case 2: speed = "Medium"; break;
-    case 1: speed = "Low"; break;
-    case 11: speed = "Min"; break;
-    default: speed = "Auto";
+    const char* swing;
+    unsigned temp;
+    bool on;
+    const bool haier = type == Type::haier;
+    if (haier) {
+        static constexpr const char* modes[]{
+            "Auto", "Cool", "Dry", "Heat", "Fan", "Auto", "Auto", "Auto"};
+        static constexpr const char* fans[]{"Auto", "Max", "Medium", "Min"};
+        static constexpr const char* swings[]{"Off", "Highest", "Lowest", "Auto"};
+        on = (bytes[1] & 15) != 0;
+        temp = (bytes[1] >> 4) + 16U;
+        mode = modes[bytes[6] >> 5];
+        speed = fans[bytes[5] >> 6];
+        swing = swings[bytes[2] >> 6];
+    } else {
+        // Daikin's getFan() subtracts two except for Auto and Quiet. The common
+        // conversion then maps both raw 4 and 5 to Medium and Quiet to Min.
+        static constexpr const char* modes[]{
+            "Auto", "Auto", "Dry", "Cool", "Heat", "Auto", "Fan", "Auto"};
+        static constexpr const char* fans[]{"Auto", "Auto", "Auto", "Low", "Medium", "Medium",
+            "High", "Max", "Auto", "Auto", "Auto", "Min", "Auto", "Min", "Auto", "Auto"};
+        mode = modes[bytes[12] >> 4 & 7];
+        speed = fans[bytes[17] & 15];
+        static constexpr const char* swings[]{"Auto", "Lowest", "Low", "Middle", "High", "Highest"};
+        const unsigned vane = bytes[13] >> 4;
+        swing = swings[vane <= 5 ? vane : 0];
+        on = bytes[12] & 1;
+        temp = (bytes[16] >> 1 & 63) + 10U;
     }
-    static constexpr const char* swings[]{"Auto", "Lowest", "Low", "Middle", "High", "Highest"};
-    const unsigned swing = bytes[13] >> 4;
     // Tasmota's sendACJsonState() for a control command, unsupported features included.
     const int size = std::snprintf(out, capacity,
-        "{\"Vendor\":\"DAIKIN160\",\"Model\":-1,\"Command\":\"Control\",\"Mode\":\"%s\","
+        "{\"Vendor\":\"%s\",\"Model\":-1,\"Command\":\"Control\",\"Mode\":\"%s\","
         "\"Power\":\"%s\",\"Celsius\":\"On\",\"Temp\":%u,\"FanSpeed\":\"%s\",\"SwingV\":\"%s\","
         "\"SwingH\":\"Off\",\"Quiet\":\"Off\",\"Turbo\":\"Off\",\"Econo\":\"Off\","
-        "\"Light\":\"Off\",\"Filter\":\"Off\",\"Clean\":\"Off\",\"Beep\":\"Off\",\"Sleep\":-1,"
+        "\"Light\":\"Off\",\"Filter\":\"%s\",\"Clean\":\"Off\",\"Beep\":\"%s\",\"Sleep\":%d,"
         "\"iFeel\":\"Off\",\"SensorTemp\":null}",
-        mode, bytes[12] & 1 ? "On" : "Off", (bytes[16] >> 1 & 63) + 10U, speed,
-        swings[swing <= 5 ? swing : 0]);
+        name(), mode, on ? "On" : "Off", temp, speed, swing,
+        haier && (bytes[4] & 0x20) ? "On" : "Off", haier ? "On" : "Off",
+        haier && (bytes[7] & 0x40) ? 0 : -1);
     return size > 0 && static_cast<std::size_t>(size) < capacity ? static_cast<unsigned>(size) : 0;
 }
 
 void State::encode(Frame& frame, bool second) const {
     static_assert(3 + 16 * (sizeof(bytes) - kFirstBytes) <= sizeof(frame.us) / sizeof(frame.us[0]));
+    const bool haier = type == Type::haier;
+    const auto& t = haier ? kHaier : kDaikin;
     frame.count = 0;
-    frame.us[frame.count++] = kLeader;
-    frame.us[frame.count++] = kSpace;
-    const unsigned end = second ? sizeof(bytes) : kFirstBytes;
+    if (haier) {
+        frame.us[frame.count++] = t.leader;
+        frame.us[frame.count++] = t.leader;
+    }
+    frame.us[frame.count++] = t.leader;
+    frame.us[frame.count++] = t.space;
+    const unsigned end = haier || second ? size() : kFirstBytes;
     for (unsigned i = second ? kFirstBytes : 0; i < end; ++i) {
         for (unsigned bit = 0; bit < 8; ++bit) {
-            frame.us[frame.count++] = kMark;
-            frame.us[frame.count++] = bytes[i] & (1U << bit) ? kOne : kZero;
+            frame.us[frame.count++] = t.mark;
+            const unsigned mask = haier ? 0x80U >> bit : 1U << bit;
+            frame.us[frame.count++] = bytes[i] & mask ? t.one : t.zero;
         }
     }
-    frame.us[frame.count++] = kMark;
+    frame.us[frame.count++] = t.mark;
 }
 
 Match decode(const RawView& frame, unsigned gap_us, const std::uint8_t* first, State& state) {
+    if (unpack(frame, state.bytes, 9, true)) {
+        if (state.bytes[0] != 0xA5 || checksum(state.bytes, 8) != state.bytes[8])
+            return Match::other;
+        state.type = Type::haier;
+        return Match::complete;
+    }
+    state.type = Type::daikin160;
     if (unpack(frame, state.bytes, kFirstBytes))
         return Match::first;
     if (!unpack(frame, state.bytes + kFirstBytes, sizeof(state.bytes) - kFirstBytes))
@@ -403,6 +532,6 @@ Match decode(const RawView& frame, unsigned gap_us, const std::uint8_t* first, S
     if (!first || !kGap(gap_us))
         return Match::fragment;
     std::memcpy(state.bytes, first, kFirstBytes);
-    return valid_checksums(state.bytes) ? Match::complete : Match::fragment;
+    return valid_daikin_checksums(state.bytes) ? Match::complete : Match::fragment;
 }
-} // namespace newmota::ir::daikin160
+} // namespace newmota::ir::hvac
