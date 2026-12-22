@@ -20,10 +20,18 @@
 namespace newmota::ir::hvac {
 inline constexpr unsigned kDaikinGapUs = 29650;
 inline constexpr unsigned kFirstBytes = 7; ///< First section of Daikin160.
-inline constexpr unsigned kHaierBytes = 9, kYrw02Bytes = 14;
+inline constexpr unsigned kMaxBytes = 22;
+inline constexpr unsigned kStateText = 2 * kMaxBytes + 3; ///< Hex digits, 0x and terminator.
 
 /** @brief IRremoteESP8266 protocol numbers accepted by IRHVAC. */
-enum class Type : std::uint8_t { none, haier = 38, yrw02 = 44, daikin160 = 65 };
+enum class Type : std::uint8_t {
+    none,
+    haier = 38,
+    yrw02 = 44,
+    daikin160 = 65,
+    haier176 = 101,
+    haier160 = 115
+};
 
 /** @brief Looks up a full-state protocol by name for IRSend. */
 Type protocol(std::string_view name);
@@ -36,19 +44,10 @@ struct Command {
 
 struct State {
     Type type{};
-    std::uint8_t bytes[20];
+    std::uint8_t bytes[kMaxBytes];
 
-    const char* name() const {
-        return type == Type::haier   ? "HAIER_AC"
-               : type == Type::yrw02 ? "HAIER_AC_YRW02"
-                                     : "DAIKIN160";
-    }
-
-    unsigned size() const {
-        return type == Type::haier   ? kHaierBytes
-               : type == Type::yrw02 ? kYrw02Bytes
-                                     : sizeof(bytes);
-    }
+    const char* name() const;
+    unsigned size() const;
 
     /** @brief Packs a complete IRHVAC command using Tasmota's field defaults. */
     bool pack(std::string_view json, Command& command);
@@ -56,7 +55,7 @@ struct State {
      */
     bool parse(std::string_view text, bool lsb, unsigned bits);
     /** @brief Formats a replayable state in byte order, including leading zeroes. */
-    void format(char (&text)[43]) const;
+    void format(char (&text)[kStateText]) const;
     /** @brief Writes Tasmota's IRHVAC state object. @return Its length, or 0 if it does not fit. */
     unsigned format_hvac(char* out, std::size_t capacity) const;
     /** @brief Reuses the ordinary TX buffer for one section at a time. */

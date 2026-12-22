@@ -29,6 +29,28 @@ bool valid_duration(unsigned us) {
     return us >= 100 && us <= 65530;
 }
 
+bool valid_code(Protocol::Check check, unsigned bits, std::uint64_t data) {
+    const auto word = static_cast<std::uint32_t>(data);
+    switch (check) {
+    case Protocol::duplicate_and_inverse:
+        if ((word >> 24) != ((word >> 16) & 255U))
+            return false;
+        [[fallthrough]];
+    case Protocol::inverse:
+        return ((word ^ (word >> 8)) & 255U) == 255U;
+    case Protocol::lg:
+        // The last nibble sums the four command nibbles, excluding the address.
+        return (((word >> 4) + (word >> 8) + (word >> 12) + (word >> 16)) & 15U) == (word & 15U);
+    case Protocol::panasonic:
+        // Other makers share the 48-bit frame. IRremoteESP8266 checks only 40 bits.
+        return bits == 48 ||
+               ((data >> 32) == 0x34U && ((word ^ (word >> 8) ^ (word >> 16)) & 255U) == 0);
+    case Protocol::none:
+        return true;
+    }
+    return false;
+}
+
 /** @brief Two start ones precede the scalar. The first space and any last space are idle.
  * Consecutive bits with different values share a double-length mark or space.
  */
@@ -99,8 +121,7 @@ RawView next_frame(const RawView& view, bool idle, std::uint16_t& consumed) {
 }
 
 bool encode(Frame& frame, const Code& code) {
-    if (!code.protocol || !code.protocol->accepts(code.bits) ||
-        (code.bits < 32 && (code.data >> code.bits)))
+    if (!code.protocol || !code.protocol->accepts(code.bits) || (code.data >> code.bits))
         return false;
     const auto& p = *code.protocol;
     frame.count = 0;
@@ -128,45 +149,45 @@ bool encode(Frame& frame, const Code& code) {
     return true;
 }
 
-Code decode(const RawView& frame) {
+Code decode(const RawView& frame, const Protocol* previous) {
     if (frame.lost || frame.first_high || frame.count < 3 || !(frame.count & 1U))
         return {};
+    if (frame.count == 3) {
+        if (previous && previous->repeat_space && matches(frame[0], previous->leader.mark) &&
+            matches(frame[1], previous->repeat_space) && matches(frame[2], previous->trailer))
+            return {previous, 0, 0, true};
+        return {};
+    }
     for (const auto& p : protocols) {
         if (p.rc5_half_us) {
             if (const auto code = decode_rc5(frame, p); code.protocol)
                 return code;
             continue;
         }
-        const bool repeat = !matches(frame[0], p.leader.mark);
+        const unsigned excess = p.mark_excess;
+        const bool repeat = !matches(frame[0], p.leader.mark + excess);
         if (repeat && !p.headerless_repeat)
             continue;
-        if (p.repeat_space && frame.count == 3 && matches(frame[1], p.repeat_space) &&
-            matches(frame[2], p.trailer))
-            return {&p, 0, 0, true};
         const unsigned start = repeat ? 0 : 2;
         // Without a trailer the final data space is part of the idle gap.
         const unsigned end = p.trailer ? frame.count - 1U : frame.count + 1U;
         const unsigned bits = (end - start) / 2;
-        if (!p.accepts(bits) || (!repeat && !matches(frame[1], p.leader.space)) ||
-            (p.trailer && !matches(frame[frame.count - 1], p.trailer)))
+        if (!p.accepts(bits) || (!repeat && !matches(frame[1], p.leader.space - excess)) ||
+            (p.trailer && !matches(frame[frame.count - 1], p.trailer + excess)))
             continue;
-        std::uint32_t data{};
+        std::uint64_t data{};
         unsigned i = start;
         for (; i < end; i += 2) {
             auto fits = [&](Pair pair) {
-                return matches(frame[i], pair.mark) &&
-                       (i + 1 == frame.count || matches(frame[i + 1], pair.space));
+                return matches(frame[i], pair.mark + excess) &&
+                       (i + 1 == frame.count || matches(frame[i + 1], pair.space - excess));
             };
             const bool one = fits(p.one);
             if (one == fits(p.zero))
                 break;
             data = (data << 1) | one;
         }
-        if (i != end)
-            continue;
-        if (p.check != Protocol::none && ((data ^ (data >> 8)) & 255U) != 255U)
-            continue;
-        if (p.check == Protocol::duplicate_and_inverse && (data >> 24) != ((data >> 16) & 255U))
+        if (i != end || !valid_code(p.check, bits, data))
             continue;
         return {&p, bits, data, repeat};
     }
@@ -191,7 +212,7 @@ bool parse_raw(std::string_view text, Frame& frame) {
     unsigned used{};
     frame.count = 0;
     while (!text.empty()) {
-        if (frame.count == 255)
+        if (frame.count == kMaxRaw)
             return false;
         const bool mark = !(frame.count & 1U);
         unsigned value{};
@@ -230,6 +251,8 @@ bool parse_raw(std::string_view text, Frame& frame) {
 
 #if USE_IR_FULL
 unsigned compact(const RawView& frame, char* out, unsigned capacity) {
+    if (frame.count > kMaxRaw)
+        return 0;
     std::uint16_t table[26]{};
     unsigned used{}, size{}, total{};
     for (unsigned i = 0; i < frame.count; ++i) {

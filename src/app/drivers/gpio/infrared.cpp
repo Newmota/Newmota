@@ -81,13 +81,13 @@ void discard() {
     }
 }
 
-std::uint32_t reverse_bits_in_bytes(std::uint32_t x) {
-    x = ((x & 0x55555555U) << 1) | ((x >> 1) & 0x55555555U);
-    x = ((x & 0x33333333U) << 2) | ((x >> 2) & 0x33333333U);
-    return ((x & 0x0F0F0F0FU) << 4) | ((x >> 4) & 0x0F0F0F0FU);
+std::uint64_t reverse_bits_in_bytes(std::uint64_t x) {
+    x = ((x & 0x5555555555555555ULL) << 1) | ((x >> 1) & 0x5555555555555555ULL);
+    x = ((x & 0x3333333333333333ULL) << 2) | ((x >> 2) & 0x3333333333333333ULL);
+    return ((x & 0x0F0F0F0F0F0F0F0FULL) << 4) | ((x >> 4) & 0x0F0F0F0F0F0F0F0FULL);
 }
 
-bool scalar(std::string_view text, std::uint32_t& result) {
+bool scalar(std::string_view text, std::uint64_t& result) {
     const bool hex = support::ascii_iequals(text.substr(0, 2), "0x");
     if (hex)
         text.remove_prefix(2);
@@ -177,7 +177,8 @@ bool parse_hvac(std::string_view text, Transmission& out, bool& send) {
         // Like Tasmota's path for more than 64 bits: any full state, sent once.
         const auto value = fields[data] ? fields[data] : fields[lsb];
         out.frequency = 38000;
-        return value && !fields[frequency] && json_decimal(json, fields[bits], 160, width) &&
+        return value && !fields[frequency] &&
+               json_decimal(json, fields[bits], sizeof(out.state.bytes) * 8, width) &&
                (tokens[value].kind == JsonKind::string || tokens[value].kind == JsonKind::number) &&
                out.state.parse(json.text(value), !fields[data], width);
     }
@@ -192,8 +193,8 @@ bool parse_hvac(std::string_view text, Transmission& out, bool& send) {
                parse_raw(json.text(fields[raw]), out.frame);
     }
     const auto value = fields[data] ? fields[data] : fields[lsb];
-    std::uint32_t number{};
-    if (!value || fields[frequency] || !json_decimal(json, fields[bits], 32, width) ||
+    std::uint64_t number{};
+    if (!value || fields[frequency] || !json_decimal(json, fields[bits], 48, width) ||
         (tokens[value].kind != JsonKind::number && tokens[value].kind != JsonKind::string) ||
         !scalar(json.text(value), number))
         return false;
@@ -358,7 +359,7 @@ void append_raw(unsigned offset, const RawView& frame) {
 
 /** @brief Adds Tasmota's decoded IRHVAC state after Repeat. */
 bool report_hvac(const hvac::State& state, const RawView& frame, unsigned channel, bool raw) {
-    char value[43];
+    char value[hvac::kStateText];
     state.format(value);
     const int head = std::snprintf(event, kCapacity,
         "{\"IrReceived\":{\"Protocol\":\"%s\",\"Bits\":%u,\"Data\":\"%s\","
@@ -372,7 +373,7 @@ bool report_hvac(const hvac::State& state, const RawView& frame, unsigned channe
     if (!length || tail <= 0 || static_cast<unsigned>(tail) >= kCapacity - size)
         return false;
     if (raw) {
-        // Only a single-section state fits the raw replay buffer.
+        // Daikin sections cannot be replayed separately.
         append_raw(size + static_cast<unsigned>(tail) - 2,
             state.type == hvac::Type::daikin160 ? RawView{} : frame);
     }
@@ -382,11 +383,9 @@ bool report_hvac(const hvac::State& state, const RawView& frame, unsigned channe
 
 bool report(Receiver& rx, unsigned channel, const RawView& frame, std::uint32_t now,
     const Settings& settings) {
-    auto code = decode(frame);
-    // NEC has a data-less repeat. A headerless JVC repeat carries its own code.
+    auto code = decode(frame, now - rx.last_ms <= 160 ? rx.previous.protocol : nullptr);
+    // NEC and LG share a data-less repeat. A headerless JVC repeat carries its own code.
     if (code.repeat && !code.bits) {
-        if (rx.previous.protocol != code.protocol || now - rx.last_ms > 160)
-            return false;
         code = rx.previous;
         code.repeat = true;
     }
@@ -402,13 +401,13 @@ bool report(Receiver& rx, unsigned channel, const RawView& frame, std::uint32_t 
     }
     std::uint8_t decimal{};
     (void)settings.option(29, decimal);
-    char value[48];
+    char value[64];
     if (decimal)
-        std::snprintf(value, sizeof(value), "%u", static_cast<unsigned>(code.data));
+        std::snprintf(value, sizeof(value), "%s", support::decimal(code.data).text);
     else if (code.protocol)
-        std::snprintf(value, sizeof(value), "\"0x%X\",\"DataLSB\":\"0x%X\"",
-            static_cast<unsigned>(code.data),
-            static_cast<unsigned>(reverse_bits_in_bytes(code.data)));
+        std::snprintf(value, sizeof(value), "\"0x%s\",\"DataLSB\":\"0x%s\"",
+            support::digits(code.data, 16, 0).text,
+            support::digits(reverse_bits_in_bytes(code.data), 16, 0).text);
     else
         std::snprintf(value, sizeof(value), "\"0x%08X\"", static_cast<unsigned>(code.data));
     const int size = std::snprintf(event, kCapacity,
@@ -506,7 +505,7 @@ void initialize(const Hardware& hardware) {
             continue;
         }
         auto& rx = receivers[channel - 1];
-        if (rx.input.open(pin->pin, 256) == edges::Result::success) {
+        if (rx.input.open(pin->pin, kCaptureCapacity) == edges::Result::success) {
             if (!event)
                 event = new (std::nothrow) char[kCapacity];
             if (event)

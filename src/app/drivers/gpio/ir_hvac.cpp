@@ -22,6 +22,23 @@ namespace newmota::ir::hvac {
 namespace {
 using support::JsonKind;
 
+constexpr unsigned kDaikinBytes = 20;
+constexpr unsigned kYrw02Bytes = 14; ///< Also the first checksum block of AC160 and AC176.
+
+struct Variant {
+    Type type;
+    std::uint8_t bytes;
+    const char* name;
+};
+
+constexpr Variant variants[]{
+    {Type::daikin160, kDaikinBytes, "DAIKIN160"},
+    {Type::haier, 9, "HAIER_AC"},
+    {Type::yrw02, kYrw02Bytes, "HAIER_AC_YRW02"},
+    {Type::haier160, 20, "HAIER_AC160"},
+    {Type::haier176, 22, "HAIER_AC176"},
+};
+
 struct Timing {
     std::uint16_t leader, space, mark, zero, one;
 };
@@ -63,9 +80,8 @@ constexpr std::uint8_t checksum(const std::uint8_t* bytes, unsigned count) {
     return sum;
 }
 
-bool valid_daikin_checksums(const std::uint8_t (&bytes)[20]) {
-    return checksum(bytes, kFirstBytes - 1) == bytes[kFirstBytes - 1] &&
-           checksum(bytes + kFirstBytes, sizeof(bytes) - kFirstBytes - 1) == bytes[19];
+bool valid_checksum(const std::uint8_t* bytes, unsigned count) {
+    return checksum(bytes, count - 1) == bytes[count - 1];
 }
 
 bool unpack(const RawView& frame, std::uint8_t* out, unsigned count, bool haier = false) {
@@ -305,26 +321,34 @@ Type vendor_type(std::string_view name) {
     if (i < name.size() && (name[i] == '-' || name[i] == '+'))
         ++i;
     std::uint32_t value{};
-    for (; i < name.size() && name[i] >= '0' && name[i] <= '9' &&
-           value <= static_cast<unsigned>(Type::daikin160);
-        ++i)
+    for (; i < name.size() && name[i] >= '0' && name[i] <= '9' && value <= UINT8_MAX; ++i)
         value = value * 10 + static_cast<unsigned>(name[i] - '0');
-    if (!negative && (value == static_cast<unsigned>(Type::haier) ||
-                         value == static_cast<unsigned>(Type::yrw02) ||
-                         value == static_cast<unsigned>(Type::daikin160)))
-        return static_cast<Type>(value);
+    for (const auto& variant : variants)
+        if (!negative && value == static_cast<unsigned>(variant.type))
+            return variant.type;
     return Type::none;
 }
 } // namespace
 
 Type protocol(std::string_view name) {
-    if (support::ascii_iequals(name, "DAIKIN160"))
-        return Type::daikin160;
-    if (support::ascii_iequals(name, "HAIER_AC"))
-        return Type::haier;
-    if (support::ascii_iequals(name, "HAIER_AC_YRW02"))
-        return Type::yrw02;
+    for (const auto& variant : variants)
+        if (support::ascii_iequals(name, variant.name))
+            return variant.type;
     return Type::none;
+}
+
+const char* State::name() const {
+    for (const auto& variant : variants)
+        if (variant.type == type)
+            return variant.name;
+    return "";
+}
+
+unsigned State::size() const {
+    for (const auto& variant : variants)
+        if (variant.type == type)
+            return variant.bytes;
+    return 0;
 }
 
 bool State::pack(std::string_view text, Command& command) {
@@ -347,12 +371,15 @@ bool State::pack(std::string_view text, Command& command) {
         horizontal,
         quiet,
         turbo,
+        model,
+        clean,
+        light,
         count
     };
 
     static constexpr std::string_view keys[count]{"Vendor", "Protocol", "Power", "Mode", "Temp",
         "FanSpeed", "SwingV", "Celsius", "StateMode", "Channel", "Filter", "Sleep", "Clock",
-        "SwingH", "Quiet", "Turbo"};
+        "SwingH", "Quiet", "Turbo", "Model", "Clean", "Light"};
     // Room for Tasmota's whole IRHVAC state plus the request-only keys.
     constexpr std::size_t kTokens = 64;
     JsonToken tokens[kTokens]{};
@@ -395,7 +422,7 @@ bool State::pack(std::string_view text, Command& command) {
     const unsigned position = lookup(read.text(fields[swing]), kSwings, 0);
     float degrees = fields[temp] ? read.real(fields[temp]) : 25.0f;
     const bool fahrenheit = !read.boolean(fields[celsius], true);
-    const bool native_f = type == Type::yrw02 && fahrenheit;
+    const bool native_f = fahrenheit && type != Type::haier && type != Type::daikin160;
     if (fahrenheit && !native_f)
         degrees = static_cast<float>((degrees - 32.0) * 5.0 / 9.0); // fahrenheitToCelsius()
     // Clamp before integer conversion, including temperatures outside the uint8_t range.
@@ -411,14 +438,19 @@ bool State::pack(std::string_view text, Command& command) {
         const unsigned fan_bits = speed == kFanAuto ? 0 : fans[speed - 3];
         const bool sleeping = read.minutes(fields[sleep]) >= 0;
         const bool health = read.boolean(fields[filter], false);
-        if (type == Type::yrw02) {
+        if (type != Type::haier) {
+            const bool ac160 = type == Type::haier160;
+            const bool model_b =
+                type == Type::haier176 && (ascii_iequals(read.text(fields[model]), "V9014557-B") ||
+                                              read.unsigned_value(fields[model]) == 2);
             static constexpr std::uint8_t modes[]{0, 0, 2, 1, 4, 0, 6};
             static constexpr std::uint8_t vanes[]{0, 2, 10, 2, 1, 1};
+            static constexpr std::uint8_t vanes160[]{0, 3, 8, 6, 4, 1};
             const unsigned mode_bits = modes[operation];
-            unsigned vane = position == kSwingAuto ? 12 : vanes[position];
-            if (vane == 2 && mode_bits == 4)
+            unsigned vane = position == kSwingAuto ? 12 : (ac160 ? vanes160 : vanes)[position];
+            if (!ac160 && vane == 2 && mode_bits == 4)
                 vane = 3; // Heat uses Bottom in place of Middle.
-            const unsigned side = lookup(read.text(fields[horizontal]), kHorizontal, 0);
+            const unsigned side = ac160 ? 0 : lookup(read.text(fields[horizontal]), kHorizontal, 0);
             // The Fahrenheit scale skips codes 17 and 19. Its low bit lives in byte 10.
             unsigned temperature = whole - low;
             bytes[10] = 0;
@@ -427,7 +459,7 @@ bool State::pack(std::string_view text, Command& command) {
                 bytes[10] = static_cast<std::uint8_t>(0x20 | (temperature & 1));
                 temperature /= 2;
             }
-            bytes[0] = 0xA6;
+            bytes[0] = model_b ? 0x59 : 0xA6;
             bytes[1] = static_cast<std::uint8_t>(temperature << 4 | vane);
             bytes[2] = static_cast<std::uint8_t>(side << 5);
             bytes[3] = health ? 2 : 0;
@@ -442,7 +474,25 @@ bool State::pack(std::string_view text, Command& command) {
             bytes[8] = sleeping ? 0x80 : 0;
             bytes[9] = 0;
             bytes[11] = 0;
-            bytes[12] = 5; // Power is the last button pressed by IRac.
+            bytes[12] = 5; // Power button.
+            if (type != Type::yrw02) {
+                const auto length = size();
+                std::memset(bytes + kYrw02Bytes, 0, length - kYrw02Bytes);
+                bytes[14] = ac160 ? 0xB5 : 0xB7;
+                bytes[16] = static_cast<std::uint8_t>(fan_bits << (ac160 ? 5 : 6));
+                if (ac160) {
+                    if (mode_bits == 4)
+                        bytes[4] |= 0x80; // Auxiliary heating.
+                    if (read.boolean(fields[clean], false)) {
+                        bytes[10] |= 0x10;
+                        bytes[15] = 0x40;
+                    }
+                    // Without history only an explicit Light On requests a toggle.
+                    if (read.boolean(fields[light], false))
+                        bytes[12] = 21;
+                }
+                bytes[length - 1] = checksum(bytes + kYrw02Bytes, length - kYrw02Bytes - 1);
+            }
             bytes[13] = checksum(bytes, 13);
             return true;
         }
@@ -475,15 +525,16 @@ bool State::pack(std::string_view text, Command& command) {
     bytes[16] = static_cast<std::uint8_t>((whole - 10) << 1);
     bytes[17] = static_cast<std::uint8_t>(speed);
     bytes[kFirstBytes - 1] = checksum(bytes, kFirstBytes - 1);
-    bytes[19] = checksum(bytes + kFirstBytes, sizeof(bytes) - kFirstBytes - 1);
+    bytes[19] = checksum(bytes + kFirstBytes, kDaikinBytes - kFirstBytes - 1);
     return true;
 }
 
 bool State::parse(std::string_view text, bool lsb, unsigned bits) {
-    if (type == Type::none || (bits + 7U) / 8 != size() || text.size() != 2 + 2 * size() ||
+    const unsigned count = size();
+    if (!count || (bits + 7U) / 8 != count || text.size() != 2 + 2 * count ||
         !support::ascii_iequals(text.substr(0, 2), "0x"))
         return false;
-    for (unsigned i = 0; i < size(); ++i) {
+    for (unsigned i = 0; i < count; ++i) {
         const int high = digit(text[2 + 2 * i]), low = digit(text[3 + 2 * i]);
         if (high < 0 || low < 0)
             return false;
@@ -494,12 +545,12 @@ bool State::parse(std::string_view text, bool lsb, unsigned bits) {
     return true;
 }
 
-void State::format(char (&text)[43]) const {
+void State::format(char (&text)[kStateText]) const {
     constexpr char digits[] = "0123456789ABCDEF";
     auto* p = text;
     *p++ = '0';
     *p++ = 'x';
-    for (unsigned i = 0; i < size(); ++i) {
+    for (unsigned i = 0, count = size(); i < count; ++i) {
         const auto byte = bytes[i];
         *p++ = digits[byte >> 4];
         *p++ = digits[byte & 15];
@@ -516,8 +567,9 @@ unsigned State::format_hvac(char* out, std::size_t capacity) const {
     bool on;
     bool fahrenheit{}, quiet{}, turbo{}, health{}, sleeping{};
     static constexpr const char* haier_fans[]{"Auto", "Max", "Medium", "Min"};
-    const bool yrw02 = type == Type::yrw02;
-    if (yrw02) {
+    const char* model = "-1";
+    bool light{}, clean{};
+    if (type != Type::haier && type != Type::daikin160) {
         static constexpr const char* modes[]{
             "Auto", "Cool", "Dry", "Auto", "Heat", "Auto", "Fan", "Auto"};
         static constexpr const char* vertical[]{"Off", "Highest", "Middle", "Lowest"};
@@ -528,8 +580,19 @@ unsigned State::format_hvac(char* out, std::size_t capacity) const {
         const unsigned fan = bytes[5] >> 5;
         speed = haier_fans[fan < 4 ? fan : 0];
         const unsigned vane = bytes[1] & 15;
-        swing = vane < 4 ? vertical[vane] : vane == 10 ? "Low" : "Auto";
-        horizontal = sides[bytes[2] >> 5];
+        if (type == Type::haier160) {
+            static constexpr const char* vertical160[]{
+                "Off", "Highest", "Highest", "Lowest", "High", "Auto", "Middle", "Auto", "Low"};
+            swing = vane <= 8 ? vertical160[vane] : "Auto";
+            light = (bytes[12] & 31) == 21;
+            clean = (bytes[10] & 0x10) && (bytes[15] & 0x40);
+        } else {
+            swing = vane < 4 ? vertical[vane] : vane == 10 ? "Low" : "Auto";
+            horizontal = sides[bytes[2] >> 5];
+            model = type == Type::yrw02 ? "1"
+                    : bytes[0] == 0x59  ? R"("V9014557-B")"
+                                        : R"("V9014557-A")";
+        }
         fahrenheit = bytes[10] & 0x20;
         temp = bytes[1] >> 4;
         if (fahrenheit) {
@@ -570,20 +633,21 @@ unsigned State::format_hvac(char* out, std::size_t capacity) const {
     }
     // Tasmota's sendACJsonState() for a control command, unsupported features included.
     const int size = std::snprintf(out, capacity,
-        "{\"Vendor\":\"%s\",\"Model\":%d,\"Command\":\"Control\",\"Mode\":\"%s\","
+        "{\"Vendor\":\"%s\",\"Model\":%s,\"Command\":\"Control\",\"Mode\":\"%s\","
         "\"Power\":\"%s\",\"Celsius\":\"%s\",\"Temp\":%u,\"FanSpeed\":\"%s\",\"SwingV\":\"%s\","
         "\"SwingH\":\"%s\",\"Quiet\":\"%s\",\"Turbo\":\"%s\",\"Econo\":\"Off\","
-        "\"Light\":\"Off\",\"Filter\":\"%s\",\"Clean\":\"Off\",\"Beep\":\"%s\",\"Sleep\":%d,"
+        "\"Light\":\"%s\",\"Filter\":\"%s\",\"Clean\":\"%s\",\"Beep\":\"%s\",\"Sleep\":%d,"
         "\"iFeel\":\"Off\",\"SensorTemp\":null}",
-        name(), yrw02 ? 1 : -1, mode, on ? "On" : "Off", fahrenheit ? "Off" : "On", temp, speed,
-        swing, horizontal, quiet ? "On" : "Off", turbo ? "On" : "Off", health ? "On" : "Off",
-        type == Type::daikin160 ? "Off" : "On", sleeping ? 0 : -1);
+        name(), model, mode, on ? "On" : "Off", fahrenheit ? "Off" : "On", temp, speed, swing,
+        horizontal, quiet ? "On" : "Off", turbo ? "On" : "Off", light ? "On" : "Off",
+        health ? "On" : "Off", clean ? "On" : "Off", type == Type::daikin160 ? "Off" : "On",
+        sleeping ? 0 : -1);
     return size > 0 && static_cast<std::size_t>(size) < capacity ? static_cast<unsigned>(size) : 0;
 }
 
 void State::encode(Frame& frame, bool second) const {
-    static_assert(3 + 16 * (sizeof(bytes) - kFirstBytes) <= sizeof(frame.us) / sizeof(frame.us[0]));
-    static_assert(5 + 16 * kYrw02Bytes <= sizeof(frame.us) / sizeof(frame.us[0]));
+    static_assert(3 + 16 * (kDaikinBytes - kFirstBytes) <= kFrameCapacity);
+    static_assert(5 + 16 * kMaxBytes <= kFrameCapacity);
     const bool haier = type != Type::daikin160;
     const auto& t = haier ? kHaier : kDaikin;
     frame.count = 0;
@@ -605,23 +669,34 @@ void State::encode(Frame& frame, bool second) const {
 }
 
 Match decode(const RawView& frame, unsigned gap_us, const std::uint8_t* first, State& state) {
-    const bool yrw02 = frame.count == 5 + 16 * kYrw02Bytes;
-    const unsigned count = yrw02 ? kYrw02Bytes : kHaierBytes;
-    if (unpack(frame, state.bytes, count, true)) {
-        if (state.bytes[0] != (yrw02 ? 0xA6 : 0xA5) ||
-            checksum(state.bytes, count - 1) != state.bytes[count - 1])
+    for (const auto& variant : variants) {
+        const unsigned count = variant.bytes;
+        if (variant.type == Type::daikin160 || frame.count != 5 + 16 * count)
+            continue;
+        const auto* bytes = state.bytes;
+        if (!unpack(frame, state.bytes, count, true))
             return Match::other;
-        state.type = yrw02 ? Type::yrw02 : Type::haier;
+        // AC160 uses two checksums without a model restriction. AC176 accepts A and B.
+        if ((variant.type == Type::haier && bytes[0] != 0xA5) ||
+            (variant.type == Type::yrw02 && bytes[0] != 0xA6) ||
+            (variant.type == Type::haier176 && bytes[0] != 0xA6 && bytes[0] != 0x59))
+            return Match::other;
+        const unsigned split = count > kYrw02Bytes ? kYrw02Bytes : 0;
+        if ((split && !valid_checksum(bytes, split)) ||
+            !valid_checksum(bytes + split, count - split))
+            return Match::other;
+        state.type = variant.type;
         return Match::complete;
     }
     state.type = Type::daikin160;
     if (unpack(frame, state.bytes, kFirstBytes))
         return Match::first;
-    if (!unpack(frame, state.bytes + kFirstBytes, sizeof(state.bytes) - kFirstBytes))
+    if (!unpack(frame, state.bytes + kFirstBytes, kDaikinBytes - kFirstBytes))
         return Match::other;
-    if (!first || !kGap(gap_us))
+    if (!first || !kGap(gap_us) || !valid_checksum(first, kFirstBytes) ||
+        !valid_checksum(state.bytes + kFirstBytes, kDaikinBytes - kFirstBytes))
         return Match::fragment;
     std::memcpy(state.bytes, first, kFirstBytes);
-    return valid_daikin_checksums(state.bytes) ? Match::complete : Match::fragment;
+    return Match::complete;
 }
 } // namespace newmota::ir::hvac

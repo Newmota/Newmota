@@ -90,6 +90,9 @@ IRSend {"Protocol":"SAMSUNG","Bits":32,"Data":"0xE0E09966"}
 IRSend {"Protocol":"SONY","Bits":12,"Data":"0x750"}
 IRSend {"Protocol":"RC5","Bits":12,"Data":"0x942","Repeat":2}
 IRSend {"Protocol":"JVC","Bits":16,"Data":"0xC2B8","Repeat":2}
+IRSend {"Protocol":"LG","Bits":28,"Data":"0x8808721","Repeat":1}
+IRSend {"Protocol":"PANASONIC","Bits":48,"Data":"0x40040100BCBD"}
+IRSend {"Protocol":"PANASONIC","Bits":40,"Data":"0x344A90FC6C"}
 IRSend 38000,9000,2250,560
 IRSend {"RawData":"+9000-2250+560","Frequency":38000,"Channel":3}
 IrReceiveEnable OFF
@@ -100,6 +103,16 @@ IrReceiveEnable OFF
   most significant bit first. Alternatively use `DataLSB` with the bits reversed
   within each byte.
   NEC and Samsung use 32 bits at 38 kHz. Sony SIRC uses 12, 15 or 20 bits at 40 kHz.
+- LG uses 28 bits at 38 kHz. Include the address, 16-bit command and checksum
+  nibble in `Data`. The checksum is the low four bits of the sum of the four
+  command nibbles. LG2 and 32-bit LG are unsupported.
+- Panasonic uses 48 or 40 bits at 36.7 kHz. Include the manufacturer code
+  (`0x4004` or `0x34`, respectively) and the final XOR byte. The XOR covers
+  the preceding three bytes for 48 bits and two for 40 bits. Each repeat
+  sends the complete frame, nominally 163.296 ms after the previous start,
+  so `Repeat` is at most 8. As in Tasmota, any manufacturer code and checksum
+  is received with 48 bits. Other makers use the same frame. Received repeats
+  report `Repeat: 0`.
 - JVC uses 16 bits at 38 kHz. The first frame includes the header. Each repeat
   carries the same 16 bits without the header, nominally 60 ms from the start
   of the previous frame. A receiver can decode a repeat on its own and reports
@@ -111,7 +124,7 @@ IrReceiveEnable OFF
   `Repeat` is at most 12 for RC5 because of the 1.5 s limit per send.
   Each received RC5 frame includes the toggle bit and reports `Repeat: 0`.
 - `Repeat` counts extra transmissions. `IRSend3` requests at least three transmissions.
-  Sony always sends at least three. NEC uses short repeats. `Done` acknowledges the
+  Sony always sends at least three. NEC and LG use short repeats. `Done` acknowledges the
   first frame. Further sends return `Busy` until the last repeat. Both receivers
   ignore local transmissions. The application loop schedules repeats and can extend gaps.
 - Raw sends take a frequency in Hz (20000–60000, JSON default 38000) and up to 255
@@ -123,9 +136,11 @@ IrReceiveEnable OFF
 - Query `IrReceiveEnable` or use `ON`, `OFF` or `TOGGLE`. It controls both inputs
   and starts enabled after every reboot.
 
-Each input has a 256-duration ring. An 8 ms high gap ends the frame. Overflow
-discards the damaged frame. A short NEC repeat needs a recent valid code on that
-input. Check bytes must match for NEC and Samsung. Other frames can produce
+Each configured input holds 256 durations in SMALL or 512 in FULL. An 8 ms
+high gap ends the frame. Overflow discards the damaged frame. NEC and LG short
+repeats look alike, so each input requires a matching code within the last
+160 ms. Reception checks the NEC and Samsung check bytes, the LG checksum and,
+for 40 bits, the Panasonic manufacturer and XOR. Other frames can produce
 `Protocol` **UNKNOWN** and a timing `Hash` subject to SO38.
 
 ```json
@@ -185,12 +200,11 @@ them into the second half, so it cannot carry a complete Daikin160 state. As in 
 Each transmission occupies the application loop through both sections and their
 29.65 ms gap, about 270 ms for the example.
 
-The receiver processes the sections separately in the same 256-entry ring. As in
+The receiver processes the sections separately. Both fit in the FULL input ring. As in
 IRremoteESP8266, timings may differ by 35 percent after adding 50 µs to marks and
 removing it from spaces. One `IrReceived` event follows once both sections arrive
 on the same input with a matching gap and both checksums hold. Other bytes are not
-checked. Sections that do not complete a message produce no event. If the application
-cannot drain the first section before the ring fills, the message is lost. `Data`
+checked. Sections that do not complete a message produce no event. `Data`
 stays hexadecimal regardless of SO29. After `Repeat` the event adds Tasmota's
 decoded `IRHVAC` state:
 
@@ -205,9 +219,10 @@ both sections together exceed the raw send limit. Replay the state with `IRSend`
 
 ### Haier air conditioners
 
-`USE_IR_FULL` supports 72-bit `HAIER_AC` (HSU07-HEA03) and
-[112-bit `HAIER_AC_YRW02`](#haier-yr-w02). The 160-bit and 176-bit variants
-remain unsupported. These commands send the same 72-bit message.
+`USE_IR_FULL` supports 72-bit `HAIER_AC` (HSU07-HEA03),
+[112-bit `HAIER_AC_YRW02`](#haier-yr-w02) and
+[Haier AC160 and AC176](#haier-ac160-and-ac176).
+These commands send the same 72-bit message.
 
 ```text
 IRHVAC {"Vendor":"HAIER_AC","Power":"On","Mode":"Cool","Temp":24,"FanSpeed":"Medium","SwingV":"High","Filter":"On","Sleep":480,"Clock":825}
@@ -265,6 +280,35 @@ Use 28 hex digits after `0x` and `Bits` from 105 to 112. Reception checks the
 double header, bit timings, `A6` prefix and additive checksum. At nominal
 timing every valid frame exceeds the 150 ms raw replay limit, so SO58 reports
 `RawDataOmitted`. The complete state still replays through `IRSend` using `Data`.
+
+### Haier AC160 and AC176
+
+Both use the [YR-W02](#haier-yr-w02) temperature, fan, filter, sleep, quiet
+and turbo settings. Each pair of commands below sends the same state.
+
+```text
+IRHVAC {"Vendor":"HAIER_AC160","Power":"On","Mode":"Cool","Temp":26,"FanSpeed":"Low","SwingV":"Auto"}
+IRSend {"Protocol":"HAIER_AC160","Bits":160,"Data":"0xA6AC000040600020000000000517B50060000015"}
+IRHVAC {"Vendor":"HAIER_AC176","Model":"V9014557-B","Power":"On","Mode":"Heat","Temp":23,"FanSpeed":"Medium","SwingH":"Right"}
+IRSend {"Protocol":"HAIER_AC176","Bits":176,"Data":"0x5970A0004040008000000000056EB700800000000037"}
+```
+
+- `HAIER_AC160` (115) supports `Clean` and all five fixed `SwingV` positions,
+  Off and Auto. Heat enables auxiliary heating. `SwingH` and `Model` are ignored.
+  **`Light` On sends a toggle** each time. Off or omission leaves the light
+  alone. On reception, `Light` indicates a toggle button press. The current
+  lamp state is unknown.
+- `HAIER_AC176` (101) supports both swing axes as on YR-W02. `Model` selects
+  `V9014557-A` (1, default) or `V9014557-B` (2). The receiver reports the model
+  name. `Clean` and `Light` are ignored.
+
+`IRSend` takes 20 bytes with `Bits` 153–160 or 22 bytes with `Bits` 169–176.
+It sends one continuous 38 kHz frame, most significant bit first per byte.
+Both variants check the double header, bit timings and two additive checksums.
+AC176 also checks the model byte (`A6` or `59`). Both frames exceed the raw
+duration count limit, so SO58 reports `RawDataOmitted`. Replay using `Data`.
+Each transmission occupies the application loop, about 230 ms and 250 ms for
+the examples.
 
 ## RF remotes
 
