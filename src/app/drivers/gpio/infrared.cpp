@@ -299,7 +299,9 @@ bool send_frame() {
 #endif
     if (ok && --tx->remaining) {
         tx->next_us = start + tx->period;
-        if (tx->code.protocol && tx->code.protocol->repeat_space) {
+        const auto* protocol = tx->code.protocol;
+        if (protocol && !tx->code.repeat &&
+            (protocol->repeat_space || protocol->headerless_repeat)) {
             tx->code.repeat = true;
             (void)encode(tx->frame, tx->code);
         }
@@ -372,7 +374,7 @@ bool report_hvac(const hvac::State& state, const RawView& frame, unsigned channe
     if (raw) {
         // Only a single-section state fits the raw replay buffer.
         append_raw(size + static_cast<unsigned>(tail) - 2,
-            state.type == hvac::Type::haier ? frame : RawView{});
+            state.type == hvac::Type::daikin160 ? RawView{} : frame);
     }
     return true;
 }
@@ -381,7 +383,8 @@ bool report_hvac(const hvac::State& state, const RawView& frame, unsigned channe
 bool report(Receiver& rx, unsigned channel, const RawView& frame, std::uint32_t now,
     const Settings& settings) {
     auto code = decode(frame);
-    if (code.repeat) {
+    // NEC has a data-less repeat. A headerless JVC repeat carries its own code.
+    if (code.repeat && !code.bits) {
         if (rx.previous.protocol != code.protocol || now - rx.last_ms > 160)
             return false;
         code = rx.previous;

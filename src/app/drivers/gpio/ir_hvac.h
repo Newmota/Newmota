@@ -20,9 +20,10 @@
 namespace newmota::ir::hvac {
 inline constexpr unsigned kDaikinGapUs = 29650;
 inline constexpr unsigned kFirstBytes = 7; ///< First section of Daikin160.
+inline constexpr unsigned kHaierBytes = 9, kYrw02Bytes = 14;
 
 /** @brief IRremoteESP8266 protocol numbers accepted by IRHVAC. */
-enum class Type : std::uint8_t { none, haier = 38, daikin160 = 65 };
+enum class Type : std::uint8_t { none, haier = 38, yrw02 = 44, daikin160 = 65 };
 
 /** @brief Looks up a full-state protocol by name for IRSend. */
 Type protocol(std::string_view name);
@@ -37,9 +38,17 @@ struct State {
     Type type{};
     std::uint8_t bytes[20];
 
-    const char* name() const { return type == Type::haier ? "HAIER_AC" : "DAIKIN160"; }
+    const char* name() const {
+        return type == Type::haier   ? "HAIER_AC"
+               : type == Type::yrw02 ? "HAIER_AC_YRW02"
+                                     : "DAIKIN160";
+    }
 
-    unsigned size() const { return type == Type::haier ? 9 : sizeof(bytes); }
+    unsigned size() const {
+        return type == Type::haier   ? kHaierBytes
+               : type == Type::yrw02 ? kYrw02Bytes
+                                     : sizeof(bytes);
+    }
 
     /** @brief Packs a complete IRHVAC command using Tasmota's field defaults. */
     bool pack(std::string_view json, Command& command);

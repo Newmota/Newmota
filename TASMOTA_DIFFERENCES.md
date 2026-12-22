@@ -119,17 +119,20 @@ implementation and qualification work is complete:
   Wi-Fi actions remain open. The native 2 ms AC pulse detector selected by values ending in 9 remains open; those values
   are explicitly rejected. Cooperative probes can be delayed by blocking application work.
 - [Infrared remotes](src/app/drivers/gpio/README.md#infrared-remotes) support NEC and Samsung
-  32-bit codes, Sony SIRC at 12, 15 and 20 bits, standard 12-bit RC5 and raw timings.
-  FULL adds [Daikin160](src/app/drivers/gpio/README.md#daikin160-air-conditioners)
-  and [72-bit Haier AC](src/app/drivers/gpio/README.md#haier-air-conditioners).
-  Both support `IRHVAC`, decoded reception and direct `IRSend` replay of the inner
+  32-bit codes, Sony SIRC at 12, 15 and 20 bits, standard 12-bit RC5, 16-bit JVC and raw timings.
+  FULL adds [Daikin160](src/app/drivers/gpio/README.md#daikin160-air-conditioners),
+  [72-bit Haier AC](src/app/drivers/gpio/README.md#haier-air-conditioners)
+  and [112-bit Haier YR-W02](src/app/drivers/gpio/README.md#haier-yr-w02).
+  All three support `IRHVAC`, decoded reception and direct `IRSend` replay of the inner
   `IrReceived` object.
   `IRHVAC` keeps no state between calls, so `Incremental` and `StateMode` `SendStore`
   have no effect and a received state is not remembered. It replies `Done` instead of the
   state, rejects invalid JSON and documents over 64 tokens, and limits temperatures that
   Tasmota cannot convert to whole degrees (below 0 or from 256) to the device range.
   `Command` is ignored, where Tasmota's `Config` replaces the Haier clock and sleep settings.
-  `IRSend` requires exactly 20 bytes for DAIKIN160 or 9 for HAIER_AC.
+  For YR-W02, `Celsius` off sends native Fahrenheit degrees. Tasmota switches the unit
+  back to Celsius and sends 30 °C for every setting from 60 to 86 °F except 77.
+  `IRSend` requires exactly 20 bytes for DAIKIN160, 9 for HAIER_AC or 14 for HAIER_AC_YRW02.
   Daikin160 sections that do not complete a message produce no event, where Tasmota
   would report the capture as `UNKNOWN`.
   RC5X, other protocols, file overrides and native IR peripherals remain open.

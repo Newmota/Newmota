@@ -108,11 +108,14 @@ bool encode(Frame& frame, const Code& code) {
         encode_rc5(frame, code);
         return true;
     }
-    frame.us[frame.count++] = p.leader.mark;
-    if (code.repeat && p.repeat_space)
+    if (code.repeat && p.repeat_space) {
+        frame.us[frame.count++] = p.leader.mark;
         frame.us[frame.count++] = p.repeat_space;
-    else {
-        frame.us[frame.count++] = p.leader.space;
+    } else {
+        if (!(code.repeat && p.headerless_repeat)) {
+            frame.us[frame.count++] = p.leader.mark;
+            frame.us[frame.count++] = p.leader.space;
+        }
         for (auto bit = code.bits; bit; --bit) {
             const auto pair = (code.data >> (bit - 1)) & 1U ? p.one : p.zero;
             frame.us[frame.count++] = pair.mark;
@@ -134,18 +137,22 @@ Code decode(const RawView& frame) {
                 return code;
             continue;
         }
-        if (!matches(frame[0], p.leader.mark))
+        const bool repeat = !matches(frame[0], p.leader.mark);
+        if (repeat && !p.headerless_repeat)
             continue;
         if (p.repeat_space && frame.count == 3 && matches(frame[1], p.repeat_space) &&
             matches(frame[2], p.trailer))
             return {&p, 0, 0, true};
-        const unsigned bits = (frame.count - (p.trailer ? 3U : 1U)) / 2;
-        if (!p.accepts(bits) || !matches(frame[1], p.leader.space) ||
+        const unsigned start = repeat ? 0 : 2;
+        // Without a trailer the final data space is part of the idle gap.
+        const unsigned end = p.trailer ? frame.count - 1U : frame.count + 1U;
+        const unsigned bits = (end - start) / 2;
+        if (!p.accepts(bits) || (!repeat && !matches(frame[1], p.leader.space)) ||
             (p.trailer && !matches(frame[frame.count - 1], p.trailer)))
             continue;
         std::uint32_t data{};
-        unsigned i = 2;
-        for (; i < 2 + bits * 2; i += 2) {
+        unsigned i = start;
+        for (; i < end; i += 2) {
             auto fits = [&](Pair pair) {
                 return matches(frame[i], pair.mark) &&
                        (i + 1 == frame.count || matches(frame[i + 1], pair.space));
@@ -155,13 +162,13 @@ Code decode(const RawView& frame) {
                 break;
             data = (data << 1) | one;
         }
-        if (i != 2 + bits * 2)
+        if (i != end)
             continue;
         if (p.check != Protocol::none && ((data ^ (data >> 8)) & 255U) != 255U)
             continue;
         if (p.check == Protocol::duplicate_and_inverse && (data >> 24) != ((data >> 16) & 255U))
             continue;
-        return {&p, bits, data, false};
+        return {&p, bits, data, repeat};
     }
     return {};
 }

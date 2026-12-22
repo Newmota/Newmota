@@ -89,6 +89,7 @@ IRSend {"Protocol":"NEC","Bits":32,"Data":"0x4BB640BF","Channel":3,"Repeat":2}
 IRSend {"Protocol":"SAMSUNG","Bits":32,"Data":"0xE0E09966"}
 IRSend {"Protocol":"SONY","Bits":12,"Data":"0x750"}
 IRSend {"Protocol":"RC5","Bits":12,"Data":"0x942","Repeat":2}
+IRSend {"Protocol":"JVC","Bits":16,"Data":"0xC2B8","Repeat":2}
 IRSend 38000,9000,2250,560
 IRSend {"RawData":"+9000-2250+560","Frequency":38000,"Channel":3}
 IrReceiveEnable OFF
@@ -99,6 +100,10 @@ IrReceiveEnable OFF
   most significant bit first. Alternatively use `DataLSB` with the bits reversed
   within each byte.
   NEC and Samsung use 32 bits at 38 kHz. Sony SIRC uses 12, 15 or 20 bits at 40 kHz.
+- JVC uses 16 bits at 38 kHz. The first frame includes the header. Each repeat
+  carries the same 16 bits without the header, nominally 60 ms from the start
+  of the previous frame. A receiver can decode a repeat on its own and reports
+  `"Repeat":1` even if it missed the first frame.
 - Standard RC5 uses 12 bits at 36 kHz. `Data` contains the toggle bit (`0x800`),
   five address bits and six command bits. The driver adds the two start bits.
   To simulate holding a button, use `Repeat` to resend the same value. For a new
@@ -200,9 +205,9 @@ both sections together exceed the raw send limit. Replay the state with `IRSend`
 
 ### Haier air conditioners
 
-`USE_IR_FULL` supports the 72-bit `HAIER_AC` protocol (HSU07-HEA03). The
-YRW02, 160-bit and 176-bit variants use different states and are unsupported.
-These commands send the same message.
+`USE_IR_FULL` supports 72-bit `HAIER_AC` (HSU07-HEA03) and
+[112-bit `HAIER_AC_YRW02`](#haier-yr-w02). The 160-bit and 176-bit variants
+remain unsupported. These commands send the same 72-bit message.
 
 ```text
 IRHVAC {"Vendor":"HAIER_AC","Power":"On","Mode":"Cool","Temp":24,"FanSpeed":"Medium","SwingV":"High","Filter":"On","Sleep":480,"Clock":825}
@@ -233,6 +238,33 @@ the raw timings when they fit. The decoded `IRHVAC` object reports low and
 high fan as Min and Max, up and down as Highest and Lowest, and sleep as
 0 or −1. As in Tasmota, it reports Beep On and omits the clock. Only the
 original bytes preserve the remote's button code and timer fields.
+
+### Haier YR-W02
+
+Use `HAIER_AC_YRW02` or protocol number 44 with `IRHVAC`. These commands
+send the same 112-bit state for the YR-W02 remote (HSU-09HMC203).
+
+```text
+IRHVAC {"Vendor":"HAIER_AC_YRW02","Power":"On","Mode":"Cool","Temp":17,"FanSpeed":"High","SwingV":"Middle","Filter":"On"}
+IRSend {"Protocol":"HAIER_AC_YRW02","Bits":112,"Data":"0xA61200024020002000000000053F"}
+```
+
+Power, mode, fan, filter and sleep work as for [Haier AC](#haier-air-conditioners).
+The following settings are specific to YR-W02.
+
+| Field | YR-W02 behavior |
+| --- | --- |
+| `Temp` | Whole degrees from 16 to 30 °C or, with `Celsius` off, 60 to 86 °F. The remote stores the selected unit. |
+| `SwingV` | Off by default. High and Highest point up. Low points down. Middle and Lowest select Lowest in Heat and Middle in other modes. Auto enables swing. |
+| `SwingH` | Left Max, Left, Middle, Right, Right Max or Auto. Off and omitted values select Middle. |
+| `Quiet`, `Turbo` | Available in Cool and Heat. Turbo takes priority if both are on. |
+| `Clock`, `Model` | Ignored. The receiver reports model 1. |
+
+`IRSend` sends 14 bytes once at 38 kHz with the same bit order as Haier AC.
+Use 28 hex digits after `0x` and `Bits` from 105 to 112. Reception checks the
+double header, bit timings, `A6` prefix and additive checksum. At nominal
+timing every valid frame exceeds the 150 ms raw replay limit, so SO58 reports
+`RawDataOmitted`. The complete state still replays through `IRSend` using `Data`.
 
 ## RF remotes
 

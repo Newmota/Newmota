@@ -43,6 +43,7 @@ struct Protocol {
 
     enum Check : std::uint8_t { none, inverse, duplicate_and_inverse } check;
 
+    bool headerless_repeat{}; ///< Send the data and trailer again without the leader.
     /** RC5 uses Manchester half-bits instead of the leader and pulse pairs. */
     std::uint16_t rc5_half_us{};
 
@@ -59,7 +60,9 @@ inline constexpr Protocol protocols[]{
         Protocol::duplicate_and_inverse},
     {"SONY", {2400, 600}, {600, 600}, {1200, 600}, 0, 0, 40000, 45000, {12, 15, 20}, 3,
         Protocol::none},
-    {"RC5", {}, {}, {}, 0, 0, 36000, 113778, {12}, 1, Protocol::none, 889},
+    {"RC5", {}, {}, {}, 0, 0, 36000, 113778, {12}, 1, Protocol::none, false, 889},
+    {"JVC", {8400, 4200}, {525, 525}, {525, 1725}, 525, 0, 38000, 60000, {16}, 1, Protocol::none,
+        true},
 };
 
 struct Frame {
@@ -74,7 +77,7 @@ struct Code {
     bool repeat{};
 };
 
-/** @brief Builds one full scalar waveform or the short repeat of a supported protocol. */
+/** @brief Builds one full scalar waveform or its protocol-specific repeat. */
 bool encode(Frame& frame, const Code& code);
 /** @brief Matches a complete frame starting and ending on a mark, excluding the gap. */
 Code decode(const RawView& frame);
