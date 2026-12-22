@@ -176,4 +176,20 @@ IntegerText digits(std::uint64_t value, const int base, const unsigned width) {
     return out;
 }
 
+/** @brief Formats an unsigned 64-bit integer in decimal. */
+IntegerText decimal(const std::uint64_t value) {
+    return digits(value, 10, 0U);
+}
+
+/** @brief Formats a signed 64-bit integer in decimal. */
+IntegerText decimal(const std::int64_t value) {
+    const auto magnitude = static_cast<std::uint64_t>(value);
+    IntegerText out = digits(value < 0 ? 0U - magnitude : magnitude, 10, 0U);
+    if (value < 0) {
+        std::memmove(out.text + 1, out.text, ++out.size);
+        out.text[0] = '-';
+    }
+    return out;
+}
+
 } // namespace newmota::support

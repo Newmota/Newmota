@@ -11,7 +11,6 @@
 
 #pragma once
 
-#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
@@ -62,29 +61,15 @@ struct IntegerText {
     std::size_t size = 0U; ///< Characters before the NUL.
 };
 
-namespace detail {
-template <typename Integer> [[nodiscard]] IntegerText decimal_text(Integer value) {
-    IntegerText out{};
-    out.size = static_cast<std::size_t>(
-        std::to_chars(out.text, out.text + sizeof(out.text) - 1, value).ptr - out.text);
-    out.text[out.size] = '\0';
-    return out;
-}
-} // namespace detail
-
 /**
  * @brief Formats a 64-bit integer in decimal without printf's `%ll` conversions, which
  * newlib-nano (the Beken C library) does not implement: it prints "lu" instead. Pass `.text`
  * to a `%s` or write `.text` and `.size` directly.
  */
-[[nodiscard]] inline IntegerText decimal(std::uint64_t value) {
-    return detail::decimal_text(value);
-}
+[[nodiscard]] IntegerText decimal(std::uint64_t value);
 
 /** @copydoc decimal(std::uint64_t) */
-[[nodiscard]] inline IntegerText decimal(std::int64_t value) {
-    return detail::decimal_text(value);
-}
+[[nodiscard]] IntegerText decimal(std::int64_t value);
 
 /**
  * @brief Formats an unsigned 64-bit integer in base 10 or 16 (upper case), padded with leading
