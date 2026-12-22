@@ -32,7 +32,7 @@ from newmota.model import (
     MemoryDefinition,
     esp_sdk_key,
 )
-from newmota.platforms import platform_for_build
+from newmota.platforms import PLATFORM_REGISTRY, platform_for_build
 
 TARGET_ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 SDK_ID = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9])?")
@@ -63,7 +63,7 @@ ESP_IDF_CAPABILITY_MACROS = {
     "camera-dvp": "SOC_LCDCAM_CAM_SUPPORTED",
     "mipi-csi": "SOC_MIPI_CSI_SUPPORTED",
 }
-CHIP_FIELDS = {"sdk_target", "build_status", "capability_overrides", "idf_version"}
+CHIP_FIELDS = {"sdk_target", "build_status", "capability_overrides", "idf_version", "sdk"}
 BOARD_FIELDS = {
     "chip",
     "flash",
@@ -327,6 +327,9 @@ def load_chip_definition(path: Path) -> ChipDefinition:
     if build_status not in {"native", "planned"}:
         raise CatalogError(f"{path.relative_to(ROOT)} build_status must be 'native' or 'planned'")
     idf_version = _idf_version(data, platform, path)
+    sdk = data.get("sdk")
+    if sdk is not None and sdk not in [item.sdk_key for item in PLATFORM_REGISTRY[platform].sdks]:
+        raise CatalogError(f"{path.relative_to(ROOT)} sdk '{sdk}' is not a {platform} SDK")
     raw_overrides = data.get("capability_overrides", {})
     if not isinstance(raw_overrides, dict):
         raise CatalogError(f"{path.relative_to(ROOT)} capability_overrides must be an object")
@@ -352,6 +355,7 @@ def load_chip_definition(path: Path) -> ChipDefinition:
             platform_directory, sdk_target, overrides, esp_sdk_key(idf_version)
         ),
         idf_version=idf_version,
+        sdk=sdk,
         path=path,
     )
 
@@ -793,6 +797,7 @@ def load_environment(
         )
         if platform == "esp"
         else None,
+        sdk=board.chip.sdk,
         platform=platform,
         platform_directory=platform_directory,
         board_data=board.data,
@@ -1122,6 +1127,7 @@ def resolve_board_environment(name: str) -> Environment:
         idf_version_source=str(board.chip.path.relative_to(ROOT))
         if board.platform == "esp"
         else None,
+        sdk=board.chip.sdk,
     )
 
 
@@ -1237,7 +1243,7 @@ def validate_catalog() -> CatalogValidation:
         if environment.build_status != "native":
             errors.append(f"active environment {environment.name} is not native-buildable")
         if environment.platform == "esp":
-            definition = platform_for_build(environment.platform)
+            definition = platform_for_build(environment)
             board = load_board_definition(
                 BOARD_DIR / environment.platform_directory / f"{environment.board}.json"
             )
@@ -1290,7 +1296,7 @@ def validate_catalog() -> CatalogValidation:
                     f"{topology_key[0]}/{topology_key[1]}"
                 )
         checked_chips.add(chip_key)
-        definition = platform_for_build(board.platform)
+        definition = platform_for_build(board.chip)
         native_default = (
             ROOT
             / "config"

@@ -494,12 +494,11 @@ def _pin_label(numbering: str, pin: int) -> str:
     return f"GPIO{pin}"
 
 
-def _source_hashes(topology: ArchitectureTopology, sdk_key: str | None = None) -> dict[str, str]:
+def _source_hashes(topology: ArchitectureTopology, sdk_key: str) -> dict[str, str]:
     """Hash the reviewed SDK inputs so SDK changes invalidate topology identity."""
 
     from newmota.host import display_path, ensure_sdk_files, load_sdk_version
 
-    sdk_key = sdk_key or topology.platform_directory
     sdk_root = ensure_sdk_files(load_sdk_version(sdk_key))
     result: dict[str, str] = {}
     for raw_path in topology.source["paths"]:

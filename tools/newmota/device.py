@@ -399,7 +399,7 @@ def existing_package(manifest: Path) -> tuple[Environment, FirmwarePackage]:
 
 def probe(environment_name: str, requested_port: str | None, baud: int | None) -> None:
     environment = resolve_environment(environment_name)
-    adapter = flasher_for(environment.platform)
+    adapter = flasher_for(environment)
     adapter.probe(environment, adapter.resolve_programming_port(requested_port), baud)
 
 
@@ -417,7 +417,7 @@ def backup(
         pass
     else:
         raise DeviceError("full-chip backups must not be stored under build/firmware")
-    adapter = flasher_for(environment.platform)
+    adapter = flasher_for(environment)
     adapter.backup(
         environment, adapter.resolve_programming_port(requested_port), resolved_output, baud
     )
@@ -435,7 +435,7 @@ def flash_built(
     environment = resolve_environment(environment_name)
     if environment.role != "application":
         raise DeviceError("make flash requires an application environment, not safeboot")
-    adapter = flasher_for(environment.platform)
+    adapter = flasher_for(environment)
     port = adapter.resolve_programming_port(requested_port)
     package = build_package(environment, jobs)
     _flash_and_maybe_monitor(
@@ -460,7 +460,7 @@ def update_built(
     environment = resolve_environment(environment_name)
     if environment.role != "application":
         raise DeviceError("make update requires an application environment, not safeboot")
-    adapter = flasher_for(environment.platform)
+    adapter = flasher_for(environment)
     port = adapter.resolve_programming_port(requested_port)
     update = build_application_update(environment, jobs)
     adapter.update(environment, update, port, baud)
@@ -477,7 +477,7 @@ def flash_existing(
     if manifest.suffix == ".zip":
         factory = load_factory_package(manifest.expanduser().resolve())
         environment = _factory_environment(factory)
-        adapter = flasher_for(environment.platform)
+        adapter = flasher_for(environment)
         port = adapter.resolve_programming_port(requested_port)
         adapter.flash_factory(environment, factory, port, baud)
         if start_monitor:
@@ -490,7 +490,7 @@ def flash_existing(
             )
         return
     environment, package = existing_package(manifest)
-    adapter = flasher_for(environment.platform)
+    adapter = flasher_for(environment)
     port = adapter.resolve_programming_port(requested_port)
     _flash_and_maybe_monitor(
         environment,
@@ -512,7 +512,7 @@ def _flash_and_maybe_monitor(
     monitor_baud: int | None,
     start_monitor: bool,
 ) -> None:
-    adapter = flasher_for(environment.platform)
+    adapter = flasher_for(environment)
     adapter.flash(environment, package, port, baud)
     if start_monitor:
         selected_monitor_port = adapter.resolve_monitor_port(requested_monitor_port, port)
@@ -534,7 +534,7 @@ def monitor(
     """Open the monitor; after_flash continues a separate flash as flash-monitor would."""
 
     environment = resolve_environment(environment_name)
-    adapter = flasher_for(environment.platform)
+    adapter = flasher_for(environment)
     package = (
         load_package(package_manifest_path(environment.name, project_version()))
         if after_flash

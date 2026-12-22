@@ -70,10 +70,13 @@ class ChipDefinition:
     capabilities: dict[str, bool | None]
     path: Path
     idf_version: str | None = None
+    sdk: str | None = None
 
     @property
     def sdk_key(self) -> str:
-        return esp_sdk_key(self.idf_version) if self.platform == "esp" else self.platform_directory
+        if self.platform == "esp":
+            return esp_sdk_key(self.idf_version)
+        return self.sdk or self.platform_directory
 
 
 @dataclass(frozen=True)
@@ -159,10 +162,13 @@ class Environment:
     idf_version: str | None = None
     idf_version_source: str | None = None
     recovery_base_environment: str | None = None
+    sdk: str | None = None
 
     @property
     def sdk_key(self) -> str:
-        return esp_sdk_key(self.idf_version) if self.platform == "esp" else self.platform_directory
+        if self.platform == "esp":
+            return esp_sdk_key(self.idf_version)
+        return self.sdk or self.platform_directory
 
     def configuration_provenance(self) -> dict[str, object]:
         """Return build classification and hashed declarative inputs."""

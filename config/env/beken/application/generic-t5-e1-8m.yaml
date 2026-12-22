@@ -1,0 +1,7 @@
+# Standard 8 MiB environment for any Tuya T5-E1 module (BK7258); the template names the pins.
+# It builds the SDK start-up and a version log line only: there is no platform layer yet.
+name: generic-t5-e1-8m
+board: generic-t5-e1-8m
+role: application
+profile: Standard
+language: en_GB

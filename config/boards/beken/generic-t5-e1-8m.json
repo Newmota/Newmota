@@ -1,0 +1,7 @@
+{
+  "chip": "bk7258",
+  "flash": {
+    "size_kb": 8192
+  },
+  "profile_default": "Standard"
+}

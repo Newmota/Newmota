@@ -43,7 +43,7 @@ tools/
       __init__.py           One explicit, lazy platform registry
       esp/                  Public selector esp; native SDK directory esp-idf
       bouffalo/
-      beken/
+      beken/                BDK chips; armino/ holds the Armino SDK's build for BK7258
       amebad/
       pico/                 Public selector pico; native SDK directory pico-sdk
 ```
@@ -60,6 +60,10 @@ Each platform owns these files:
 Larger specialist code stays in its own file: Beken has `bdk.py`, `codec.py`, and
 `profile.py`; AmebaD has `uploader.py` and `compiler_gate.c`; ESP has `monitor.py`. The
 Beken profile is shared by the builder and image code and must not depend on either.
+
+A platform with a second SDK that needs its own build code keeps these files again in a
+subdirectory and lists it in the declaration's `sdks`; the chip's `sdk` field selects it. Checks
+for something only one SDK has test `sdk_key`, not `platform`.
 
 ## Dependency rules
 

@@ -12,7 +12,7 @@ from ..model import ROOT, BuildError, SetupUnavailable
 
 if TYPE_CHECKING:
     from ..device import DeviceAdapter
-    from ..model import PlatformAdapter
+    from ..model import ChipDefinition, Environment, PlatformAdapter
 
 
 @dataclass(frozen=True)
@@ -22,6 +22,11 @@ class PlatformDefinition:
     package: str
     adapter_name: str
     flasher_name: str
+    # Other SDKs of the family with their own build and device code; a chip's `sdk` selects one.
+    sdks: tuple[PlatformDefinition, ...] = ()
+
+    def for_sdk(self, sdk_key: str) -> PlatformDefinition:
+        return next((item for item in self.sdks if item.sdk_key == sdk_key), self)
 
     @property
     def build(self) -> ModuleType:
@@ -31,14 +36,14 @@ class PlatformDefinition:
     def adapter(self) -> type[PlatformAdapter]:
         return getattr(self.build, self.adapter_name)
 
-    def setup(self, chips: list[str], dry_run: bool, sdk_key: str | None = None) -> None:
-        if self.key == "esp" and sdk_key is not None:
+    def setup(self, chips: list[str], dry_run: bool, sdk_key: str) -> None:
+        if self.key == "esp":
             self.build.setup(chips, dry_run, sdk_key=sdk_key)
         else:
             self.build.setup(chips, dry_run)
 
-    def setup_issue(self, chips: list[str], sdk_key: str | None = None) -> str | None:
-        if self.key == "esp" and sdk_key is not None:
+    def setup_issue(self, chips: list[str], sdk_key: str) -> str | None:
+        if self.key == "esp":
             return self.build.setup_issue(chips, sdk_key=sdk_key)
         return self.build.setup_issue(chips)
 
@@ -53,7 +58,7 @@ class PlatformDefinition:
                 (
                     *root.glob("*.py"),
                     root / "platforms" / "__init__.py",
-                    *(root / "platforms" / self.key).glob("*.py"),
+                    *(root / "platforms" / self.key).rglob("*.py"),
                 )
             )
         )
@@ -72,25 +77,27 @@ def _registry() -> dict[str, PlatformDefinition]:
 PLATFORM_REGISTRY = _registry()
 
 
-def platform_for_build(key: str) -> PlatformDefinition:
+def platform_for_build(target: Environment | ChipDefinition) -> PlatformDefinition:
     try:
-        return PLATFORM_REGISTRY[key]
+        return PLATFORM_REGISTRY[target.platform].for_sdk(target.sdk_key)
     except KeyError as error:
-        raise BuildError(f"platform '{key}' has no native build adapter") from error
+        raise BuildError(f"platform '{target.platform}' has no native build adapter") from error
 
 
-def platform_for_setup(key: str) -> PlatformDefinition:
+def platform_for_setup(key: str, sdk_key: str) -> PlatformDefinition:
     try:
-        return PLATFORM_REGISTRY[key]
+        return PLATFORM_REGISTRY[key].for_sdk(sdk_key)
     except KeyError as error:
         raise SetupUnavailable(f"unknown setup platform: {key}") from error
 
 
-def flasher_for(platform: str) -> DeviceAdapter:
+def flasher_for(environment: Environment) -> DeviceAdapter:
     from ..device import DeviceError
 
     try:
-        definition = PLATFORM_REGISTRY[platform]
+        definition = PLATFORM_REGISTRY[environment.platform]
     except KeyError as error:
-        raise DeviceError(f"platform '{platform}' has no wired device adapter") from error
-    return definition.flasher()
+        raise DeviceError(
+            f"platform '{environment.platform}' has no wired device adapter"
+        ) from error
+    return definition.for_sdk(environment.sdk_key).flasher()

@@ -1,0 +1,5 @@
+# BK7258 settings laid over the SDK's stock application configuration (projects/app) of the
+# AP image, which runs Newmota. The CP image keeps its stock settings except the log level.
+
+# PSRAM is optional: the AP image must start without it.
+CONFIG_PSRAM=n

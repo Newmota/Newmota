@@ -50,8 +50,7 @@ def command_clangd(args: argparse.Namespace) -> None:
 def command_setup(args: argparse.Namespace) -> int:
     # This command also runs under the isolated host Python, outside the project venv.
     from .catalog import load_environments, load_user_environments, resolve_environment
-    from .host import SdkVersionError, check_sdk_versions, ensure_sdk_source
-    from .model import esp_sdk_key
+    from .host import SDK_NAMES, SdkVersionError, check_sdk_versions, ensure_sdk_source
     from .platforms import platform_for_setup
 
     if not args.target:
@@ -74,66 +73,39 @@ def command_setup(args: argparse.Namespace) -> int:
                 print("dry run stops here: the catalog needs the ESP-IDF sources installed")
                 return 0
 
-    grouped: dict[tuple[str, str | None], set[str]] = {}
+    grouped: dict[tuple[str, str], set[str]] = {}
     if args.target:
         for target in args.target:
-            parts = target.split(":")
-            platform, separator, chip = target.partition(":")
-            sdk_key = None
-            if len(parts) == 3 and platform == "esp":
-                if parts[1] not in {"5.5", "6.1"}:
-                    raise CatalogError(f"invalid ESP-IDF version in setup target {target}")
-                sdk_key, chip = esp_sdk_key(parts[1]), parts[2]
-            if (
-                len(parts) not in {2, 3}
-                or (len(parts) == 3 and platform != "esp")
-                or not separator
-                or platform not in PLATFORMS
-                or not chip
-            ):
-                raise CatalogError(f"invalid setup target '{target}'; use PLATFORM:SDK_TARGET")
+            platform, sdk_key, chip = (*target.split(":", 2), "", "")[:3]
+            if platform not in PLATFORMS or sdk_key not in SDK_NAMES or not chip:
+                raise CatalogError(f"invalid setup target '{target}'; use PLATFORM:SDK:SDK_TARGET")
             grouped.setdefault((platform, sdk_key), set()).add(chip)
     elif args.env:
         for name in args.env:
             item = resolve_environment(name)
-            grouped.setdefault(
-                (item.platform, item.sdk_key if item.platform == "esp" else None), set()
-            ).add(item.sdk_target)
+            grouped.setdefault((item.platform, item.sdk_key), set()).add(item.sdk_target)
     else:
         platforms = PLATFORMS if args.platform == "all" else (args.platform,)
         environments = load_environments()
         for item in (*environments.values(), *load_user_environments(environments).values()):
             if item.platform in platforms:
-                grouped.setdefault(
-                    (item.platform, item.sdk_key if item.platform == "esp" else None), set()
-                ).add(item.sdk_target)
+                grouped.setdefault((item.platform, item.sdk_key), set()).add(item.sdk_target)
 
     failures = []
     for (platform, sdk_key), targets in grouped.items():
         chips = sorted(targets)
         print(f"\n== {platform} {'ensure' if args.ensure else 'setup'} ==", flush=True)
-        definition = platform_for_setup(platform)
+        definition = platform_for_setup(platform, sdk_key)
         try:
             if args.ensure:
-                issue = (
-                    definition.setup_issue(chips, sdk_key=sdk_key)
-                    if sdk_key
-                    else definition.setup_issue(chips)
-                )
+                issue = definition.setup_issue(chips, sdk_key)
                 if issue is None:
                     print(f"{platform} setup is ready")
                     continue
                 print(f"{platform} setup required: {issue}")
-            if sdk_key:
-                definition.setup(chips, args.dry_run, sdk_key=sdk_key)
-            else:
-                definition.setup(chips, args.dry_run)
+            definition.setup(chips, args.dry_run, sdk_key)
             if args.ensure and not args.dry_run:
-                issue = (
-                    definition.setup_issue(chips, sdk_key=sdk_key)
-                    if sdk_key
-                    else definition.setup_issue(chips)
-                )
+                issue = definition.setup_issue(chips, sdk_key)
                 if issue is not None:
                     raise SetupUnavailable(f"{platform} setup remains incomplete: {issue}")
         except SetupUnavailable as error:
@@ -250,7 +222,7 @@ def parser() -> argparse.ArgumentParser:
     selection = setup.add_mutually_exclusive_group()
     selection.add_argument("--platform", type=str.lower, choices=(*PLATFORMS, "all"))
     selection.add_argument("--env", metavar="NAME", nargs="+")
-    selection.add_argument("--target", metavar="PLATFORM:SDK_TARGET", nargs="+")
+    selection.add_argument("--target", metavar="PLATFORM:SDK:SDK_TARGET", nargs="+")
     setup.add_argument("--ensure", action="store_true", help="install only if setup is incomplete")
     setup.add_argument("--dry-run", action="store_true", help="show commands without running them")
     setup.set_defaults(handler=command_setup)

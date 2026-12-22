@@ -32,10 +32,14 @@ Available features depend on platform and flash size.
 | SDK | Environments |
 | --- | --- |
 | ESP-IDF | `esp32`, `esp32-solo1`, `esp32s2`, `esp32s3-*`, `esp32s31`, `esp32c2`, `esp32c3`, `esp32c5`, `esp32c6`, `esp32c61`, `esp32h2`, `esp32p4*` |
-| Beken | `cb2s-2m`, `cb3s`, `wb2s`, `xh-cb3s`, `generic-bk7231n-qfn32-tuya` (Tuya BK7231N modules), `generic-bk7252-2m`, `generic-bk7252-4m`, `generic-bk7252n-2m`, `generic-bk7252n-4m` (Beken SDK bootloader) |
+| Beken | `cb2s-2m`, `cb3s`, `wb2s`, `xh-cb3s`, `generic-bk7231n-qfn32-tuya` (Tuya BK7231N modules), `generic-bk7252-2m`, `generic-bk7252-4m`, `generic-bk7252n-2m`, `generic-bk7252n-4m` (Beken SDK bootloader), `generic-t5-e1-8m` (BK7258; build only, see below) |
 | Bouffalo | `bl602-2m`, `bl602-4m`, `bl616dk` (also BL618 modules), `bl618dgdk` |
 | AmebaD | `bw16-2m`, `bw16-4m` |
 | Pico SDK | `pico-w`, `pico2-w` |
+
+BK7258 is a Beken chip that uses the Armino SDK instead of the BDK. It builds natively, but
+Newmota has no platform layer for it yet: the firmware starts the SDK and logs the Newmota
+version. It has not run on hardware and cannot be flashed with `make`.
 
 `make list` shows all environments.
 

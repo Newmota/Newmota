@@ -90,14 +90,7 @@ def select_environments(
 
 
 def ensure_setup(environments: list[Environment]) -> None:
-    targets = sorted(
-        {
-            f"{item.platform}:{item.idf_version}:{item.sdk_target}"
-            if item.platform == "esp"
-            else f"{item.platform}:{item.sdk_target}"
-            for item in environments
-        }
-    )
+    targets = sorted({f"{item.platform}:{item.sdk_key}:{item.sdk_target}" for item in environments})
     run(
         [
             setup_python(),
@@ -251,7 +244,7 @@ def _resolve_adapter(
             f"{item.name} is cataloged as planned; {item.platform}/{item.sdk_target} "
             "has no native SDK adapter yet"
         )
-    definition = platform_for_build(item.platform)
+    definition = platform_for_build(item)
     sdk = check_sdk_version(item.sdk_key)
     work_dir = WORK_DIR / item.name
     layout = definition.adapter.resolve_layout(item, sdk, work_dir)

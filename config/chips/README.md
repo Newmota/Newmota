@@ -14,6 +14,8 @@ The only optional fields are:
 - `build_status`: `native` (the default) or `planned`. A planned chip remains in the
   catalog, but cannot be selected for a build until its SDK and adapter are integrated.
 - `idf_version`: ESP-only `"5.5"` (the default) or `"6.1"`; environment YAML may override it.
+- `sdk`: the SDK that builds the chip when its platform has more than one; BK7258 uses `armino`,
+  the other Beken chips the BDK.
 - `capability_overrides`: narrowly scoped corrections to SDK-derived capability data.
 
 Newmota derives ESP-IDF capabilities from the pinned target's `soc_caps.h`. Capabilities

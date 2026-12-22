@@ -50,6 +50,10 @@ ship with a vendor bootloader names that map with `flash_layout`, which selects
 built. Every Beken layout keeps LittleFS outside the update area, and the factory flasher refuses
 a module whose RF calibration is not where the layout says.
 
+`beken/8m-bk7258.toml` is for the Armino SDK. It keeps every offset of the SDK's own table, because
+it is not verified whether the prebuilt bootloader accepts others, and puts LittleFS into the
+4 MiB that table leaves unused. The build turns the file into the SDK's `auto_partitions.csv`.
+
 An OTA update is accepted only by a device with the same partition layout. Moving a device to
 a different layout requires flashing its factory package.
 

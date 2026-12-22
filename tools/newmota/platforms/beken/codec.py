@@ -374,7 +374,7 @@ def _crc_wrap(data: bytes) -> bytes:
     return bytes(output)
 
 
-def _crc_unwrap(data: bytes, unwrapped_size: int) -> bytes:
+def crc_unwrap(data: bytes, unwrapped_size: int) -> bytes:
     if unwrapped_size < 0 or unwrapped_size % CRC_BLOCK_SIZE:
         raise BekenImageError("Beken CRC-wrapped size must be a non-negative 32-byte multiple")
     expected_size = to_offset(unwrapped_size)
@@ -396,7 +396,7 @@ def _crc_unwrap(data: bytes, unwrapped_size: int) -> bytes:
     return bytes(output)
 
 
-def _fnv1a(data: bytes) -> int:
+def fnv1a(data: bytes) -> int:
     value = FNV1A_OFFSET
     for byte in data:
         value ^= byte
@@ -503,7 +503,7 @@ def _rbl_update_data(header: BekenRblHeader, data: bytes, raw_size: int) -> Beke
         version=header.version,
         serial=header.serial,
         data_crc=binascii.crc32(data) & 0xFFFFFFFF,
-        data_hash=_fnv1a(data[:raw_size]),
+        data_hash=fnv1a(data[:raw_size]),
         raw_size=raw_size,
         data_size=len(data),
     )
@@ -604,7 +604,7 @@ def build_ota_image(
         version=version,
         serial=ota_compatibility_tag(config, layout),
         data_crc=binascii.crc32(payload) & 0xFFFFFFFF,
-        data_hash=_fnv1a(data),
+        data_hash=fnv1a(data),
         raw_size=len(data),
         data_size=len(payload),
     )
@@ -630,20 +630,20 @@ def validate_application_image(
         )
     if len(data) < RBL_SERIALIZED_SIZE:
         raise BekenImageError("Beken application image is smaller than its RBL header")
-    header = BekenRblHeader.parse(_crc_unwrap(data[-102:], 96))
+    header = BekenRblHeader.parse(crc_unwrap(data[-102:], 96))
     if header.name != "app" or header.encryption != 0 or header.compression != 0:
         raise BekenImageError("Beken factory application has an unexpected RBL header")
     if header.data_size == 0 or header.data_size % CRC_BLOCK_SIZE:
         raise BekenImageError("Beken factory application header has an invalid data size")
     payload_size = to_offset(header.data_size)
     payload = data[:payload_size]
-    unwrapped = _crc_unwrap(payload, header.data_size)
+    unwrapped = crc_unwrap(payload, header.data_size)
     if header.data_size < 32:
         raise BekenImageError("Beken factory application payload is too small")
     logical = unwrapped[:-32] + b"\xff" * 16 + b"\x10" * 16
     if binascii.crc32(logical) & 0xFFFFFFFF != header.data_crc:
         raise BekenImageError("Beken factory application data CRC does not match its header")
-    if _fnv1a(logical[: header.raw_size]) != header.data_hash:
+    if fnv1a(logical[: header.raw_size]) != header.data_hash:
         raise BekenImageError("Beken factory application data hash does not match its header")
     if data[payload_size:-102] != b"\xff" * (len(data) - payload_size - 102):
         raise BekenImageError("Beken factory application has non-erased container padding")
@@ -657,12 +657,14 @@ def validate_application_image(
     }
 
 
-def _decode_ota_payload(payload: bytes, header: BekenRblHeader, config: BekenImageConfig) -> bytes:
+def decode_ota_payload(
+    payload: bytes, header: BekenRblHeader, key: bytes | None, iv: bytes | None
+) -> bytes:
     data = payload
     if header.encryption == OTA_ENCRYPTION["aes256"]:
-        if config.ota_key is None or config.ota_iv is None:
+        if key is None or iv is None:
             raise BekenImageError("Beken AES OTA image has no configured key and IV")
-        data = _aes_decrypt(data, config.ota_key, config.ota_iv)
+        data = _aes_decrypt(data, key, iv)
     elif header.encryption != OTA_ENCRYPTION["none"]:
         raise BekenImageError("unsupported Beken OTA encryption in RBL image")
     if header.compression == OTA_COMPRESSION["gzip"]:
@@ -707,8 +709,8 @@ def validate_ota_image(
     payload = data[RBL_SERIALIZED_SIZE:]
     if binascii.crc32(payload) & 0xFFFFFFFF != header.data_crc:
         raise BekenImageError("Beken OTA payload CRC does not match its RBL header")
-    decoded = _decode_ota_payload(payload, header, config)
-    if len(decoded) != header.raw_size or _fnv1a(decoded) != header.data_hash:
+    decoded = decode_ota_payload(payload, header, config.ota_key, config.ota_iv)
+    if len(decoded) != header.raw_size or fnv1a(decoded) != header.data_hash:
         raise BekenImageError("Beken OTA decoded payload does not match its RBL identity")
     return {
         "format": "rbl",

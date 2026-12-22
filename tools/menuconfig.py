@@ -47,7 +47,7 @@ from newmota.configurator import (
     user_files,
 )
 from newmota.host import SdkVersionError
-from newmota.model import ROOT, SetupUnavailable
+from newmota.model import ROOT, Environment, SetupUnavailable
 from newmota.package import package_manifest_path
 from newmota.progress import format_elapsed
 
@@ -177,13 +177,13 @@ def run_newmota(
     return subprocess.run(argv, cwd=ROOT, env=env, check=False).returncode
 
 
-def programs_over_serial(platform: str) -> bool:
+def programs_over_serial(environment: Environment) -> bool:
     """Whether flash and update take a serial port (Pico uses USB BOOTSEL instead)."""
 
     from newmota.device import DeviceAdapter
     from newmota.platforms import flasher_for
 
-    resolve = type(flasher_for(platform)).resolve_programming_port
+    resolve = type(flasher_for(environment)).resolve_programming_port
     return resolve is DeviceAdapter.resolve_programming_port
 
 
@@ -691,7 +691,7 @@ def run_curses(app: Configurator) -> None:
             if app.port or command not in ("flash", "update"):
                 return True, app.port, None
             try:
-                if not programs_over_serial(app.session.base.platform):
+                if not programs_over_serial(app.session.base):
                     return True, None, None
                 ports = discover_ports()
             except DeviceError as error:

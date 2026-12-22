@@ -1744,7 +1744,7 @@ def crypto_selection(
     # CONFIG_WIFI6_EXTERNAL_CRYPTO take HMAC, PBKDF2-SHA1 and SHA-384/512 from their backend
     # (src/platform/crypto/hostap_hash_bearssl.c); ESP-IDF compiles hostap's own.
     if (
-        environment.platform in {"beken", "bouffalo"}
+        environment.sdk_key in {"beken", "bouffalo"}
         and values is not None
         and values.get("USE_WIFI_WPA3_BEARSSL", False)
     ):
@@ -1792,7 +1792,7 @@ def crypto_selection(
             else ("src/platform/pico-sdk/crypto_random.cpp",)
             if environment.platform == "pico"
             else ("src/platform/beken/crypto_random.cpp",)
-            if environment.platform == "beken"
+            if environment.sdk_key == "beken"
             else ("src/platform/bouffalo/crypto_random.cpp",)
             if environment.platform == "bouffalo"
             and values is not None
@@ -1820,7 +1820,7 @@ def _requirements(
 
     platform = environment.platform_directory
     native_sources, sdk_requirements, native_settings = platform_for_build(
-        environment.platform
+        environment
     ).build.native_requirements(environment, values, layout)
     sources = [*CORE_SOURCES, "platform/gpio_topology.cpp", *native_sources]
     # ESP-IDF stubs the exception runtime and Beken links libstdc++_nano; these
@@ -1862,15 +1862,15 @@ def _requirements(
         sources.append("app/drivers/sensors/sensor_history.cpp")
     if values["USE_ADC"]:
         sources.append(f"platform/{platform}/adc.cpp")
-        if environment.platform == "beken":
+        if environment.sdk_key == "beken":
             sources.append("platform/beken/adc_native.c")
     if values["USE_EDGE_CAPTURE"]:
         sources.append(f"platform/{platform}/edge_capture.cpp")
-        if environment.platform == "beken":
+        if environment.sdk_key == "beken":
             sources.append("platform/beken/edge_capture_native.c")
     if values["USE_SERIAL"]:
         sources.append(f"platform/{platform}/serial.cpp")
-        if environment.platform == "beken":
+        if environment.sdk_key == "beken":
             sources.append("platform/beken/serial_native.c")
     if values["USE_I2S"]:
         sources.append(f"platform/{platform}/i2s.cpp")
@@ -1995,7 +1995,7 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
     )
     use_wifi = environment.capabilities.get("wifi") is True or use_hosted
     webclient_entropy = use_wifi and (
-        environment.platform in {"beken", "bouffalo"}
+        environment.sdk_key in {"beken", "bouffalo"}
         or (
             environment.platform == "esp"
             and (not use_hosted or environment.sdk_target == "esp32p4")
@@ -2041,7 +2041,7 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
         ("USE_WIFI", use_wifi),
         ("USE_ESP_HOSTED", use_hosted),
         # A normal application needs a declared paired Safeboot image before
-        # URL pulls can hand off safely. Beken is the native-writer exception;
+        # URL pulls can hand off safely. The Beken BDK is the native-writer exception;
         # Safeboot roles pull directly into their recovery writer.
         ("USE_WGET", use_wifi and environment.role == "application"),
         ("USE_PING", use_wifi and environment.role == "application"),
@@ -2051,7 +2051,7 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
             and (
                 environment.role == "safeboot"
                 or environment.safeboot is not None
-                or environment.platform == "beken"
+                or environment.sdk_key == "beken"
             ),
         ),
         # MQTT follows Tasmota into every network-capable role by default.
@@ -2073,7 +2073,7 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
         ),
         (
             "USE_BEKEN_UPDATE_WEB",
-            use_wifi and environment.role == "application" and environment.platform == "beken",
+            use_wifi and environment.role == "application" and environment.sdk_key == "beken",
         ),
         ("USE_TIME", environment.role == "application"),
         ("USE_TIMERS", environment.role == "application"),
@@ -2142,7 +2142,7 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
 
         for name in ("USE_CRYPTO_HW_SHA1", "USE_CRYPTO_HW_SHA256", "USE_CRYPTO_HW_P256"):
             values[name] = environment.sdk_target in HARDWARE_CRYPTO_TARGETS[name]
-    if use_wifi and environment.platform == "beken":
+    if use_wifi and environment.sdk_key == "beken":
         from newmota.platforms.beken.profile import BEARSSL_SUPPLICANT_TARGETS
 
         values["USE_WIFI_WPA3_BEARSSL"] = environment.sdk_target in BEARSSL_SUPPLICANT_TARGETS

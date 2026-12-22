@@ -78,7 +78,7 @@ sdk-check:
 	@$(NEWMOTA) sdk-check $(SDK)
 
 sdk-checkout:
-	@test -n "$(SDK)" || { echo "usage: make sdk-checkout SDK=<esp-idf|esp-idf-v6.1|bouffalo|beken|amebad|pico-sdk>"; exit 2; }
+	@test -n "$(SDK)" || { echo "usage: make sdk-checkout SDK=<esp-idf|esp-idf-v6.1|bouffalo|beken|amebad|pico-sdk|armino>"; exit 2; }
 	@$(NEWMOTA) sdk-checkout $(SDK) $(if $(DRY_RUN),--dry-run,)
 
 sdk-fetch:
@@ -306,7 +306,7 @@ help:
 	@echo "  make setup                         # Python environment and ESP-IDF sources (run first)"
 	@echo "  make setup PLATFORM=esp            # install ESP-IDF tools for all ESP envs"
 	@echo "  make setup PLATFORM=bouffalo       # install Bouffalo SDK and toolchain"
-	@echo "  make setup PLATFORM=beken          # install Beken SDK and toolchain"
+	@echo "  make setup PLATFORM=beken          # install Beken SDKs (BDK, Armino) and toolchain"
 	@echo "  make setup PLATFORM=amebad         # install Realtek AmebaD SDK and toolchain"
 	@echo "  make setup PLATFORM=pico           # install Pico SDK, Arm toolchain, and picotool"
 	@echo "  make setup PLATFORM=all            # set up all five platforms"

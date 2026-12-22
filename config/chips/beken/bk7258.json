@@ -1,0 +1,7 @@
+{
+  "sdk_target": "bk7258",
+  "sdk": "armino",
+  "capability_overrides": {
+    "wifi": true
+  }
+}

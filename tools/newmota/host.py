@@ -103,6 +103,8 @@ FAILURE_TAIL_LINES = 40
 # CMake Unix Makefiles rule message: "[ 45%] Building C object dir/CMakeFiles/x.dir/a.c.obj".
 CMAKE_BUILDING = re.compile(r"^\[\s*(\d+)%\] Building \S+ object (\S+)")
 CMAKE_TARGET_DIR = re.compile(r"CMakeFiles/[^/]+\.dir/")
+# CMake Ninja rule message: "[45/715] Building C object dir/CMakeFiles/x.dir/a.c.obj".
+NINJA_BUILDING = re.compile(r"^\[(\d+/\d+)\] Building \S+ object (\S+)")
 
 # Maps one build output line to (progress tag or None, source path), or None.
 StatusParser = Callable[[str], "tuple[str | None, str] | None"]
@@ -130,6 +132,16 @@ def cmake_status(line: str) -> tuple[str | None, str] | None:
         return None
     source = CMAKE_TARGET_DIR.sub("", match[2]).removesuffix(".obj").removesuffix(".o")
     return f"{match[1]}%", source
+
+
+def ninja_status(line: str) -> tuple[str | None, str] | None:
+    """Recognize a CMake Ninja rule message and recover the source path."""
+
+    match = NINJA_BUILDING.match(line)
+    if match is None:
+        return None
+    source = CMAKE_TARGET_DIR.sub("", match[2]).removesuffix(".obj").removesuffix(".o")
+    return match[1], source
 
 
 def compile_status_compiler(compiler: str) -> str:
@@ -500,7 +512,7 @@ SDK_SOURCE_DIR = ROOT / ".sdk"
 SDK_CONFIG_DIR = ROOT / "config" / "sdk"
 SDK_MODES = ("checkout", "archive")
 SDK_ARCHIVE_STAMP = ".newmota-sdk.json"
-SDK_NAMES = ("esp-idf", "esp-idf-v6.1", "bouffalo", "beken", "amebad", "pico-sdk")
+SDK_NAMES = ("esp-idf", "esp-idf-v6.1", "bouffalo", "beken", "amebad", "pico-sdk", "armino")
 STRING_VALUE = re.compile(r'^([a-z0-9_]+)\s*=\s*"([^"\\]*)"\s*$')
 REVISION = re.compile(r"[0-9a-f]{40}")
 

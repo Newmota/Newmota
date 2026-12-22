@@ -9,12 +9,18 @@ dependencies = [
   "bflb-fw-post-proc @ git+https://github.com/Staars/bflb-fw-post-proc@4777dde2c60f9e4eb456e05ec7e7fe9ea60a7e36",
   "bk7231tools==2.1.2",
   "brotli==1.2.0",
+  # The Armino SDK's build scripts import click, click-option-group, cryptography, pycryptodome
+  # and distutils, which setuptools provides since Python 3.12.
+  "click>=8.1",
+  "click-option-group>=0.5.6",
+  "cryptography>=42",
   "littlefs-python==0.18.0",
   "pycryptodome>=3.20",
   "pyserial==3.5",
   "pyyaml>=6.0",
   "rcssmin==1.3.0",
   "rjsmin==1.3.0",
+  "setuptools>=75",
   "tomli>=2.2.1; python_version < '3.11'",
   "zopfli==0.4.3",
 ]

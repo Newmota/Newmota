@@ -144,5 +144,6 @@ never exceeds 115200; a lower `BAUD` is honored there too.
 | ESP-IDF | Reference |
 | Pico SDK | Factory and application flashing tested on hardware |
 | Beken, Bouffalo, AmebaD | Implemented; not yet tested on hardware |
+| Beken BK7258 (Armino SDK) | Not implemented: the build makes images but no flashable package. It needs `cmake` and `ninja` in `PATH` |
 
 Network OTA and Safeboot recovery are not yet qualified on any platform.
