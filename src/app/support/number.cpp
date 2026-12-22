@@ -11,6 +11,7 @@
 
 #include "support/number.h"
 
+#include <cstring>
 #include <limits>
 
 namespace newmota::support {
@@ -154,6 +155,25 @@ bool parse_fixed(std::string_view text, const unsigned decimals, std::int32_t& v
     const auto scaled = static_cast<std::int64_t>(parsed);
     value = static_cast<std::int32_t>(negative ? -scaled : scaled);
     return true;
+}
+
+/** @brief Formats an unsigned 64-bit integer in base 10 or 16, padded with leading zeros. */
+IntegerText digits(std::uint64_t value, const int base, const unsigned width) {
+    // Not std::to_chars: with a run-time base it links its code for every base from 2 to 36.
+    const auto radix = static_cast<unsigned>(base);
+    char raw[20];
+    std::size_t first = sizeof(raw);
+    do {
+        raw[--first] = "0123456789ABCDEF"[value % radix];
+        value /= radix;
+    } while (value != 0U);
+    while (first != 0U && sizeof(raw) - first < width) {
+        raw[--first] = '0';
+    }
+    IntegerText out{};
+    out.size = sizeof(raw) - first;
+    std::memcpy(out.text, raw + first, out.size);
+    return out;
 }
 
 } // namespace newmota::support

@@ -90,22 +90,6 @@ template <typename Integer> [[nodiscard]] IntegerText decimal_text(Integer value
  * @brief Formats an unsigned 64-bit integer in base 10 or 16 (upper case), padded with leading
  * zeros to at least @p width characters (at most 20), as `%0*llu` and `%0*llX` would.
  */
-[[nodiscard]] inline IntegerText digits(std::uint64_t value, int base, unsigned width) {
-    char raw[20];
-    const auto length =
-        static_cast<std::size_t>(std::to_chars(raw, raw + sizeof(raw), value, base).ptr - raw);
-    const std::size_t total = width > length ? (width < 20U ? width : 20U) : length;
-    IntegerText out{};
-    std::size_t index = 0;
-    for (; index < total - length; ++index)
-        out.text[index] = '0';
-    for (std::size_t source = 0; source < length; ++source, ++index) {
-        const char c = raw[source];
-        out.text[index] = c >= 'a' && c <= 'f' ? static_cast<char>(c - 'a' + 'A') : c;
-    }
-    out.text[index] = '\0';
-    out.size = index;
-    return out;
-}
+[[nodiscard]] IntegerText digits(std::uint64_t value, int base, unsigned width);
 
 } // namespace newmota::support
