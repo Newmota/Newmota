@@ -21,6 +21,9 @@
 
 namespace newmota::ir {
 namespace {
+/** Receivers lengthen marks and shorten spaces by about this, as IRremoteESP8266 assumes. */
+constexpr unsigned kMarkExcess = 50;
+
 bool matches(unsigned actual, unsigned nominal) {
     return actual * 4 >= nominal * 3 && actual * 4 <= nominal * 5;
 }
@@ -79,7 +82,7 @@ Code decode_rc5(const RawView& frame, const Protocol& p) {
     const unsigned half = p.rc5_half_us;
     unsigned i{};
     auto take = [&](unsigned us) {
-        if (i == frame.count || !matches(frame[i], us))
+        if (i == frame.count || !matches(frame[i], (i & 1U) ? us - kMarkExcess : us + kMarkExcess))
             return false;
         ++i;
         return true;
@@ -153,8 +156,10 @@ Code decode(const RawView& frame, const Protocol* previous) {
     if (frame.lost || frame.first_high || frame.count < 3 || !(frame.count & 1U))
         return {};
     if (frame.count == 3) {
-        if (previous && previous->repeat_space && matches(frame[0], previous->leader.mark) &&
-            matches(frame[1], previous->repeat_space) && matches(frame[2], previous->trailer))
+        if (previous && previous->repeat_space &&
+            matches(frame[0], previous->leader.mark + kMarkExcess) &&
+            matches(frame[1], previous->repeat_space - kMarkExcess) &&
+            matches(frame[2], previous->trailer + kMarkExcess))
             return {previous, 0, 0, true};
         return {};
     }
@@ -164,23 +169,26 @@ Code decode(const RawView& frame, const Protocol* previous) {
                 return code;
             continue;
         }
-        const unsigned excess = p.mark_excess;
-        const bool repeat = !matches(frame[0], p.leader.mark + excess);
+        // IRremoteESP8266 allows no excess after LG's leader mark and scales Sony's pulses
+        // by the measured leader.
+        const unsigned excess = p.check == Protocol::lg ? 0 : kMarkExcess;
+        auto scaled = [&](unsigned us) { return p.trailer ? us : us * frame[0] / p.leader.mark; };
+        const bool repeat = !matches(frame[0], p.leader.mark + kMarkExcess);
         if (repeat && !p.headerless_repeat)
             continue;
         const unsigned start = repeat ? 0 : 2;
         // Without a trailer the final data space is part of the idle gap.
         const unsigned end = p.trailer ? frame.count - 1U : frame.count + 1U;
         const unsigned bits = (end - start) / 2;
-        if (!p.accepts(bits) || (!repeat && !matches(frame[1], p.leader.space - excess)) ||
+        if (!p.accepts(bits) || (!repeat && !matches(frame[1], scaled(p.leader.space) - excess)) ||
             (p.trailer && !matches(frame[frame.count - 1], p.trailer + excess)))
             continue;
         std::uint64_t data{};
         unsigned i = start;
         for (; i < end; i += 2) {
             auto fits = [&](Pair pair) {
-                return matches(frame[i], pair.mark + excess) &&
-                       (i + 1 == frame.count || matches(frame[i + 1], pair.space - excess));
+                return matches(frame[i], scaled(pair.mark) + excess) &&
+                       (i + 1 == frame.count || matches(frame[i + 1], scaled(pair.space) - excess));
             };
             const bool one = fits(p.one);
             if (one == fits(p.zero))

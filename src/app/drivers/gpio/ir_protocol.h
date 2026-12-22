@@ -51,7 +51,6 @@ struct Protocol {
     bool headerless_repeat{}; ///< Send the data and trailer again without the leader.
     /** RC5 uses Manchester half-bits instead of the leader and pulse pairs. */
     std::uint16_t rc5_half_us{};
-    std::uint8_t mark_excess{}; ///< Receivers lengthen marks and shorten spaces by about this.
 
     /** @brief Accepts only explicitly supported scalar widths. */
     bool accepts(unsigned width) const {
@@ -71,7 +70,7 @@ inline constexpr Protocol protocols[]{
         true},
     {"LG", {8500, 4250}, {550, 550}, {550, 1600}, 550, 2250, 38000, 108050, {28}, 1, Protocol::lg},
     {"PANASONIC", {3456, 1728}, {432, 432}, {432, 1296}, 432, 0, 36700, 163296, {48, 40}, 1,
-        Protocol::panasonic, false, 0, 50},
+        Protocol::panasonic},
 };
 
 struct Frame {
