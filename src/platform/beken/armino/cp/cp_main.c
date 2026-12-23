@@ -16,6 +16,7 @@
  * ConsoleInput in ../platform.cpp collects them for Newmota.
  */
 
+#include <errno.h>
 #include <stddef.h>
 
 #include <bk_private/bk_init.h>
@@ -100,6 +101,37 @@ static void start_application(beken_thread_arg_t argument) {
     (void)argument;
     start_psram();
     bk_pm_module_vote_boot_cp1_ctrl(PM_BOOT_CP1_MODULE_NAME_APP, PM_POWER_MODULE_STATE_ON);
+}
+
+// The SDK's use of sscanf() links newlib's stdio, which refers to these. Nothing calls them.
+int _close(int file) {
+    (void)file;
+    errno = ENOSYS;
+    return -1;
+}
+
+int _lseek(int file, int offset, int whence) {
+    (void)file;
+    (void)offset;
+    (void)whence;
+    errno = ENOSYS;
+    return -1;
+}
+
+int _read(int file, char* buffer, int length) {
+    (void)file;
+    (void)buffer;
+    (void)length;
+    errno = ENOSYS;
+    return -1;
+}
+
+int _write(int file, const char* buffer, int length) {
+    (void)file;
+    (void)buffer;
+    (void)length;
+    errno = ENOSYS;
+    return -1;
 }
 
 int main(void) {

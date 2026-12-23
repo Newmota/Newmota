@@ -238,9 +238,10 @@ class ArminoAdapter(PlatformAdapter):
 
         target = self.context.environment.sdk_target
         stock = self.context.sdk.source / "projects" / "app"
-        for relative in ("CMakeLists.txt", "pj_config.mk", "cp/CMakeLists.txt"):
+        for relative in ("CMakeLists.txt", "pj_config.mk"):
             copy_if_changed(stock / relative, self.project / relative)
-        copy_if_changed(NATIVE_SOURCE / "cp" / "cp_main.c", self.project / "cp" / "cp_main.c")
+        for relative in ("cp/CMakeLists.txt", "cp/cp_main.c"):
+            copy_if_changed(NATIVE_SOURCE / relative, self.project / relative)
         copy_if_changed(NATIVE_SOURCE / "CMakeLists.txt", self.project / "ap" / "CMakeLists.txt")
         write_if_changed(self.project / "ap" / "newmota.cmake", self._component_settings())
         # A script of this name in the project replaces the SDK's own.
@@ -305,8 +306,8 @@ class ArminoAdapter(PlatformAdapter):
                 ),
                 # The SDK tree is read-only.
                 "PYTHONDONTWRITEBYTECODE": "1",
-                # The SDK's CMake files ask for versions that CMake 4 no longer accepts.
-                "CMAKE_POLICY_VERSION_MINIMUM": "3.5",
+                # The SDK's CMake files ask for 3.5; CMake 4 deprecates versions below 3.10.
+                "CMAKE_POLICY_VERSION_MINIMUM": "3.10",
                 "ARMINO_CCACHE_ENABLE": "1" if find_ccache() else "0",
             }
         )

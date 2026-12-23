@@ -91,3 +91,5 @@ foreach(source IN LISTS NEWMOTA_SOURCES)
 endforeach()
 
 target_link_libraries(${COMPONENT_LIB} INTERFACE m)
+# The SDK's linker script mixes code and writable data in one segment; the chip ignores ELF flags.
+target_link_options(${COMPONENT_LIB} INTERFACE -Wl,--no-warn-rwx-segments)
