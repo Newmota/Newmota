@@ -2,25 +2,27 @@ schema = 1
 flash_bytes = 0x800000
 erase_size = 0x1000
 
-# Regions as [offset, size] in physical flash. Every region except `filesystem` keeps the
-# offset and size of the SDK's projects/app/partitions/bk7258/auto_partitions.csv: whether the
-# prebuilt bootloader accepts other offsets is not verified. `filesystem` takes the 4 MiB the
-# stock table leaves unused.
+# Regions as [offset, size] in physical flash. The prebuilt bootloader reads the offsets from the
+# table that the SDK's packer appends to it. bootloader, cp, application, ota and user-config
+# follow the SDK's projects/lvgl/benchmark_v9/partitions/bk7258/auto_partitions.csv, which leaves
+# more room for the application than projects/app does. `filesystem` takes the space that table
+# leaves unused.
 #
 # `ota` must directly follow `cp` and `application`: before it installs an update, the bootloader
 # erases everything from the start of `cp` to the start of `ota`.
 #
 # bootloader, cp and application hold code: the flash controller checks a CRC after every
-# 32 bytes, so an image fills 34 physical bytes for every 32 of its own.
+# 32 bytes, so an image fills 34 physical bytes for every 32 of its own. Their offsets and sizes
+# are multiples of 68 KiB, as the SDK asks.
 # easyflash, easyflash-ap, rf and net hold SDK settings, RF calibration and the MAC address. No
 # image covers them and no flashing step may write them.
 [partitions]
 bootloader = [0x000000, 0x011000]
-cp = [0x011000, 0x154000]
-application = [0x165000, 0x121000]
-ota = [0x286000, 0x165000]
-user-config = [0x3EB000, 0x00F000]
-filesystem = [0x3FA000, 0x400000]
+cp = [0x011000, 0x143000]
+application = [0x154000, 0x198000]
+ota = [0x2EC000, 0x1A9000]
+user-config = [0x495000, 0x00F000]
+filesystem = [0x4A4000, 0x356000]
 easyflash = [0x7FA000, 0x002000]
 easyflash-ap = [0x7FC000, 0x002000]
 rf = [0x7FE000, 0x001000]

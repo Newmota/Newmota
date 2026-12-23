@@ -50,9 +50,10 @@ ship with a vendor bootloader names that map with `flash_layout`, which selects
 built. Every BDK layout keeps LittleFS outside the update area, and the factory flasher refuses
 a module whose RF calibration is not where the layout says.
 
-`beken/8m-bk7258.toml` is for the Armino SDK. It keeps every offset of the SDK's own table, because
-it is not verified whether the prebuilt bootloader accepts others, and puts LittleFS into the
-4 MiB that table leaves unused. The build turns the file into the SDK's `auto_partitions.csv`.
+`beken/8m-bk7258.toml` is for the Armino SDK. It takes the code and OTA regions of the SDK's LVGL
+example, which are larger than those of its default project, and puts LittleFS into the space that
+table leaves unused. The build turns the file into the SDK's `auto_partitions.csv`, and the SDK
+appends the table to the bootloader, which reads the offsets from there.
 
 An OTA update is accepted only by a device with the same partition layout. Moving a device to
 a different layout requires flashing its factory package.
@@ -145,7 +146,7 @@ Standard and Extended applications take the `tasmota32` defaults that Newmota im
 | `USE_BLE` | Off | Custom ESP, BL602, BL616, AmebaD and Pico W/Pico 2 W applications only; BL618 modules use BL616, while BL618DG BLE is deferred. |
 | `USE_BLE_SENSORS` | Off | Selects `USE_BLE` and the AES-CCM primitives; MiBeacon, BTHome, CGD1 and Mi scale sensors. [BLE sensors](../src/app/README.md#ble-sensors) |
 | Energy drivers such as `USE_PZEM004T` and `USE_MODBUS_ENERGY` | On for Standard and Extended | Off for Compact. `USE_FIF_LE01MR`, `USE_IEM3000`, `USE_V9240` and `USE_ENERGY_ANALOG`, which `tasmota32` leaves out, are off. [Energy drivers](../src/app/drivers/energy/README.md) |
-| `USE_I2S`, `USE_AUDIO_MP3`, `USE_AUDIO_AAC`, `USE_AUDIO_OPUS`, `USE_AUDIO_SAM`, `USE_BERRY_AUDIO`, `USE_WEB_AUDIO` | On for Extended | Not on BL602 or Beken, except BK7258, which has [room for a part of them](../src/platform/README.md#bk7258-peripherals). `USE_BERRY_AUDIO` is the Berry `audio` module and needs `USE_BERRY`; `USE_WEB_AUDIO` is the Home player card and needs `USE_WEB`. [Audio](../src/app/drivers/audio/README.md) |
+| `USE_I2S`, `USE_AUDIO_MP3`, `USE_AUDIO_AAC`, `USE_AUDIO_OPUS`, `USE_AUDIO_SAM`, `USE_BERRY_AUDIO`, `USE_WEB_AUDIO` | On for Extended | Not on BL602 or Beken, except [BK7258](../src/platform/README.md#bk7258-peripherals). `USE_BERRY_AUDIO` is the Berry `audio` module and needs `USE_BERRY`; `USE_WEB_AUDIO` is the Home player card and needs `USE_WEB`. [Audio](../src/app/drivers/audio/README.md) |
 | `USE_DEEPSLEEP` | On for Standard and Extended | Tasmota's `DeepSleepTime` and `DeepSleep` pin on every family; selects Time. [Deep sleep](../src/app/core/command/README.md#deep-sleep) |
 | `USE_BERRY_ULP` | Off | Tasmota's Berry `ULP` module on ESP chips with a ULP coprocessor (ESP32, S2, S3, C5, C6, P4, S31); selects Berry. [Deep sleep](../src/app/core/command/README.md#deep-sleep) |
 | `USE_BERRY_DRIVERS` | On for Standard and Extended | Tasmota-style `newmota.add_driver()` hooks, `Driver` class and `newmota.add_cmd()` commands for local automation in place of Rules; selects Berry. [Berry drivers and commands](../src/app/README.md#berry-drivers-and-commands) |

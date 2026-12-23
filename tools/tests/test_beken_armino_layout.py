@@ -65,12 +65,12 @@ class ArminoLayoutTest(unittest.TestCase):
         )
         return bytes(factory), header.serialize() + payload
 
-    def test_stock_offsets_and_settings_regions_are_kept(self) -> None:
+    def test_offsets_and_settings_regions_match_an_sdk_table(self) -> None:
         stock = {
             line.split(",")[0]: line.split(",")
             for line in (
                 load_sdk_version("armino").source
-                / "projects/app/partitions/bk7258/auto_partitions.csv"
+                / "projects/lvgl/benchmark_v9/partitions/bk7258/auto_partitions.csv"
             )
             .read_text(encoding="utf-8")
             .splitlines()

@@ -11,7 +11,7 @@ transport. The portable application sees only the interfaces under `include/newm
 | --- | --- | --- |
 | `esp-idf/` | Espressif ESP-IDF; ESP32 reference environments | ESP32-S3 web and console smoke testing; optional descriptor-driven SPI, I2C, EPD, I80, RGB and DSI display transports compile on supported chips; display hardware qualification remains open |
 | `beken/` | Pinned Beken BDK profiles; BK7231N, BK7231T, BK7238, BK7252 and BK7252N | XH-CB3S/BK7238 hardware check now passes: console `WiFiScan` and `WifiTest` work, and the setup SoftAP starts and is operational. Shared scan/AP recovery changes pass the native test matrix but need device qualification; browser onboarding submission and OTA qualification remain open. BK7231T (WB2S), BK7252 and BK7252N have native builds only; bk7231tools 2.1.2 cannot identify BK7252N, so `newmota flash` refuses it |
-| `beken/armino/` | Beken Armino AVDK SMP 3.1; BK7258 | Runs on a NiceMCU T5-E1 board; updates, SD card writes, microphones and external I2S are not tested yet. Newmota runs in the SDK's AP image on two cores, with [PSRAM](#bk7258-memory); the CP image, which owns the radio, flash and UART0, is the SDK's own apart from its entry file and a few settings. No BLE, Matter or LED strip adapter yet. It shares `filesystem.cpp`, `update_writer.cpp`, `web.cpp` and `pwm_timing.h` with the BDK adapters in `beken/` |
+| `beken/armino/` | Beken Armino AVDK SMP 3.1; BK7258 | Runs on a NiceMCU T5-E1 board; network updates, SD card writes, microphones and external I2S are not tested yet. Newmota runs in the SDK's AP image on two cores, with [PSRAM](#bk7258-memory); the CP image, which owns the radio, flash and UART0, is the SDK's own apart from its entry file and a few settings. No BLE, Matter or LED strip adapter yet. It shares `filesystem.cpp`, `update_writer.cpp`, `web.cpp` and `pwm_timing.h` with the BDK adapters in `beken/` |
 | `bouffalo/` | BouffaloSDK; BL602, BL616, BL618DG | Native build/package and initial hardware smoke: factory write/read-back and boot to setup AP/HTTP listener; LittleFS/settings were unavailable in this trial, and browser UI, recovery, and application-update qualification remain open; BL616/BL618DG application/Safeboot pairs are compile-tested |
 | `amebad/` | Realtek AmebaD; RTL8720DN/BW16 | Latest BW16 log confirms STA/AP, `192.168.4.1`, DHCP, and scan results; onboarding routes and AP restart mode need hardware retest, and MCC scan warnings/client stability remain open |
 | `pico-sdk/` | Raspberry Pi Pico SDK; RP2040/Pico W and RP2350/Pico 2 W | Both targets have positive hardware smoke tests; update and recovery qualification remain open |
@@ -169,12 +169,10 @@ Every BK7258 has PSRAM in its package, so Newmota always uses it. The build spli
   [routes](../app/drivers/display/README.md#transport-support). A transfer keeps the main loop busy
   until its last bit is out. The chip's RGB, 8080 and QSPI display controllers have no adapter. The
   Standard profile leaves displays out and Extended contains them, as on every platform. `USE_LVGL`
-  overflows the SDK's flash map even in the Compact profile; it fits there without `USE_WEB` and
-  `USE_MQTT`.
+  fits in the Compact profile, but not in Standard.
 - **Audio:** the chip's own DAC and two microphone inputs, and external I2S; see the
-  [limits](#optional-i2s-audio). Audio is off in the Standard profile, which has room for `USE_I2S`
-  but not for a codec or for displays beside it. The Compact profile has room for `USE_I2S` with
-  MP3, AAC and Opus, or with displays, touch, MP3 and AAC. Extended does not fit.
+  [limits](#optional-i2s-audio). Audio is off in the Standard profile. Extended contains it with all
+  codecs, next to displays and touch, and nearly fills the application and OTA regions.
 - **SD card:** SPI or SDIO, in the Standard profile; see the [limits](#sd-cards-in-spi-mode).
 - **Flash:** the CP image carries out every access and refuses regions that its partition table
   does not mark as writable.
