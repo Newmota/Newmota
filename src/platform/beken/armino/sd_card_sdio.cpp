@@ -51,7 +51,7 @@ constexpr std::uint32_t kWriteMs = 500U;
  * answer, and the SDK's sd_card_driver.c knows cards that are busy for 30 ms or more after a stop
  * command. */
 constexpr std::uint32_t kSilentMs = 100U;
-constexpr std::uint32_t kSpinMs = 5U; // Longer waits for a busy card yield between requests.
+constexpr std::uint32_t kSpinMs = 5U;       // Longer waits for a busy card yield between requests.
 constexpr std::uint32_t kRegisterMs = 100U; // For what the controller does without the card.
 constexpr int kVersionAttempts = 3;
 /** @brief Card clocks until a missing response counts as a timeout, the SDK's value for 100 kHz.
@@ -81,9 +81,8 @@ constexpr std::uint32_t kLongResponse = 1U << 1U | 1U << 2U;
 constexpr std::uint32_t kResponse = kPlainResponse | kCheckCrc;
 
 // Flags of the interrupt status register. Writing 1 clears an end or timeout flag.
-constexpr std::uint32_t kCommandFlags = SDIO_HOST_F_CMD_NO_RSP_END_INT |
-                                        SDIO_HOST_F_CMD_RSP_END_INT |
-                                        SDIO_HOST_F_CMD_RSP_TIMEOUT_INT;
+constexpr std::uint32_t kCommandFlags =
+    SDIO_HOST_F_CMD_NO_RSP_END_INT | SDIO_HOST_F_CMD_RSP_END_INT | SDIO_HOST_F_CMD_RSP_TIMEOUT_INT;
 constexpr std::uint32_t kDataFlags =
     SDIO_HOST_F_DATA_RECV_END_INT | SDIO_HOST_F_DATA_WR_END_INT | SDIO_HOST_F_DATA_TIMEOUT_INT;
 constexpr std::uint32_t kCommandCrc = SDIO_HOST_F_CMD_RSP_CRC_OK | SDIO_HOST_F_CMD_RSP_CRC_FAIL;
@@ -108,6 +107,7 @@ constexpr std::uint32_t kOutOfRange = 1U << 31U;
 struct Clock final {
     std::uint32_t source, divider;
 };
+
 constexpr Clock kIdentifyClock{0U, 7U}; // 26 MHz crystal / 256.
 /** @brief 320 MHz / 16, from the system PLL, which audio leaves alone. That is the divider in the
  * SDK's hal_sdio_host_types.h; its sys_hal.h says / 64. 20 MHz is the upper bound either way. */
@@ -140,8 +140,8 @@ sdio_hw_t* const sdio = reinterpret_cast<sdio_hw_t*>(SOC_SDIO_REG_BASE);
 /** @brief Polls a register until one of @p flags is set. Reads it once more after the limit, so
  * preemption alone never counts as a timeout.
  * @return the register's value, or 0 after @p limit. */
-[[nodiscard]] std::uint32_t wait(const volatile std::uint32_t& source, const std::uint32_t flags,
-    const std::uint32_t limit) {
+[[nodiscard]] std::uint32_t wait(
+    const volatile std::uint32_t& source, const std::uint32_t flags, const std::uint32_t limit) {
     auto value = source;
     if ((value & flags) != 0U)
         return value;
@@ -181,8 +181,8 @@ sdio_hw_t* const sdio = reinterpret_cast<sdio_hw_t*>(SOC_SDIO_REG_BASE);
     sdio_host_ll_start_send_cmd(sdio);
     const std::uint32_t done =
         response == kNoResponse ? SDIO_HOST_F_CMD_NO_RSP_END_INT : SDIO_HOST_F_CMD_RSP_END_INT;
-    const auto status = wait(
-        sdio->sd_cmd_rsp_int_sel.v, done | SDIO_HOST_F_CMD_RSP_TIMEOUT_INT, kRegisterMs);
+    const auto status =
+        wait(sdio->sd_cmd_rsp_int_sel.v, done | SDIO_HOST_F_CMD_RSP_TIMEOUT_INT, kRegisterMs);
     return (status & done) != 0U &&
            ((response & kCheckCrc) == 0U || (status & SDIO_HOST_F_CMD_RSP_CRC_FAIL) == 0U);
 }
@@ -243,7 +243,8 @@ void reset_data() {
     return settle(errors) && stopped;
 }
 
-/** @brief Selects multi-block transfers; the SDK's own functions fix the bus width at build time. */
+/** @brief Selects multi-block transfers; the SDK's own functions fix the bus width at build time.
+ */
 void configure_data() {
     sdio->sd_data_ctrl.sd_data_bus = card.four_lines ? 1U : 0U;
     sdio->sd_data_ctrl.sd_data_mul_blk = 1U;
