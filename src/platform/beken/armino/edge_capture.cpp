@@ -41,8 +41,8 @@ void interrupt(const gpio_id_t pin) {
 
 [[nodiscard]] bool start(const gpio_id_t pin, const Edge edge) {
     return bk_gpio_register_isr(pin, interrupt) == BK_OK &&
-           bk_gpio_set_interrupt_type(pin, edge == Edge::rising ? GPIO_INT_TYPE_RISING_EDGE
-                                                                : GPIO_INT_TYPE_FALLING_EDGE) ==
+           bk_gpio_set_interrupt_type(pin,
+               edge == Edge::rising ? GPIO_INT_TYPE_RISING_EDGE : GPIO_INT_TYPE_FALLING_EDGE) ==
                BK_OK &&
            bk_gpio_clear_interrupt(pin) == BK_OK && bk_gpio_enable_interrupt(pin) == BK_OK;
 }

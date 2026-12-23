@@ -10,65 +10,39 @@
 */
 
 /** @file crypto_random.cpp
- * @brief Reads the chip's true random number generator.
+ * @brief Reads the true random number generator of the chip's TE200 security engine.
  */
 
 #include "newmota/platform/crypto_random.h"
-#include "spinlock_guard.h"
-
-#include <algorithm>
-#include <cstdint>
-#include <cstring>
 
 extern "C" {
-#include <driver/trng.h>
+// ap/components/bk_trustengine/dubhe_driver/src/crypto/trng/dubhe_trng.c. Its header needs the
+// engine's private include directories.
+int arm_ce_seed_read(unsigned char* buffer, std::size_t size);
 }
 
 namespace newmota::platform {
-namespace {
-
-SPINLOCK_SECTION volatile spinlock_t random_lock = SPIN_LOCK_INIT;
-
-} // namespace
 
 /**
- * @brief Fills the buffer from bk_fill_rand(), which keeps all 32 bits of a word; bk_rand() masks
- * the top one.
+ * @brief Fills the buffer from the generator that also feeds the SDK's own mbedTLS.
  *
- * Every SDK call switches the generator on and off again without a lock
- * (ap/middleware/driver/trng/trng_driver.c), so an SDK task on the other core can stop it during a
- * read. A stopped generator repeats its word, and a repeated word therefore fails the request.
+ * It samples ring oscillators; the engine's health tests are on and its deterministic generator is
+ * bypassed (trng_config in dubhe_trng.c). driver_init() sets it up before Newmota runs. A mutex
+ * serializes the callers of both cores, so the call needs a task. It waits for fresh samples
+ * without a timeout and never reads the health tests' error flags, so it cannot report a generator
+ * fault.
+ * bk_rand() is not used: its generator can repeat its first values after each start
+ * (ap/middleware/driver/trng/trng_driver.c).
  */
 CryptoRandomResult crypto_random(void* const destination, const std::size_t size) {
     if (size == 0U)
         return CryptoRandomResult::success;
     if (destination == nullptr)
         return CryptoRandomResult::invalid_request;
-
-    auto* const output = static_cast<unsigned char*>(destination);
-    bool valid = true;
-    std::uint32_t previous = 0U;
-    for (std::size_t offset = 0U; valid && offset < size;) {
-        // One short sample per critical section.
-        std::uint32_t words[8];
-        {
-            armino::SpinlockGuard guard{random_lock};
-            valid = bk_fill_rand(words, sizeof words) == 0;
-        }
-        for (const auto word : words) {
-            valid = valid && word != previous;
-            previous = word;
-        }
-        const auto count = std::min(sizeof words, size - offset);
-        std::memcpy(output + offset, words, count);
-        offset += count;
-    }
-    if (valid)
-        return CryptoRandomResult::success;
-    auto* const clear = static_cast<volatile unsigned char*>(destination);
-    for (std::size_t index = 0U; index < size; ++index)
-        clear[index] = 0U;
-    return CryptoRandomResult::failed;
+    // The only error it returns is for a null buffer.
+    return arm_ce_seed_read(static_cast<unsigned char*>(destination), size) == 0
+               ? CryptoRandomResult::success
+               : CryptoRandomResult::failed;
 }
 
 } // namespace newmota::platform

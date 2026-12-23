@@ -15,6 +15,8 @@
 
 #include <cerrno>
 
+#include <sys/time.h>
+
 extern "C" {
 #include <components/log.h>
 #include <components/system.h>
@@ -50,6 +52,12 @@ int _close(int) {
 }
 
 int _lseek(int, int, int) {
+    errno = ENOSYS;
+    return -1;
+}
+
+// BearSSL links time(); TLS gives the validator Newmota's own clock instead.
+int _gettimeofday(timeval*, void*) {
     errno = ENOSYS;
     return -1;
 }

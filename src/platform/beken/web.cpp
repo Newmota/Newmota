@@ -1,5 +1,5 @@
 /*
-  web.cpp - Beken BDK bounded HTTP adapter for Newmota
+  web.cpp - Bounded HTTP adapter for both Beken SDKs
 
   Copyright (C) 2026 Christian Baars and Newmota contributors
 
@@ -19,6 +19,9 @@
 extern "C" {
 #include "lwip/inet.h"
 #include "lwip/sockets.h"
+#ifdef NEWMOTA_BEKEN_ARMINO
+#include "os/os.h"
+#else
 #include "net.h"
 #include "rtos_pub.h"
 
@@ -26,7 +29,11 @@ extern "C" {
 // BK7231N and BK7238 read the hardware TRNG here. bk_rand() is not used
 // because it masks each word with RAND_MAX and loses the top bit.
 int BkRandomNumberRead(void* inBuffer, int inByteCount);
+#endif
 }
+#ifdef NEWMOTA_BEKEN_ARMINO
+#include "newmota/platform/crypto_random.h"
+#endif
 
 #include <atomic>
 #include <array>
@@ -53,6 +60,11 @@ constexpr std::uint32_t kApplicationTimeoutMilliseconds = 6000;
 constexpr std::uint16_t kHttpPort = 80;
 constexpr std::uint16_t kHttpsPort = 443;
 constexpr std::uint32_t kServerStackSize = USE_WEB_HTTPS ? 12288U : 4096U;
+#ifdef NEWMOTA_BEKEN_ARMINO
+constexpr std::uint8_t kServerPriority = BEKEN_APPLICATION_PRIORITY; // As the Newmota task.
+#else
+constexpr std::uint8_t kServerPriority = THD_APPLICATION_PRIORITY;
+#endif
 constexpr int kInvalidSocket = -1;
 
 enum class Phase : std::uint8_t { idle, pending, processing, ready };
@@ -345,7 +357,7 @@ bool web_start(const WebTlsIdentity* identity) {
         listener = kInvalidSocket;
         return false;
     }
-    if (rtos_create_thread(&server_thread, THD_APPLICATION_PRIORITY, "newmota-http", server_task,
+    if (rtos_create_thread(&server_thread, kServerPriority, "newmota-http", server_task,
             kServerStackSize, nullptr) != kNoErr) {
         (void)close(listener);
         listener = kInvalidSocket;
@@ -377,9 +389,13 @@ void web_complete() {
 
 /** @brief Uses the Beken hardware RNG independently of station association. */
 bool web_random(void* destination, const std::size_t size) {
+#ifdef NEWMOTA_BEKEN_ARMINO
+    return crypto_random(destination, size) == CryptoRandomResult::success;
+#else
     if (destination == nullptr || size > static_cast<std::size_t>(INT32_MAX))
         return false;
     return BkRandomNumberRead(destination, static_cast<int>(size)) == 0;
+#endif
 }
 
 } // namespace newmota::platform

@@ -29,6 +29,7 @@ endif()
 armino_component_register(
   SRCS ${NEWMOTA_SOURCES}
   PRIV_INCLUDE_DIRS ${newmota_includes}
+  PRIV_REQUIRES lwip_intf_v2_1
 )
 
 target_compile_options(${COMPONENT_LIB} PRIVATE
@@ -40,6 +41,8 @@ target_compile_options(${COMPONENT_LIB} PRIVATE
 target_compile_definitions(${COMPONENT_LIB} PRIVATE
   ${NEWMOTA_CRYPTO_DEFINES}
   NEWMOTA=1
+  # Selects this SDK in the sources shared with the BDK adapters.
+  NEWMOTA_BEKEN_ARMINO=1
   NEWMOTA_IMAGE_APPLICATION=1
   NEWMOTA_TARGET_NAME="${NEWMOTA_ENV}"
   NEWMOTA_CHIP_NAME="${NEWMOTA_CHIP}"

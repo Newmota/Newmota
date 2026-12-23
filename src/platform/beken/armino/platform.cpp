@@ -83,8 +83,8 @@ struct RetainedMarker final {
     std::uint32_t value;
 };
 
-__attribute__((section(".uninitialized.newmota_marker"),
-    aligned(4))) volatile RetainedMarker retained_marker;
+__attribute__((
+    section(".uninitialized.newmota_marker"), aligned(4))) volatile RetainedMarker retained_marker;
 #endif
 
 /** @brief Rejects uninitialized or damaged RAM before reusing its count. */
@@ -106,8 +106,9 @@ void store_fast_restart_count(const std::uint8_t count) {
  * watchdogs run on the CP, so only its record names them. */
 [[nodiscard]] std::uint32_t reset_source() {
     const std::uint32_t application = FIXED_ADDR_AP_RESET_REASON;
-    return application != RESET_SOURCE_POWERON ? application
-                                               : static_cast<std::uint32_t>(FIXED_ADDR_CP_RESET_REASON);
+    return application != RESET_SOURCE_POWERON
+               ? application
+               : static_cast<std::uint32_t>(FIXED_ADDR_CP_RESET_REASON);
 }
 
 /** @brief The command line that the CP image forwarded last. */
@@ -147,8 +148,8 @@ bool write_raw(std::string_view text) {
     constexpr std::size_t kMaximumPiece = 512U;
     while (!text.empty()) {
         const auto piece = text.substr(0U, kMaximumPiece);
-        if (shell_log_raw_data(reinterpret_cast<const u8*>(piece.data()),
-                static_cast<u16>(piece.size())) == 0) {
+        if (shell_log_raw_data(
+                reinterpret_cast<const u8*>(piece.data()), static_cast<u16>(piece.size())) == 0) {
             return false;
         }
         text.remove_prefix(piece.size());

@@ -18,6 +18,7 @@ import gzip
 import hashlib
 import re
 import struct
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -349,6 +350,43 @@ def ota_compatibility_tag(config: BekenImageConfig, layout: LayoutFacts) -> str:
         )
     )
     return "NM1" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:21]
+
+
+def update_config_header(
+    layout: LayoutFacts,
+    regions: Mapping[str, str],
+    *,
+    raw_limit: int,
+    encryption: int,
+    compression: int,
+    tag: str,
+) -> str:
+    """Render the RBL and flash-layout facts that update_writer.cpp and flash_access.cpp use."""
+
+    region_lines = "\n".join(
+        f"inline constexpr Region {name}{{{region.offset}U, {region.size}U}};"
+        for name, region in ((name, layout.region(key)) for name, key in regions.items())
+    )
+    return f"""/* Generated for this resolved Beken image and native layout. */
+#pragma once
+
+#include <cstdint>
+
+namespace newmota::platform::beken::update_config {{
+struct Region final {{
+    std::uint32_t offset;
+    std::uint32_t size;
+}};
+
+inline constexpr std::uint32_t kFlashBytes = {layout.flash_bytes}U;
+inline constexpr std::uint32_t kEraseSize = {layout.erase_size}U;
+inline constexpr std::uint32_t kApplicationRawLimit = {raw_limit}U;
+inline constexpr std::uint8_t kRblEncryption = {encryption}U;
+inline constexpr std::uint8_t kRblCompression = {compression}U;
+inline constexpr char kRblCompatibilityTag[] = "{tag}";
+{region_lines}
+}}  // namespace newmota::platform::beken::update_config
+"""
 
 
 def _align_up(value: int, alignment: int) -> int:

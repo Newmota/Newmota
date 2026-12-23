@@ -32,6 +32,8 @@ using SectorMutator = SectorMutationResult (*)(
 [[nodiscard]] bool erase_flash_sector(std::uint32_t address);
 [[nodiscard]] bool mutate_flash_sector(std::uint32_t address, SectorMutator mutator, void* context);
 
+/** @brief Compares the SDK's partition table with the layout this image was built for. */
+[[nodiscard]] bool ota_layout_matches();
 /** @brief Reserve native OTA staging; general writes into it are refused until release. */
 [[nodiscard]] bool begin_ota_staging();
 /** @brief Release the staging lease. LittleFS lies outside staging and is never blocked. */

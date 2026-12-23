@@ -37,9 +37,9 @@ Available features depend on platform and flash size.
 | AmebaD | `bw16-2m`, `bw16-4m` |
 | Pico SDK | `pico-w`, `pico2-w` |
 
-BK7258 is a Beken chip that uses the Armino SDK instead of the BDK. Newmota runs on it with the
-console, GPIO, PWM, ADC, sensors, Berry and LittleFS, but without Wi-Fi so far, and so without web
-pages, MQTT, and Matter. Neither the firmware nor its flasher has been tried on hardware. On its
+BK7258 is a Beken chip that uses the Armino SDK instead of the BDK. Newmota runs on it with Wi-Fi,
+the web interface, MQTT, TLS and updates over the network, but without Bluetooth, Matter, displays
+and audio so far. Neither the firmware nor its flasher has been tried on hardware. On its
 serial console, put `ap_cmd` before each command, as in `ap_cmd Status 0`; see
 [BK7258 console](src/platform/README.md#bk7258-console).
 

@@ -21,11 +21,6 @@
 #include <cstdint>
 #include <cstring>
 
-extern "C" {
-#include "BkDriverFlash.h"
-#include "rtos_pub.h"
-}
-
 namespace newmota::platform::beken {
 namespace {
 
@@ -49,32 +44,8 @@ static_assert(
     update_config::kFilesystem.offset + update_config::kFilesystem.size <=
         update_config::kOta.offset);
 
-bool g_writer_lease = false;
-
-/** @brief Reads the shared OTA lease without a Beken task switch. */
-[[nodiscard]] bool writer_lease_active() {
-    rtos_lock_scheduling();
-    const bool active = g_writer_lease;
-    rtos_unlock_scheduling();
-    return active;
-}
-
-/** @brief Atomically claims the sole Beken OTA staging target. */
-[[nodiscard]] bool acquire_writer_lease() {
-    rtos_lock_scheduling();
-    const bool acquired = !g_writer_lease;
-    if (acquired)
-        g_writer_lease = true;
-    rtos_unlock_scheduling();
-    return acquired;
-}
-
-/** @brief Releases the Beken OTA lease after a failed or completed session. */
-void release_writer_lease() {
-    rtos_lock_scheduling();
-    g_writer_lease = false;
-    rtos_unlock_scheduling();
-}
+/** @brief Held by one browser upload or URL download; both run in the application task. */
+bool writer_leased{};
 
 struct RblHeader final {
     std::uint32_t payload_crc{};
@@ -82,56 +53,10 @@ struct RblHeader final {
     std::uint32_t payload_size{};
 };
 
-struct NativePartition final {
-    bk_partition_t id;
-    update_config::Region expected;
-};
-
 [[nodiscard]] std::uint32_t read_u32(const std::uint8_t* const bytes) {
     return static_cast<std::uint32_t>(bytes[0]) | (static_cast<std::uint32_t>(bytes[1]) << 8U) |
            (static_cast<std::uint32_t>(bytes[2]) << 16U) |
            (static_cast<std::uint32_t>(bytes[3]) << 24U);
-}
-
-[[nodiscard]] bool ranges_overlap(
-    const update_config::Region first, const update_config::Region second) {
-    const auto first_end = static_cast<std::uint64_t>(first.offset) + first.size;
-    const auto second_end = static_cast<std::uint64_t>(second.offset) + second.size;
-    return first.offset < second_end && second.offset < first_end;
-}
-
-[[nodiscard]] bool native_layout_matches() {
-    constexpr std::array<NativePartition, 6> partitions{{
-        {BK_PARTITION_BOOTLOADER, update_config::kBootloader},
-        {BK_PARTITION_APPLICATION, update_config::kApplication},
-        {BK_PARTITION_OTA, update_config::kOta},
-        {BK_PARTITION_RF_FIRMWARE, update_config::kRf},
-        {BK_PARTITION_NET_PARAM, update_config::kNet},
-        {BK_PARTITION_BLE_BONDING_FLASH, update_config::kBleBonding},
-    }};
-
-    for (std::size_t index = 0U; index < partitions.size(); ++index) {
-        const auto& partition = partitions[index];
-        const auto* const actual = bk_flash_get_info(partition.id);
-        if (actual == nullptr || actual->partition_owner != BK_FLASH_EMBEDDED ||
-            actual->partition_start_addr != partition.expected.offset ||
-            actual->partition_length != partition.expected.size ||
-            static_cast<std::uint64_t>(partition.expected.offset) + partition.expected.size >
-                update_config::kFlashBytes) {
-            return false;
-        }
-        for (std::size_t other = index + 1U; other < partitions.size(); ++other) {
-            if (ranges_overlap(partition.expected, partitions[other].expected)) {
-                return false;
-            }
-        }
-    }
-    return !ranges_overlap(update_config::kOta, update_config::kBootloader) &&
-           !ranges_overlap(update_config::kOta, update_config::kApplication) &&
-           !ranges_overlap(update_config::kOta, update_config::kRf) &&
-           !ranges_overlap(update_config::kOta, update_config::kNet) &&
-           !ranges_overlap(update_config::kOta, update_config::kBleBonding) &&
-           !ranges_overlap(update_config::kOta, update_config::kFilesystem);
 }
 
 [[nodiscard]] bool parse_rbl_header(
@@ -174,7 +99,7 @@ struct NativePartition final {
 class BekenNativeRblUpdateWriter final : public UpdateWriter {
   public:
     [[nodiscard]] bool available() const override {
-        return !writer_lease_active() && ota_staging_available() && native_layout_matches();
+        return !writer_leased && ota_staging_available() && ota_layout_matches();
     }
 
     [[nodiscard]] std::uint32_t maximum_image_size() const override {
@@ -188,15 +113,15 @@ class BekenNativeRblUpdateWriter final : public UpdateWriter {
     [[nodiscard]] UpdateWriterResult begin(const std::uint32_t image_size) override {
         if (active_)
             return UpdateWriterResult::busy;
-        if (!acquire_writer_lease()) {
+        if (writer_leased)
             return UpdateWriterResult::busy;
-        }
+        writer_leased = true;
         if (image_size < kRblHeaderSize || image_size > maximum_image_size()) {
-            release_writer_lease();
+            writer_leased = false;
             return UpdateWriterResult::rejected;
         }
-        if (!native_layout_matches() || !ota_staging_available()) {
-            release_writer_lease();
+        if (!ota_layout_matches() || !ota_staging_available()) {
+            writer_leased = false;
             return UpdateWriterResult::unavailable;
         }
         image_size_ = image_size;
@@ -221,18 +146,19 @@ class BekenNativeRblUpdateWriter final : public UpdateWriter {
         std::size_t payload_offset = 0U;
         if (received_bytes_ == 0U) {
             if (bytes.size() < kRblHeaderSize || !parse_rbl_header(input, image_size_, header_) ||
-                !native_layout_matches()) {
+                !ota_layout_matches()) {
                 return UpdateWriterResult::rejected;
             }
             std::memcpy(header_bytes_.data(), input, header_bytes_.size());
             if (!begin_ota_staging())
                 return UpdateWriterResult::busy;
             staging_started_ = true;
-            if (!erase_staging_image())
-                return UpdateWriterResult::failed;
+            erased_bytes_ = 0U;
             payload_offset = kRblHeaderSize;
         }
 
+        if (!erase_ahead(received_bytes_ + static_cast<std::uint32_t>(bytes.size())))
+            return UpdateWriterResult::failed;
         const auto payload_size = bytes.size() - payload_offset;
         if (payload_size > 0U) {
             const auto result = program_payload(input + payload_offset,
@@ -297,7 +223,7 @@ class BekenNativeRblUpdateWriter final : public UpdateWriter {
         active_ = false;
         staging_started_ = false;
         verified_ = false;
-        release_writer_lease();
+        writer_leased = false;
         return UpdateWriterResult::success;
     }
 
@@ -316,21 +242,18 @@ class BekenNativeRblUpdateWriter final : public UpdateWriter {
         received_bytes_ = 0U;
         payload_received_ = 0U;
         header_ = {};
-        release_writer_lease();
+        writer_leased = false;
     }
 
   private:
-    [[nodiscard]] bool erase_staging_image() {
-        const auto rounded_size =
-            (static_cast<std::uint64_t>(image_size_) + update_config::kEraseSize - 1U) /
-            update_config::kEraseSize * update_config::kEraseSize;
-        if (rounded_size > update_config::kOta.size)
-            return false;
-        for (std::uint32_t offset = 0U; offset < rounded_size;
-            offset += update_config::kEraseSize) {
-            if (!erase_ota_staging_sector(update_config::kOta.offset + offset)) {
+    /**
+     * @brief Erases the sectors that this chunk reaches. Erasing the whole image at once would
+     * block the application, and the browser's request, for longer than the web server waits.
+     */
+    [[nodiscard]] bool erase_ahead(const std::uint32_t end) {
+        for (; erased_bytes_ < end; erased_bytes_ += update_config::kEraseSize) {
+            if (!erase_ota_staging_sector(update_config::kOta.offset + erased_bytes_))
                 return false;
-            }
         }
         return true;
     }
@@ -370,6 +293,7 @@ class BekenNativeRblUpdateWriter final : public UpdateWriter {
     RblHeader header_{};
     std::uint32_t image_size_{};
     std::uint32_t received_bytes_{};
+    std::uint32_t erased_bytes_{};
     std::uint32_t payload_received_{};
     bool active_{};
     bool staging_started_{};

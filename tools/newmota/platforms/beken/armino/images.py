@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import binascii
+import hashlib
 import json
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from newmota.factory_package import write_factory_package
@@ -22,11 +23,14 @@ from newmota.package import (
     write_layout_facts,
 )
 from newmota.platforms.beken.codec import (
+    OTA_COMPRESSION,
+    OTA_ENCRYPTION,
     RBL_SERIALIZED_SIZE,
     BekenRblHeader,
     crc_unwrap,
     decode_ota_payload,
     fnv1a,
+    update_config_header,
 )
 
 
@@ -160,6 +164,39 @@ def load_ota_keys(environment: Environment) -> OtaKeys:
         return OtaKeys(str(table["key"]).encode("ascii"), str(table["iv"]).encode("ascii"))
     except KeyError as error:
         raise ArminoLayoutError(f"Armino layout has no ota.{error.args[0]}") from error
+
+
+def ota_compatibility_tag(environment: Environment, layout: LayoutFacts) -> str:
+    """Bind OTA images to this chip and flash map, as the BDK chips' images are."""
+
+    identity = "\0".join(("newmota-armino-rbl-v1", str(environment.chip), layout.identity))
+    return "NM1" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:21]
+
+
+def tag_ota_image(packed: bytes, tag: str) -> bytes:
+    """Put Newmota's compatibility tag where the SDK's packer writes the same serial everywhere.
+
+    The bootloader checks the header's CRC, partition name, payload CRC and content hash, and does
+    not read the serial.
+    """
+
+    header = BekenRblHeader.parse(packed[:RBL_SERIALIZED_SIZE])
+    return replace(header, serial=tag).serialize() + packed[RBL_SERIALIZED_SIZE:]
+
+
+def ota_update_config(environment: Environment, layout: LayoutFacts) -> str:
+    """Render what the image checks before it accepts an OTA image from the network."""
+
+    return update_config_header(
+        layout,
+        {"kOta": "ota", "kFilesystem": "filesystem"},
+        # One image spans both code regions, without CRCs.
+        raw_limit=logical_size(layout.region("cp").size + layout.region("application").size),
+        # The SDK's packer always compresses with gzip and encrypts with AES-256.
+        encryption=OTA_ENCRYPTION["aes256"],
+        compression=OTA_COMPRESSION["gzip"],
+        tag=ota_compatibility_tag(environment, layout),
+    )
 
 
 def validate_images(

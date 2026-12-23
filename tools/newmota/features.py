@@ -223,8 +223,9 @@ FEATURE_DEPENDENCIES = {
 # the reason that build errors show. What depends on them is off as well.
 SDK_MISSING_FEATURES: dict[str, dict[str, str]] = {
     "armino": {
-        "USE_WIFI": "BK7258 has no network adapter yet",
         "USE_DISPLAY": "BK7258 has no display adapter yet",
+        "USE_MATTER": "Matter's network code is not verified on BK7258's two cores yet",
+        "USE_WIFI_WPA3_BEARSSL": "BK7258's supplicant runs in the SDK's CP image",
     },
 }
 
@@ -2013,7 +2014,7 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
         environment.capabilities.get("wifi") is True or use_hosted
     ) and "USE_WIFI" not in missing
     webclient_entropy = use_wifi and (
-        environment.sdk_key in {"beken", "bouffalo"}
+        environment.platform in {"beken", "bouffalo"}
         or (
             environment.platform == "esp"
             and (not use_hosted or environment.sdk_target == "esp32p4")
@@ -2059,7 +2060,7 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
         ("USE_WIFI", use_wifi),
         ("USE_ESP_HOSTED", use_hosted),
         # A normal application needs a declared paired Safeboot image before
-        # URL pulls can hand off safely. The Beken BDK is the native-writer exception;
+        # URL pulls can hand off safely. Beken is the native-writer exception;
         # Safeboot roles pull directly into their recovery writer.
         ("USE_WGET", use_wifi and environment.role == "application"),
         ("USE_PING", use_wifi and environment.role == "application"),
@@ -2069,7 +2070,7 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
             and (
                 environment.role == "safeboot"
                 or environment.safeboot is not None
-                or environment.sdk_key == "beken"
+                or environment.platform == "beken"
             ),
         ),
         # MQTT follows Tasmota into every network-capable role by default.
@@ -2091,7 +2092,7 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
         ),
         (
             "USE_BEKEN_UPDATE_WEB",
-            use_wifi and environment.role == "application" and environment.sdk_key == "beken",
+            use_wifi and environment.role == "application" and environment.platform == "beken",
         ),
         ("USE_TIME", environment.role == "application"),
         ("USE_TIMERS", environment.role == "application"),

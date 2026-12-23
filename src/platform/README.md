@@ -11,7 +11,7 @@ transport. The portable application sees only the interfaces under `include/newm
 | --- | --- | --- |
 | `esp-idf/` | Espressif ESP-IDF; ESP32 reference environments | ESP32-S3 web and console smoke testing; optional descriptor-driven SPI, I2C, EPD, I80, RGB and DSI display transports compile on supported chips; display hardware qualification remains open |
 | `beken/` | Pinned Beken BDK profiles; BK7231N, BK7231T, BK7238, BK7252 and BK7252N | XH-CB3S/BK7238 hardware check now passes: console `WiFiScan` and `WifiTest` work, and the setup SoftAP starts and is operational. Shared scan/AP recovery changes pass the native test matrix but need device qualification; browser onboarding submission and OTA qualification remain open. BK7231T (WB2S), BK7252 and BK7252N have native builds only; bk7231tools 2.1.2 cannot identify BK7252N, so `newmota flash` refuses it |
-| `beken/armino/` | Beken Armino AVDK SMP 3.1; BK7258 | Compile-tested only, not run on hardware. Newmota runs in the SDK's AP image on two cores with PSRAM off; the CP image, which owns the radio, flash and UART0, stays the SDK's own. No network, display, LED strip or audio adapter yet. It shares `filesystem.cpp` and `pwm_timing.h` with the BDK adapters in `beken/` |
+| `beken/armino/` | Beken Armino AVDK SMP 3.1; BK7258 | Compile-tested only, not run on hardware. Newmota runs in the SDK's AP image on two cores with PSRAM off; the CP image, which owns the radio, flash and UART0, stays the SDK's own. No BLE, Matter, display, LED strip or audio adapter yet. It shares `filesystem.cpp`, `update_writer.cpp`, `web.cpp` and `pwm_timing.h` with the BDK adapters in `beken/` |
 | `bouffalo/` | BouffaloSDK; BL602, BL616, BL618DG | Native build/package and initial hardware smoke: factory write/read-back and boot to setup AP/HTTP listener; LittleFS/settings were unavailable in this trial, and browser UI, recovery, and application-update qualification remain open; BL616/BL618DG application/Safeboot pairs are compile-tested |
 | `amebad/` | Realtek AmebaD; RTL8720DN/BW16 | Latest BW16 log confirms STA/AP, `192.168.4.1`, DHCP, and scan results; onboarding routes and AP restart mode need hardware retest, and MCC scan warnings/client stability remain open |
 | `pico-sdk/` | Raspberry Pi Pico SDK; RP2040/Pico W and RP2350/Pico 2 W | Both targets have positive hardware smoke tests; update and recovery qualification remain open |
@@ -153,6 +153,30 @@ A template that uses GPIO10 or GPIO11 turns the console off and takes the pads f
 - **Edge capture:** one edge polarity per pin, with timestamps in steps of about 31 us.
 - **Flash:** the CP image carries out every access and refuses regions that its partition table
   does not mark as writable.
+
+### BK7258 network
+
+The CP image runs the radio, the WPA supplicant and the DHCP client and server. The AP image has its
+own lwIP and sends Wi-Fi requests to the CP image; each one blocks the main loop until the answer
+arrives, at most two seconds.
+
+- Wi-Fi currently needs the chip's PSRAM: the SDK's CP image allocates scan results and the
+  supplicant's network list only there. The AP image allocates nothing in PSRAM.
+- The CP image keeps incoming IPv4 TCP and UDP packets for the ports 53, 67, 68 and 4096 to 4112, so
+  Newmota sockets on these ports receive nothing.
+- The setup access point starts on the channel of the joined station, otherwise on channel 11, and
+  moves to the station's channel when the station joins a network later. The CP image keeps
+  trying a network that it could not join; a lost connection is Newmota's to restore.
+- The router sees the SDK's fixed DHCP name, because no request to the CP image changes it.
+  `Hostname` applies only to Newmota's own reports.
+- WPA2 and WPA3 run in the CP image's supplicant, which does not use Newmota's BearSSL. Its random
+  numbers, including the WPA3 secrets, come from the C library's `rand()` with a 31-bit seed. Until
+  the SDK is patched, WPA3 is therefore weaker than on the other platforms.
+- Two devices can join the setup access point at the same time.
+- An update in RBL format holds both images. Newmota writes it to the `ota` region, checks it and
+  restarts; the bootloader then installs it. Newmota puts a tag for the chip and flash map into the
+  header, so the SDK's own `app_pack.rbl` is refused.
+- TLS and web sessions read the random number generator of the TE200 security engine.
 
 ### ESP32-P4 random numbers
 

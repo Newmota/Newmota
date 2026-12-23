@@ -116,6 +116,7 @@ namespace {
  * can still stall code fetched from flash and stretch a slot; the CRC of the device finds that. */
 struct Line : OneWireLine {
     static constexpr std::uint32_t sample_delay = 4; // As on BK7231N; not measured on this chip.
+
     void drive(const bool low) const {
         const auto id = static_cast<gpio_id_t>(bus.output.value());
         if (split()) {
@@ -127,8 +128,11 @@ struct Line : OneWireLine {
             (void)bk_gpio_disable_output(id);
         }
     }
+
     bool high() const { return bk_gpio_get_input(static_cast<gpio_id_t>(bus.input.value())); }
+
     static std::uint32_t lock() { return rtos_disable_int(); }
+
     static void unlock(const std::uint32_t saved) { rtos_enable_int(saved); }
 };
 } // namespace

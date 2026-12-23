@@ -33,7 +33,9 @@ class SpinlockGuard final {
     explicit SpinlockGuard(volatile spinlock_t& lock) : lock_(lock) {
         spin_lock_irqsave(&lock_, saved_);
     }
+
     ~SpinlockGuard() { spin_unlock_irqrestore(&lock_, saved_); }
+
     SpinlockGuard(const SpinlockGuard&) = delete;
     SpinlockGuard& operator=(const SpinlockGuard&) = delete;
 

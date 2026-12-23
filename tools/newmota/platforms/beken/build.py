@@ -52,11 +52,14 @@ from newmota.model import (
 from newmota.package import LayoutFacts, create_filesystem_image
 from newmota.platforms.beken.bdk import generate_makefile, validate_runtime_symbols
 from newmota.platforms.beken.codec import (
+    OTA_COMPRESSION,
+    OTA_ENCRYPTION,
     BekenImageSet,
     load_image_config,
     maximum_ota_raw_size,
     ota_compatibility_tag,
     package_images,
+    update_config_header,
 )
 from newmota.platforms.beken.images import package_beken
 from newmota.platforms.beken.images import resolve_layout as resolve_beken_layout
@@ -67,9 +70,6 @@ from newmota.platforms.beken.profile import (
     resolve_target_profile,
 )
 from newmota.sizes import application_update, linker_ram_usage
-
-RBL_ENCRYPTION_CODES = {"none": 0, "xor": 1, "aes256": 2}
-RBL_COMPRESSION_CODES = {"none": 0, "gzip": 1}
 
 SOURCE_ALIASES = {
     "app.cpp": "newmota.cpp",
@@ -201,41 +201,22 @@ def _write_update_config(context: BuildContext, include_dir: Path) -> None:
     if layout is None:
         raise BuildError("Beken update configuration requires resolved layout facts")
     image = load_image_config(context.environment)
-    regions = (
-        ("bootloader", layout.region("bootloader")),
-        ("application", layout.region("application")),
-        ("ota", layout.region("ota")),
-        ("rf", layout.region("rf")),
-        ("net", layout.region("net")),
-        ("ble_bonding", layout.region("ble-bonding")),
-        ("filesystem", layout.region("filesystem")),
+    content = update_config_header(
+        layout,
+        {
+            "kBootloader": "bootloader",
+            "kApplication": "application",
+            "kOta": "ota",
+            "kRf": "rf",
+            "kNet": "net",
+            "kBleBonding": "ble-bonding",
+            "kFilesystem": "filesystem",
+        },
+        raw_limit=maximum_ota_raw_size(image),
+        encryption=OTA_ENCRYPTION[image.ota_encryption],
+        compression=OTA_COMPRESSION[image.ota_compression],
+        tag=ota_compatibility_tag(image, layout),
     )
-    region_lines = "\n".join(
-        f"inline constexpr Region k{label.title().replace('_', '')}"
-        f"{{{region.offset}U, {region.size}U}};"
-        for label, region in regions
-    )
-    tag = ota_compatibility_tag(image, layout)
-    content = f"""/* Generated for this resolved Beken image and native layout. */
-#pragma once
-
-#include <cstdint>
-
-namespace newmota::platform::beken::update_config {{
-struct Region final {{
-    std::uint32_t offset;
-    std::uint32_t size;
-}};
-
-inline constexpr std::uint32_t kFlashBytes = {layout.flash_bytes}U;
-inline constexpr std::uint32_t kEraseSize = {layout.erase_size}U;
-inline constexpr std::uint32_t kApplicationRawLimit = {maximum_ota_raw_size(image)}U;
-inline constexpr std::uint8_t kRblEncryption = {RBL_ENCRYPTION_CODES[image.ota_encryption]}U;
-inline constexpr std::uint8_t kRblCompression = {RBL_COMPRESSION_CODES[image.ota_compression]}U;
-inline constexpr char kRblCompatibilityTag[] = "{tag}";
-{region_lines}
-}}  // namespace newmota::platform::beken::update_config
-"""
     destination = include_dir / "newmota" / "platform" / "beken" / "update_config.h"
     write_if_changed(destination, content, encoding="utf-8")
 

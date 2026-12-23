@@ -41,6 +41,11 @@ std::array<std::uint8_t, kFlashSectorSize> sector_source;
 std::array<std::uint8_t, kFlashSectorSize> sector_destination;
 bool ota_staging_reserved{};
 
+struct NativePartition final {
+    bk_partition_t id;
+    update_config::Region expected;
+};
+
 class FlashLock final {
   public:
     FlashLock() : locked_(hal_flash_lock() == kNoErr) {}
@@ -74,6 +79,13 @@ class FlashLock final {
     const auto end = static_cast<std::uint64_t>(address) + size;
     const auto region_end = static_cast<std::uint64_t>(region_offset) + region_size;
     return address >= region_offset && end <= region_end;
+}
+
+[[nodiscard]] bool ranges_overlap(
+    const update_config::Region first, const update_config::Region second) {
+    const auto first_end = static_cast<std::uint64_t>(first.offset) + first.size;
+    const auto second_end = static_cast<std::uint64_t>(second.offset) + second.size;
+    return first.offset < second_end && second.offset < first_end;
 }
 
 [[nodiscard]] bool overlaps(const std::uint32_t address, const std::size_t size,
@@ -196,6 +208,40 @@ bool mutate_flash_sector(
         return false;
     }
     return program_locked(address, sector_destination.data(), sector_destination.size());
+}
+
+bool ota_layout_matches() {
+    constexpr std::array<NativePartition, 6> partitions{{
+        {BK_PARTITION_BOOTLOADER, update_config::kBootloader},
+        {BK_PARTITION_APPLICATION, update_config::kApplication},
+        {BK_PARTITION_OTA, update_config::kOta},
+        {BK_PARTITION_RF_FIRMWARE, update_config::kRf},
+        {BK_PARTITION_NET_PARAM, update_config::kNet},
+        {BK_PARTITION_BLE_BONDING_FLASH, update_config::kBleBonding},
+    }};
+
+    for (std::size_t index = 0U; index < partitions.size(); ++index) {
+        const auto& partition = partitions[index];
+        const auto* const actual = bk_flash_get_info(partition.id);
+        if (actual == nullptr || actual->partition_owner != BK_FLASH_EMBEDDED ||
+            actual->partition_start_addr != partition.expected.offset ||
+            actual->partition_length != partition.expected.size ||
+            static_cast<std::uint64_t>(partition.expected.offset) + partition.expected.size >
+                update_config::kFlashBytes) {
+            return false;
+        }
+        for (std::size_t other = index + 1U; other < partitions.size(); ++other) {
+            if (ranges_overlap(partition.expected, partitions[other].expected)) {
+                return false;
+            }
+        }
+    }
+    return !ranges_overlap(update_config::kOta, update_config::kBootloader) &&
+           !ranges_overlap(update_config::kOta, update_config::kApplication) &&
+           !ranges_overlap(update_config::kOta, update_config::kRf) &&
+           !ranges_overlap(update_config::kOta, update_config::kNet) &&
+           !ranges_overlap(update_config::kOta, update_config::kBleBonding) &&
+           !ranges_overlap(update_config::kOta, update_config::kFilesystem);
 }
 
 bool begin_ota_staging() {

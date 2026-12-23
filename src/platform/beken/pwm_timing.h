@@ -31,7 +31,8 @@ struct Timing {
 };
 
 /** @brief Keeps the more accurate, then finer, of the selected and the offered period. */
-inline void consider_period(const PwmRequest& request, const std::uint32_t period, Timing& selected) {
+inline void consider_period(
+    const PwmRequest& request, const std::uint32_t period, Timing& selected) {
     if (period < 2U || period > kMaximumPeriod) {
         return;
     }

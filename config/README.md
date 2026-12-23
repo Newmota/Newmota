@@ -290,8 +290,9 @@ BDK's `crypto_mbedtls.c` under the prebuilt supplicant with the same BearSSL bac
 image then links no mbedTLS, with or without HTTPS. SAE uses group 19 only: the mbedTLS backend also
 offered group 20 (P-384). The supplicant thread gets an 8 KiB stack for BearSSL's P-256 code
 and its WPA2 PSK thread 2 KiB instead of 1 KiB for PBKDF2.
-Every Beken Wi-Fi build takes the supplicant's random numbers from the hardware TRNG instead
+Every BDK Wi-Fi build takes the supplicant's random numbers from the hardware TRNG instead
 of the prebuilt `os_get_random()`, which uses unseeded libc `rand()`.
+BK7258 rejects the option: its supplicant is part of the SDK's CP image, with its own crypto.
 
 On Bouffalo it is on by default in every Wi-Fi build and needs the Newmota BouffaloSDK fork, which
 `config/sdk/bouffalo.toml` pins. On BL616 and BL618DG the fork's `CONFIG_WIFI6_EXTERNAL_CRYPTO`

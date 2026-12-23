@@ -183,8 +183,8 @@ std::unique_ptr<NativePlan> g_plan;
         }
         auto& output = g_outputs[entry.channel / 2U];
         const auto duty = reconfiguration ? output.duty : entry.request.initial_duty;
-        output = {true, false, entry.channel, entry.handle, entry.request.inverted, entry.period,
-            duty};
+        output = {
+            true, false, entry.channel, entry.handle, entry.request.inverted, entry.period, duty};
         const bool applied =
             reconfiguration ? set_ticks(output, high_ticks(output, duty)) : start(output);
         if (applied) {
@@ -235,8 +235,8 @@ std::unique_ptr<NativePlan> g_plan;
     const auto domain = failure_domain(output->channel);
     if (!stop(*output)) {
         output->quarantined = true;
-        result = {PwmApplyState::unknown, PwmResult::quarantined, PwmOutputState::quarantined,
-            domain};
+        result = {
+            PwmApplyState::unknown, PwmResult::quarantined, PwmOutputState::quarantined, domain};
         return PwmResult::success;
     }
     *output = {};

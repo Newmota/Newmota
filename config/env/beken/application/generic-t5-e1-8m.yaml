@@ -1,5 +1,5 @@
 # Standard 8 MiB environment for any Tuya T5-E1 module (BK7258); the template names the pins.
-# It has no network yet: tools/newmota/features.py lists what the platform layer lacks.
+# tools/newmota/features.py lists what the platform layer lacks.
 name: generic-t5-e1-8m
 board: generic-t5-e1-8m
 role: application

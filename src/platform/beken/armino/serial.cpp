@@ -166,8 +166,7 @@ Transfer write_some(Port p, const std::uint8_t* data, std::size_t size) {
         1U + config.data_bits + config.stop_bits + (config.parity != Parity::none ? 1U : 0U);
     // The SDK reports an empty FIFO only, so the last frame's end is taken from its duration.
     idle_after =
-        start +
-        static_cast<std::uint32_t>((n * bits * 1000U + config.baud - 1) / config.baud) + 1;
+        start + static_cast<std::uint32_t>((n * bits * 1000U + config.baud - 1) / config.baud) + 1;
     return {Result::success, n};
 }
 
