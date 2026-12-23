@@ -58,6 +58,7 @@ struct CachedMac final {
     std::array<std::uint8_t, 6> bytes{};
     bool valid{};
 };
+
 CachedMac station_mac;
 CachedMac access_point_mac;
 
@@ -147,7 +148,8 @@ NetworkResult set_wifi_power_save(const bool enabled) {
     return status == BK_OK ? NetworkResult::success : NetworkResult::failed;
 }
 
-/** @brief The SDK runs both interfaces together; the SoftAP moves to the channel a station joins. */
+/** @brief The SDK runs both interfaces together; the SoftAP moves to the channel a station joins.
+ */
 WifiCapabilities wifi_capabilities() {
     return {true};
 }
@@ -156,8 +158,8 @@ WifiCapabilities wifi_capabilities() {
  * @brief Joins one network. The CP disconnects a running station by itself when it gets a new
  * configuration, and joins at once.
  *
- * bk_wifi_sta_stop() is never used: it removes the station's network interface from the AP image and
- * nothing adds it again (ap/components/bk_wifi/src/wifi_api.c).
+ * bk_wifi_sta_stop() is never used: it removes the station's network interface from the AP image
+ * and nothing adds it again (ap/components/bk_wifi/src/wifi_api.c).
  */
 NetworkResult connect_wifi(
     const std::string_view ssid, const std::string_view password, const WifiJoin /*join*/) {
@@ -219,8 +221,8 @@ NetworkResult wifi_scan_poll(
     if (bk_wifi_scan_get_result(&native) != BK_OK) {
         return NetworkResult::failed;
     }
-    count = std::min({static_cast<std::size_t>(std::max(native.ap_num, 0)),
-        kMaximumWifiScanResults, capacity});
+    count = std::min(
+        {static_cast<std::size_t>(std::max(native.ap_num, 0)), kMaximumWifiScanResults, capacity});
     for (std::size_t index = 0U; index < count; ++index) {
         auto& target = results[index];
         const auto& source = native.aps[index];

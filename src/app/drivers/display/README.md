@@ -119,6 +119,7 @@ mode 3 share the same cooperative engine.
 | --- | --- | --- |
 | ESP-IDF | 1/2 where the chip supplies them; 8-bit or embedded 9-bit D/C | Software SPI 3/4, I2C, EPD; native I80, RGB and DSI on capable chips |
 | Beken BK7231N/BK7238 | Unavailable in the current adapter | Software SPI 3/4, I2C, EPD, GPIO I80 |
+| Beken BK7258 | 1 = SPI0, 2 = SPI1; separate D/C required | Software SPI 3/4, I2C, EPD, GPIO I80 |
 | Bouffalo BL602, BL616, BL618DG, BL702 | 1 = SPI0; separate D/C required | Software SPI 3/4, I2C, EPD, GPIO I80 |
 | AmebaD | 1 = SSI0, 2 = SSI1; 8-bit or embedded 9-bit D/C | Software SPI 3/4, I2C, EPD, GPIO I80 |
 | Pico SDK | 1 = SPI0, 2 = SPI1; 8-bit or embedded 9-bit D/C | Software SPI 3/4, I2C, EPD, GPIO I80 |
@@ -129,7 +130,7 @@ field is not a guaranteed software SPI rate. Omit D/C (`-1`) for embedded 9-bit
 command/data framing. Native SPI uses mode 3 with a manually controlled descriptor
 CS. Chip select may be omitted for a permanently selected panel.
 
-On Bouffalo, AmebaD and Pico the native controller comes from the platform's shared SPI
+On Bouffalo, AmebaD, Pico and BK7258 the native controller comes from the platform's shared SPI
 controller owner (on ESP-IDF from its SPI host owner). An SD card whose `SPI CLK`, `MOSI`
 and `MISO` match the descriptor's clock, MOSI and MISO pins shares that controller with its
 own CS; declare MISO in the descriptor when the bus is shared.
@@ -159,8 +160,14 @@ modulo 4 equal to 2, MOSI equal to 3, and optional MISO equal to 0; GPIO bit 3
 selects SPI0 (0) or SPI1 (1). Board exposure and reserved-pad checks still apply.
 The requested rate cannot exceed half the peripheral clock and can be quantized.
 
-Beken's pinned BDK master path changes additional pin muxes and waits indefinitely
-for an interrupt semaphore. It is not used by this adapter; native selectors 1/2
+BK7258 routes clock/MOSI/MISO to GPIO14/16/17, GPIO33/35/36 or GPIO44/46/47 for selector 1 and
+to GPIO2/4/5 for selector 2; MISO is optional, and pins of different routes cannot be combined.
+CS and D/C take any free pad. The clock is 26 MHz or an even fraction of it, 13 MHz being the next
+one: a faster descriptor rate gives 26 MHz, any other the nearest one below. Native
+embedded 9-bit D/C is rejected; use software SPI when needed.
+
+On the other Beken chips the pinned BDK's master path changes additional pin muxes and waits
+indefinitely for an interrupt semaphore. It is not used by this adapter; native selectors 1/2
 are rejected. Software SPI supplies complete commands, pixels and EPD transfers.
 
 Non-ESP I80 is an 8- or 16-bit write-only GPIO bus. CS and RD idle HIGH; WR pulses
@@ -171,7 +178,8 @@ GPIO write rate. Every data/control pad is reserved by the display owner before
 initialization. Actual feasibility depends on available pads: for example CB2S
 has insufficient exposed pads for I80. Continuous RGB and DSI are unavailable on
 the current non-ESP environments. BW16 lacks the complete fixed LCDC RGB565 pad
-route; the other current non-ESP chips have no RGB/DSI display controller.
+route, and BK7258's RGB and 8080 display controller has no adapter; the other current
+non-ESP chips have no RGB/DSI display controller.
 
 I2C uses the same owned software bus as sensors and Berry Wire, with external
 pull-ups. Explicit descriptor pins require an unused logical bus; `-1,-1` borrows

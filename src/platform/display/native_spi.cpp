@@ -9,7 +9,8 @@
   (at your option) any later version.
 */
 /** @file native_spi.cpp
- * @brief Native display SPI for Bouffalo, AmebaD and Pico: manual CS, mode 3, 8 or 9 bits.
+ * @brief Native display SPI for Bouffalo, AmebaD, Pico and BK7258: manual CS, mode 3, 8 or 9
+ * bits.
  *
  * The controller comes from spi_controller, so an SD card with the same clock, MOSI and MISO
  * pins can share it. A 3-wire panel (no DC pin) sends 9-bit words where the controller has

@@ -11,7 +11,7 @@ transport. The portable application sees only the interfaces under `include/newm
 | --- | --- | --- |
 | `esp-idf/` | Espressif ESP-IDF; ESP32 reference environments | ESP32-S3 web and console smoke testing; optional descriptor-driven SPI, I2C, EPD, I80, RGB and DSI display transports compile on supported chips; display hardware qualification remains open |
 | `beken/` | Pinned Beken BDK profiles; BK7231N, BK7231T, BK7238, BK7252 and BK7252N | XH-CB3S/BK7238 hardware check now passes: console `WiFiScan` and `WifiTest` work, and the setup SoftAP starts and is operational. Shared scan/AP recovery changes pass the native test matrix but need device qualification; browser onboarding submission and OTA qualification remain open. BK7231T (WB2S), BK7252 and BK7252N have native builds only; bk7231tools 2.1.2 cannot identify BK7252N, so `newmota flash` refuses it |
-| `beken/armino/` | Beken Armino AVDK SMP 3.1; BK7258 | Compile-tested only, not run on hardware. Newmota runs in the SDK's AP image on two cores with PSRAM off; the CP image, which owns the radio, flash and UART0, stays the SDK's own. No BLE, Matter, display, LED strip or audio adapter yet. It shares `filesystem.cpp`, `update_writer.cpp`, `web.cpp` and `pwm_timing.h` with the BDK adapters in `beken/` |
+| `beken/armino/` | Beken Armino AVDK SMP 3.1; BK7258 | Compile-tested only, not run on hardware. Newmota runs in the SDK's AP image on two cores with PSRAM off; the CP image, which owns the radio, flash and UART0, stays the SDK's own. No BLE, Matter, LED strip or audio adapter yet. It shares `filesystem.cpp`, `update_writer.cpp`, `web.cpp` and `pwm_timing.h` with the BDK adapters in `beken/` |
 | `bouffalo/` | BouffaloSDK; BL602, BL616, BL618DG | Native build/package and initial hardware smoke: factory write/read-back and boot to setup AP/HTTP listener; LittleFS/settings were unavailable in this trial, and browser UI, recovery, and application-update qualification remain open; BL616/BL618DG application/Safeboot pairs are compile-tested |
 | `amebad/` | Realtek AmebaD; RTL8720DN/BW16 | Latest BW16 log confirms STA/AP, `192.168.4.1`, DHCP, and scan results; onboarding routes and AP restart mode need hardware retest, and MCC scan warnings/client stability remain open |
 | `pico-sdk/` | Raspberry Pi Pico SDK; RP2040/Pico W and RP2350/Pico 2 W | Both targets have positive hardware smoke tests; update and recovery qualification remain open |
@@ -116,8 +116,8 @@ separate, and their reserved pads cannot be reused by the device owner. See the
 
 Optional `USE_DISPLAY` loads `/display.ini` across all five families. Shared GPIO
 SPI, I2C and EPD work on each family; non-ESP I80 uses GPIO writes where the board
-exposes enough pads. Bouffalo (BL602, BL616, BL618DG, BL702), AmebaD and Pico also
-provide native SPI through the shared SPI controller owner.
+exposes enough pads. Bouffalo (BL602, BL616, BL618DG, BL702), AmebaD, Pico and BK7258
+also provide native SPI through the shared SPI controller owner.
 ESP-IDF retains native I80, RGB and DSI where the chip has those controllers.
 Explicit `USE_DISPLAY_QSPI` adds four-line native QSPI on ESP-IDF, BL616/BL618DG
 DBI and RP2040/RP2350 PIO/DMA; ordinary display/LVGL selections omit it.
@@ -151,6 +151,12 @@ A template that uses GPIO10 or GPIO11 turns the console off and takes the pads f
 - **ADC:** GPIO0, 1, 8, 12, 13, 21 to 25, and 28, with the factory calibration. A conversion blocks
   the main loop while the two images exchange a few messages.
 - **Edge capture:** one edge polarity per pin, with timestamps in steps of about 31 us.
+- **Display:** SPI panels on the two SPI controllers at up to 26 MHz, and every GPIO transport; see the
+  [routes](../app/drivers/display/README.md#transport-support). A transfer keeps the main loop busy
+  until its last bit is out. The chip's RGB, 8080 and QSPI display controllers have no adapter. The
+  Standard profile leaves displays out and Extended contains them, as on every platform. `USE_LVGL`
+  overflows the SDK's flash map even in the Compact profile; it fits there without `USE_WEB` and
+  `USE_MQTT`.
 - **Flash:** the CP image carries out every access and refuses regions that its partition table
   does not mark as writable.
 
@@ -202,9 +208,9 @@ qualification yet.
 ### Native SPI controllers
 
 `newmota/platform/spi_controller.h` owns the hardware SPI controllers on Bouffalo (SPI0),
-AmebaD (SSI0/SSI1) and Pico (SPI0/SPI1); ESP-IDF uses its own SPI host owner. Devices with
-identical clock, MOSI and MISO pins share a controller and drive their own GPIO CS. Each
-transfer names its clock, mode and frame size; the owner reprograms the controller only
+AmebaD (SSI0/SSI1), Pico (SPI0/SPI1) and BK7258 (SPI0/SPI1); ESP-IDF uses its own SPI
+host owner. Devices with identical clock, MOSI and MISO pins share a controller and drive
+their own GPIO CS. Each transfer names its clock, mode and frame size; the owner reprograms the controller only
 when that format changes, and returns after the wire has drained. Display SPI and SD cards
 use it through `display/native_spi.cpp` and `sd_card_spi.cpp`. 9-bit frames exist on
 AmebaD and Pico only. None of this is hardware-qualified yet.

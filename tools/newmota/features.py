@@ -223,7 +223,6 @@ FEATURE_DEPENDENCIES = {
 # the reason that build errors show. What depends on them is off as well.
 SDK_MISSING_FEATURES: dict[str, dict[str, str]] = {
     "armino": {
-        "USE_DISPLAY": "BK7258 has no display adapter yet",
         "USE_MATTER": "Matter's network code is not verified on BK7258's two cores yet",
         "USE_WIFI_WPA3_BEARSSL": "BK7258's supplicant runs in the SDK's CP image",
     },
@@ -301,7 +300,8 @@ CMSIS_DSP_SOURCES = (
     "TransformFunctions/arm_cfft_f32.c",
     "TransformFunctions/arm_cfft_radix8_f32.c",
 )
-# Families whose display SPI and SD card share platform/<family>/spi_controller.cpp.
+# Families whose display SPI and SD card share platform/<family>/spi_controller.cpp. BK7258's
+# Armino SDK has one as well, the BDK of the other Beken chips has none.
 SPI_CONTROLLER_PLATFORMS = ("pico", "amebad", "bouffalo")
 # Bouffalo targets whose SDH controller carries SDIO cards (sd_card_sdh.cpp).
 SDH_TARGETS = ("bl616", "bl618dg")
@@ -1903,7 +1903,9 @@ def _requirements(
         sources.extend(f"third_party/cmsis_dsp/Source/{source}" for source in CMSIS_DSP_SOURCES)
     if values["USE_WS2812"]:
         sources.append(f"platform/{platform}/led_strip.cpp")
-    spi_controller = environment.platform in SPI_CONTROLLER_PLATFORMS
+    spi_controller = (
+        environment.platform in SPI_CONTROLLER_PLATFORMS or environment.sdk_key == "armino"
+    )
     if values["USE_SDCARD"]:
         # ESP-IDF has its own transports, the controller families the SPI-mode protocol; the
         # rest report the card unsupported.
@@ -1970,7 +1972,7 @@ def _requirements(
     if values["USE_DISPLAY_QSPI"]:
         sources.append(f"platform/{platform}/display_qspi.cpp")
     if values["USE_DISPLAY"] and environment.platform != "esp":
-        # Controller families share one transport over spi_controller.cpp; Beken has a stub.
+        # Controller families share one transport over spi_controller.cpp; Beken's BDK has a stub.
         sources.append(
             "platform/display/native_spi.cpp"
             if spi_controller

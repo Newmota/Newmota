@@ -599,22 +599,22 @@ void BerryService::poll(const std::uint32_t now, const bool timer_tick) {
 #if USE_BLE
     const bool ble_pending = ble_module_pending();
 #else
-    constexpr bool ble_pending = false;
+    [[maybe_unused]] constexpr bool ble_pending = false; // An LVGL build polls regardless.
 #endif
 #if USE_WEB
     const bool widget_pending = widget_module_pending();
 #else
-    constexpr bool widget_pending = false;
+    [[maybe_unused]] constexpr bool widget_pending = false;
 #endif
 #if USE_MATTER
     const bool matter_pending = matter_module_pending(timer_tick);
 #else
-    constexpr bool matter_pending = false;
+    [[maybe_unused]] constexpr bool matter_pending = false;
 #endif
 #if USE_BERRY_DRIVERS
     const bool drivers_pending = berry_drivers_pending();
 #else
-    constexpr bool drivers_pending = false;
+    [[maybe_unused]] constexpr bool drivers_pending = false;
 #endif
 #if (!defined(USE_LVGL) || !USE_LVGL) && USE_TIMERS
     if (count == 0U && timers_ == nullptr && !ble_pending && !widget_pending && !matter_pending &&

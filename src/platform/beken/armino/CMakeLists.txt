@@ -25,6 +25,16 @@ if(NEWMOTA_USE_BERRY)
     "${NEWMOTA_BERRY_GENERATED_DIR}"
   )
 endif()
+if(NEWMOTA_USE_LVGL)
+  list(APPEND newmota_includes
+    "${NEWMOTA_ROOT}/src/third_party/lvgl"
+    "${NEWMOTA_ROOT}/src/third_party/lvgl/src"
+    "${NEWMOTA_ROOT}/src/third_party/lv_binding_berry/src"
+    "${NEWMOTA_ROOT}/src/third_party/lv_binding_berry/generate"
+    "${NEWMOTA_ROOT}/src/third_party/berry_mapping/src"
+    "${NEWMOTA_ROOT}/src/third_party/berry_ctypes"
+  )
+endif()
 
 armino_component_register(
   SRCS ${NEWMOTA_SOURCES}

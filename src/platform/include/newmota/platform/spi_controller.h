@@ -1,5 +1,5 @@
 /*
-  spi_controller.h - native SPI controller owner for Bouffalo, AmebaD and Pico
+  spi_controller.h - native SPI controller owner for Bouffalo, AmebaD, Pico and BK7258
 
   Copyright (C) 2026 Christian Baars and Newmota contributors
 

@@ -57,6 +57,7 @@ CONFIG_LWIP_PPP_SUPPORT=n
 CONFIG_SDIO=n
 CONFIG_SDIO_HOST=n
 CONFIG_SDCARD=n
+# armino/spi_controller.cpp uses the SPI registers without the SDK's driver.
 CONFIG_SPI=n
 CONFIG_QSPI=n
 CONFIG_I2C=n
