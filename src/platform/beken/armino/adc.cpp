@@ -19,12 +19,12 @@
 
 #include "newmota/platform/adc.h"
 
+#include "pads.h"
+
 #include <cstdint>
 
 extern "C" {
 #include <driver/adc.h>
-#include <driver/gpio.h>
-#include "gpio_driver.h"
 }
 
 namespace newmota::platform::adc {
@@ -85,12 +85,9 @@ Result open(const PinId pin) {
     if (!gpio_available(pin) || channel == kNoChannel) {
         return Result::unsupported;
     }
-    // The CP leaves the pad to the caller. Mapping switches off its input, output and pull, and
-    // needs a pad without another function.
-    const auto id = static_cast<gpio_id_t>(pin.value());
+    // The CP leaves the pad to the caller. Mapping switches off its input, output and pull.
     const auto function = static_cast<gpio_dev_t>(GPIO_DEV_ADC0 + channel);
-    return gpio_dev_unmap(id) == BK_OK && gpio_dev_map(id, function) == BK_OK ? Result::success
-                                                                              : Result::failed;
+    return armino::map_pin(pin.value(), function) ? Result::success : Result::failed;
 }
 
 Result start(const PinId pin) {

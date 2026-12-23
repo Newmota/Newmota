@@ -13,7 +13,8 @@
  *
  * The task has no core of its own: rtos_create_thread() pins nothing (SDK
  * ap/components/bk_rtos/freertos/v10/rtos_pub_smp.c), so the scheduler runs it on the AP core that
- * is free. It ranks one above Newmota's task (entry.cpp), so it also gets a core when both are busy.
+ * is free. It ranks one above Newmota's task (entry.cpp), so it also gets a core when both are
+ * busy.
  */
 #include "newmota/platform/audio_worker.h"
 

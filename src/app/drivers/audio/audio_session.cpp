@@ -353,7 +353,11 @@ void capture_step(void* context) {
             if (w.codec.process && gain != kUnityInputGain)
                 scale_input(w.incoming.data() + w.input_size, received, gain);
             w.input_size += received;
-            capture.input_bytes.fetch_add(received, std::memory_order_relaxed);
+            // Only this task writes the counter. A plain store also works where PSRAM has no
+            // exclusive access.
+            capture.input_bytes.store(
+                capture.input_bytes.load(std::memory_order_relaxed) + received,
+                std::memory_order_relaxed);
         }
         Step step{};
         const std::uint8_t* produced = w.outgoing.data();
@@ -488,8 +492,10 @@ void feed_step(void* context) {
             return;
         }
         p.ring.consume(written.count);
-        p.output_bytes.fetch_add(
-            static_cast<std::uint32_t>(written.count), std::memory_order_relaxed);
+        // Only this task writes the counter, as with input_bytes.
+        p.output_bytes.store(p.output_bytes.load(std::memory_order_relaxed) +
+                                 static_cast<std::uint32_t>(written.count),
+            std::memory_order_relaxed);
         if (written.count < amount)
             break;
     }

@@ -12,8 +12,9 @@
  * @brief External I2S and the chip's own DAC and microphone ADC, each on one circular DMA buffer.
  *
  * The SDK's drivers own power, clocks and registers (ap/middleware/driver/audio/aud and i2s); the
- * DMA buffers are kept here. A DMA channel repeats forever over its buffer and interrupts after each
- * page. The interrupt clears an output page that was played, so an output without data plays silence.
+ * DMA buffers are kept here. A DMA channel repeats forever over its buffer and interrupts after
+ * each page. The interrupt clears an output page that was played, so an output without data plays
+ * silence.
  *
  * The codec runs from the 26 MHz crystal. Only the I2S driver uses the audio PLL, which it starts,
  * tunes to the sample rate and stops, so codec and I2S can run at once.
@@ -82,6 +83,7 @@ struct PadGroup {
     std::array<gpio_dev_t, 4> functions; // CLK, SYNC, DIN and DOUT on consecutive pads
     dma_dev_t tx, rx;
 };
+
 constexpr std::array<PadGroup, 3> kPadGroups{{
     {6, {GPIO_DEV_I2S1_CLK, GPIO_DEV_I2S1_SYNC, GPIO_DEV_I2S1_DIN, GPIO_DEV_I2S1_DOUT}, DMA_DEV_I2S,
         DMA_DEV_I2S_RX},
@@ -95,7 +97,8 @@ struct Owner {
     Config config{};
     Stream tx{}, rx{};
     std::uint8_t group{};
-    bool active{};
+    bool driver{}; // The SDK's I2S driver is set up.
+    bool active{}; // Open, or not fully released.
 };
 
 std::array<Owner, kPorts> owners{};
@@ -106,6 +109,7 @@ struct NativeRate {
     i2s_samp_rate_t selector;
     bool codec; // bk_aud_dac_set_samp_rate() and bk_aud_adc_set_samp_rate() know it too.
 };
+
 constexpr std::array<NativeRate, 11> kRates{{
     {8000, I2S_SAMP_RATE_8000, true},
     {11025, I2S_SAMP_RATE_11025, true},
@@ -148,8 +152,7 @@ bool supported(const Config& c) {
         return false;
     if (c.mode == Mode::internal)
         return rate->codec && c.sample_bits == SampleWidth::bits16 && c.role == Role::controller;
-    // The SDK runs MCLK at a fixed PLL divider, whatever the sample rate, so it is of no use to
-    // converters that expect a multiple of the rate.
+    // MCLK is not supported yet: its divider and its pad, GPIO28, are unverified.
     return c.mode == Mode::standard && c.framing != Framing::pcm_short &&
            c.slot_bits != SampleWidth::bits24 && !c.mclk.valid() && pad_group(c) != nullptr;
 }
@@ -167,6 +170,14 @@ std::uint32_t wire_frame_bytes(const Config& c, const bool transmit) {
     return slot_bytes(c) * (transmit && c.mode == Mode::internal ? 1U : 2U);
 }
 
+/** @brief How far a sample moves down in its slot. The SDK's word is always as wide as the slot, so
+ * right-justified framing has to place a narrower sample here. */
+int right_shift(const Config& c) {
+    return c.mode == Mode::standard && c.framing == Framing::right_justified
+               ? sample_width_bits(c.slot_bits) - sample_width_bits(c.sample_bits)
+               : 0;
+}
+
 /** @brief Loads a sample left-aligned in 32 bits. */
 std::int32_t load(const std::uint8_t* const data, const std::size_t size) {
     std::uint32_t value{};
@@ -180,11 +191,13 @@ void store(std::uint8_t* const data, const std::int32_t sample, const std::size_
     std::memcpy(data, &value, size);
 }
 
-/** @brief Converts frames to the DMA layout; an unselected slot is silent. */
+/** @brief Converts frames to the DMA layout; an unselected slot is silent. A right-justified sample
+ * is sign-extended. */
 void encode(
     const Config& c, const std::uint8_t* data, std::uint8_t* wire, const std::uint32_t frames) {
     const auto sample = sample_storage_bytes(c.sample_bits);
     const auto slot = slot_bytes(c);
+    const auto shift = right_shift(c);
     const bool stereo = c.slot_mask == kStereoSlotMask;
     for (std::uint32_t n = 0; n < frames; ++n) {
         auto left = load(data, sample);
@@ -199,8 +212,8 @@ void encode(
             wire += slot;
             continue;
         }
-        store(wire, c.slot_mask & kLeftSlotMask ? left : 0, slot);
-        store(wire + slot, c.slot_mask & kRightSlotMask ? right : 0, slot);
+        store(wire, c.slot_mask & kLeftSlotMask ? left >> shift : 0, slot);
+        store(wire + slot, c.slot_mask & kRightSlotMask ? right >> shift : 0, slot);
         wire += 2U * slot;
     }
 }
@@ -210,10 +223,12 @@ void decode(
     const Config& c, const std::uint8_t* wire, std::uint8_t* data, const std::uint32_t frames) {
     const auto sample = sample_storage_bytes(c.sample_bits);
     const auto slot = slot_bytes(c);
+    const auto shift = right_shift(c);
     for (std::uint32_t n = 0; n < frames; ++n, wire += 2U * slot)
         for (std::uint32_t side = 0; side < 2U; ++side)
             if (c.slot_mask & (1U << side)) {
-                store(data, load(wire + side * slot, slot), sample);
+                const auto value = static_cast<std::uint32_t>(load(wire + side * slot, slot));
+                store(data, static_cast<std::int32_t>(value << shift), sample);
                 data += sample;
             }
 }
@@ -265,7 +280,7 @@ Result prepare(Stream& s, const Config& c, const bool transmit, const dma_dev_t 
     s.page_bytes = page_frames * wire_frame_bytes(c, transmit);
     s.bytes = s.page_bytes * kPages;
     s.silence = kDrainBytes;
-    s.buffer = static_cast<std::uint8_t*>(os_zalloc(s.bytes)); // Internal; PSRAM is off.
+    s.buffer = static_cast<std::uint8_t*>(os_zalloc(s.bytes)); // Always internal RAM.
     if (!s.buffer)
         return Result::no_memory;
     s.user = device;
@@ -386,13 +401,28 @@ bool release_pads(const Config& c) {
     return clean;
 }
 
+/** @brief Closes I2S; only a pad can stay behind, and then another call is safe. */
 bool close_i2s(Owner& owner) {
     finish(owner.tx);
     finish(owner.rx);
-    (void)bk_i2s_stop();
-    (void)bk_i2s_deinit();
-    (void)bk_i2s_driver_deinit();
+    if (owner.driver) { // bk_i2s_stop() reads the block that bk_i2s_deinit() frees.
+        (void)bk_i2s_stop();
+        (void)bk_i2s_deinit();
+        (void)bk_i2s_driver_deinit();
+        owner.driver = false;
+    }
     return release_pads(owner.config);
+}
+
+/** @brief Releases everything. After a failure the port stays taken, so close() can try again. */
+bool release(Owner& owner) {
+    bool clean = true;
+    if (owner.config.mode == Mode::internal)
+        close_codec(owner);
+    else
+        clean = close_i2s(owner);
+    owner.active = !clean;
+    return clean;
 }
 
 /** @brief Opens I2S on the first of its three data channels, which the pads carry. */
@@ -402,10 +432,8 @@ Result open_i2s(Owner& owner) {
     const auto pin = [&](const PinId id, const std::size_t function) {
         return map_pin(number(id), group.functions[function]);
     };
-    if (!pin(c.bclk, 0) || !pin(c.ws, 1) || !pin(c.din, 2) || !pin(c.dout, 3)) {
-        (void)release_pads(c);
+    if (!pin(c.bclk, 0) || !pin(c.ws, 1) || !pin(c.din, 2) || !pin(c.dout, 3))
         return Result::failed;
-    }
     i2s_config_t config = DEFAULT_I2S_CONFIG();
     config.role = c.role == Role::controller ? I2S_ROLE_MASTER : I2S_ROLE_SLAVE;
     config.work_mode = c.framing == Framing::philips          ? I2S_WORK_MODE_I2S
@@ -419,8 +447,9 @@ Result open_i2s(Owner& owner) {
     if (bk_i2s_init_without_gpio(static_cast<i2s_gpio_group_id_t>(owner.group), &config) != BK_OK) {
         // Out of memory. bk_i2s_deinit() would read the block that is missing.
         (void)bk_i2s_driver_deinit();
-        return release_pads(c) ? Result::no_memory : Result::failed;
+        return Result::no_memory;
     }
+    owner.driver = true;
     std::uint32_t fifo{};
     auto result =
         bk_i2s_get_data_addr(I2S_CHANNEL_1, &fifo) == BK_OK ? Result::success : Result::failed;
@@ -433,8 +462,6 @@ Result open_i2s(Owner& owner) {
         (bk_i2s_enable(I2S_ENABLE) != BK_OK ||
             (c.dout.valid() && bk_dma_start(owner.tx.channel) != BK_OK) ||
             (c.din.valid() && bk_dma_start(owner.rx.channel) != BK_OK) || bk_i2s_start() != BK_OK))
-        result = Result::failed;
-    if (result != Result::success && !close_i2s(owner))
         result = Result::failed;
     return result;
 }
@@ -477,28 +504,26 @@ Result open(const Config& c, Port& port) {
             result = open_dac(c, owner.tx);
         if (result == Result::success && c.internal_rx)
             result = open_adc(c, owner.rx);
-        if (result != Result::success)
-            close_codec(owner);
     } else {
         owner.group = static_cast<std::uint8_t>(pad_group(c) - kPadGroups.data());
         result = open_i2s(owner);
     }
-    owner.active = result == Result::success;
     port = index;
-    return result;
+    if (result == Result::success) {
+        owner.active = true;
+        return result;
+    }
+    if (!release(owner))
+        return Result::failed;
+    // `failed` would keep the pads reserved, and here all of them are released.
+    return result == Result::failed ? Result::unsupported : result;
 }
 
 Result close(const Port port) {
     auto* const owner = opened(port);
     if (!owner)
         return Result::invalid_argument;
-    bool clean = true;
-    if (owner->config.mode == Mode::internal)
-        close_codec(*owner);
-    else
-        clean = close_i2s(*owner);
-    owner->active = false;
-    return clean ? Result::success : Result::failed;
+    return release(*owner) ? Result::success : Result::failed;
 }
 
 Transfer read(const Port port, std::uint8_t* const data, const std::size_t size) {
@@ -538,8 +563,8 @@ Transfer write(const Port port, const std::uint8_t* const data, const std::size_
         // The DMA reads the current page, so a stream that starts or ran dry goes on in the next.
         const auto queued = std::max(s.queued, s.page_bytes);
         const auto offset = (s.page * s.page_bytes + queued) % s.bytes;
-        const auto count = std::min({frames - done, kLockedFrames, (s.bytes - queued) / wire,
-            (s.bytes - offset) / wire});
+        const auto count = std::min(
+            {frames - done, kLockedFrames, (s.bytes - queued) / wire, (s.bytes - offset) / wire});
         if (count == 0U)
             break;
         encode(owner->config, data + done * frame, s.buffer + offset, count);

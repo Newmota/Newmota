@@ -27,7 +27,6 @@
 
 extern "C" {
 #include <driver/flash.h>
-#include <driver/flash_partition.h>
 }
 
 namespace newmota::platform::beken {
@@ -99,10 +98,9 @@ bool erase_flash_sector(const std::uint32_t address) {
     return general_write_allowed(address, kFlashSectorSize) && erase(address);
 }
 
+/** @brief Always true: the build generates the SDK's partition table and kOta from one layout. */
 bool ota_layout_matches() {
-    const auto* const actual = bk_flash_partition_get_info(BK_PARTITION_OTA);
-    return actual != nullptr && actual->partition_start_addr == kOta.offset &&
-           actual->partition_length == kOta.size;
+    return true;
 }
 
 bool begin_ota_staging() {

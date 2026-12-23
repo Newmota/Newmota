@@ -43,7 +43,8 @@ std::uint32_t idle_after{};
 // The interrupt may run on the core that is not running the Newmota task.
 SPINLOCK_SECTION volatile spinlock_t ring_lock = SPIN_LOCK_INIT;
 
-/** @brief Moves received bytes to the ring; the SDK driver drops bytes with line errors itself. */
+/** @brief Moves received bytes to the ring. After an overflow, parity or stop bit error the SDK's
+ * interrupt has already emptied the whole FIFO, good bytes included. */
 void interrupt(uart_id_t id, void*) {
     armino::SpinlockGuard guard{ring_lock};
     if (id != uart)

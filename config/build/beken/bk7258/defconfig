@@ -1,10 +1,13 @@
 # BK7258 settings laid over the SDK's stock application configuration (projects/app) of the
-# AP image, which runs Newmota. The CP image keeps its stock settings except the log level.
+# AP image, which runs Newmota. The CP image keeps its stock settings except the log level,
+# Beken's MAC address check, the AT server and the command line
+# (tools/newmota/platforms/beken/armino/build.py).
 
-# PSRAM is optional: the AP image must start without it.
-CONFIG_PSRAM=n
+# Every BK7258 has PSRAM in its package (datasheet table 8-1). ram_regions.csv splits it.
+CONFIG_PSRAM=y
+CONFIG_PSRAM_AS_SYS_MEMORY=y
 
-# Newmota reads the console lines that the CP image forwards, so the SDK's AT server and command
+# Newmota reads the console input that the CP image passes on, so the SDK's AT server and command
 # line stay out (src/platform/beken/armino/platform.cpp).
 CONFIG_AT=n
 CONFIG_CLI=n
@@ -52,6 +55,8 @@ CONFIG_USB_CDC=n
 CONFIG_USB_CAMERA=n
 CONFIG_BK_MODEM=n
 CONFIG_LWIP_PPP_SUPPORT=n
+# SD cards use the SD host's registers without the SDK's driver
+# (src/platform/beken/armino/sd_card_sdio.cpp).
 CONFIG_SDIO=n
 CONFIG_SDIO_HOST=n
 CONFIG_SDCARD=n

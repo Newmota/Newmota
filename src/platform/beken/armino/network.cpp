@@ -19,6 +19,7 @@
  */
 
 #include "newmota/platform/network.h"
+#include "newmota/platform/platform.h"
 
 #include <algorithm>
 #include <array>
@@ -35,6 +36,9 @@ extern "C" {
 // Local copy of the station's last reported state (ap/components/bk_wifi_driver/wdrv_cntrl.c); its
 // header is private to the SDK.
 wifi_linkstate_reason_t mhdr_get_station_status(void);
+
+// In the SDK's port/net.c, but not in its net.h.
+void sta_set_default_netif(void);
 }
 
 namespace newmota::platform {
@@ -44,13 +48,20 @@ constexpr char kAccessPointAddress[] = "192.168.4.1";
 constexpr char kAccessPointSubnet[] = "255.255.255.0";
 /** @brief The SDK's DEFAULT_CHANNEL_AP, which only its private bk_wifi_types.h declares. */
 constexpr std::uint8_t kDefaultAccessPointChannel = 11U;
+/**
+ * @brief A scan that ends without an event, for example because a join replaced it, is given up
+ * after this time. The CP waits up to 30 s for another scan to end before it starts this one
+ * (wlan_sta_scan() in cp/components/bk_wifi/src/wifi_v2.c) and ends a silent scan after 10 s
+ * (wpa_driver_scan2() in its driver_beken.c).
+ */
+constexpr std::uint32_t kScanLimitMilliseconds = 45'000U;
 
 bool initialized{};
 bool connecting{};
 bool power_save{true}; // The mode Newmota asked for last.
 bool scan_active{};
+std::uint32_t scan_started{};
 std::atomic<bool> scan_done{}; // Set by the SDK's event task.
-bool scan_failed{};
 std::array<char, kMaximumWifiSsidLength> configured_hostname{};
 
 /** @brief One interface's address, read from the CP once because each read is a request. */
@@ -127,6 +138,16 @@ void read_addresses(NetworkInfo& result, const netif_if_t interface) {
     std::snprintf(result.dns1, sizeof result.dns1, "%s", config.dns);
 }
 
+/**
+ * @brief Gives the default route back to a station that has an address. A SoftAP takes it when it
+ * starts, before bk_wifi_ap_start() returns.
+ */
+void restore_station_route() {
+    if (sta_ip_is_start() != 0U) {
+        sta_set_default_netif();
+    }
+}
+
 } // namespace
 
 NetworkResult initialize_wifi() {
@@ -187,6 +208,7 @@ NetworkResult connect_wifi(
     return NetworkResult::success;
 }
 
+/** @brief Starts a scan. Its done event names no scan, so only one may be pending at a time. */
 NetworkResult wifi_scan_start() {
     if (!initialized) {
         return NetworkResult::unavailable;
@@ -195,10 +217,12 @@ NetworkResult wifi_scan_start() {
         return NetworkResult::busy;
     }
     scan_done.store(false);
-    scan_failed = false;
-    if (bk_wifi_scan_start(nullptr) != BK_OK) {
+    // Without an answer in time the CP still has the request and starts the scan later.
+    if (const auto status = bk_wifi_scan_start(nullptr);
+        status != BK_OK && status != BK_ERR_TIMEOUT) {
         return NetworkResult::failed;
     }
+    scan_started = monotonic_milliseconds();
     scan_active = true;
     return NetworkResult::success;
 }
@@ -209,14 +233,15 @@ NetworkResult wifi_scan_poll(
     if (!scan_active) {
         return NetworkResult::unavailable;
     }
-    if (!scan_failed && !scan_done.load()) {
+    const bool done = scan_done.load();
+    if (!done && monotonic_milliseconds() - scan_started < kScanLimitMilliseconds) {
         return NetworkResult::busy;
     }
     scan_active = false;
-    if (scan_failed || (results == nullptr && capacity != 0U)) {
+    if (!done || (results == nullptr && capacity != 0U)) {
         return NetworkResult::failed;
     }
-    // The CP allocates the list in PSRAM, which this core reads uncached, until it is released.
+    // The list is in the CP's PSRAM heap until it is released. Neither image caches PSRAM.
     wifi_scan_result_t native{};
     if (bk_wifi_scan_get_result(&native) != BK_OK) {
         return NetworkResult::failed;
@@ -238,10 +263,12 @@ NetworkResult wifi_scan_poll(
     return NetworkResult::success;
 }
 
-/** @brief Gives up waiting. bk_wifi_scan_stop() would also end the station on the CP. */
+/**
+ * @brief Cannot end a scan, because bk_wifi_scan_stop() would also end the station on the CP. The
+ * scan stays pending, so its late event cannot end the next one.
+ */
 NetworkResult wifi_scan_cancel() {
-    scan_failed = true;
-    return NetworkResult::success;
+    return scan_active ? NetworkResult::unavailable : NetworkResult::success;
 }
 
 /** @brief Reports whether the CP's DHCP client has delivered an address. */
@@ -309,10 +336,12 @@ NetworkResult start_access_point(const std::string_view ssid, const std::string_
     WifiLink link{};
     config.channel = wifi_link(link) ? link.channel : kDefaultAccessPointChannel;
     config.security = password.empty() ? WIFI_SECURITY_NONE : WIFI_SECURITY_WPA2_AES;
-    return bk_netif_set_ip4_config(NETIF_IF_AP, &address) == BK_OK &&
-                   bk_wifi_ap_set_config(&config) == BK_OK && bk_wifi_ap_start() == BK_OK
-               ? NetworkResult::success
-               : NetworkResult::failed;
+    if (bk_netif_set_ip4_config(NETIF_IF_AP, &address) != BK_OK ||
+        bk_wifi_ap_set_config(&config) != BK_OK || bk_wifi_ap_start() != BK_OK) {
+        return NetworkResult::failed;
+    }
+    restore_station_route();
+    return NetworkResult::success;
 }
 
 NetworkResult stop_access_point() {

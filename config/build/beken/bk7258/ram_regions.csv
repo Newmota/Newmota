@@ -1,0 +1,17 @@
+# RAM split of both BK7258 images, in the format of the SDK's projects/app/partitions/bk7258.
+# The SRAM rows are the SDK's. Every BK7258 with 8 MB of flash has at least 8 MB of PSRAM
+# (datasheet table 8-1). Nothing uses the SDK's media buffers, so the AP heap has their space. Their
+# four PSRAM_MEM_SLAB rows stay for the SDK's linker script, not empty for its build summary.
+PSRAM_CAPCAITY_SIZE=8M
+#Name,                   Type,     Offset,     Size
+AP_SPINLOCK,             SRAM, 0x28000000, 0x010000
+AP_RAM,                  SRAM,           , 0x050000
+CP_RAM,                  SRAM,           , 0x03f700
+PWR_MNG,                 SRAM,           , 0x000100
+SWAP,                    SRAM,           , 0x000800
+PSRAM_MEM_SLAB_USER,    PSRAM, 0x60000000, 0x000400
+PSRAM_MEM_SLAB_AUDIO,   PSRAM,           , 0x000400
+PSRAM_MEM_SLAB_ENCODE,  PSRAM,           , 0x000400
+PSRAM_MEM_SLAB_DISPLAY, PSRAM,           , 0x000400
+AP_PSRAM_HEAP,          PSRAM,           , 0x7df000
+CP_PSRAM_HEAP,          PSRAM,           , 0x020000

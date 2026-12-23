@@ -6,6 +6,7 @@ import binascii
 import gzip
 import tempfile
 import unittest
+from pathlib import Path
 
 from newmota.catalog import resolve_environment
 from newmota.host import load_sdk_version
@@ -91,6 +92,23 @@ class ArminoLayoutTest(unittest.TestCase):
         filesystem = self.layout.region("filesystem")
         self.assertEqual(filesystem.offset, self.layout.region("user-config").end)
         self.assertEqual(filesystem.end, self.layout.region("easyflash").offset)
+
+    def test_ram_split_keeps_sram_and_the_cp_heap(self) -> None:
+        def regions(path: Path) -> dict[str, tuple[str, int]]:
+            rows = (line.split(",") for line in path.read_text(encoding="utf-8").splitlines())
+            return {
+                row[0]: (row[1].strip(), int(row[3], 0))
+                for row in rows
+                if len(row) == 4 and not row[0].startswith("#")
+            }
+
+        source = load_sdk_version("armino").source
+        stock = regions(source / "projects/app/partitions/bk7258/ram_regions.csv")
+        split = regions(ROOT / "config/build/beken/bk7258/ram_regions.csv")
+        sram = {name: region for name, region in stock.items() if region[0] == "SRAM"}
+        self.assertEqual({n: r for n, r in split.items() if r[0] == "SRAM"}, sram)
+        self.assertEqual(split["CP_PSRAM_HEAP"], stock["CP_PSRAM_HEAP"])
+        self.assertEqual(sum(size for kind, size in split.values() if kind == "PSRAM"), 8 << 20)
 
     def test_packed_images_must_hold_the_linked_images(self) -> None:
         cp, application = bytes(range(256)) * 5 + b"cp", bytes(range(255, -1, -1)) * 3 + b"app"

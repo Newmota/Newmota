@@ -331,7 +331,7 @@ write and duplex device transactions on all five families. It supports independe
 CS devices and generation-checked bus leases; it is not a hardware-controller SPI
 backend. See the [device SPI ownership and timing contract](drivers/spi/README.md).
 
-Optional `USE_SDCARD` (ESP-IDF, Bouffalo, AmebaD, Pico) routes `/sd` and every path below it
+Optional `USE_SDCARD` (ESP-IDF, Bouffalo, AmebaD, Pico, BK7258) routes `/sd` and every path below it
 to a FAT volume on an SD card through the vendored [FatFs](../third_party/fatfs/README.md); all
 other paths stay on LittleFS. Listing `/` shows `sd` while the card is mounted, renames stay
 within one volume, and web uploads stage on their destination volume.
@@ -342,8 +342,8 @@ when `D1`–`D3` are all assigned. It is never formatted; the log names why a mo
 card, no FAT volume, unusable pins). Files carry local time once the time service is
 synchronized, 2026-01-01 before. A controlled restart or deep sleep syncs open writers and
 unmounts the card first. ESP-IDF supports SPI and SDIO cards; Bouffalo, AmebaD and Pico
-support SPI mode, and BL616/BL618DG also four-bit SDIO; on Beken the card reports
-unavailable.
+support SPI mode, and BL616/BL618DG also four-bit SDIO. BK7258 supports SPI and one-bit or
+four-bit SDIO; on the other Beken chips the card reports unavailable.
 
 Optional `USE_CSE7766`, `USE_PZEM004T`, `USE_MCP39F501`, `USE_ENERGY_DUMMY`,
 `USE_BL0939`, `USE_BL0940`, `USE_BL0942`, `USE_ENERGY_ANALOG`, the pulse selections

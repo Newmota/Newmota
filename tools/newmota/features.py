@@ -225,9 +225,16 @@ SDK_MISSING_FEATURES: dict[str, dict[str, str]] = {
     "armino": {
         "USE_MATTER": "Matter's network code is not verified on BK7258's two cores yet",
         "USE_WIFI_WPA3_BEARSSL": "BK7258's supplicant runs in the SDK's CP image",
+        "USE_BLE": "BK7258 has no BLE adapter yet",
+        "USE_WS2812": "BK7258 has no LED strip adapter yet",
+        "USE_DISPLAY_QSPI": "BK7258 has no QSPI display adapter yet",
+        "USE_WEBCAM": "BK7258 has no camera adapter yet",
+        "USE_BERRY_IMAGE": "BK7258 has no build of the JPEG decoder yet",
+        "USE_ETHERNET": "BK7258 has no Ethernet adapter yet",
     },
     "beken": {
         "USE_I2S": "the BDK chips have no I2S or audio adapter",
+        "USE_SDCARD": "the BDK chips have no SD card adapter",
     },
 }
 
@@ -706,7 +713,7 @@ OPTIONAL_FEATURES = {
             "third_party/fatfs/ffsystem.c",
             "third_party/fatfs/ffunicode.c",
         ),
-        platforms=("esp", "bouffalo", "amebad", "pico"),
+        platforms=("esp", "beken", "bouffalo", "amebad", "pico"),
         profiles=STANDARD_PROFILES,
     ),
     "USE_HLW8012": FeatureSpec(
@@ -1916,12 +1923,13 @@ def _requirements(
             sources.append(f"platform/{platform}/sd_card.cpp")
         elif spi_controller:
             sources.append("platform/sd_card_spi.cpp")
-            # BL616 and BL618DG add their SD host for SDIO cards.
-            sources.append(
-                "platform/bouffalo/sd_card_sdh.cpp"
-                if environment.sdk_target in SDH_TARGETS
-                else "platform/sd_card_sdio_unavailable.cpp"
-            )
+            # BL616, BL618DG and BK7258 add their SD host for SDIO cards.
+            if environment.sdk_target in SDH_TARGETS:
+                sources.append("platform/bouffalo/sd_card_sdh.cpp")
+            elif environment.sdk_key == "armino":
+                sources.append(f"platform/{platform}/sd_card_sdio.cpp")
+            else:
+                sources.append("platform/sd_card_sdio_unavailable.cpp")
         else:
             sources.append("platform/sd_card_unavailable.cpp")
     if spi_controller and (values["USE_SDCARD"] or values["USE_DISPLAY"]):
@@ -2015,9 +2023,7 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
         and environment.capabilities.get("wifi-hosted") is True
     )
     missing = SDK_MISSING_FEATURES.get(environment.sdk_key, {})
-    use_wifi = (
-        environment.capabilities.get("wifi") is True or use_hosted
-    ) and "USE_WIFI" not in missing
+    use_wifi = environment.capabilities.get("wifi") is True or use_hosted
     webclient_entropy = use_wifi and (
         environment.platform in {"beken", "bouffalo"}
         or (
@@ -2192,7 +2198,7 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
             raise BuildError(f"{name} is selected through crypto, not features")
         enabled = _requested_enabled(name, requested)
         if enabled and (name in missing or name in CORE_FEATURES) and not values[name]:
-            reason = _missing_reason(name, missing) or unavailable_reason(name, environment.role)
+            reason = missing.get(name) or unavailable_reason(name, environment.role)
             raise BuildError(f"{name} is unavailable for this environment: {reason}")
         values[name] = enabled
         if not enabled:
@@ -2331,15 +2337,6 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
         values[name] for name in ENERGY_INJECT_FEATURES
     )
     return values
-
-
-def _missing_reason(name: str, missing: dict[str, str]) -> str:
-    """Return why the SDK lacks a feature or one that it needs, or '' when it lacks none."""
-
-    if name in missing:
-        return missing[name]
-    reasons = (_missing_reason(needed, missing) for needed in FEATURE_DEPENDENCIES.get(name, ()))
-    return next((reason for reason in reasons if reason), "")
 
 
 def _requested_enabled(name: object, value: object) -> bool:

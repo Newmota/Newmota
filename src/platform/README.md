@@ -11,7 +11,7 @@ transport. The portable application sees only the interfaces under `include/newm
 | --- | --- | --- |
 | `esp-idf/` | Espressif ESP-IDF; ESP32 reference environments | ESP32-S3 web and console smoke testing; optional descriptor-driven SPI, I2C, EPD, I80, RGB and DSI display transports compile on supported chips; display hardware qualification remains open |
 | `beken/` | Pinned Beken BDK profiles; BK7231N, BK7231T, BK7238, BK7252 and BK7252N | XH-CB3S/BK7238 hardware check now passes: console `WiFiScan` and `WifiTest` work, and the setup SoftAP starts and is operational. Shared scan/AP recovery changes pass the native test matrix but need device qualification; browser onboarding submission and OTA qualification remain open. BK7231T (WB2S), BK7252 and BK7252N have native builds only; bk7231tools 2.1.2 cannot identify BK7252N, so `newmota flash` refuses it |
-| `beken/armino/` | Beken Armino AVDK SMP 3.1; BK7258 | Compile-tested only, not run on hardware. Newmota runs in the SDK's AP image on two cores with PSRAM off; the CP image, which owns the radio, flash and UART0, stays the SDK's own. No BLE, Matter or LED strip adapter yet. It shares `filesystem.cpp`, `update_writer.cpp`, `web.cpp` and `pwm_timing.h` with the BDK adapters in `beken/` |
+| `beken/armino/` | Beken Armino AVDK SMP 3.1; BK7258 | Compile-tested only, not run on hardware. Newmota runs in the SDK's AP image on two cores, with [PSRAM](#bk7258-memory); the CP image, which owns the radio, flash and UART0, is the SDK's own apart from its entry file and a few settings. No BLE, Matter or LED strip adapter yet. It shares `filesystem.cpp`, `update_writer.cpp`, `web.cpp` and `pwm_timing.h` with the BDK adapters in `beken/` |
 | `bouffalo/` | BouffaloSDK; BL602, BL616, BL618DG | Native build/package and initial hardware smoke: factory write/read-back and boot to setup AP/HTTP listener; LittleFS/settings were unavailable in this trial, and browser UI, recovery, and application-update qualification remain open; BL616/BL618DG application/Safeboot pairs are compile-tested |
 | `amebad/` | Realtek AmebaD; RTL8720DN/BW16 | Latest BW16 log confirms STA/AP, `192.168.4.1`, DHCP, and scan results; onboarding routes and AP restart mode need hardware retest, and MCC scan warnings/client stability remain open |
 | `pico-sdk/` | Raspberry Pi Pico SDK; RP2040/Pico W and RP2350/Pico 2 W | Both targets have positive hardware smoke tests; update and recovery qualification remain open |
@@ -84,9 +84,10 @@ Replies preserve the receiving interface and local address. See
 [source quality and traffic limits](../app/services/time/README.md).
 
 Optional `USE_WS2812` selects native RMT/SPI, PIO/DMA, BL602 continuous SPI/DMA,
-or AmebaD SSI/GDMA. Beken rejects the feature pending a verified continuous
-waveform: its pinned BDK DMA drain calculation includes an inter-word interval
-that could exceed the selected WS2812B-V6 LOW limit. See the
+or AmebaD SSI/GDMA. The Beken BDK chips reject the feature pending a verified
+continuous waveform: the pinned BDK's DMA drain calculation includes an inter-word
+interval that could exceed the selected WS2812B-V6 LOW limit. BK7258 has no LED
+strip adapter yet. See the
 [strip contract and routes](../app/drivers/led_strip/README.md).
 
 Optional `USE_DEEPSLEEP` gives each family a timed deep sleep that ends in a fresh boot
@@ -96,7 +97,7 @@ reported as `Deep Sleep`:
 | --- | --- | --- | --- |
 | ESP-IDF | `esp_deep_sleep_start` with the RTC timer; `USE_BERRY_ULP` adds the ULP wake | No-init RTC memory; nothing on the C2, which has none | Unlimited |
 | Beken | The BDK's deep sleep with its RTC wake from the internal 32 kHz oscillator | Nothing: the only retention register holds the SDK's reset source | 0x1ffff s, about 36 hours |
-| Beken BK7258 | The CP image's forced deep sleep with its RTC wake, requested from the AP image | Nothing | 131,071 s, about 36 hours |
+| Beken BK7258 | The CP image's forced deep sleep with its RTC wake, requested from the AP image | Nothing | 32-bit milliseconds, about 49 days |
 | Bouffalo | HBN level 0 with the RC 32 kHz RTC; the HBN entry flag marks the wake | Nothing: the HBN registers belong to the SDK and boot ROM | 32-bit ticks, about 36 hours, on BL602/BL702; BL616/BL618DG much longer |
 | AmebaD | KM4 asks the KM0 firmware for deep sleep on the AON timer over IPC | AON backup registers 1, 4 and 5, which the SDK leaves to users | 32-bit milliseconds, about 49 days |
 | Pico | RP2350: POWMAN powers every domain down until its LPOSC alarm. RP2040: all clocks but the RTC's stop until the RTC alarm, then a watchdog reboot | RP2350: POWMAN scratch 0–4. RP2040: uninitialized RAM | Unlimited |
@@ -131,23 +132,36 @@ using the shared bus, with cooperative samples for Berry and LVGL pointer input.
 ### BK7258 console
 
 The CP image owns UART0 on GPIO10 and GPIO11, the port that also flashes the chip, at 115200 baud.
-Newmota runs in the AP image, so its text and its commands pass through the SDK's log and shell
-channels between the images:
+Newmota runs in the AP image, so its text and its input pass through mailbox channels between the
+images:
 
-- Output needs nothing special. The SDK's own log lines appear in between.
-- Type `ap_cmd` and a space before each command: `ap_cmd Status 0`. The CP image forwards the
-  rest of the line unchanged. A line without the prefix goes to the CP image's own command line,
-  which knows only SDK commands.
-- A command can have 157 characters. A longer one is dropped.
+- Commands work as on every other platform: `Status 0`. The CP image passes each received byte on
+  unchanged, so line length, line ends and backspace are Newmota's. Nothing echoes the input, as on the
+  other Beken chips.
+- The SDK's own log lines appear between Newmota's output.
+- The SDK's command line and AT commands are not in the build. Beken's tools for register access and
+  RF tests need them, so they do not work while Newmota runs.
 
 A template that uses GPIO10 or GPIO11 turns the console off and takes the pads from the CP image.
+
+### BK7258 memory
+
+Every BK7258 has PSRAM in its package, so Newmota always uses it. The build splits the first 8 MB in
+`config/build/beken/bk7258/ram_regions.csv`: a small heap for the CP image, the rest for the AP image.
+
+- PSRAM holds the buffers from `allocate_large()`, `malloc()` blocks of 16 KiB or more, and Berry's
+  heap. Smaller blocks, stacks and the audio DMA buffers stay in internal RAM.
+- Neither image caches PSRAM, so both images and the DMA see the same data.
+- Objects in PSRAM must not use atomic read-modify-write operations: the SDK describes exclusive
+  access only for SRAM. Atomic loads and stores are fine.
 
 ### BK7258 peripherals
 
 - **PWM:** six outputs at most. Each hardware timer drives two pads, GPIO18/19, 8/9, 24/25, 32/33,
   34/35, and 36/37, and the SDK gives both the same duty, so only one pad of a pair can be used.
 - **Serial:** GPIO0 (Tx) with GPIO1 (Rx), or GPIO31 (Tx) with GPIO30 (Rx). The SDK connects both
-  pads of a UART, so both must be assigned.
+  pads of a UART, so both must be assigned. After an overflow, parity or stop bit error the SDK
+  empties the whole receive FIFO, so good bytes are lost as well.
 - **ADC:** GPIO0, 1, 8, 12, 13, 21 to 25, and 28, with the factory calibration. A conversion blocks
   the main loop while the two images exchange a few messages.
 - **Edge capture:** one edge polarity per pin, with timestamps in steps of about 31 us.
@@ -161,6 +175,7 @@ A template that uses GPIO10 or GPIO11 turns the console off and takes the pads f
   [limits](#optional-i2s-audio). Audio is off in the Standard profile, which has room for `USE_I2S`
   but not for a codec or for displays beside it. The Compact profile has room for `USE_I2S` with
   MP3, AAC and Opus, or with displays, touch, MP3 and AAC. Extended does not fit.
+- **SD card:** SPI or SDIO, in the Standard profile; see the [limits](#sd-cards-in-spi-mode).
 - **Flash:** the CP image carries out every access and refuses regions that its partition table
   does not mark as writable.
 
@@ -170,8 +185,11 @@ The CP image runs the radio, the WPA supplicant and the DHCP client and server. 
 own lwIP and sends Wi-Fi requests to the CP image; each one blocks the main loop until the answer
 arrives, at most two seconds.
 
-- Wi-Fi currently needs the chip's PSRAM: the SDK's CP image allocates scan results and the
-  supplicant's network list only there. The AP image allocates nothing in PSRAM.
+- The CP image keeps scan results and the supplicant's network list in its PSRAM heap.
+- The MAC address stored in the `net` region is used as it is. Newmota turns off the SDK's check
+  that replaces every address without Beken's prefix by a random one. A missing address
+  (all `00` or `FF`) is restored from the backup in the `rf` region; without a backup, or when the stored
+  address is a multicast one, the SDK stores a random address.
 - The CP image keeps incoming IPv4 TCP and UDP packets for the ports 53, 67, 68 and 4096 to 4112, so
   Newmota sockets on these ports receive nothing.
 - The setup access point starts on the channel of the joined station, otherwise on channel 11, and
@@ -221,20 +239,28 @@ AmebaD and Pico only. None of this is hardware-qualified yet.
 
 ### SD cards in SPI mode
 
-`sd_card_spi.cpp` speaks the SD SPI-mode protocol for `USE_SDCARD` on Bouffalo, AmebaD and
-Pico: identification at 400 kHz in mode 0, then data at up to 20 MHz, single-block reads and
-writes, CRC off, SDSC byte addressing and SDHC/SDXC block addressing. MMC cards are not
-supported. On Beken the card reports unsupported.
+`sd_card_spi.cpp` speaks the SD SPI-mode protocol for `USE_SDCARD` on Bouffalo, AmebaD, Pico
+and BK7258: identification at 400 kHz in mode 0, then data at up to 20 MHz, single-block reads
+and writes, CRC off, SDSC byte addressing and SDHC/SDXC block addressing. BK7258 clocks data at
+13 MHz, the next step of its 26 MHz crystal. MMC cards are not supported. The BDK Beken chips have
+no SD card support.
 
-SDIO cards use `bouffalo/sd_card_sdh.cpp` on BL616 and BL618DG, the only targets with an SD
-host. It runs BouffaloSDK's `sdh_sd` driver in polling mode (`CONFIG_BSP_SDH_SD`,
+SDIO cards use `bouffalo/sd_card_sdh.cpp` on BL616 and BL618DG. It runs BouffaloSDK's `sdh_sd` driver in polling mode (`CONFIG_BSP_SDH_SD`,
 `CONFIG_BSP_SDH_OSAL_POLLING_MODE`) and caps the clock at 20 MHz after the driver's
 initialization. SDH owns six fixed pads, GPIO10–15 on BL616 and GPIO43–48 on BL618DG, which
 carry D2, D3, CMD, CLK, D0 and D1 in that order; other SDIO pins are rejected. Only the clock
 position comes from the SDK; the rest follows the BL616 pinout and, like the whole BL618DG
 group, needs hardware confirmation. The driver switches to four data lines whenever the card
 supports them, so one-bit wiring is rejected. On BL616 the same pads also serve the DBI QSPI
-display. Other targets report SDIO cards unsupported.
+display.
+
+On BK7258 `beken/armino/sd_card_sdio.cpp` polls the registers of the SD host. It leaves out the
+SDK's drivers, which report a block that the card rejected as written. CLK, CMD and D0 to D3 are
+GPIO14 to 19 in this order, or GPIO2, 3, 4, 5, 10 and 11; the second group's D2 and D3 are the
+console's pads. Without D1 to D3 the card runs with one data line and these pads stay free. The
+clock is at most 20 MHz. A transfer keeps the main loop busy until it ends.
+
+Other targets report SDIO cards unsupported.
 
 ### ESP-IDF SD cards
 
@@ -287,7 +313,7 @@ the life of an audio session.
 | Raspberry Pi RP2040/RP2350 | PIO state machine and chained DMA; no dedicated I2S peripheral | Philips standard mode, controller role, 16/32-bit slots, stereo wire framing with mono slot selection. Consumes one PIO state machine and DMA channels per direction. BCLK and WS must use adjacent GPIOs, WS = BCLK + 1; MCLK, PDM, TDM, and target role are unsupported. |
 | Realtek AmebaD RTL8720D | One integrated I2S controller with page DMA | Standard mode only, fixed SDK pin routes, discrete native sample-rate table, and 16/24/32-bit samples. One session owns the bidirectional controller; mono is selected from its stereo wire slots. PDM and TDM are unsupported. |
 | Bouffalo BL602 | No native I2S block exposed by the current target | The pinned BL602 SDK build excludes `bflb_i2s.c` and its device table has no I2S instance. The backend reports zero capabilities and feature resolution rejects `USE_I2S`; it does not emulate I2S through GPIO. The generic SDK matrix marks BL602 untested; BL616/BL618DG have native SDK drivers but their Newmota I2S adapters remain unavailable. |
-| Beken BK7258 through Armino | The SDK's codec and I2S drivers with circular DMA buffers of Newmota's own in internal RAM | `internal` mode: the DAC is mono, so stereo is mixed; microphone 1 is the left slot and microphone 2 the right one; 16-bit samples at 8 to 48 kHz. Standard I2S: 8 to 96 kHz with 16- or 32-bit slots on GPIO6/7/8/9, 40/41/42/43 or 44/45/46/47 (BCLK/WS/DIN/DOUT); one I2S at a time. No MCLK output, PDM, TDM or PCM framing. Any two of speaker, microphones and I2S can run at once. A flash erase may stall the audio interrupt for longer than the default buffer lasts, so recording to LittleFS can lose samples; a larger `dma_frames` helps. |
+| Beken BK7258 through Armino | The SDK's codec and I2S drivers with circular DMA buffers of Newmota's own in internal RAM | `internal` mode: the DAC is mono, so stereo is mixed; microphone 1 is the left slot and microphone 2 the right one; 16-bit samples at 8 to 48 kHz. Standard I2S: 8 to 96 kHz with 16- or 32-bit slots on GPIO6/7/8/9, 40/41/42/43 or 44/45/46/47 (BCLK/WS/DIN/DOUT); one I2S at a time. No MCLK output yet, because its divider and its pad, GPIO28, are unverified. No PDM, TDM or PCM framing. Any two of speaker, microphones and I2S can run at once. A flash erase may stall the audio interrupt for longer than the default buffer lasts, so recording to LittleFS can lose samples; a larger `dma_frames` helps. |
 | Other Beken chips | Deferred | No I2S adapter or audio feature is selected. |
 
 See the [audio session, codec, and command contract](../app/drivers/audio/README.md) for

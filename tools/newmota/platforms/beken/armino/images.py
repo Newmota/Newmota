@@ -176,8 +176,9 @@ def ota_compatibility_tag(environment: Environment, layout: LayoutFacts) -> str:
 def tag_ota_image(packed: bytes, tag: str) -> bytes:
     """Put Newmota's compatibility tag where the SDK's packer writes the same serial everywhere.
 
-    The bootloader checks the header's CRC, partition name, payload CRC and content hash, and does
-    not read the serial.
+    The bootloader checks the header's magic and CRC and the payload CRC before it erases the code,
+    and the content hash only after installing. It looks up the target partition by the header's
+    name without checking that it exists. It does not read the serial.
     """
 
     header = BekenRblHeader.parse(packed[:RBL_SERIALIZED_SIZE])

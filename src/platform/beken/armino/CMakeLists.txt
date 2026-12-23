@@ -19,6 +19,9 @@ if(NEWMOTA_USE_MQTT)
     "${NEWMOTA_ROOT}/src/third_party/coremqtt/v2.3.1/interface"
   )
 endif()
+if(NEWMOTA_USE_SDCARD)
+  list(APPEND newmota_includes "${NEWMOTA_ROOT}/src/third_party/fatfs")
+endif()
 if(NEWMOTA_USE_BERRY)
   list(APPEND newmota_includes
     "${NEWMOTA_ROOT}/src/third_party/berry/src"
@@ -72,6 +75,10 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE
 )
 if(NEWMOTA_USE_MQTT)
   target_compile_definitions(${COMPONENT_LIB} PRIVATE MQTT_DO_NOT_USE_CUSTOM_CONFIG=1)
+endif()
+if(NEWMOTA_USE_BERRY)
+  # Berry allocates through berry_malloc() in libc_runtime.cpp.
+  target_compile_definitions(${COMPONENT_LIB} PRIVATE USE_BERRY_PSRAM=1)
 endif()
 # Imported BearSSL and Berry intentionally test undefined macros.
 foreach(source IN LISTS NEWMOTA_SOURCES)

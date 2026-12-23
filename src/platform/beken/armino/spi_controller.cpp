@@ -196,6 +196,8 @@ Result acquire(const Wiring& wiring, Lease& lease) {
             stop(wiring);
             return Result::failed;
         }
+        if (wiring.miso >= 0) // An SD card releases MISO between responses.
+            (void)bk_gpio_pull_up(static_cast<gpio_id_t>(wiring.miso));
         // The SDK's driver raises the clock pad's drive strength the same way.
         (void)bk_gpio_set_capacity(static_cast<gpio_id_t>(wiring.clock), 1U);
         bus.wiring = wiring;

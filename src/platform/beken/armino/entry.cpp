@@ -18,6 +18,7 @@ extern "C" {
 #include <components/log.h>
 #include <driver/flash.h>
 #include <os/os.h>
+#include <os/mem.h>
 
 // Bounds of the C++ constructor list, from init_array_sections.ld.
 extern void (*__init_array_start[])();
@@ -42,6 +43,9 @@ void newmota_task(void*) {
 
 /** @brief Starts the SDK services of the AP image; the SDK's main task calls this once. */
 int main() {
+    // The CP powers PSRAM up for the AP's first block and may power it down after the last one is
+    // freed, so this block stays. It comes before bk_init(), which reads PSRAM to check it.
+    (void)psram_malloc(1U);
     bk_init();
     // The flash client creates its lock on first use without protection against a second caller,
     // so it is opened here, before any task can use flash.

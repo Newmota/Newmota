@@ -13,6 +13,8 @@
 #include "newmota/platform/gpio_detail.h"
 #include "newmota_features.h"
 
+#include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -22,10 +24,11 @@ extern "C" {
 #include <common/bk_typedef.h>
 // Needs bk_typedef.h before it.
 #include <components/shell_task.h>
-#include <shell_drv.h>
 #include <components/system.h>
+#include <driver/mailbox_channel.h>
 #include <driver/pwr_clk.h>
 #include <os/os.h>
+#include <os/mem.h>
 #include <FreeRTOS.h>
 #include <task.h>
 
@@ -111,29 +114,47 @@ void store_fast_restart_count(const std::uint8_t count) {
                : static_cast<std::uint32_t>(FIXED_ADDR_CP_RESET_REASON);
 }
 
-/** @brief The command line that the CP image forwarded last. */
+/** @brief Console bytes from the CP image, which cp/cp_main.c sends inside mailbox messages.
+ * The mailbox interrupt fills this single-producer, single-consumer ring and drops bytes when it
+ * is full. */
 class ConsoleInput final {
   public:
-    /** @brief Takes the next character, fetching a new line after the last one. */
+    void open() {
+        (void)mb_chnl_open(MB_CHNL_AT, this);
+        (void)mb_chnl_ctrl(MB_CHNL_AT, MB_CHNL_SET_RX_ISR, reinterpret_cast<void*>(receive));
+    }
+
     [[nodiscard]] bool pop(char& character) {
-        if (position_ == size_) {
-            position_ = 0U;
-            size_ = shell_dev_mb.dev_drv->read(
-                &shell_dev_mb, reinterpret_cast<u8*>(line_), static_cast<u16>(sizeof(line_)));
-        }
-        if (position_ == size_) {
+        const auto tail = tail_.load(std::memory_order_relaxed);
+        if (tail == head_.load(std::memory_order_acquire)) {
             return false;
         }
-        character = line_[position_++];
+        character = bytes_[tail % kCapacity];
+        tail_.store(tail + 1U, std::memory_order_release);
         return true;
     }
 
   private:
-    // The SDK's receiver accepts up to 159 bytes. It holds a line back forever when the reader's
-    // buffer is smaller, and then takes no other.
-    char line_[160];
-    std::size_t size_{};
-    std::size_t position_{};
+    // Holds one complete console line while the main loop is busy.
+    static constexpr std::uint32_t kCapacity = 1024U;
+    static_assert((kCapacity & (kCapacity - 1U)) == 0U);
+
+    static void receive(void* const context, mb_chnl_cmd_t* const message) {
+        auto& input = *static_cast<ConsoleInput*>(context);
+        const auto* const bytes =
+            reinterpret_cast<const char*>(message) + offsetof(mb_chnl_cmd_t, param1);
+        auto head = input.head_.load(std::memory_order_relaxed);
+        const auto tail = input.tail_.load(std::memory_order_acquire);
+        const std::uint32_t size = message->hdr.cmd;
+        for (std::uint32_t index = 0U; index < size && head - tail < kCapacity; ++index) {
+            input.bytes_[head++ % kCapacity] = bytes[index];
+        }
+        input.head_.store(head, std::memory_order_release);
+    }
+
+    std::array<char, kCapacity> bytes_{};
+    std::atomic<std::uint32_t> head_{};
+    std::atomic<std::uint32_t> tail_{};
 };
 
 ConsoleInput console_input;
@@ -178,12 +199,13 @@ HardwareInfo hardware_info() {
     return {};
 }
 
+/** @brief Allocates in PSRAM only: every BK7258 has it, and entry.cpp keeps it powered. */
 void* allocate_large(const std::size_t bytes) {
-    return std::malloc(bytes); // the images are built without PSRAM
+    return psram_malloc(bytes);
 }
 
 void free_large(void* const data) {
-    std::free(data);
+    os_free(data); // Finds the heap by the address.
 }
 
 /** @brief Collects the running AP image, heap and stack measurements. */
@@ -191,6 +213,10 @@ MemoryInfo memory_info() {
     MemoryInfo memory{};
     memory.heap_free_bytes = static_cast<std::uint32_t>(rtos_get_free_heap_size());
     memory.heap_available = true;
+
+    memory.psram_total_bytes = static_cast<std::uint32_t>(xPortGetPsramTotalHeapSize());
+    memory.psram_free_bytes = static_cast<std::uint32_t>(xPortGetPsramFreeHeapSize());
+    memory.psram_available = true;
 
     memory.stack_low_watermark_bytes =
         static_cast<std::uint32_t>(uxTaskGetStackHighWaterMark(nullptr)) *
@@ -301,15 +327,14 @@ void yield_execution() {
 }
 
 /**
- * @brief Needs no setup: the SDK opens its log and shell channel to the CP image at startup.
+ * @brief Starts to receive console bytes; the SDK opens the log channel for the output at startup.
  *
  * The CP image owns UART0 and its interrupts, and the two images must not drive one UART
- * together. Its shell collects a line and forwards what follows `ap_cmd `, unchanged except for
- * a new line end. The AP's receiver (ap/components/bk_cli/shell_mailbox_cp1.c) keeps the line until
- * ConsoleInput reads it. The SDK's own reader, its shell task, runs only with its command line
- * tool, which CONFIG_CLI=n leaves out.
+ * together. It sends what it receives unchanged; it has no command line and no echo of its own.
  */
-void initialize_console() {}
+void initialize_console() {
+    console_input.open();
+}
 
 /** @brief Stops console input and output; GPIO setup then takes the UART0 pads from the CP. */
 bool release_console() {
@@ -323,7 +348,7 @@ bool release_console() {
 
 const char* console_status() {
     return console_released ? "UART0 console off, the template uses its pins"
-                            : "Using UART0 console of the CP image, type ap_cmd <command>";
+                            : "Using UART0 console through the CP image";
 }
 
 /** @brief Returns the rate of the CP image's log UART. */

@@ -29,9 +29,9 @@ extern "C" {
 
 namespace newmota::platform::deep_sleep {
 namespace {
-/** @brief The CP converts the time to RTC ticks in 32 bits; an external crystal gives 32,768 of
- * them per second, the internal clock 32,000. */
-constexpr std::uint32_t kMaximumSeconds = UINT32_MAX / 32768U;
+/** @brief The request to the CP holds the time in 32-bit milliseconds. The CP counts RTC ticks in
+ * 64 bits. */
+constexpr std::uint32_t kMaximumSeconds = UINT32_MAX / 1000U;
 } // namespace
 
 bool load(Retained&) {

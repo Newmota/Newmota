@@ -70,10 +70,15 @@ Card card;
     return gpio_write(card.cs, !selected) == GpioResult::success;
 }
 
-/** @brief Releases CS and clocks one more byte so the card frees MISO. */
+/** @brief Releases CS and clocks one more byte so the card frees MISO. Its mode 3 leaves the clock
+ * high: a mode 3 display on the same bus lowers its CS before the controller changes the mode, and
+ * would count a rising clock as a bit. The card's own next CS sees a falling edge, which it
+ * ignores. */
 void deselect() {
     (void)select(false);
-    (void)transfer(nullptr, nullptr, 1);
+    auto format = card.format;
+    format.mode = 3U;
+    (void)spi_controller::exchange(card.lease, format, nullptr, nullptr, 1);
 }
 
 [[nodiscard]] bool expired(const std::uint32_t start, const std::uint32_t limit) {

@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from newmota.berry import generate_berry
-from newmota.config import SDK_LOG_LEVEL_VALUES
+from newmota.config import BUILD_CONFIG_DIR, SDK_LOG_LEVEL_VALUES
 from newmota.host import (
     SdkVersion,
     SdkVersionError,
@@ -171,6 +171,8 @@ class ArminoAdapter(PlatformAdapter):
         self.ap = self.output / f"{target}_ap"
         self.factory_image = self.output / "package" / "all-app.bin"
         self.packed_ota_image = self.output / "package" / "app_pack.rbl"
+        self.ram_split = BUILD_CONFIG_DIR / "beken" / target / "ram_regions.csv"
+        self.project_ram_split = self.project / "partitions" / target / self.ram_split.name
         self.ota_image = context.work_dir / "application.rbl"
         self.command: list[str] = []
         self.environment: dict[str, str] = {}
@@ -221,19 +223,24 @@ class ArminoAdapter(PlatformAdapter):
             if previous_sdk != sdk_identity:
                 print("Discarding Armino build tree after SDK selection change.")
                 shutil.rmtree(self.native)
-            elif self.context.native_config.changed:
+            # The SDK's build does not renew its linker scripts for a new RAM split.
+            elif self.context.native_config.changed or not (
+                self.project_ram_split.is_file()
+                and self.project_ram_split.read_bytes() == self.ram_split.read_bytes()
+            ):
                 print("Discarding stale Armino build tree after native config change.")
                 shutil.rmtree(self.native)
         sdk_marker.write_text(json.dumps(sdk_identity, indent=2) + "\n", encoding="utf-8")
         self._prepare_project()
 
     def _prepare_project(self) -> None:
-        """Generate the writable SDK project: stock CP, Newmota's AP component and flash map."""
+        """Generate the writable SDK project: Newmota's CP entry, AP component and memory maps."""
 
         target = self.context.environment.sdk_target
         stock = self.context.sdk.source / "projects" / "app"
-        for relative in ("CMakeLists.txt", "pj_config.mk", "cp/CMakeLists.txt", "cp/cp_main.c"):
+        for relative in ("CMakeLists.txt", "pj_config.mk", "cp/CMakeLists.txt"):
             copy_if_changed(stock / relative, self.project / relative)
+        copy_if_changed(NATIVE_SOURCE / "cp" / "cp_main.c", self.project / "cp" / "cp_main.c")
         copy_if_changed(NATIVE_SOURCE / "CMakeLists.txt", self.project / "ap" / "CMakeLists.txt")
         write_if_changed(self.project / "ap" / "newmota.cmake", self._component_settings())
         # A script of this name in the project replaces the SDK's own.
@@ -247,18 +254,24 @@ class ArminoAdapter(PlatformAdapter):
         )
 
         partitions = Path("partitions") / target
-        copy_if_changed(
-            stock / partitions / "ram_regions.csv", self.project / partitions / "ram_regions.csv"
-        )
+        copy_if_changed(self.ram_split, self.project_ram_split)
         write_if_changed(
             self.project / partitions / "auto_partitions.csv", partition_table(self._layout())
         )
 
         assignments = {key: str(value) for key, value in self.context.native_config.assignments}
-        log_level = {"CONFIG_LOG_LEVEL": assignments["CONFIG_LOG_LEVEL"]}
+        cp_settings = {
+            "CONFIG_LOG_LEVEL": assignments["CONFIG_LOG_LEVEL"],
+            # The check replaces every stored MAC address without Beken's prefix, such as Tuya's,
+            # by a random one (cp/components/bk_system/mac.c).
+            "CONFIG_BK_MAC_ADDR_CHECK": "n",
+            # The console belongs to Newmota: cp_main.c passes the UART's input on to it.
+            "CONFIG_AT": "n",
+            "CONFIG_CLI": "n",
+        }
         for image, name, settings in (
             ("ap", f"{target}_ap", assignments),
-            ("cp", target, log_level),
+            ("cp", target, cp_settings),
         ):
             relative = Path(image) / "config" / name
             for path in sorted((stock / relative).iterdir()):
@@ -355,6 +368,10 @@ class ArminoAdapter(PlatformAdapter):
             limit = layout.region(name).image_budget
             size = check_slot_fit(image / "app.bin", self.context.environment.name, name, limit)
             print(f"Armino {name} image: {size}/{limit} bytes")
+        # The OTA image holds both code images, compressed.
+        limit = layout.region("ota").size
+        size = check_slot_fit(self.ota_image, self.context.environment.name, "ota", limit)
+        print(f"Armino OTA image: {size}/{limit} bytes")
         return (
             *(
                 Artifact(image / f"app.{suffix}", role)
