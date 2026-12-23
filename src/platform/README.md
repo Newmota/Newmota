@@ -11,7 +11,7 @@ transport. The portable application sees only the interfaces under `include/newm
 | --- | --- | --- |
 | `esp-idf/` | Espressif ESP-IDF; ESP32 reference environments | ESP32-S3 web and console smoke testing; optional descriptor-driven SPI, I2C, EPD, I80, RGB and DSI display transports compile on supported chips; display hardware qualification remains open |
 | `beken/` | Pinned Beken BDK profiles; BK7231N, BK7231T, BK7238, BK7252 and BK7252N | XH-CB3S/BK7238 hardware check now passes: console `WiFiScan` and `WifiTest` work, and the setup SoftAP starts and is operational. Shared scan/AP recovery changes pass the native test matrix but need device qualification; browser onboarding submission and OTA qualification remain open. BK7231T (WB2S), BK7252 and BK7252N have native builds only; bk7231tools 2.1.2 cannot identify BK7252N, so `newmota flash` refuses it |
-| `beken/armino/` | Beken Armino AVDK SMP 3.1; BK7258 | Compile-tested only, not run on hardware. Newmota runs in the SDK's AP image on two cores with PSRAM off; the CP image, which owns the radio, flash and UART0, stays the SDK's own. No BLE, Matter, LED strip or audio adapter yet. It shares `filesystem.cpp`, `update_writer.cpp`, `web.cpp` and `pwm_timing.h` with the BDK adapters in `beken/` |
+| `beken/armino/` | Beken Armino AVDK SMP 3.1; BK7258 | Compile-tested only, not run on hardware. Newmota runs in the SDK's AP image on two cores with PSRAM off; the CP image, which owns the radio, flash and UART0, stays the SDK's own. No BLE, Matter or LED strip adapter yet. It shares `filesystem.cpp`, `update_writer.cpp`, `web.cpp` and `pwm_timing.h` with the BDK adapters in `beken/` |
 | `bouffalo/` | BouffaloSDK; BL602, BL616, BL618DG | Native build/package and initial hardware smoke: factory write/read-back and boot to setup AP/HTTP listener; LittleFS/settings were unavailable in this trial, and browser UI, recovery, and application-update qualification remain open; BL616/BL618DG application/Safeboot pairs are compile-tested |
 | `amebad/` | Realtek AmebaD; RTL8720DN/BW16 | Latest BW16 log confirms STA/AP, `192.168.4.1`, DHCP, and scan results; onboarding routes and AP restart mode need hardware retest, and MCC scan warnings/client stability remain open |
 | `pico-sdk/` | Raspberry Pi Pico SDK; RP2040/Pico W and RP2350/Pico 2 W | Both targets have positive hardware smoke tests; update and recovery qualification remain open |
@@ -157,6 +157,10 @@ A template that uses GPIO10 or GPIO11 turns the console off and takes the pads f
   Standard profile leaves displays out and Extended contains them, as on every platform. `USE_LVGL`
   overflows the SDK's flash map even in the Compact profile; it fits there without `USE_WEB` and
   `USE_MQTT`.
+- **Audio:** the chip's own DAC and two microphone inputs, and external I2S; see the
+  [limits](#optional-i2s-audio). Audio is off in the Standard profile, which has room for `USE_I2S`
+  but not for a codec or for displays beside it. The Compact profile has room for `USE_I2S` with
+  MP3, AAC and Opus, or with displays, touch, MP3 and AAC. Extended does not fit.
 - **Flash:** the CP image carries out every access and refuses regions that its partition table
   does not mark as writable.
 
@@ -273,7 +277,7 @@ qualify the resulting baud or signal timing on a board.
 
 ## Optional I2S audio
 
-`USE_I2S` is not available on Beken. Each backend reports its compiled SoC capabilities and
+`USE_I2S` is not available on the Beken chips with the BDK. Each backend reports its compiled SoC capabilities and
 rejects unsupported modes, directions, formats, and routes before acquiring pins. A shared owner claims the complete pin set and native controller for
 the life of an audio session.
 
@@ -283,7 +287,8 @@ the life of an audio session.
 | Raspberry Pi RP2040/RP2350 | PIO state machine and chained DMA; no dedicated I2S peripheral | Philips standard mode, controller role, 16/32-bit slots, stereo wire framing with mono slot selection. Consumes one PIO state machine and DMA channels per direction. BCLK and WS must use adjacent GPIOs, WS = BCLK + 1; MCLK, PDM, TDM, and target role are unsupported. |
 | Realtek AmebaD RTL8720D | One integrated I2S controller with page DMA | Standard mode only, fixed SDK pin routes, discrete native sample-rate table, and 16/24/32-bit samples. One session owns the bidirectional controller; mono is selected from its stereo wire slots. PDM and TDM are unsupported. |
 | Bouffalo BL602 | No native I2S block exposed by the current target | The pinned BL602 SDK build excludes `bflb_i2s.c` and its device table has no I2S instance. The backend reports zero capabilities and feature resolution rejects `USE_I2S`; it does not emulate I2S through GPIO. The generic SDK matrix marks BL602 untested; BL616/BL618DG have native SDK drivers but their Newmota I2S adapters remain unavailable. |
-| Beken | Deferred | No I2S adapter or audio feature is selected. |
+| Beken BK7258 through Armino | The SDK's codec and I2S drivers with circular DMA buffers of Newmota's own in internal RAM | `internal` mode: the DAC is mono, so stereo is mixed; microphone 1 is the left slot and microphone 2 the right one; 16-bit samples at 8 to 48 kHz. Standard I2S: 8 to 96 kHz with 16- or 32-bit slots on GPIO6/7/8/9, 40/41/42/43 or 44/45/46/47 (BCLK/WS/DIN/DOUT); one I2S at a time. No MCLK output, PDM, TDM or PCM framing. Any two of speaker, microphones and I2S can run at once. A flash erase may stall the audio interrupt for longer than the default buffer lasts, so recording to LittleFS can lose samples; a larger `dma_frames` helps. |
+| Other Beken chips | Deferred | No I2S adapter or audio feature is selected. |
 
 See the [audio session, codec, and command contract](../app/drivers/audio/README.md) for
 compiled codecs, bounded session ownership, and available network routes. Native builds

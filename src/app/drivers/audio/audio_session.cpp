@@ -917,6 +917,7 @@ Result start(const Config& config, Handle& handle) {
         auto wire = config.input;
         if (config.sink == Sink::output && same_clock(config.input, config.output)) {
             wire.dout = config.output.dout;
+            wire.internal_tx = config.output.internal_tx;
             if (config.output.mclk.valid())
                 wire.mclk = config.output.mclk;
             if (config.output.controller >= 0)
@@ -1048,6 +1049,11 @@ Result stop(Handle h) {
         s->status.result = result;
     }
     return result;
+}
+
+void stop_all() {
+    for (std::size_t slot = 0; slot < sessions.size(); ++slot)
+        (void)stop({sessions[slot].generation, static_cast<std::uint8_t>(slot)});
 }
 
 Status status(Handle h) {

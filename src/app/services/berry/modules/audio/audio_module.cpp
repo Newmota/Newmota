@@ -44,10 +44,11 @@ constexpr std::int32_t kMaximumPinId = newmota::PinId::kInvalid - 1;
 } // namespace config_limits
 
 namespace config_values {
-constexpr std::array<std::pair<const char*, i2s::Mode>, 3> kModes{{
+constexpr std::array<std::pair<const char*, i2s::Mode>, 4> kModes{{
     {"standard", i2s::Mode::standard},
     {"tdm", i2s::Mode::tdm},
     {"pdm", i2s::Mode::pdm},
+    {"internal", i2s::Mode::internal},
 }};
 constexpr std::array<std::pair<const char*, i2s::Framing>, 4> kFraming{{
     {"philips", i2s::Framing::philips},

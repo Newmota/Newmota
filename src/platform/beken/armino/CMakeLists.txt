@@ -77,6 +77,9 @@ endif()
 foreach(source IN LISTS NEWMOTA_SOURCES)
   if(source MATCHES "^${NEWMOTA_ROOT}/src/third_party/(bearssl|berry)/src/")
     set_property(SOURCE "${source}" APPEND PROPERTY COMPILE_OPTIONS -Wno-undef)
+  elseif(source MATCHES "^${NEWMOTA_ROOT}/src/third_party/tasmota_audio/shine/")
+    # The SDK compiles with -Wall -Werror.
+    set_property(SOURCE "${source}" APPEND PROPERTY COMPILE_OPTIONS -Wno-sign-compare)
   endif()
 endforeach()
 

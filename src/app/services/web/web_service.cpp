@@ -52,7 +52,7 @@
 #include "services/network/network_identity.h"
 #endif
 #if USE_WEB_AUDIO
-#include "drivers/audio/i2s_service.h"
+#include "drivers/audio/audio_session.h"
 #include "services/web/audio_web.h"
 #endif
 #if USE_WEBCAM || USE_CSI_WEBCAM
@@ -1994,8 +1994,8 @@ void WebService::handle(platform::WebExchange& exchange, const std::uint32_t now
         (void)output.json_string(kWebAssetEncodingLabel);
         (void)output.write("}");
 #if USE_WEB_AUDIO
-        // The player card appears once the template has an I2S output.
-        if (i2s::Config tx{}; i2s::configured_config(tx, platform::i2s::Direction::transmit))
+        // The player card appears once the template or I2SConfig has an output.
+        if (platform::i2s::transmits(audio::command_config().output))
             (void)output.write(",\"audio\":true");
 #endif
 #if USE_WEBCAM || USE_CSI_WEBCAM

@@ -125,6 +125,8 @@ bool apply_field(
             config.mode = wire::Mode::tdm;
         else if (text("pdm"))
             config.mode = wire::Mode::pdm;
+        else if (text("internal"))
+            config.mode = wire::Mode::internal;
         else
             return false;
     } else if (is("role")) {
@@ -492,6 +494,8 @@ CommandStatus configure(const CommandRequest& request, CommandOutput& output) {
             return "tdm";
         case platform::i2s::Mode::pdm:
             return "pdm";
+        case platform::i2s::Mode::internal:
+            return "internal";
         }
         return "invalid";
     };

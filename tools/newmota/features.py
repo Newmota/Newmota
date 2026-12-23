@@ -226,6 +226,9 @@ SDK_MISSING_FEATURES: dict[str, dict[str, str]] = {
         "USE_MATTER": "Matter's network code is not verified on BK7258's two cores yet",
         "USE_WIFI_WPA3_BEARSSL": "BK7258's supplicant runs in the SDK's CP image",
     },
+    "beken": {
+        "USE_I2S": "the BDK chips have no I2S or audio adapter",
+    },
 }
 
 
@@ -1006,31 +1009,31 @@ OPTIONAL_FEATURES = {
             "app/drivers/audio/audio_store.cpp",
             "app/core/storage/driver_settings_file.cpp",
         ),
-        platforms=("esp", "amebad", "pico"),
+        platforms=("esp", "beken", "amebad", "pico"),
         profiles=AV_PROFILES,
     ),
     "USE_AUDIO_MP3": FeatureSpec(
         (),
         dependencies=("USE_I2S",),
-        platforms=("esp", "amebad", "pico"),
+        platforms=("esp", "beken", "amebad", "pico"),
         profiles=AV_PROFILES,
     ),
     "USE_AUDIO_AAC": FeatureSpec(
         (),
         dependencies=("USE_I2S",),
-        platforms=("esp", "amebad", "pico"),
+        platforms=("esp", "beken", "amebad", "pico"),
         profiles=AV_PROFILES,
     ),
     "USE_AUDIO_OPUS": FeatureSpec(
         (),
         dependencies=("USE_I2S",),
-        platforms=("esp", "amebad", "pico"),
+        platforms=("esp", "beken", "amebad", "pico"),
         profiles=AV_PROFILES,
     ),
     "USE_AUDIO_SAM": FeatureSpec(
         (),
         dependencies=("USE_I2S",),
-        platforms=("esp", "amebad", "pico"),
+        platforms=("esp", "beken", "amebad", "pico"),
         profiles=AV_PROFILES,
     ),
     # Berry audio module with its level meter, spectrum analyser and tone generator.
@@ -1042,13 +1045,13 @@ OPTIONAL_FEATURES = {
             "app/drivers/audio/audio_tone.cpp",
         ),
         dependencies=("USE_BERRY", "USE_I2S"),
-        platforms=("esp", "amebad", "pico"),
+        platforms=("esp", "beken", "amebad", "pico"),
         profiles=AV_PROFILES,
     ),
     "USE_WEB_AUDIO": FeatureSpec(
         ("app/services/web/audio_web.cpp",),
         dependencies=("USE_WEB", "USE_I2S"),
-        platforms=("esp", "amebad", "pico"),
+        platforms=("esp", "beken", "amebad", "pico"),
         profiles=AV_PROFILES,
     ),
     "USE_ETHERNET": FeatureSpec(

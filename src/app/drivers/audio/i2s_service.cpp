@@ -72,10 +72,13 @@ bool configured_config(Config& c, native::Direction direction, std::uint8_t inst
         const auto* b = i2s_hardware->find_function(role, instance + 1);
         return b && b->active() ? b->pin : PinId{};
     };
-    if (direction == native::Direction::transmit)
+    if (direction == native::Direction::transmit) {
         c.dout = assigned(PinRole::i2s_dout);
-    else
+        c.internal_tx = true;
+    } else {
         c.din = assigned(PinRole::i2s_din);
+        c.internal_rx = true;
+    }
     c.bclk = assigned(PinRole::i2s_bclk);
     c.ws = assigned(PinRole::i2s_ws);
     c.mclk = assigned(PinRole::i2s_mclk);
@@ -89,9 +92,10 @@ Result validate(const Config& c) {
         !native::valid_role(c.role) ||
         (c.msb_right != native::MsbRight::automatic && c.msb_right != native::MsbRight::enabled &&
             c.msb_right != native::MsbRight::disabled) ||
-        c.controller < kAnyController || (!c.dout.valid() && !c.din.valid()) ||
-        (c.mode == native::Mode::pdm ? !native::pdm_clock_pin(c).valid()
-                                     : (!c.bclk.valid() || !c.ws.valid())) ||
+        c.controller < kAnyController || (!native::transmits(c) && !native::receives(c)) ||
+        (c.mode == native::Mode::pdm           ? !native::pdm_clock_pin(c).valid()
+            : c.mode == native::Mode::internal ? false
+                                               : (!c.bclk.valid() || !c.ws.valid())) ||
         !c.sample_rate ||
         c.sample_rate > (c.mode == native::Mode::pdm && !c.pdm_pcm ? native::kMaximumRawPdmRateHz
                                                                    : native::kMaximumPcmRateHz) ||
@@ -110,17 +114,22 @@ Result validate(const Config& c) {
         (!caps.serial_order && (c.tuning.left_align != defaults.left_align || c.tuning.big_endian ||
                                    c.tuning.lsb_first)))
         return Result::unsupported;
-    if (!(caps.modes & native::mode_mask(c.mode)) || (c.din.valid() && !caps.rx) ||
-        (c.dout.valid() && !caps.tx) || (c.din.valid() && c.dout.valid() && !caps.duplex) ||
-        (c.mode == native::Mode::pdm &&
-            ((c.din.valid() && !caps.pdm_rx) || (c.dout.valid() && !caps.pdm_tx))))
+    const bool rx = native::receives(c), tx = native::transmits(c);
+    if (!(caps.modes & native::mode_mask(c.mode)) || (rx && !caps.rx) || (tx && !caps.tx) ||
+        (rx && tx && !caps.duplex) ||
+        (c.mode == native::Mode::pdm && ((rx && !caps.pdm_rx) || (tx && !caps.pdm_tx))))
         return Result::unsupported;
     return Result::success;
 }
 
+/** @brief A route through the chip's own codec, which claims no pads. */
+bool internal_route(const Config& c) {
+    return c.mode == native::Mode::internal && (native::receives(c) || native::transmits(c));
+}
+
 /** @brief Collects profile signals, permitting only matching roles on shared profile pads. */
 Result collect(const Config& c, State& lease, std::array<PinRole, kProfilePadCount>& roles) {
-    if (!c.din.valid() && !c.dout.valid())
+    if (internal_route(c) || (!c.din.valid() && !c.dout.valid()))
         return Result::success;
     const bool pdm = c.mode == native::Mode::pdm;
     const std::array<PinId, kI2sSignalCount> requested{pdm ? native::pdm_clock_pin(c) : c.bclk,
@@ -184,7 +193,7 @@ Result reserve(const Config& input, const Config& output, Handle& h) {
         result = collect(output, lease, roles);
     if (result != Result::success)
         return result;
-    if (!lease.pad_count)
+    if (!lease.pad_count && !internal_route(input) && !internal_route(output))
         return Result::invalid_argument;
     auto selected = input.controller >= 0 ? input.controller : output.controller;
     if (selected >= caps.controllers)
@@ -208,7 +217,8 @@ Result reserve(const Config& input, const Config& output, Handle& h) {
     if (lease.controller < 0)
         return Result::busy;
     const auto token = ++generation;
-    if (!runtime_pins::claim_i2s(owner(token), lease.pads.data(), roles.data(), lease.pad_count))
+    if (lease.pad_count &&
+        !runtime_pins::claim_i2s(owner(token), lease.pads.data(), roles.data(), lease.pad_count))
         return Result::busy;
     lease.generation = token;
     lease.occupied = true;
@@ -320,7 +330,7 @@ bool tx_idle(Handle h) {
 
 Transfer read(Handle h, std::uint8_t* data, std::size_t size) {
     auto* s = state(h);
-    if (!s || !s->native_open || !s->config.din.valid() || (!data && size) ||
+    if (!s || !s->native_open || !native::receives(s->config) || (!data && size) ||
         size % native::frame_bytes(s->config))
         return {Result::invalid_argument, 0};
     return size ? native::read(s->port, data, size) : Transfer{};
@@ -328,7 +338,7 @@ Transfer read(Handle h, std::uint8_t* data, std::size_t size) {
 
 Transfer write(Handle h, const std::uint8_t* data, std::size_t size) {
     auto* s = state(h);
-    if (!s || !s->native_open || !s->config.dout.valid() || (!data && size) ||
+    if (!s || !s->native_open || !native::transmits(s->config) || (!data && size) ||
         size % native::frame_bytes(s->config))
         return {Result::invalid_argument, 0};
     return size ? native::write(s->port, data, size) : Transfer{};
@@ -336,7 +346,7 @@ Transfer write(Handle h, const std::uint8_t* data, std::size_t size) {
 
 Result flush_pending(Handle h) {
     auto* s = state(h);
-    if (!s || !s->native_open || !s->config.dout.valid())
+    if (!s || !s->native_open || !native::transmits(s->config))
         return Result::invalid_argument;
     return native::flush_pending(s->port);
 }
@@ -351,9 +361,9 @@ Activity activity() {
     for (const auto& s : endpoints) {
         if (!s.occupied || !s.native_open)
             continue;
-        if (s.config.dout.valid())
+        if (native::transmits(s.config))
             a = {true, a.rx, s.config.sample_rate, a.rx_rate};
-        if (s.config.din.valid())
+        if (native::receives(s.config))
             a = {a.tx, true, a.tx_rate, s.config.sample_rate};
     }
     return a;

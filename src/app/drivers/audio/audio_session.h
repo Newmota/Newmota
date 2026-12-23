@@ -154,6 +154,8 @@ Result finish(Handle);
 Result pause(Handle, bool paused);
 /** @brief Aborts and releases a session; hardware cleanup failures retain its lease. */
 Result stop(Handle);
+/** @brief Joins every worker and closes every transport, for a deep sleep that does not return. */
+void stop_all();
 /** @brief Reports a live or completed generation; stale handles report closed. */
 Status status(Handle);
 /** @brief Performs one bounded read/codec/write step per active session. */

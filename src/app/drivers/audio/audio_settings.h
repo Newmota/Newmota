@@ -59,7 +59,7 @@ struct I2sProfileSettings final {
     /** @brief Rejects values the portable configuration boundary would refuse. */
     [[nodiscard]] constexpr bool valid() const {
         const auto width = [](std::uint8_t bits) { return bits == 16 || bits == 24 || bits == 32; };
-        return mode <= 2 && role <= 1 && msb_right <= 2 && width(sample_bits) && width(slot_bits) &&
+        return mode <= 3 && role <= 1 && msb_right <= 2 && width(sample_bits) && width(slot_bits) &&
                sample_rate != 0 && sample_rate <= platform::i2s::kMaximumRawPdmRateHz &&
                slot_mask != 0 && dma_frames != 0 &&
                dma_frames <= platform::i2s::kMaximumDmaFrames && framing <= 3 &&

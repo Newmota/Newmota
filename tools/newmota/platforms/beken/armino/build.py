@@ -427,14 +427,19 @@ def native_requirements(
         sources.append("platform/beken/armino/pwm.cpp")
     if values.get("USE_DEEPSLEEP", False):
         sources.append("platform/beken/armino/deep_sleep.cpp")
-    if any(values.get(name, False) for name in ("USE_MQTT", "USE_OTA_PULL", "USE_BERRY_WEBCLIENT")):
+    audio = values.get("USE_I2S", False)
+    if any(
+        values.get(name, False) for name in ("USE_MQTT", "USE_OTA_PULL", "USE_BERRY_WEBCLIENT")
+    ) or (audio and values.get("USE_WIFI", False)):
         sources.append("platform/lwip/tcp_stream.cpp")
     if values.get("USE_WEB", False):
         # web_random() reads the same generator as TLS.
         sources += ("platform/beken/web.cpp", "platform/beken/armino/crypto_random.cpp")
     if values.get("USE_WEB_HTTPS", False):
         sources.append("platform/web_tls_socket.cpp")
-    return tuple(sources), (), {}
+    # The SDK's I2S driver, its codec driver and the ring buffer that the I2S driver links.
+    audio_settings = ("CONFIG_AUDIO", "CONFIG_AUDIO_RING_BUFF", "CONFIG_I2S")
+    return tuple(sources), (), dict.fromkeys(audio_settings, "y" if audio else "n")
 
 
 def native_target_issue(board: BoardDefinition) -> str | None:

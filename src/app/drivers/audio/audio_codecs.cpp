@@ -312,7 +312,8 @@ Step aac_process(void* context, const std::uint8_t* input, std::size_t size, boo
             return result;
         }
         AACGetLastFrameInfo(a.decoder, &a.info);
-        if (a.info.nChans < kMonoChannelCount || a.info.nChans > kStereoChannelCount ||
+        const auto channels = static_cast<unsigned>(a.info.nChans);
+        if (channels < kMonoChannelCount || channels > kStereoChannelCount ||
             a.info.outputSamps < 0 || static_cast<std::size_t>(a.info.outputSamps) > a.pcm.size()) {
             result.result = Result::unsupported;
             return result;

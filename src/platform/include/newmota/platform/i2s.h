@@ -26,7 +26,10 @@ enum class Result : std::uint8_t {
     timeout,
     failed
 };
-enum class Mode : std::uint8_t { standard, tdm, pdm };
+/** @brief Wire mode. `internal` is the chip's own audio codec, DAC for output and ADC for
+ * microphones, on dedicated analog pads: it uses none of the Config pins.
+ */
+enum class Mode : std::uint8_t { standard, tdm, pdm, internal };
 /** @brief Data alignment to WS. `pcm_short` is a one-BCLK WS pulse with Philips data delay. */
 enum class Framing : std::uint8_t { philips, left_justified, right_justified, pcm_short };
 enum class Role : std::uint8_t { controller, target };
@@ -92,7 +95,8 @@ constexpr bool operator==(const Tuning& a, const Tuning& b) {
            a.dma_descriptors == b.dma_descriptors;
 }
 
-/** @brief Wire configuration. Directions are selected by valid DIN/DOUT pads.
+/** @brief Wire configuration. Directions are selected by valid DIN/DOUT pads, in internal mode by
+ * `internal_rx` and `internal_tx`; receives() and transmits() read either.
  * PCM samples use native little endian words: 16 bits occupy 2 bytes, 24/32 bits
  * occupy 4 bytes (24-bit samples are left aligned). Frames contain selected
  * slots in ascending order. Raw PDM is a packed bitstream, explicitly selected with pdm_pcm=false;
@@ -114,8 +118,20 @@ struct Config {
     MsbRight msb_right{MsbRight::automatic};
     std::uint16_t dma_frames{kDefaultDmaFrames};
     bool pdm_pcm{true};
+    /** @brief Directions of the internal mode, which has no pads to select them. */
+    bool internal_rx{}, internal_tx{};
     Tuning tuning{};
 };
+
+/** @brief Whether this configuration opens the receive direction. */
+constexpr bool receives(const Config& c) {
+    return c.mode == Mode::internal ? c.internal_rx : c.din.valid();
+}
+
+/** @brief Whether this configuration opens the transmit direction. */
+constexpr bool transmits(const Config& c) {
+    return c.mode == Mode::internal ? c.internal_tx : c.dout.valid();
+}
 
 /** @brief Coarse SoC capabilities; open validates controller and route specifics. */
 /** @brief PDM has one clock, independent of the standard BCLK signal. */
@@ -146,7 +162,8 @@ using Port = std::uint8_t;
 
 /** @brief Checks that a value crossing an enum boundary names a supported option. */
 constexpr bool valid_mode(Mode mode) {
-    return mode == Mode::standard || mode == Mode::tdm || mode == Mode::pdm;
+    return mode == Mode::standard || mode == Mode::tdm || mode == Mode::pdm ||
+           mode == Mode::internal;
 }
 
 /** @brief Rejects invalid framing values at configuration boundaries. */

@@ -1,7 +1,7 @@
 # Native audio
 
 `USE_I2S` selects the native transport, shared pin ownership, bounded audio sessions,
-audio commands, and Berry `audio` module. Beken support is deferred. Native capabilities and
+audio commands, and Berry `audio` module. Of the Beken chips only BK7258 has it. Native capabilities and
 pin routes depend on the selected SoC; unsupported modes fail before a session starts. Codec
 selection is independent.
 
@@ -82,6 +82,31 @@ When output ends, the session closes its native channels (a paired input with th
 only the lease, so the TX direction stops and output power can follow. A microphone-only
 session keeps its input open until it is closed.
 
+On BK7258, `mode` `internal` selects the chip's own audio converters instead of I2S: the DAC for
+output and the microphone inputs for input. They have pads of their own, so this mode needs no
+GPIO assignment, and an I2S pin in the template does not get in its way:
+
+```text
+I2SConfig {"Tx":{"mode":"internal"},"Rx":{"mode":"internal","slot_mask":1}}
+```
+
+The pin that enables the board's speaker amplifier is not known to Newmota. A Berry driver in
+`autoexec.be` switches it with the output, here for an amplifier that is on while GPIO 7 is low:
+
+```berry
+import gpio
+class Amplifier
+  def init()
+    gpio.pin_mode(7, gpio.OUTPUT)
+    gpio.digital_write(7, 1)
+  end
+  def audio(cmd, idx, payload)
+    if cmd == "power" && payload == "tx" gpio.digital_write(7, idx ? 0 : 1) end
+  end
+end
+newmota.add_driver(Amplifier())
+```
+
 For commands, `I2SConfig` reads the separate defaults. Set one named field, or several
 fields atomically as JSON:
 
@@ -97,7 +122,7 @@ Additional fields are `role` (`controller`/`target`), `bits`, `slot_bits`,
 (`automatic`/`enabled`/`disabled`). Setting `bits` above `slot_bits` widens the slot to match.
 
 - `framing`: `philips` (default), `left` (MSB-justified), `right`, or `pcm` (PCM short frame:
-  a one-BCLK WS pulse). ESP-IDF has no right-justified mode, Pico only Philips, AmebaD no
+  a one-BCLK WS pulse). ESP-IDF has no right-justified mode, Pico only Philips, AmebaD and BK7258 no
   PCM.
 - `gain`: Tx is the playback volume in percent (0-100, default 100), Rx the microphone gain
   as a decimal (`2.5`, at most 256, default 1), kept in sixteenths as Tasmota does. The
@@ -237,7 +262,7 @@ transform in `audio_spectrum.cpp`. The choice is made at build time, and all giv
 
 ## Microphone capture
 
-ESP-IDF and AmebaD run microphone reads and encoding in a dedicated native task.
+ESP-IDF, AmebaD and BK7258 run microphone reads and encoding in a dedicated native task.
 Like Tasmota's recording task, it uses delay-until pacing aligned to one codec pass
 (20 ms for Opus, 1152 frames for MP3), bounded to two DMA pages so the ring cannot
 overflow between wakes. Raise `dma_frames` to stretch the period toward a full pass.
@@ -315,7 +340,7 @@ pin examples must be adapted to the board and its native routes.
 Input and output maps start from the `I2SConfig` Rx and Tx profiles and override them.
 They accept `controller` (-1 chooses automatically), `rate`,
 `bits`, `slot_bits`, `slots`, `slot_mask`, `bclk`, `ws`, `din`, `dout`, and `mclk`.
-`mode` is `standard`, `tdm`, or `pdm`; `framing` is `philips`, `left`, `right`, or `pcm`;
+`mode` is `standard`, `tdm`, `pdm`, or `internal`; `framing` is `philips`, `left`, `right`, or `pcm`;
 `role` is `controller` or `target`. `pdm_pcm` selects hardware PCM conversion
 rather than raw PDM. `pdm_clock`, `dma_frames`, and `msb_right` are also accepted. The native backend validates combinations against the SoC.
 Decoded playback uses the stream's sample rate and channel count. A midstream

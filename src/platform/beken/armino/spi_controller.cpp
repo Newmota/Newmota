@@ -18,8 +18,8 @@
  */
 #include "newmota/platform/spi_controller.h"
 
-#include "newmota/platform/gpio.h"
 #include "newmota/platform/platform.h"
+#include "pads.h"
 
 #include <algorithm>
 #include <array>
@@ -28,7 +28,6 @@ extern "C" {
 #include <driver/gpio.h>
 #include <modules/pm.h>
 #include <os/os.h>
-#include "gpio_driver.h"
 #include "spi_ll.h"
 #include "sys_hal.h"
 }
@@ -36,9 +35,12 @@ extern "C" {
 namespace newmota::platform::spi_controller {
 namespace {
 
+using armino::map_pin;
+using armino::release_pin;
+
 constexpr std::uint32_t kCrystalHz = 26000000U;
 constexpr std::uint32_t kTimeoutMs = 100U;
-constexpr std::size_t kInFlight = 32U;     // The RX FIFO holds more: its interrupt level goes to 48.
+constexpr std::size_t kInFlight = 32U; // The RX FIFO holds more: its interrupt level goes to 48.
 constexpr std::size_t kMaximumRun = 4095U; // 12-bit length; 0 would mean no limit.
 
 // Bits of the interrupt status register (SDK soc/spi_struct.h). Writing 1 clears a flag.
@@ -46,8 +48,8 @@ constexpr std::uint32_t kTxFinished = 1U << 13U;
 constexpr std::uint32_t kFlags = 0x7f00U;
 constexpr std::uint32_t kClearFifos = 3U << 16U;
 
-/** @brief State before the first transfer. The clock idles high as displays expect: they lower their
- * chip select first, so a later change of the idle level would be a clock edge to them. */
+/** @brief State before the first transfer. The clock idles high as displays expect: they lower
+ * their chip select first, so a later change of the idle level would be a clock edge to them. */
 constexpr Format kIdleFormat{400000U, 3U, 8U};
 
 struct Bus final {
@@ -98,13 +100,13 @@ void program(spi_hw_t* const spi, const Format& format) {
 /**
  * @brief Clocks up to @ref kMaximumRun bytes and returns when the last bit left the wire.
  *
- * The SDK's bk_spi_write_bytes() also fills the FIFO from a task that others can preempt: the length
- * is set beforehand, and an empty FIFO only pauses the clock. The data register is written whole: a
- * write to its bit field would read it first and take a received byte out of the FIFO.
+ * The SDK's bk_spi_write_bytes() also fills the FIFO from a task that others can preempt: the
+ * length is set beforehand, and an empty FIFO only pauses the clock. The data register is written
+ * whole: a write to its bit field would read it first and take a received byte out of the FIFO.
  */
 [[nodiscard]] Result clock_bytes(spi_hw_t* const spi, const std::uint8_t* const tx,
     std::uint8_t* const rx, const std::size_t size) {
-    const auto start = monotonic_milliseconds();
+    auto last_progress = monotonic_milliseconds();
     spi->int_status.v = kClearFifos | kFlags;
     spi_ll_set_tx_trans_len(spi, size);
     spi_ll_set_rx_trans_len(spi, rx != nullptr ? size : 0U);
@@ -119,6 +121,7 @@ void program(spi_hw_t* const spi, const Format& format) {
     std::size_t sent = 0;
     std::size_t received = 0;
     while (true) {
+        const auto before = sent + received;
         while (sent < size && (rx == nullptr || sent - received < kInFlight) &&
                spi_ll_is_tx_fifo_wr_ready(spi)) {
             spi->data.v = tx != nullptr ? tx[sent] : 0xffU;
@@ -129,7 +132,10 @@ void program(spi_hw_t* const spi, const Format& format) {
         if (sent == size && (rx == nullptr || received == size) &&
             (spi_ll_get_interrupt_status(spi) & kTxFinished) != 0U)
             break;
-        if (monotonic_milliseconds() - start >= kTimeoutMs) {
+        const auto now = monotonic_milliseconds();
+        if (sent + received != before) {
+            last_progress = now;
+        } else if (now - last_progress >= kTimeoutMs) {
             result = Result::timeout;
             break;
         }
@@ -137,17 +143,6 @@ void program(spi_hw_t* const spi, const Format& format) {
     spi->cfg.v = 0U;
     spi->int_status.v = kFlags;
     return result;
-}
-
-/** @brief The SDK leaves a pad that still has a function on it, so that one goes first. */
-[[nodiscard]] bool map_pin(const int pin, const gpio_dev_t function) {
-    const auto id = static_cast<gpio_id_t>(pin);
-    return pin < 0 || (gpio_dev_unmap(id) == BK_OK && gpio_dev_map(id, function) == BK_OK);
-}
-
-void release_pin(const int pin) {
-    if (pin >= 0)
-        (void)gpio_configure_input(PinId{static_cast<std::uint16_t>(pin)}, GpioPull::none);
 }
 
 void power(const std::uint8_t bus, const pm_dev_clk_pwr_e state) {

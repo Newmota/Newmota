@@ -481,8 +481,13 @@ bool mqtt_runtime_enabled{};
 SerialConsole console;
 
 #if NEWMOTA_DEEP_SLEEP
-/** @brief Tasmota's WifiShutdown before deep sleep: send what MQTT holds, then close it. */
+/** @brief Tasmota's WifiShutdown before deep sleep: send what MQTT holds, then close it. Audio
+ * closes first, because a stream runs over the network and a powered codec blocks BK7258's sleep.
+ */
 void ShutdownNetworkForDeepSleep(void*) {
+#if USE_I2S
+    audio::stop_all();
+#endif
 #if USE_MQTT
     if (mqtt_runtime_enabled && mqtt_runtime != nullptr) {
         auto& runtime = *mqtt_runtime;
