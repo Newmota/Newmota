@@ -223,9 +223,7 @@ FEATURE_DEPENDENCIES = {
 # the reason that build errors show. What depends on them is off as well.
 SDK_MISSING_FEATURES: dict[str, dict[str, str]] = {
     "armino": {
-        "USE_MATTER": "Matter's network code is not verified on BK7258's two cores yet",
         "USE_WIFI_WPA3_BEARSSL": "BK7258's supplicant runs in the SDK's CP image",
-        "USE_BLE": "BK7258 has no BLE adapter yet",
         "USE_WS2812": "BK7258 has no LED strip adapter yet",
         "USE_DISPLAY_QSPI": "BK7258 has no QSPI display adapter yet",
         "USE_WEBCAM": "BK7258 has no camera adapter yet",
@@ -235,6 +233,8 @@ SDK_MISSING_FEATURES: dict[str, dict[str, str]] = {
     "beken": {
         "USE_I2S": "the BDK chips have no I2S or audio adapter",
         "USE_SDCARD": "the BDK chips have no SD card adapter",
+        "USE_BLE": "the BDK chips have no BLE adapter",
+        "USE_MATTER_BRIDGE": "the BDK chips have no Matter bridge",
     },
 }
 
@@ -940,7 +940,7 @@ OPTIONAL_FEATURES = {
     # Compiled in on Standard and Extended, off at runtime until SetOption115 1.
     "USE_BLE": FeatureSpec(
         ("app/services/ble/ble_commands.cpp", "app/services/ble/ble_advertisements.cpp"),
-        platforms=("esp", "bouffalo", "amebad", "pico"),
+        platforms=("esp", "bouffalo", "amebad", "pico", "beken"),
         profiles=STANDARD_PROFILES,
         capability="ble",
     ),
@@ -987,14 +987,14 @@ OPTIONAL_FEATURES = {
             "app/services/matter/matter_btp.cpp",
         ),
         dependencies=("USE_MATTER", "USE_BLE"),
-        platforms=("esp", "pico", "bouffalo", "amebad"),
+        platforms=("esp", "pico", "beken", "bouffalo", "amebad"),
         profiles=STANDARD_PROFILES,
         capability="ble",
     ),
     "USE_MATTER_BRIDGE": FeatureSpec(
         (),
         dependencies=("USE_MATTER", "USE_MQTT"),
-        platforms=("esp", "pico", "bouffalo", "amebad"),
+        platforms=("esp", "pico", "beken", "bouffalo", "amebad"),
         profiles=STANDARD_PROFILES,
     ),
     "USE_MATTER_ENERGY": FeatureSpec((), dependencies=("USE_MATTER", "USE_ENERGY")),
@@ -1605,7 +1605,7 @@ OPTIONAL_FEATURES = {
             remote=True,
         ),
         dependencies=("USE_BLE",),
-        platforms=("esp", "bouffalo", "amebad", "pico"),
+        platforms=("esp", "bouffalo", "amebad", "pico", "beken"),
         crypto=("AES", "CCM"),
         profiles=STANDARD_PROFILES,
         capability="ble",
@@ -1770,6 +1770,9 @@ def crypto_selection(
         and values.get("USE_WIFI_WPA3_BEARSSL", False)
     ):
         primitives.update({"HMAC", "SHA384_SHA512"})
+    # The BK7258 host library leaves recognizing a bonded peer's private address to the adapter.
+    if environment.sdk_key == "armino" and values is not None and values.get("USE_BLE", False):
+        primitives.add("AES")
     while True:
         expanded = primitives | {
             dep for name in primitives for dep in CRYPTO_PRIMITIVE_DEPENDENCIES.get(name, ())

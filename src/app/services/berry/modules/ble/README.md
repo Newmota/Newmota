@@ -162,6 +162,42 @@ advertising pressure, VM restart, Wi-Fi coexistence and flash/OTA coexistence st
 hardware qualification. There is no hardware result for this backend.
 
 
+## BK7258 backend
+
+The BK7258 adapter uses the Armino SDK's BLE host library in the AP image; the controller runs in the CP
+image. The other Beken chips have no BLE adapter. Create an ignored `user_config/t5-ble.yaml`:
+
+```yaml
+name: t5-ble
+inherit: generic-t5-e1-8m
+features:
+  USE_BLE: true
+```
+
+Scanning, connections, the local server, pairing and bonds follow the ESP adapter, including an outgoing
+and an accepted connection at the same time. The staged PIN answers a passkey request, numeric comparison
+is confirmed automatically, and the last three bonds stay in RAM. Operation 230 reports a bond and
+`BLE.store()` restores it; scripts keep it across a restart. The records are the SDK's own and fit no other
+backend.
+
+The SDK's host causes these differences:
+
+- A random address from operation 231 applies to advertising only. Scanning and outgoing connections keep
+  the public address.
+- The host refuses advertising data with a repeated AD type of 0 to 9 or 23 to 28.
+- A long (prepared) write to a local characteristic works when it starts at offset 0 and its parts do not
+  overlap.
+- A characteristic flagged for application authorization cannot be read or written, as on ESP, but the peer
+  does not see the property either.
+- A peer receives one notification or indication at a time; the next one waits up to five seconds for the
+  last to leave.
+- A failed pairing closes the link.
+- `BLE.store()` for a peer that is already connected applies from its next connection.
+- The device name has at most 17 bytes.
+- `BLE.info()` reports a transmit power of zero, and an RSSI sampled once a second.
+
+Only the build has been checked. Nothing here has run on hardware.
+
 ## Pico W and Pico 2 W backend
 
 Pico 2 W/RP2350 is the initial validation target. The shared backend uses the pinned

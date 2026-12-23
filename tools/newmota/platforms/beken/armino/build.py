@@ -450,14 +450,28 @@ def native_requirements(
         values.get(name, False) for name in ("USE_MQTT", "USE_OTA_PULL", "USE_BERRY_WEBCLIENT")
     ) or (audio and values.get("USE_WIFI", False)):
         sources.append("platform/lwip/tcp_stream.cpp")
+    ble = values.get("USE_BLE", False)
+    if ble:
+        sources.append("platform/beken/armino/ble.cpp")
     if values.get("USE_WEB", False):
-        # web_random() reads the same generator as TLS.
-        sources += ("platform/beken/web.cpp", "platform/beken/armino/crypto_random.cpp")
+        sources.append("platform/beken/web.cpp")
+    if ble or values.get("USE_WEB", False):
+        # web_random() and BLE pairing read the same generator as TLS.
+        sources.append("platform/beken/armino/crypto_random.cpp")
     if values.get("USE_WEB_HTTPS", False):
         sources.append("platform/web_tls_socket.cpp")
     # The SDK's I2S driver, its codec driver and the ring buffer that the I2S driver links.
     audio_settings = ("CONFIG_AUDIO", "CONFIG_AUDIO_RING_BUFF", "CONFIG_I2S")
-    return tuple(sources), (), dict.fromkeys(audio_settings, "y" if audio else "n")
+    settings = dict.fromkeys(audio_settings, "y" if audio else "n")
+    # The host library with the exchange with the controller, which the CP image always has.
+    ble_settings = (
+        "CONFIG_BLUETOOTH_AP",
+        "CONFIG_BLUETOOTH_HOST_ONLY",
+        "CONFIG_BLUETOOTH_SUPPORT_IPC",
+        "CONFIG_BLE",
+    )
+    settings |= dict.fromkeys(ble_settings, "y" if ble else "n")
+    return tuple(sources), (), settings
 
 
 def native_target_issue(board: BoardDefinition) -> str | None:

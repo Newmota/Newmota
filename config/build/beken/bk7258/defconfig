@@ -34,9 +34,14 @@ CONFIG_OTA_FUNCTION=n
 # SDK sizes for its own handlers only.
 CONFIG_LWIP_TCPIP_THREAD_STACKSIZE=1024
 
+# USE_BLE adds the BLE host. armino/ble.cpp starts it, and discovers services, only when asked.
+CONFIG_BLUETOOTH_AUTO_ENABLE=n
+CONFIG_BLUETOOTH_BLE_DISCOVER_AUTO=n
+CONFIG_BT=n
+CONFIG_BLE_AT_ENABLE=n
+CONFIG_BT_AT_ENABLE=n
+
 # SDK drivers and services without a Newmota adapter.
-CONFIG_BLUETOOTH_AP=n
-CONFIG_BLE=n
 CONFIG_MEDIA=n
 CONFIG_MEDIA_DISPLAY_SERVICE=n
 CONFIG_VIDEO_PIPELINE=n

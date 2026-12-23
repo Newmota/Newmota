@@ -11,7 +11,7 @@ transport. The portable application sees only the interfaces under `include/newm
 | --- | --- | --- |
 | `esp-idf/` | Espressif ESP-IDF; ESP32 reference environments | ESP32-S3 web and console smoke testing; optional descriptor-driven SPI, I2C, EPD, I80, RGB and DSI display transports compile on supported chips; display hardware qualification remains open |
 | `beken/` | Pinned Beken BDK profiles; BK7231N, BK7231T, BK7238, BK7252 and BK7252N | XH-CB3S/BK7238 hardware check now passes: console `WiFiScan` and `WifiTest` work, and the setup SoftAP starts and is operational. Shared scan/AP recovery changes pass the native test matrix but need device qualification; browser onboarding submission and OTA qualification remain open. BK7231T (WB2S), BK7252 and BK7252N have native builds only; bk7231tools 2.1.2 cannot identify BK7252N, so `newmota flash` refuses it |
-| `beken/armino/` | Beken Armino AVDK SMP 3.1; BK7258 | Runs on a NiceMCU T5-E1 board; network updates, SD card writes, microphones and external I2S are not tested yet. Newmota runs in the SDK's AP image on two cores, with [PSRAM](#bk7258-memory); the CP image, which owns the radio, flash and UART0, is the SDK's own apart from its entry file and a few settings. No BLE, Matter or LED strip adapter yet. It shares `filesystem.cpp`, `update_writer.cpp`, `web.cpp` and `pwm_timing.h` with the BDK adapters in `beken/` |
+| `beken/armino/` | Beken Armino AVDK SMP 3.1; BK7258 | Runs on a NiceMCU T5-E1 board; network updates, SD card writes, microphones and external I2S are not tested yet. Newmota runs in the SDK's AP image on two cores, with [PSRAM](#bk7258-memory); the CP image, which owns the radio, flash and UART0, is the SDK's own apart from its entry file and a few settings. [BLE](#bk7258-ble) and Matter build, but are not tested on hardware. No LED strip adapter yet. It shares `filesystem.cpp`, `update_writer.cpp`, `web.cpp` and `pwm_timing.h` with the BDK adapters in `beken/` |
 | `bouffalo/` | BouffaloSDK; BL602, BL616, BL618DG | Native build/package and initial hardware smoke: factory write/read-back and boot to setup AP/HTTP listener; LittleFS/settings were unavailable in this trial, and browser UI, recovery, and application-update qualification remain open; BL616/BL618DG application/Safeboot pairs are compile-tested |
 | `amebad/` | Realtek AmebaD; RTL8720DN/BW16 | Latest BW16 log confirms STA/AP, `192.168.4.1`, DHCP, and scan results; onboarding routes and AP restart mode need hardware retest, and MCC scan warnings/client stability remain open |
 | `pico-sdk/` | Raspberry Pi Pico SDK; RP2040/Pico W and RP2350/Pico 2 W | Both targets have positive hardware smoke tests; update and recovery qualification remain open |
@@ -203,6 +203,29 @@ arrives, at most two seconds.
   restarts; the bootloader then installs it. Newmota puts a tag for the chip and flash map into the
   header, so the SDK's own `app_pack.rbl` is refused.
 - TLS and web sessions read the random number generator of the TE200 security engine.
+- The CP image also configures IPv6 addresses. It passes IPv6 TCP and UDP, including the multicast
+  that Matter's discovery needs, to the AP image. Matter is built, but not tested on hardware.
+
+### BK7258 BLE
+
+The BLE controller is part of the CP image and always in the build. `USE_BLE` adds the SDK's host
+library to the AP image; `beken/armino/ble.cpp` drives it. Not tested on hardware yet.
+
+- The host library reserves about 19 KB of internal RAM for its own data, also while BLE is off. The
+  adapter allocates its state and task when BLE starts and frees them when it stops.
+- The host accepts one command at a time and does not lock that slot. The `ble_job` task therefore
+  issues every command and runs the client and server jobs. The host's own task calls back, possibly on
+  the other core: callbacks copy their data under a mutex, and the main loop polls for it.
+- The host makes its pairing keys from the C library's `rand()`. The linker sends these calls to the
+  hardware random number generator; `math.rand()` in Berry keeps the C library's generator.
+- The host would answer some pairing requests and use stored keys by itself. Feature flags, set at every
+  start, and the linker, which sends the host's internal messages through `ble.cpp`, make it use the
+  script's PIN and bonds, as on ESP.
+- `bk_bluetooth_deinit()` does not wait for the host's task. The adapter does, before it frees its state.
+- No BLE code of the AP image writes to flash. The CP image arbitrates between Wi-Fi and BLE.
+- With `USE_BLE` the application task has a stack of 16 KiB instead of 12 KiB, as on ESP.
+
+See the [BLE limits](../app/services/berry/modules/ble/README.md#bk7258-backend).
 
 ### ESP32-P4 random numbers
 

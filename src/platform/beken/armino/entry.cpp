@@ -10,6 +10,7 @@
 */
 
 #include "newmota/app.h"
+#include "newmota_features.h"
 
 #include <cstdint>
 
@@ -27,8 +28,9 @@ extern void (*__init_array_end[])();
 
 namespace {
 
-// rtos_create_thread() takes bytes. The same size as on the other Beken SDK.
-constexpr std::uint32_t kNewmotaStackSize = 12288U;
+// rtos_create_thread() takes bytes. The same size as on the other Beken SDK, and as on ESP with
+// BLE, whose callbacks run Berry inside native code.
+constexpr std::uint32_t kNewmotaStackSize = USE_BLE ? 16384U : 12288U;
 
 /** @brief Runs Newmota in its own AP task, on whichever of the two cores is free. */
 void newmota_task(void*) {

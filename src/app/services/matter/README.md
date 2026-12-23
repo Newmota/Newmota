@@ -1,11 +1,11 @@
 # Matter
 
 Work in progress, and not yet tested beyond a first commissioning. `USE_MATTER` builds on every family
-with Wi-Fi except RP2040, which has no hardware entropy. Bouffalo (BL602, BL616, BL618DG) and AmebaD
-(BW16) build it but have not run it yet. AmebaD has no hardware entropy either and uses its SDK's own
+with Wi-Fi except RP2040, which has no hardware entropy. Bouffalo (BL602, BL616, BL618DG), AmebaD
+(BW16) and BK7258 build it but have not run it yet. AmebaD has no hardware entropy either and uses its SDK's own
 generator, as Realtek's Matter port does; it has at most a 32-bit seed. Whether the image fits is decided by the image-size checks of
 each build. Standard and Extended builds
-select it where it runs. Elsewhere, enable it in a
+select it where it runs, except on BK7258. Elsewhere, enable it in a
 [user configuration](../../../../user_config/README.md):
 
 ```yaml
@@ -15,8 +15,8 @@ features:
   USE_MATTER: true
 ```
 
-On Beken, an XH-CB3S (BK7238) with the tiny web page was commissioned with `chip-tool` and Apple Home;
-no CB2S has been tested yet. Turn off `USE_MQTT`, or the image does not fit the
+The Beken chips other than BK7258 have no commissioning over BLE and no bridge. An XH-CB3S (BK7238)
+with the tiny web page was commissioned with `chip-tool` and Apple Home; no CB2S has been tested yet. Turn off `USE_MQTT`, or the image does not fit the
 update area. Turning off `USE_WEB_CONSOLE`, `USE_WEB_FILESYSTEM` and `USE_BERRY_GPIO` gives a smaller
 page and image. `USE_WEB_GPIO` stays on, so the Template tab can take
 a pasted template JSON and the Module tab can assign its pins:

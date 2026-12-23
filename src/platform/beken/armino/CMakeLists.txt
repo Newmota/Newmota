@@ -28,21 +28,28 @@ if(NEWMOTA_USE_BERRY)
     "${NEWMOTA_BERRY_GENERATED_DIR}"
   )
 endif()
+if(NEWMOTA_USE_BLE OR NEWMOTA_USE_LVGL)
+  list(APPEND newmota_includes "${NEWMOTA_ROOT}/src/third_party/berry_mapping/src")
+endif()
 if(NEWMOTA_USE_LVGL)
   list(APPEND newmota_includes
     "${NEWMOTA_ROOT}/src/third_party/lvgl"
     "${NEWMOTA_ROOT}/src/third_party/lvgl/src"
     "${NEWMOTA_ROOT}/src/third_party/lv_binding_berry/src"
     "${NEWMOTA_ROOT}/src/third_party/lv_binding_berry/generate"
-    "${NEWMOTA_ROOT}/src/third_party/berry_mapping/src"
     "${NEWMOTA_ROOT}/src/third_party/berry_ctypes"
   )
+endif()
+
+set(newmota_requirements lwip_intf_v2_1)
+if(NEWMOTA_USE_BLE)
+  list(APPEND newmota_requirements bk_bluetooth)
 endif()
 
 armino_component_register(
   SRCS ${NEWMOTA_SOURCES}
   PRIV_INCLUDE_DIRS ${newmota_includes}
-  PRIV_REQUIRES lwip_intf_v2_1
+  PRIV_REQUIRES ${newmota_requirements}
 )
 
 target_compile_options(${COMPONENT_LIB} PRIVATE
@@ -93,3 +100,11 @@ endforeach()
 target_link_libraries(${COMPONENT_LIB} INTERFACE m)
 # The SDK's linker script mixes code and writable data in one segment; the chip ignores ELF flags.
 target_link_options(${COMPONENT_LIB} INTERFACE -Wl,--no-warn-rwx-segments)
+if(NEWMOTA_USE_BLE)
+  # ble.cpp says why the host's random numbers, completions and messages pass through it.
+  target_link_options(${COMPONENT_LIB} INTERFACE
+    -Wl,--wrap=rand -Wl,--wrap=gattc_send_complete_evt -Wl,--wrap=kernel_msg_send)
+  # math.rand() keeps the C library's generator, which math.srand() makes repeatable.
+  set_source_files_properties("${NEWMOTA_ROOT}/src/third_party/berry/src/be_mathlib.c"
+    PROPERTIES COMPILE_DEFINITIONS "rand=__real_rand")
+endif()

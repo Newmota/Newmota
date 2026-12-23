@@ -58,6 +58,7 @@ constexpr std::uint32_t kScanLimitMilliseconds = 45'000U;
 
 bool initialized{};
 bool connecting{};
+bool auth_failed{};
 bool power_save{true}; // The mode Newmota asked for last.
 bool scan_active{};
 std::uint32_t scan_started{};
@@ -131,7 +132,6 @@ void read_addresses(NetworkInfo& result, const netif_if_t interface) {
     if (bk_netif_get_ip4_config(interface, &config) != BK_OK) {
         return;
     }
-    std::snprintf(result.hostname, sizeof result.hostname, "%s", configured_hostname.data());
     std::snprintf(result.address, sizeof result.address, "%s", config.ip);
     std::snprintf(result.gateway, sizeof result.gateway, "%s", config.gateway);
     std::snprintf(result.subnet, sizeof result.subnet, "%s", config.mask);
@@ -200,6 +200,7 @@ NetworkResult connect_wifi(
     config.disable_auto_reconnect_after_disconnect = true;
     // The CP reports no disconnection for a station that gets a new configuration.
     sta_ip_down();
+    auth_failed = false;
     if (bk_wifi_sta_set_config(&config) != BK_OK || bk_wifi_sta_start() != BK_OK) {
         connecting = false;
         return NetworkResult::failed;
@@ -280,11 +281,20 @@ WifiState wifi_state() {
         connecting = false;
         return WifiState::connected;
     }
-    const auto state = mhdr_get_station_status().state;
+    const auto [state, reason] = mhdr_get_station_status();
+    // The CP's next attempt overwrites the reason.
+    if (reason == WIFI_REASON_WRONG_PASSWORD || reason == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT) {
+        auth_failed = true;
+    }
     if (state == WIFI_LINKSTATE_STA_DISCONNECTED || state == WIFI_LINKSTATE_STA_CONNECT_FAILED) {
         connecting = false;
     }
     return connecting ? WifiState::connecting : WifiState::idle;
+}
+
+/** @brief Reports a credential refusal that wifi_state() has seen since the last connect. */
+bool wifi_auth_failed() {
+    return auth_failed;
 }
 
 WifiSnapshot wifi_snapshot() {
@@ -358,6 +368,8 @@ NetworkResult stop_access_point() {
 NetworkInfo network_info() {
     NetworkInfo result{};
     format_mac(result.mac, read_mac(station_mac, &bk_wifi_sta_get_mac));
+    // Also while disconnected, as on ESP: Matter reads the name during commissioning over BLE.
+    std::snprintf(result.hostname, sizeof result.hostname, "%s", configured_hostname.data());
     if (sta_ip_is_start() != 0U) {
         read_addresses(result, NETIF_IF_STA);
     }
@@ -386,6 +398,7 @@ NetworkInfo access_point_info() {
     NetworkInfo result{};
     if (uap_ip_is_start() != 0U) {
         read_addresses(result, NETIF_IF_AP);
+        std::snprintf(result.hostname, sizeof result.hostname, "%s", configured_hostname.data());
         format_mac(result.mac, read_mac(access_point_mac, &bk_wifi_ap_get_mac));
     }
     return result;
