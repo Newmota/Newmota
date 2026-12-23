@@ -26,6 +26,7 @@
 #include <driver/mailbox_channel.h>
 #include <driver/pwr_clk.h>
 #include <shell_drv.h>
+#include <soc/soc.h>
 
 void rtos_set_user_app_entry(beken_thread_function_t entry);
 
@@ -58,7 +59,7 @@ static void console_task(beken_thread_arg_t argument) {
 /** @brief Reads the UART in place of the SDK's shell task, which CONFIG_CLI=n leaves out. */
 static void start_console(void) {
     // The first log call opens the UART without a receiver and the AP's log channel. It must come
-    // before the receiver is set, and a build without SDK log lines makes none.
+    // before the receiver is set, and a build without SDK log lines may make none.
     (void)shell_log_raw_data(NULL, 0);
     // The SDK's AT server, the owner of this mailbox channel, is in neither image.
     if (rtos_init_semaphore(&console_received, 1) != kNoErr ||
@@ -72,9 +73,32 @@ static void start_console(void) {
         &shell_uart, SHELL_IO_CTRL_SET_RX_ISR, (void*)console_indicate);
 }
 
+/**
+ * @brief Powers PSRAM up before the AP starts and checks that it holds data.
+ *
+ * The AP's first PSRAM request counts as granted even if the CP does not answer or reports a
+ * failure, so PSRAM has to work before the AP starts. The AP's permanent block in ../entry.cpp
+ * keeps it powered. The test uses the first bytes of PSRAM_MEM_SLAB_USER in ram_regions.csv,
+ * which holds no data. Only a failure is printed.
+ */
+static void start_psram(void) {
+    const bk_err_t status =
+        bk_pm_module_vote_psram_ctrl(PM_POWER_PSRAM_MODULE_NAME_APP, PM_POWER_MODULE_STATE_ON);
+    volatile uint32_t* const memory = (volatile uint32_t*)SOC_PSRAM_DATA_BASE;
+    memory[0] = 0x12345678U;
+    memory[1] = 0xEDCBA987U;
+    const uint32_t first = memory[0];
+    const uint32_t second = memory[1];
+    if (status != BK_OK || first != 0x12345678U || second != 0xEDCBA987U) {
+        BK_LOG_RAW(
+            "CP: PSRAM failed (%d, %08x %08x)\r\n", (int)status, (unsigned)first, (unsigned)second);
+    }
+}
+
 /** @brief Starts the AP image; bk_init() calls this once the CP's services are up. */
 static void start_application(beken_thread_arg_t argument) {
     (void)argument;
+    start_psram();
     bk_pm_module_vote_boot_cp1_ctrl(PM_BOOT_CP1_MODULE_NAME_APP, PM_POWER_MODULE_STATE_ON);
 }
 

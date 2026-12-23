@@ -43,8 +43,8 @@ void newmota_task(void*) {
 
 /** @brief Starts the SDK services of the AP image; the SDK's main task calls this once. */
 int main() {
-    // The CP powers PSRAM up for the AP's first block and may power it down after the last one is
-    // freed, so this block stays. It comes before bk_init(), which reads PSRAM to check it.
+    // The CP may power PSRAM down in low-voltage sleep while no block is allocated, so this block
+    // stays. It comes before bk_init(), which reads PSRAM.
     (void)psram_malloc(1U);
     bk_init();
     // The flash client creates its lock on first use without protection against a second caller,
