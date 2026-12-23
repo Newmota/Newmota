@@ -91,17 +91,18 @@ I2SConfig {"Tx":{"mode":"internal"},"Rx":{"mode":"internal","slot_mask":1}}
 ```
 
 The pin that enables the board's speaker amplifier is not known to Newmota. A Berry driver in
-`autoexec.be` switches it with the output, here for an amplifier that is on while GPIO 7 is low:
+`autoexec.be` switches it with the output, here for the NiceMCU T5-E1 board,
+whose amplifier is on while GPIO 7 is high:
 
 ```berry
 import gpio
 class Amplifier
   def init()
     gpio.pin_mode(7, gpio.OUTPUT)
-    gpio.digital_write(7, 1)
+    gpio.digital_write(7, 0)
   end
   def audio(cmd, idx, payload)
-    if cmd == "power" && payload == "tx" gpio.digital_write(7, idx ? 0 : 1) end
+    if cmd == "power" && payload == "tx" gpio.digital_write(7, idx ? 1 : 0) end
   end
 end
 newmota.add_driver(Amplifier())
