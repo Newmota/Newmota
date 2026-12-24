@@ -107,14 +107,19 @@ if(NEWMOTA_USE_BERRY_IMAGE)
   )
 endif()
 
-# esp-dsp's FFT for the spectrum analyzer on the S3 and P4. Its Kconfig is not vendored, so the
-# option that enables the P4 kernel and the optimized dispatch is set here.
+# esp-dsp's FFT for the spectrum analyzer and TFL on the ESP32, S3 and P4. Its Kconfig is not
+# vendored, so the option that enables the P4 kernel and the optimized dispatch is set here.
 if(NEWMOTA_USE_ESP_DSP)
   target_include_directories(${COMPONENT_LIB} PRIVATE
     "${NEWMOTA_ROOT}/src/third_party/esp_dsp/modules/common/include"
     "${NEWMOTA_ROOT}/src/third_party/esp_dsp/modules/fft/include"
   )
   target_compile_definitions(${COMPONENT_LIB} PRIVATE CONFIG_DSP_OPTIMIZED=1)
+endif()
+
+if(NEWMOTA_USE_BERRY_TF_LITE)
+  include("${NEWMOTA_ROOT}/src/platform/tflite_micro.cmake")
+  newmota_use_tflite_micro(${COMPONENT_LIB} esp_nn)
 endif()
 
 # ESP-IDF 6.x moved the PHY and SPI Ethernet drivers out of esp_eth; see their README.

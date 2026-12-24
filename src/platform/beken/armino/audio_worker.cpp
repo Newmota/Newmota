@@ -13,7 +13,7 @@
  *
  * The task has no core of its own: rtos_create_thread() pins nothing (SDK
  * ap/components/bk_rtos/freertos/v10/rtos_pub_smp.c), so the scheduler runs it on the AP core that
- * is free. It ranks one above Newmota's task (entry.cpp), so it also gets a core when both are
+ * is free. Capture ranks one above Newmota's task (entry.cpp), so it also gets a core when both are
  * busy.
  */
 #include "newmota/platform/audio_worker.h"
@@ -57,8 +57,8 @@ void run(void* context) {
 
 } // namespace
 
-bool start(
-    Worker& worker, Step step, void* context, std::size_t stack_bytes, std::uint32_t period_ms) {
+bool start(Worker& worker, Step step, void* context, std::size_t stack_bytes,
+    std::uint32_t period_ms, const Role role) {
     if (worker.native || !step || !period_ms)
         return false;
     auto* native = new (std::nothrow) Native();
@@ -67,9 +67,12 @@ bool start(
     native->step = step;
     native->context = context;
     native->period = BK_MS_TO_TICKS(period_ms); // The tick is 1 ms, so this is never 0.
-    // rtos_create_thread() takes bytes.
-    if (rtos_create_thread(nullptr, BEKEN_DEFAULT_WORKER_PRIORITY, "audio", run,
-            static_cast<std::uint32_t>(stack_bytes), native) != kNoErr) {
+    // An inference shares the priority of Newmota's task. rtos_create_thread() takes bytes.
+    const bool capture = role == Role::capture;
+    if (rtos_create_thread(nullptr,
+            capture ? BEKEN_DEFAULT_WORKER_PRIORITY : BEKEN_APPLICATION_PRIORITY,
+            capture ? "audio" : "inference", run, static_cast<std::uint32_t>(stack_bytes),
+            native) != kNoErr) {
         delete native;
         return false;
     }

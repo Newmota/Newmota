@@ -147,7 +147,7 @@ counterpart, because `register` starts the camera.
 ```berry
 import cam
 cam.info()             # {'state': 'streaming', 'sensor': 'OV2640', 'mode': 10, 'width': 640, ...}
-var jpeg = cam.get_image()   # bytes of the newest frame, or nil; raises above 32 KiB
+var jpeg = cam.get_image()   # bytes of the newest frame, or nil; raises above 1 MiB
 cam.setup(13)          # restart at a resolution without storing it; no argument: the stored one
 cam.stop()
 ```
@@ -155,11 +155,11 @@ cam.stop()
 With `USE_BERRY_IMAGE`, `cam.get_image(img [, format])` stores the frame in an
 [`img`](../../services/berry/modules/img/README.md) instead, or decodes it there into RGB565,
 grayscale or RGB888, and returns `true`, or `false` without a frame. The `img` keeps its
-buffer from frame to frame, and there is no 32 KiB limit. The example
+buffer from frame to frame, which also spares the Berry heap. The example
 [`display_camera.be`](../../../../examples/display/display_camera.be) shows the camera on a display.
 
 `get_image()` returns the newest completed frame without waiting for the next one, so two
-quick calls can return the same frame. It is bound by Berry's 32 KiB `bytes` limit and raises
+quick calls can return the same frame. It is bound by Berry's `bytes` limit, 1 MiB with PSRAM, and raises
 `value_error` for a larger frame; use a lower resolution or a higher `WcQuality`, or fetch
 `/snapshot.jpg` on port 81. A CSI camera encodes JPEG only while frames are asked for, so the first
 request after a pause of two seconds waits for a new frame.
@@ -340,7 +340,7 @@ The port-81 page shows one still and a button for the next. The first second aft
 is left to the sensor's exposure. Tasmota measured the OV5647 at 2592x1944: about 0.7 s of
 conversion with one colour per 2x2 cell and 70 ms of JPEG encoding per still; bilinear
 demosaicing and the colour matrix cost about three times that conversion on a desktop. `WcStatus` reports `ConvertUs` and
-`EncodeUs`; Berry `cam.get_image()` is bound by its 32 KiB limit and refuses most stills.
+`EncodeUs`; Berry `cam.get_image()` refuses stills above 1 MiB.
 
 RAW8 lines reach 2880 pixels (the bypassed ISP still checks 1920 before it counts words, so
 a wider line is declared as RAW12 with the same word count), RAW10 lines 1920. A larger

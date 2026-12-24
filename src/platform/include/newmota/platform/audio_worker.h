@@ -10,6 +10,9 @@
 */
 /** @file audio_worker.h
  * @brief Hosts the same bounded capture step in an RTOS task or on Pico core 0.
+ *
+ * A worker of the inference role may take longer per step: it ranks no higher than the application
+ * task, and on the Pico 2 it runs on core 1.
  */
 #pragma once
 #include <cstddef>
@@ -20,12 +23,16 @@ struct Worker {
     void* native{};
 };
 
+enum class Role : std::uint8_t { capture, inference };
+
 using Step = void (*)(void*);
 /** @brief Starts periodic capture/codec work. The callback must return promptly.
- * @param stack_bytes Task stack reservation; Pico uses its core-0 application stack.
+ * @param stack_bytes Task stack reservation; Pico uses its core-0 application stack for capture.
+ * @param role The Pico 2 hosts one inference worker, in builds with USE_BERRY_TF_LITE.
  * @return False if worker allocation or native task creation fails.
  */
-bool start(Worker&, Step, void* context, std::size_t stack_bytes, std::uint32_t period_ms);
+bool start(Worker&, Step, void* context, std::size_t stack_bytes, std::uint32_t period_ms,
+    Role role = Role::capture);
 /** @brief Joins before returning; no callback can retain context after this call. */
 void stop(Worker&);
 /** @brief Services a due core-0 step on Pico; RTOS hosts need no polling. */

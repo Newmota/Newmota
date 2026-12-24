@@ -46,6 +46,10 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
         "Core services",
         "Berry img class: one image in a kept native buffer, JPEG decoding.",
     ),
+    "USE_BERRY_TF_LITE": (
+        "Core services",
+        "Berry TFL module: TensorFlow Lite models on data or the microphone; not on the S31 yet.",
+    ),
     "USE_BERRY_DRIVERS": (
         "Core services",
         "Berry add_driver hooks, Driver class and add_cmd commands, as in Tasmota.",
@@ -137,7 +141,10 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
     "USE_UDP": ("Network and time", "UDP sockets."),
     "USE_NTP": ("Network and time", "Network time synchronisation. Turn off with an external RTC."),
     "USE_NTP_SERVER": ("Network and time", "Serve the device clock over NTP (UDP 123)."),
-    "USE_WEB_HTTPS": ("Network and time", "HTTPS for the web interface (on in the ESP32-P4 and ESP32-S31 environments)."),
+    "USE_WEB_HTTPS": (
+        "Network and time",
+        "HTTPS for the web interface (on in the ESP32-P4 and ESP32-S31 environments).",
+    ),
     "USE_MATTER": ("Network and time", "Matter device stack."),
     "USE_MATTER_BRIDGE": (
         "Network and time",
@@ -210,7 +217,10 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
     "USE_LM75AD": ("Sensors", "LM75AD temperature sensor (I2C)."),
     "USE_DS18X20": ("Sensors", "DS18x20 and MAX31850 1-Wire temperature sensors."),
     "USE_DHT": ("Sensors", "DHT temperature and humidity sensor."),
-    "USE_IR_FULL": ("Buses and I/O", "Infrared with Daikin160 and Haier AC IRHVAC and raw reports."),
+    "USE_IR_FULL": (
+        "Buses and I/O",
+        "Infrared with Daikin160 and Haier AC IRHVAC and raw reports.",
+    ),
     "USE_IR_SMALL": ("Buses and I/O", "Infrared remotes without HVAC or raw reports."),
     "USE_RC_SWITCH": ("Buses and I/O", "Fixed-code RF remote transmitter and receiver."),
     "USE_RF_SENSOR": ("Sensors", "Alecto V2 radio weather stations."),

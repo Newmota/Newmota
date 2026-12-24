@@ -11,6 +11,8 @@
 #pragma once
 
 #define USE_BERRY 0
+#define USE_CMSIS_DSP 0
+#define USE_ESP_DSP 0
 #define USE_HARDWARE_COMMANDS 0
 #define USE_STATUS_LEDS 0
 #define USE_MESSAGE_ROUTING 0

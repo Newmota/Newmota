@@ -107,6 +107,11 @@ foreach(source IN LISTS NEWMOTA_SOURCES)
   endif()
 endforeach()
 
+if(NEWMOTA_USE_BERRY_TF_LITE)
+  include("${NEWMOTA_ROOT}/src/platform/tflite_micro.cmake")
+  newmota_use_tflite_micro(${COMPONENT_LIB} cmsis_nn)
+endif()
+
 target_link_libraries(${COMPONENT_LIB} INTERFACE m)
 # The SDK's linker script mixes code and writable data in one segment; the chip ignores ELF flags.
 target_link_options(${COMPONENT_LIB} INTERFACE -Wl,--no-warn-rwx-segments)

@@ -14,11 +14,15 @@
 #include "services/berry/modules/audio/audio_module.h"
 #include "drivers/audio/audio_session.h"
 #include "drivers/audio/audio_level.h"
+#include "drivers/audio/audio_ring.h"
+#include "drivers/audio/audio_settings.h"
 #include "drivers/audio/audio_spectrum.h"
 #include "drivers/audio/audio_tone.h"
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <limits>
+#include <memory>
 #include <string_view>
 #include <utility>
 extern "C" {
@@ -220,6 +224,67 @@ Instance* instance(bvm* vm) {
     return nullptr;
 }
 
+/** @brief The custom sink whose samples a script takes with `read()`; one session at a time. */
+constexpr std::string_view kBerrySinkName = "berry";
+/** @brief A quarter of a second at 16 kHz mono; the session's capture ring holds another half. */
+constexpr std::size_t kBerrySinkBytes = 8192;
+constexpr std::size_t kBerrySinkChunkSamples = 128;
+
+struct BerrySink {
+    audio::Ring ring{};
+    bool scaled{};
+};
+
+std::unique_ptr<BerrySink, newmota::platform::DeleteLarge> berry_sink;
+
+/** @brief Queues samples for `read()`; a full queue leaves the rest with the session, which
+ * fails with Overrun once its own ring is full too.
+ *
+ * The microphone gain is applied to 16-bit samples, as the encoders get them.
+ */
+audio::Io berry_sink_write(void* context, const std::uint8_t* bytes, std::size_t size) {
+    auto& sink = *static_cast<BerrySink*>(context);
+    if (!sink.scaled)
+        return {audio::Result::success, sink.ring.write(bytes, size)};
+    const std::int32_t gain = audio::input_gain();
+    const auto count = std::min(size, sink.ring.free()) / sizeof(std::int16_t);
+    std::array<std::int16_t, kBerrySinkChunkSamples> chunk;
+    for (std::size_t done = 0; done < count;) {
+        const auto samples = std::min(count - done, chunk.size());
+        std::memcpy(
+            chunk.data(), bytes + done * sizeof(std::int16_t), samples * sizeof(std::int16_t));
+        for (std::size_t i = 0; i < samples; ++i)
+            chunk[i] = static_cast<std::int16_t>(
+                std::clamp<std::int32_t>(chunk[i] * gain / newmota::kUnityInputGain,
+                    std::numeric_limits<std::int16_t>::min(),
+                    std::numeric_limits<std::int16_t>::max()));
+        sink.ring.write(
+            reinterpret_cast<const std::uint8_t*>(chunk.data()), samples * sizeof(std::int16_t));
+        done += samples;
+    }
+    return {audio::Result::success, count * sizeof(std::int16_t)};
+}
+
+void berry_sink_close(void*) {
+    berry_sink.reset();
+}
+
+audio::Result berry_sink_open(const audio::Config& config, bool input, audio::Endpoint& opened) {
+    if (input || config.location.data() != kBerrySinkName)
+        return audio::Result::unsupported;
+    if (berry_sink)
+        return audio::Result::busy;
+    berry_sink.reset(newmota::platform::new_large<BerrySink>());
+    if (!berry_sink || !berry_sink->ring.allocate(kBerrySinkBytes)) {
+        berry_sink.reset();
+        return audio::Result::no_memory;
+    }
+    berry_sink->scaled =
+        config.codec == audio::Codec::none && config.input.sample_bits == i2s::SampleWidth::bits16;
+    opened = {berry_sink.get(), nullptr, berry_sink_write, berry_sink_close};
+    return audio::Result::success;
+}
+
 /** @brief Updates explicit direction profiles; absent fields retain their values. */
 void configuration(bvm* vm, audio::Config& config) {
     config.source = choice(vm, 2, "source", config.source, config_values::kSources);
@@ -300,6 +365,8 @@ int Start(bvm* vm) {
         be_raise(vm, "runtime_error", "closed audio session");
     if (audio::status(s->handle).state == audio::State::running)
         be_raise(vm, "runtime_error", "audio session already running");
+    // Here, as the VM can start before audio does; registering again changes nothing.
+    (void)audio::register_endpoint_provider(berry_sink_open);
     check(vm, audio::start(s->config, s->handle));
     be_return_nil(vm);
 }
@@ -328,6 +395,21 @@ int Deinit(bvm* vm) {
     be_return_nil(vm);
 }
 
+/** @brief read() takes the queued bytes of the `berry` sink, or returns nil when there are none. */
+int Read(bvm* vm) {
+    const auto size = berry_sink ? berry_sink->ring.size() : 0U;
+    if (!size)
+        be_return_nil(vm);
+    auto* const bytes = static_cast<std::uint8_t*>(be_pushbytes(vm, nullptr, size));
+    for (std::size_t done = 0; done < size;) {
+        const auto span = berry_sink->ring.peek(size - done);
+        std::memcpy(bytes + done, span.data, span.size);
+        berry_sink->ring.consume(span.size);
+        done += span.size;
+    }
+    be_return(vm);
+}
+
 void field(bvm* vm, const char* key, std::uint32_t value) {
     be_pushstring(vm, key);
     be_pushint(vm, static_cast<bint>(value));
@@ -348,6 +430,13 @@ int Status(bvm* vm) {
     field(vm, "elapsed_seconds", status.elapsed_seconds);
     field(vm, "overruns", status.input.overruns);
     field(vm, "worker_stack_free_bytes", status.worker_stack_free_bytes);
+    field(vm, "rate", status.sample_rate);
+    field(vm, "channels", status.channels);
+    // Decoders always make 16-bit samples; only a microphone's width is the profile's.
+    field(vm, "bits",
+        static_cast<std::uint32_t>(s->config.source == audio::Source::microphone
+                                       ? s->config.input.sample_bits
+                                       : i2s::SampleWidth::bits16));
     field(vm, "underruns", status.output.underruns);
     be_pushstring(vm, "result");
     be_pushstring(vm, audio::result_name(status.result));
@@ -552,7 +641,7 @@ const bnfuncinfo spectrum_methods[] = {{"start", SpectrumStart}, {"stop", Spectr
 
 const bnfuncinfo methods[] = {{".id", nullptr}, {"init", Init}, {"start", Start}, {"stop", Stop},
     {"configure", Configure}, {"close", Close}, {"deinit", Deinit}, {"status", Status},
-    {"tone", Tone}, {nullptr, nullptr}};
+    {"read", Read}, {"tone", Tone}, {nullptr, nullptr}};
 } // namespace
 
 namespace {

@@ -44,8 +44,8 @@ void run(void* context) {
 }
 } // namespace
 
-bool start(
-    Worker& worker, Step step, void* context, std::size_t stack_bytes, std::uint32_t period_ms) {
+bool start(Worker& worker, Step step, void* context, std::size_t stack_bytes,
+    std::uint32_t period_ms, const Role role) {
     if (worker.native || !step || !period_ms)
         return false;
     auto* native = new (std::nothrow) Native();
@@ -56,8 +56,10 @@ bool start(
     native->period = pdMS_TO_TICKS(period_ms);
     if (!native->period)
         native->period = 1;
-    if (xTaskCreate(run, "audio-capture", stack_bytes, native, tskIDLE_PRIORITY + 2, nullptr) !=
-        pdPASS) {
+    // An inference shares its priority with the main task, so a single core serves both in turn.
+    const bool capture = role == Role::capture;
+    if (xTaskCreate(run, capture ? "audio-capture" : "inference", stack_bytes, native,
+            tskIDLE_PRIORITY + (capture ? 2 : 1), nullptr) != pdPASS) {
         delete native;
         return false;
     }

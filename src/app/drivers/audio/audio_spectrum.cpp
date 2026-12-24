@@ -11,9 +11,8 @@
 /** @file audio_spectrum.cpp
  * @brief Hann-windowed radix-2 FFT with one transform per endpoint write.
  *
- * The FFT is esp-dsp's assembly kernel on the ESP32-S3 and P4 (USE_ESP_DSP), CMSIS-DSP on the
- * RP2350 and AmebaD (USE_CMSIS_DSP) and the portable transform below elsewhere; all work on
- * interleaved complex points.
+ * The FFT is the chip's DSP library or the portable transform, see fft.h; all work on interleaved
+ * complex points.
  *
  * The analyzer keeps the newest `fft_size` mono samples. When at least half a frame of new
  * samples has arrived at the end of a write, it transforms the newest frame once, so a slow
@@ -21,11 +20,8 @@
  * full scale (a full-scale sine reads -3 dB), like the level meter.
  */
 #include "drivers/audio/audio_spectrum.h"
+#include "drivers/audio/fft.h"
 #include "newmota/platform/platform.h"
-#include "newmota_features.h"
-#if USE_ESP_DSP || USE_CMSIS_DSP
-#include "newmota/platform/fft.h"
-#endif
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -47,12 +43,8 @@ constexpr std::size_t kPcm32Bytes = 4;
 constexpr float kScale16 = 1.0F / 32768.0F;
 constexpr float kScale32 = 1.0F / 2147483648.0F;
 constexpr double kTwoPi = 6.283185307179586;
-/** @brief The esp-dsp kernels load 64-bit pairs; 16 bytes also suits the vector unit. */
-constexpr std::size_t kBufferAlignment = 16;
-/** @brief Spare floats that let the buffers start on kBufferAlignment. */
-constexpr std::size_t kAlignmentSlack = kBufferAlignment / sizeof(float);
-/** @brief Twiddle floats per FFT point; CMSIS-DSP's tables are constants in flash. */
-constexpr std::size_t kTwiddleFloatsPerPoint = USE_CMSIS_DSP ? 0U : 1U;
+/** @brief Spare floats that let the buffers start on fft::kAlignment. */
+constexpr std::size_t kAlignmentSlack = fft::kAlignment / sizeof(float);
 /** @brief Nominal ISO third-octave centers; the exact ones are 1 kHz * 2^((i - 16) / 3). */
 constexpr std::array<std::uint32_t, kSpectrumMaximumBands> kNominalCenters{25, 31, 40, 50, 63, 80,
     100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600, 2000, 2500, 3150, 4000,
@@ -104,7 +96,7 @@ void clear_statistics(Analyzer& a) {
 bool allocate(Analyzer& a) {
     const auto n = a.size;
     // allocate_large() guarantees only the heap's own alignment, so align by hand.
-    const auto count = n * (4U + kTwiddleFloatsPerPoint) + kAlignmentSlack;
+    const auto count = n * (4U + fft::kTwiddleFloatsPerPoint) + kAlignmentSlack;
     auto* const floats = static_cast<float*>(platform::allocate_large(count * sizeof(float)));
     if (!floats)
         return false;
@@ -113,7 +105,7 @@ bool allocate(Analyzer& a) {
     a.memory.reset(floats);
     const auto address = reinterpret_cast<std::uintptr_t>(a.memory.get());
     a.ring = a.memory.get() +
-             (kBufferAlignment - address % kBufferAlignment) % kBufferAlignment / sizeof(float);
+             (fft::kAlignment - address % fft::kAlignment) % fft::kAlignment / sizeof(float);
     a.data = a.ring + n;
     a.window = a.data + 2U * n;
     a.twiddle = a.window + n;
@@ -125,15 +117,7 @@ bool allocate(Analyzer& a) {
         window_power += w * w;
         a.ring[i] = 0;
     }
-#if USE_ESP_DSP
-    platform::fft::prepare(a.twiddle, n);
-#elif !USE_CMSIS_DSP
-    for (std::size_t i = 0; i < n / 2U; ++i) {
-        const auto angle = kTwoPi * static_cast<double>(i) / static_cast<double>(n);
-        a.twiddle[2U * i] = static_cast<float>(std::cos(angle));
-        a.twiddle[2U * i + 1U] = static_cast<float>(std::sin(angle));
-    }
-#endif
+    fft::prepare(a.twiddle, n);
     // Parseval for a windowed frame: E[sum |X|^2] = n * sum(w^2) * mean_square.
     a.scale = static_cast<float>(1.0 / (static_cast<double>(n) * window_power));
     a.position = a.filled = a.since = 0;
@@ -160,44 +144,6 @@ void plan_bands(Analyzer& a) {
     }
 }
 
-/** @brief In-place FFT of the interleaved frame in `data`, in natural order. */
-void transform(Analyzer& a) {
-    const auto n = a.size;
-#if USE_ESP_DSP || USE_CMSIS_DSP
-    platform::fft::forward(a.data, a.twiddle, n);
-#else
-    auto* const d = a.data;
-    for (std::size_t i = 1, j = 0; i < n; ++i) {
-        auto bit = n >> 1U;
-        for (; j & bit; bit >>= 1U)
-            j ^= bit;
-        j ^= bit;
-        if (i < j) {
-            std::swap(d[2U * i], d[2U * j]);
-            std::swap(d[2U * i + 1U], d[2U * j + 1U]);
-        }
-    }
-    // Radix-2 decimation in time.
-    for (std::size_t length = 2; length <= n; length <<= 1U) {
-        const auto half = length / 2U;
-        const auto step = n / length;
-        for (std::size_t start = 0; start < n; start += length)
-            for (std::size_t k = 0; k < half; ++k) {
-                const auto wr = a.twiddle[2U * k * step];
-                const auto ws = a.twiddle[2U * k * step + 1U];
-                auto* const lo = d + 2U * (start + k);
-                auto* const hi = lo + 2U * half;
-                const auto tr = hi[0] * wr + hi[1] * ws;
-                const auto ti = hi[1] * wr - hi[0] * ws;
-                hi[0] = lo[0] - tr;
-                hi[1] = lo[1] - ti;
-                lo[0] += tr;
-                lo[1] += ti;
-            }
-    }
-#endif
-}
-
 void analyze_frame(Analyzer& a) {
     const auto n = a.size;
     float mean{};
@@ -209,7 +155,7 @@ void analyze_frame(Analyzer& a) {
         a.data[2U * i] = (a.ring[(a.position + i) & (n - 1U)] - mean) * a.window[i];
         a.data[2U * i + 1U] = 0;
     }
-    transform(a);
+    fft::forward(a.data, a.twiddle, n);
     const auto half = n / 2U;
     // One-sided power per bin: bins 1..n/2-1 stand for their negative-frequency twin too.
     const auto power = [&](std::size_t k) {

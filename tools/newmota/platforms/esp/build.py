@@ -856,7 +856,7 @@ ESP_H264_SOURCES = (
 )
 
 
-# esp-dsp's float radix-2 FFT for the spectrum analyzer: the C helpers, the bit-reversal
+# esp-dsp's float radix-2 FFT for the spectrum analyzer and TFL: the C helpers, the bit-reversal
 # tables, and the S3 (aes3) and P4 (arp4) kernels.
 ESP_DSP_SOURCES = (
     "common/misc/dsps_pwroftwo.cpp",
@@ -865,6 +865,11 @@ ESP_DSP_SOURCES = (
     "fft/float/dsps_fft2r_fc32_aes3_.S",
     "fft/float/dsps_bit_rev_lookup_fc32_aes3.S",
     "fft/float/dsps_fft2r_fc32_arp4.S",
+)
+# The ESP32's (ae32) kernel, which only TFL uses.
+ESP_DSP_ESP32_SOURCES = (
+    "fft/float/dsps_fft2r_fc32_ae32_.S",
+    "fft/float/dsps_fft2r_fc32_ae32.c",
 )
 
 
@@ -925,9 +930,12 @@ def native_requirements(
     if values.get("USE_DEEPSLEEP", False) or values.get("USE_BERRY_ULP", False):
         sources.append("platform/esp-idf/deep_sleep.cpp")
     if values.get("USE_ESP_DSP", False):
-        # esp-dsp's float radix-2 FFT; each target's assembly file builds empty on the other.
+        # esp-dsp's float radix-2 FFT; each target's assembly file builds empty on the others.
         sources.append("platform/esp-idf/fft.cpp")
-        sources.extend(f"third_party/esp_dsp/modules/{source}" for source in ESP_DSP_SOURCES)
+        names = ESP_DSP_SOURCES
+        if environment.sdk_target == "esp32":
+            names += ESP_DSP_ESP32_SOURCES
+        sources.extend(f"third_party/esp_dsp/modules/{source}" for source in names)
     if values.get("USE_BERRY_IMAGE", False):
         # JPEGDEC's colour conversion for the S3 and P4; builds empty on the other chips.
         sources.append("third_party/jpegdec/port/jpegdec_simd.S")

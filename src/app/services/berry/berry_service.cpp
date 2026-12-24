@@ -69,6 +69,9 @@
 #if USE_BERRY_AUDIO
 #include "services/berry/modules/audio/audio_module.h"
 #endif
+#if USE_BERRY_TF_LITE
+#include "services/berry/modules/tfl/tfl_module.h"
+#endif
 #if USE_CAMERA
 #include "services/berry/modules/cam/cam_module.h"
 #endif
@@ -123,6 +126,8 @@ namespace newmota {
 namespace {
 
 constexpr std::uint32_t kExecutionTimeoutMilliseconds = 4000;
+/** @brief Tasmota's BERRY_MAX_BYTES_SIZE_PSRAM; without PSRAM BE_BYTES_MAX_SIZE applies. */
+constexpr std::size_t kBytesLimitWithPsram = 1024U * 1024U;
 constexpr std::uint32_t kHalfTimerRange = 1U << 31;
 constexpr std::size_t kExpressionCapacity = 256;
 constexpr std::size_t kBerryConsoleSourceCapacity = NEWMOTA_WEB_REQUEST_BODY_SIZE;
@@ -387,6 +392,9 @@ BerryService::~BerryService() {
 #if USE_BERRY_AUDIO
         remove_audio_module();
 #endif
+#if USE_BERRY_TF_LITE
+        remove_tfl_module(vm_);
+#endif
 #if USE_CAMERA
         remove_cam_module();
 #endif
@@ -427,6 +435,8 @@ bool BerryService::initialize(CommandProcessor& commands, LightService* const li
     comp_set_named_gbl(vm_);
     comp_set_strict(vm_);
     psram_present = platform::memory_info().psram_available;
+    if (psram_present)
+        vm_->bytesmaxsize = kBytesLimitWithPsram;
     be_set_obs_hook(vm_, ObserveBerry);
     bool modules_ready = install_newmota_module(vm_, commands, time);
 #if USE_BERRY_UDP
@@ -523,6 +533,9 @@ bool BerryService::initialize(CommandProcessor& commands, LightService* const li
 #if USE_BERRY_AUDIO
         remove_audio_module();
 #endif
+#if USE_BERRY_TF_LITE
+        remove_tfl_module(vm_);
+#endif
 #if USE_CAMERA
         remove_cam_module();
 #endif
@@ -593,6 +606,9 @@ void BerryService::poll(const std::uint32_t now, const bool timer_tick) {
         return;
 #if USE_BERRY_WEBCLIENT
     poll_webclient_module();
+#endif
+#if USE_BERRY_TF_LITE
+    poll_tfl_module();
 #endif
     std::array<NewmotaPendingCallback, kNewmotaCallbackCapacity> due{};
     const auto count = snapshot_newmota_callbacks(now, timer_tick, due.data());

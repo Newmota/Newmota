@@ -62,6 +62,9 @@ be_extern_native_module(light);
 #if USE_BERRY_AUDIO
 be_extern_native_module(audio);
 #endif
+#if USE_BERRY_TF_LITE
+be_extern_native_module(TFL);
+#endif
 #if USE_MATTER
 be_extern_native_module(matter);
 #endif
@@ -145,6 +148,9 @@ BERRY_LOCAL const bntvmodule_t* const be_module_table[] = {
 #endif
 #if USE_BERRY_AUDIO
     &be_native_module(audio),
+#endif
+#if USE_BERRY_TF_LITE
+    &be_native_module(TFL),
 #endif
 #if USE_CAMERA
     &be_native_module(cam),

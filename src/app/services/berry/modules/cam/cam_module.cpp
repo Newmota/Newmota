@@ -35,6 +35,7 @@
 extern "C" {
 #include "berry.h"
 #include "be_exec.h"
+#include "be_vm.h"
 }
 
 #include <algorithm>
@@ -462,7 +463,7 @@ void push_frame(bvm* vm, void* opaque) {
 /**
  * @brief `cam.get_image()` copies the newest JPEG frame into bytes, or returns nil.
  *
- * Raises value_error for a frame above BE_BYTES_MAX_SIZE instead of returning a cut JPEG.
+ * Raises value_error for a frame above the VM's bytes limit instead of returning a cut JPEG.
  * With USE_BERRY_IMAGE, `cam.get_image(img [, format])` stores the JPEG in the `img`, or
  * decodes it there, and returns true, or false without a frame; the frame is held only while
  * it is copied or decoded.
@@ -491,7 +492,7 @@ int GetImage(bvm* vm) {
     if (!platform::camera::take(frame, 0U, kImageTimeoutMs))
         be_return_nil(vm);
     // be_pushbytes() would silently cut a larger frame to the bytes limit.
-    if (frame.size > BE_BYTES_MAX_SIZE) {
+    if (frame.size > vm->bytesmaxsize) {
         platform::camera::give(frame);
         be_raise(vm, "value_error", "camera frame exceeds the Berry bytes limit");
     }

@@ -90,7 +90,7 @@ add_executable(newmota ${NEWMOTA_SOURCES})
 # diagnostic builds. Normal firmware uses the standard USB connection wait.
 set(pico_stdio_usb_connect_wait_timeout_ms 250)
 
-# Newmota uses no scratch-memory code and core 1 is unused, so the core-0 stack
+# Newmota uses no scratch-memory code and core 1 has no stack there, so the core-0 stack
 # ends at the top of the two 4 KiB scratch banks. They follow regular SRAM
 # directly, so a stack above 8 KiB takes the rest from the top of SRAM.
 if(NEWMOTA_PICO_RP2040)
@@ -174,6 +174,13 @@ if(NEWMOTA_USE_CMSIS_DSP)
     "${NEWMOTA_ROOT}/src/third_party/cmsis_dsp/Include"
     "${NEWMOTA_ROOT}/src/third_party/cmsis_dsp/PrivateInclude"
   )
+endif()
+if(NEWMOTA_USE_BERRY_TF_LITE)
+  include("${NEWMOTA_ROOT}/src/platform/tflite_micro.cmake")
+  newmota_use_tflite_micro(newmota cmsis_nn)
+  # Core 1 never allocates. The SDK's heap mutex, on by default with pico_multicore, would make an
+  # interrupt that allocates wait for the code it interrupted.
+  target_compile_definitions(newmota PRIVATE PICO_USE_MALLOC_MUTEX=0)
 endif()
 target_compile_features(newmota PRIVATE cxx_std_17)
 if(NEWMOTA_USE_CRYPTO)

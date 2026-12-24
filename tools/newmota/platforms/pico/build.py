@@ -459,6 +459,9 @@ def native_requirements(
         sdk_requirements.append("hardware_adc")
     if values.get("USE_I2S", False):
         sdk_requirements.extend(("hardware_pio", "hardware_dma", "hardware_clocks", "hardware_irq"))
+    if values.get("USE_BERRY_TF_LITE", False):
+        # The inference runs on core 1.
+        sdk_requirements.extend(("pico_flash", "pico_multicore"))
     if values.get("USE_CMSIS_DSP", False):
         # CMSIS-DSP takes its compiler intrinsics from the SDK's CMSIS-Core headers.
         sdk_requirements.append("cmsis_core_headers")

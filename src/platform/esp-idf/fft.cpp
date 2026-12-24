@@ -1,5 +1,5 @@
 /*
-  fft.cpp - esp-dsp complex FFT on the ESP32-S3 and P4 for Newmota
+  fft.cpp - esp-dsp complex FFT on the ESP32, S3 and P4 for Newmota
 
   Copyright (C) 2026 Christian Baars and Newmota contributors
 
@@ -22,8 +22,8 @@ extern "C" {
 #include "dsps_fft2r.h"
 }
 
-#if !CONFIG_IDF_TARGET_ESP32S3 && !CONFIG_IDF_TARGET_ESP32P4
-#error "USE_ESP_DSP is derived for the ESP32-S3 and P4 only"
+#if !CONFIG_IDF_TARGET_ESP32 && !CONFIG_IDF_TARGET_ESP32S3 && !CONFIG_IDF_TARGET_ESP32P4
+#error "USE_ESP_DSP is derived for the ESP32, S3 and P4 only"
 #endif
 
 namespace newmota::platform::fft {
@@ -37,7 +37,9 @@ void forward(float* const data, const float* const twiddle, const std::size_t n)
     const int points = static_cast<int>(n);
     // The kernels only read the table; their prototypes lack the const.
     auto* const table = const_cast<float*>(twiddle);
-#if CONFIG_IDF_TARGET_ESP32S3
+#if CONFIG_IDF_TARGET_ESP32
+    (void)dsps_fft2r_fc32_ae32_(data, points, table);
+#elif CONFIG_IDF_TARGET_ESP32S3
     (void)dsps_fft2r_fc32_aes3_(data, points, table);
 #else
     (void)dsps_fft2r_fc32_arp4_(data, points, table);

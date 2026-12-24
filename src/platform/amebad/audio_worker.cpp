@@ -45,8 +45,8 @@ void run(void* context) {
 }
 } // namespace
 
-bool start(
-    Worker& worker, Step step, void* context, std::size_t stack_bytes, std::uint32_t period_ms) {
+bool start(Worker& worker, Step step, void* context, std::size_t stack_bytes,
+    std::uint32_t period_ms, Role) {
     if (worker.native || !step || !period_ms)
         return false;
     auto* native = new (std::nothrow) Native();

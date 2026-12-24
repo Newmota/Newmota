@@ -14,6 +14,7 @@ tools/
   format_cpp.py             Pinned C/C++ formatting for first-party sources
   p256_comb_table.py        Generates or checks the ESP MPI P-256 generator comb table
   tests/                    Host tests and generated-header fixtures
+  tfl_train/                Trains word models for the Berry module TFL from WAV files
   newmota/
     __main__.py             Argument parsing and lazy command dispatch
     model.py                Repository paths, immutable data, build adapter contract

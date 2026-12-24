@@ -40,7 +40,7 @@ BT.601 luma, where Tasmota averages the channels.
 | `img()` | An empty image; the buffer comes with the first data |
 | `from_jpg(jpeg [, format])` | Without a format, or with `img.JPEG`, stores the JPEG and reads its size from the frame header. With a raw format, decodes it; only baseline JPEG decodes |
 | `from_buffer(data, width, height, format)` | Copies raw pixels; the length must be `width * height` times the bytes per pixel. With `img.JPEG`, copies the bytes with the given size |
-| `get_buffer([descriptor])` | Copies the whole image into `bytes`, raising `value_error` above the 32 KiB `bytes` limit, or samples a region of interest (below) |
+| `get_buffer([descriptor])` | Copies the whole image into `bytes`, raising `value_error` above the 1 MiB `bytes` limit, or samples a region of interest (below) |
 | `convert_to(format)` | Converts in place. JPEG decodes into the raw format; raw formats convert pixel by pixel. The same format does nothing; `img.JPEG` raises, as there is no encoder |
 | `info()` | `buf_addr`, `size`, `width`, `height`, `bpp` (0 for JPEG) and `format` |
 
@@ -70,7 +70,7 @@ end
 Output pixel (x, y) takes source pixel
 (`x * scale_x + y * shear_y + translation_x`, `x * shear_x + y * scale_y + translation_y`),
 truncated, with the field names as Tasmota has them. Samples outside the image are 0, where
-Tasmota reads past the buffer. The region must fit the 32 KiB `bytes` limit and the image
+Tasmota reads past the buffer. The region must fit the 1 MiB `bytes` limit and the image
 must be raw.
 
 ## Camera
@@ -83,7 +83,7 @@ within 2 s. See the [camera](../../../../drivers/camera/README.md#berry).
 
 A two-channel [`pixmat`](../pixmat/README.md) holds big-endian RGB565, so it can wrap an
 `img.RGB565` image without a copy, and `display.blit()` sends it to a color panel. Mapped `bytes`
-have no 32 KiB limit; `introspect.toptr()` turns the address into the pointer that `bytes()` needs:
+have no size limit; `introspect.toptr()` turns the address into the pointer that `bytes()` needs:
 
 ```berry
 import introspect

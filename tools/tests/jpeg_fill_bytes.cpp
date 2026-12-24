@@ -47,7 +47,7 @@ std::vector<std::uint8_t> make_jpeg(const std::size_t fill) {
     jpeg.insert(jpeg.end(), 128, 0);
     jpeg.insert(jpeg.end(), fill, 0xff);
     add({0xff, 0xda, 0, 8, 1, 1, 0x00, 0, 63, 0}); // SOS
-    add({0x50, 0x06, 0xff, 0xd9}); // DC +40, then -60, and EOI
+    add({0x50, 0x06, 0xff, 0xd9});                 // DC +40, then -60, and EOI
     return jpeg;
 }
 

@@ -205,6 +205,23 @@ then scaled by `I2SGain`. The phase carries over, so a pitch change does not cli
 heard after the queued PCM, a constant delay of about 0.1 s, so the rhythm of Berry timers is kept.
 One tone session exists at a time; a second start reports `Busy`.
 
+## Samples for Berry
+
+The endpoint named `berry` hands raw microphone samples to a script:
+
+```berry
+import audio
+var s = audio.Session({'source': 'microphone', 'sink': 'custom', 'codec': 'none', 'location': 'berry'})
+s.start()
+s.status()     # also has the 'rate', 'channels' and 'bits' of the samples
+s.read()       # bytes with the samples since the last call, or nil
+```
+
+16-bit samples get the `Gain` of `I2SConfig`, as an encoder's do. Call `read()` at least every
+100 ms: 8 KiB wait for it, 256 ms of 16 kHz mono, and later the session ends with `Overrun`. One
+such session exists at a time; a second start reports `Busy`.
+[`examples/tfl/wavrec.be`](../../../../examples/tfl/wavrec.be) writes WAV files with it.
+
 ## Level meter and histogram
 
 The level meter registers a native endpoint named `level`. It consumes raw microphone PCM
@@ -237,11 +254,11 @@ is rejected. Offset and alarm settings are volatile.
 The spectrum analyzer registers a second native endpoint, `spectrum`, started by
 Berry `audio.spectrum.start()` on the `I2SConfig Rx.*` profile. It excludes the level meter, recording,
 and streaming while it holds the input. The analyzer is a Hann-windowed radix-2 FFT in
-single-precision float. On the ESP32-S3 and P4 it runs on the vendored
-[esp-dsp](../../../third_party/esp_dsp/README.md)'s assembly kernels for their vector units,
+single-precision float. On the ESP32-S3 and P4, and on an ESP32 with `USE_BERRY_TF_LITE`, it runs on the vendored
+[esp-dsp](../../../third_party/esp_dsp/README.md)'s assembly kernels for their vector unit or FPU,
 and on the RP2350 and AmebaD on the vendored
 [CMSIS-DSP](../../../third_party/cmsis_dsp/README.md); every other chip uses the portable
-transform in `audio_spectrum.cpp`. The choice is made at build time, and all give the same bins.
+transform in `fft.h`. The choice is made at build time, and all give the same bins.
 
 - **Frame:** 50 % overlap; the FFT size is the smallest of 512, 1024, or 2048 points whose
   bin width is at most 16 Hz (1024 points at 16 kHz). Heap use is 20 KiB at 1024 points and

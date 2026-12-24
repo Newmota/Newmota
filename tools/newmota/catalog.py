@@ -1173,6 +1173,7 @@ MAKE_TARGETS = {
     "test",
     "test-crypto",
     "test-host",
+    "test-tfl",
     "update",
     "validate-catalog",
 }

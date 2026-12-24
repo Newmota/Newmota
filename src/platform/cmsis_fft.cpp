@@ -1,5 +1,5 @@
 /*
-  cmsis_fft.cpp - CMSIS-DSP complex FFT on the RP2350 and AmebaD for Newmota
+  cmsis_fft.cpp - CMSIS-DSP complex FFT on Cortex-M33 chips for Newmota
 
   Copyright (C) 2026 Christian Baars and Newmota contributors
 
@@ -11,15 +11,23 @@
 /** @file cmsis_fft.cpp
  * @brief Runs CMSIS-DSP's mixed-radix float FFT from its constant tables.
  *
- * Only the three sizes the spectrum analyzer uses are referenced, so the linker drops the
- * library's other tables.
+ * Only the sizes the spectrum analyzer and the TFL features use are referenced, so the linker
+ * drops the library's other tables.
  */
 #include "newmota/platform/fft.h"
+
+#include "newmota_features.h"
 
 #include "arm_const_structs.h"
 
 namespace newmota::platform::fft {
 void forward(float* const data, const float* const, const std::size_t n) {
+#if USE_BERRY_TF_LITE
+    if (n < 512U) {
+        arm_cfft_f32(n == 128U ? &arm_cfft_sR_f32_len128 : &arm_cfft_sR_f32_len256, data, 0, 1);
+        return;
+    }
+#endif
     const auto& instance = n == 512U    ? arm_cfft_sR_f32_len512
                            : n == 1024U ? arm_cfft_sR_f32_len1024
                                         : arm_cfft_sR_f32_len2048;

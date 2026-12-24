@@ -20,8 +20,9 @@ Python wrapper and the build files.
 | Consumer | Uses |
 | --- | --- |
 | The [spectrum analyzer](../../app/drivers/audio/README.md#spectrum-analyzer) with `USE_BERRY_AUDIO` on the RP2350 and AmebaD | `arm_cfft_f32` through `src/platform/cmsis_fft.cpp`, with the constant 512, 1024 and 2048 point tables |
+| The microphone features of `USE_BERRY_TF_LITE` on the RP2350 | The same, and the 128 and 256 point tables |
 
-The spectrum analyzer derives `USE_CMSIS_DSP` on these Cortex-M33 targets, which compiles
+Both derive `USE_CMSIS_DSP` on these Cortex-M33 targets, which compiles
 `CMSIS_DSP_SOURCES` (`tools/newmota/features.py`). `cmsis_compiler.h` comes from each SDK's
 CMSIS-Core headers.
 

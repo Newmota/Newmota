@@ -187,6 +187,9 @@
 #if USE_BERRY_DRIVERS
 #include "services/berry/modules/newmota/drivers.h"
 #endif
+#if USE_BERRY_TF_LITE
+#include "services/berry/modules/tfl/tfl_session.h"
+#endif
 #endif
 
 #if USE_I2C
@@ -500,6 +503,9 @@ void ShutdownNetworkForDeepSleep(void*) {
 #endif
 #if USE_I2S
     audio::stop_all();
+#endif
+#if USE_BERRY_TF_LITE
+    tfl::end();
 #endif
 #if USE_MQTT
     if (mqtt_runtime_enabled && mqtt_runtime != nullptr) {

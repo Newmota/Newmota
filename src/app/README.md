@@ -117,6 +117,8 @@ The global [`webclient` class](services/berry/modules/webclient/README.md) makes
 from Berry and can stream responses to LittleFS. Supported builds also offer CA-validated or certificate-pinned HTTPS.
 Optional `USE_BERRY_IMAGE` adds Tasmota's global [`img` class](services/berry/modules/img/README.md):
 one image in a kept native buffer, JPEG decoding, format conversion and regions of interest.
+Optional `USE_BERRY_TF_LITE` adds Tasmota's [`TFL` module](services/berry/modules/tfl/README.md):
+TensorFlow Lite models on data from a script or on the microphone.
 Optional `USE_GLOBAL_TEMPERATURE` owns canonical automatic observations independently of
 sensor presentation. `USE_POWER_FORCE_OFF` provides the reusable source forced-output
 operation. Optional `USE_POWER_TARGETS` adds explicit logical endpoint-mask force,

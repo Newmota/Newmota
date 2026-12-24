@@ -62,7 +62,7 @@ ifneq ($(strip $(SDK_PYTHON)),)
 export NEWMOTA_SETUP_PYTHON := $(SDK_PYTHON)
 endif
 
-.PHONY: setup sdk-check sdk-checkout sdk-fetch list config validate-catalog build test test-host test-crypto all clangd format-cpp format-check-cpp probe backup flash flash-monitor update flash-only flash-only-monitor monitor clean help $(ENV_TARGETS) $(BOARD_ONLY_TARGETS)
+.PHONY: setup sdk-check sdk-checkout sdk-fetch list config validate-catalog build test test-host test-crypto test-tfl all clangd format-cpp format-check-cpp probe backup flash flash-monitor update flash-only flash-only-monitor monitor clean help $(ENV_TARGETS) $(BOARD_ONLY_TARGETS)
 
 # Python environment and ESP-IDF sources (the catalog reads ESP chip data from them);
 # PLATFORM or ENV also installs that platform's SDKs and toolchains.
@@ -109,6 +109,11 @@ HOST_APP_INC := -Isrc/app -Isrc/app/include -Isrc/platform/include
 COREMQTT := src/third_party/coremqtt/v2.3.1
 JPEGDEC := src/third_party/jpegdec
 HOST_JPEGDEC_INC := -isystem $(JPEGDEC)/src -isystem $(JPEGDEC)/port/arduino
+TFLM := src/third_party/tflite_micro
+TFLM_SRC = $(shell find $(TFLM)/tensorflow $(TFLM)/signal -name '*.cc' ! -path '*/esp_nn/*' ! -path '*/cmsis_nn/*')
+HOST_TFLM_FLAGS := -DTF_LITE_STATIC_MEMORY -DTF_LITE_DISABLE_X86_NEON \
+	-DFLATBUFFERS_LOCALE_INDEPENDENT=0 -DFLATBUFFERS_PREFER_PRINTF=1 \
+	-isystem $(TFLM) -isystem $(TFLM)/third_party/flatbuffers/include
 # The ESP firmware's LittleFS configuration; it is the strictest, as it compiles out malloc.
 HOST_LFS_DEFS := -DLFS_MULTIVERSION -DLFS_NO_DEBUG -DLFS_NO_ERROR -DLFS_NO_MALLOC -DLFS_NO_WARN
 host_test = $(HOST_CXX) $(HOST_TEST_FLAGS) $(2) -o build/host/$(1)-test && build/host/$(1)-test
@@ -146,6 +151,24 @@ test-host:
 	@$(HOST_CXX) -std=c++17 -w $(HOST_JPEGDEC_INC) -c $(JPEGDEC)/src/JPEGDEC.cpp -o build/host/jpegdec.o
 	@$(call host_test,jpeg-fill-bytes,$(HOST_JPEGDEC_INC) tools/tests/jpeg_fill_bytes.cpp build/host/jpegdec.o)
 	@PYTHONPATH=tools $(PYTHON) -m unittest discover -s tools/tests -p 'test_*.py'
+
+# Opt-in TFL checks; run after changing the TFL module or importing TensorFlow Lite Micro. A failure
+# would only show as worse recognition or a crash while loading a model. tfl-features compares the
+# speech features with Edge Impulse's. tfl-stream covers the order and overlap of the microphone's
+# slices. tfl-model guards the arena class that keeps TensorFlow Lite Micro from crashing in a small
+# arena; the interpreter compiles once, about 20 s.
+test-tfl:
+	@mkdir -p build/host
+	@$(call host_test,tfl-features,-fsanitize=address$(COMMA)undefined -fno-omit-frame-pointer $(HOST_APP_INC) -Itools/tests/hardware src/app/services/berry/modules/tfl/feature_extractor.cpp tools/tests/tfl_features.cpp)
+	@$(call host_test,tfl-stream,-fsanitize=address$(COMMA)undefined -fno-omit-frame-pointer $(HOST_APP_INC) tools/tests/tfl_stream.cpp)
+	@$(MAKE) --no-print-directory build/host/tflite_micro.a
+	@$(call host_test,tfl-model,-fsanitize=address$(COMMA)undefined -fno-omit-frame-pointer $(HOST_APP_INC) $(HOST_TFLM_FLAGS) src/app/services/berry/modules/tfl/tfl_model.cpp tools/tests/tfl_model.cpp build/host/tflite_micro.a) tools/tests/tfl_sine.tflite
+
+build/host/tflite_micro.a: $(TFLM)/README.md
+	@mkdir -p build/host/tflite_micro
+	@cd build/host/tflite_micro && $(HOST_CXX) -std=c++17 -O1 -w -fno-exceptions -fno-rtti -c \
+		$(subst -isystem ,-isystem $(CURDIR)/,$(HOST_TFLM_FLAGS)) $(addprefix $(CURDIR)/,$(TFLM_SRC))
+	@$(AR) rcs $@ build/host/tflite_micro/*.o
 
 # Opt-in BearSSL checks; run after changing the crypto import or its extensions.
 test-crypto:
@@ -331,6 +354,7 @@ help:
 	@echo "  make test                          # build the fast checked-in test matrix"
 	@echo "  make test-host                     # run the small host-side safety tests"
 	@echo "  make test-crypto                   # run opt-in BearSSL checks"
+	@echo "  make test-tfl                      # run opt-in TensorFlow Lite checks"
 	@echo "  make all                           # build every checked-in environment"
 	@echo "  make all JOBS=<n>                  # override the all-core default"
 	@echo "  make clangd ENV=<environment>      # index one real cross-compiled target"

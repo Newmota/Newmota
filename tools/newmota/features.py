@@ -233,6 +233,7 @@ SDK_MISSING_FEATURES: dict[str, dict[str, str]] = {
         "USE_SDCARD": "the BDK chips have no SD card adapter",
         "USE_BLE": "the BDK chips have no BLE adapter",
         "USE_MATTER_BRIDGE": "the BDK chips have no Matter bridge",
+        "USE_BERRY_TF_LITE": "the BDK chips have no worker task for the inference",
     },
 }
 
@@ -296,9 +297,10 @@ class FeatureSpec:
 # Platforms whose HTTPS key, certificate and server (platform/web_tls_socket.cpp) run on BearSSL.
 # AmebaD and Pico keep the SDK's mbedTLS for them.
 WEB_TLS_BEARSSL_PLATFORMS = ("esp", "beken", "bouffalo")
-# ESP targets whose vector units esp-dsp's assembly kernels drive for Newmota.
+# ESP targets whose vector units esp-dsp's assembly kernels drive for Newmota. The ESP32's FPU
+# kernel serves TFL's features only.
 ESP_DSP_TARGETS = ("esp32s3", "esp32p4")
-# Cortex-M33 SDK targets whose spectrum FFT runs on CMSIS-DSP.
+# Cortex-M33 SDK targets whose FFT runs on CMSIS-DSP.
 CMSIS_DSP_TARGETS = ("rp2350-arm-s", "rtl8721d")
 # CMSIS-DSP's float complex FFT with its bit reversal and constant tables.
 CMSIS_DSP_SOURCES = (
@@ -1148,6 +1150,17 @@ OPTIONAL_FEATURES = {
         dependencies=("USE_BERRY",),
         platforms=("esp", "beken"),
     ),
+    # Tasmota's TFL module: TensorFlow Lite models on data from Berry, or on the microphone with
+    # USE_I2S. The interpreter's sources depend on the chip; _requirements() adds them.
+    "USE_BERRY_TF_LITE": FeatureSpec(
+        (
+            "app/services/berry/modules/tfl/tfl_model.cpp",
+            "app/services/berry/modules/tfl/tfl_module.cpp",
+            "app/services/berry/modules/tfl/tfl_session.cpp",
+        ),
+        dependencies=("USE_BERRY",),
+        platforms=("esp", "beken", "pico"),
+    ),
     # Full-sensor stills past the ISP's 1920x1080, converted in software.
     "USE_CSI_STILL": FeatureSpec(
         ("platform/esp-idf/camera_csi_still.cpp",),
@@ -1908,6 +1921,14 @@ def _requirements(
         from newmota.audio import codec_sources
 
         sources.extend(codec_sources(values))
+    if values["USE_BERRY_TF_LITE"]:
+        from newmota.tflite import tflite_sources
+
+        sources.extend(tflite_sources(environment))
+        if values["USE_I2S"]:
+            sources.append("app/services/berry/modules/tfl/feature_extractor.cpp")
+        else:
+            sources.append(f"platform/{platform}/audio_worker.cpp")
     if values["USE_CMSIS_DSP"]:
         sources.append("platform/cmsis_fft.cpp")
         sources.extend(f"third_party/cmsis_dsp/Source/{source}" for source in CMSIS_DSP_SOURCES)
@@ -2303,6 +2324,12 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
         raise BuildError("USE_WEBCAM and USE_CSI_WEBCAM exclude each other: one camera per device")
     if values["USE_MATTER"] and environment.chip == "rp2040":
         raise BuildError(f"USE_MATTER requires hardware entropy; {environment.name} has none")
+    if values["USE_BERRY_TF_LITE"] and environment.chip == "rp2040":
+        raise BuildError("USE_BERRY_TF_LITE requires the RP2350's Cortex-M33 on this family")
+    if values["USE_BERRY_TF_LITE"] and environment.chip == "esp32s31":
+        raise BuildError(
+            "USE_BERRY_TF_LITE is deferred on the ESP32-S31: a very new, untested chip"
+        )
     for name, spec in OPTIONAL_FEATURES.items():
         if values[name] and (
             environment.role not in spec.roles or environment.platform not in spec.platforms
@@ -2319,16 +2346,16 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
     values["USE_SENSORS"] = any(
         values[name] and spec.sensor is not None for name, spec in OPTIONAL_FEATURES.items()
     )
-    # The spectrum FFT runs on esp-dsp's kernels on the S3 and P4; derived, never selected.
-    values["USE_ESP_DSP"] = (
-        values["USE_BERRY_AUDIO"]
-        and environment.platform == "esp"
-        and environment.sdk_target in ESP_DSP_TARGETS
+    # The FFT of the spectrum and of TFL's features runs on esp-dsp's kernels on the S3 and P4, and
+    # with TFL on the ESP32; derived, never selected.
+    tfl_features = values["USE_BERRY_TF_LITE"] and values["USE_I2S"]
+    fft = values["USE_BERRY_AUDIO"] or tfl_features
+    values["USE_ESP_DSP"] = environment.platform == "esp" and (
+        (fft and environment.sdk_target in ESP_DSP_TARGETS)
+        or (tfl_features and environment.sdk_target == "esp32")
     )
     # And on CMSIS-DSP on the RP2350 and AmebaD; derived, never selected.
-    values["USE_CMSIS_DSP"] = (
-        values["USE_BERRY_AUDIO"] and environment.sdk_target in CMSIS_DSP_TARGETS
-    )
+    values["USE_CMSIS_DSP"] = fft and environment.sdk_target in CMSIS_DSP_TARGETS
     # Energy command paths that only some drivers can serve; derived, never selected directly.
     values["USE_ENERGY_REGISTERS"] = values["USE_ENERGY"] and any(
         values[name] for name in ENERGY_REGISTER_DRIVERS
