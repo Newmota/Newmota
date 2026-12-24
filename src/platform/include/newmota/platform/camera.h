@@ -11,6 +11,8 @@
 /** @file camera.h
  * @brief Owns the DVP controller, its XCLK and a ring of JPEG frame buffers in PSRAM.
  *
+ * HREF and VSYNC are active high.
+ *
  * Sensor configuration is not part of this boundary: the application starts the clock,
  * lets the sensor driver configure the sensor over I2C, then starts capture. Capture and
  * the stream endpoint run on native tasks; every other call belongs to the application task.
@@ -80,6 +82,14 @@ struct Statistics final {
  * @return unsupported_format when the chip cannot make JPEG frames from the sensor's format.
  */
 [[nodiscard]] Result start(const Mode& mode);
+
+/**
+ * @brief Sets the quality of the JPEGs the chip makes from a yuyv sensor, from the next frame on.
+ *
+ * A chip that only takes finished JPEGs ignores it. A new start() forgets it.
+ * @param quality 4 to 63 on the OV2640's scale; lower is better.
+ */
+void set_quality(std::uint8_t quality);
 
 /**
  * @brief Stops capture, the controller and XCLK.

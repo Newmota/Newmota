@@ -169,6 +169,9 @@ Result start(const Mode& mode) {
     return Result::success;
 }
 
+/** @brief The sensor makes the JPEGs. */
+void set_quality(std::uint8_t) {}
+
 void stop() {
     delete_controller();
     if (state.clock) {

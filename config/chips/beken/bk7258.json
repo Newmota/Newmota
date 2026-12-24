@@ -3,6 +3,7 @@
   "sdk": "armino",
   "capability_overrides": {
     "wifi": true,
-    "ble": true
+    "ble": true,
+    "camera-dvp": true
   }
 }

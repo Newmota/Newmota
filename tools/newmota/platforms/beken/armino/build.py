@@ -453,6 +453,9 @@ def native_requirements(
     ble = values.get("USE_BLE", False)
     if ble:
         sources.append("platform/beken/armino/ble.cpp")
+    webcam = values.get("USE_WEBCAM", False)
+    if webcam:
+        sources.append("platform/beken/armino/camera.cpp")
     if values.get("USE_WEB", False):
         sources.append("platform/beken/web.cpp")
     if ble or values.get("USE_WEB", False):
@@ -471,6 +474,9 @@ def native_requirements(
         "CONFIG_BLE",
     )
     settings |= dict.fromkeys(ble_settings, "y" if ble else "n")
+    # The camera's line buffer and the JPEG encoder.
+    webcam_settings = ("CONFIG_YUV_BUF", "CONFIG_JPEGENC_HW")
+    settings |= dict.fromkeys(webcam_settings, "y" if webcam else "n")
     return tuple(sources), (), settings
 
 

@@ -2,9 +2,10 @@
 
 Two optional features capture camera frames; they exclude each other.
 
-- `USE_WEBCAM` reads a parallel (DVP) sensor that encodes JPEG itself. It needs an ESP chip
-  with a DVP camera controller (`camera-dvp` capability: ESP32-S3, ESP32-P4, ESP32-S31) and
-  selects `USE_BERRY`, `USE_I2C`, and `USE_WIFI`.
+- `USE_WEBCAM` reads a parallel (DVP) sensor. It needs a chip with a DVP camera controller
+  (`camera-dvp` capability) and selects `USE_BERRY`, `USE_I2C`, and `USE_WIFI`. On ESP chips
+  (ESP32-S3, ESP32-P4, ESP32-S31) the sensor encodes JPEG itself; on
+  [BK7258](#dvp-on-the-bk7258) it sends YUV and the chip encodes.
 - `USE_CSI_WEBCAM` reads a MIPI-CSI sensor on the ESP32-P4 through its ISP, JPEG and H.264
   hardware; see [MIPI-CSI on the ESP32-P4](#mipi-csi-on-the-esp32-p4). It selects
   `USE_BERRY` and `USE_I2C`.
@@ -13,9 +14,9 @@ Both need a board that declares PSRAM, because the frame buffers live there. The
 contains no sensor drivers. A sensor is a Berry file that configures the chip over I2C; the
 native side owns the clock or PHY supply, the capture controller, the frame buffers, the
 encoders, and the network endpoints. The sensor files are in
-[`berry/drivers/camera/`](../../../../berry/drivers/camera/): `ov2640.be` (DVP),
-`ov5647.be`, `imx219.be` and `ov02c10.be` (CSI). The OV02C10 reads RAW10 without binning,
-up to 1920x1080, at a fixed exposure near the frame length: neither its automatic exposure nor
+[`berry/drivers/camera/`](../../../../berry/drivers/camera/): `ov2640.be` (DVP,
+JPEG), `gc2145.be` (DVP, YUV), `ov5647.be`, `imx219.be` and `ov02c10.be` (CSI). The OV02C10
+reads RAW10 without binning, up to 1920x1080, at a fixed exposure near the frame length: neither its automatic exposure nor
 gain is qualified, and there is no ISP tuning for it yet.
 
 ## DVP pins
@@ -34,6 +35,26 @@ SIOD and SIOC become the first I2C bus that has no `I2C SCL`/`I2C SDA` pins, so 
 the sensor with `newmota.wire_scan()` like any other I2C device. PWDN is held high (powered
 down) until the camera starts; RESET is pulsed low at each start. The ESP32-S3-EYE template is
 in the [template guide](../../../../TEMPLATE.md#esp-idf-esp32-s3-eye-camera).
+
+## DVP on the BK7258
+
+The camera is built but not tested on hardware yet. It differs from the ESP chips:
+
+- The DVP port has fixed pads, and the camera does not start with a Template that names others:
+  XCLK 27, PCLK 29, HREF 30, VSYNC 31 and DATA1 … DATA8 on 32 … 39. HREF and VSYNC are active high.
+- The sensor sends YUV 4:2:2 (`yuv`), so `ov2640.be` does not work here. Width and height are
+  multiples of 8, up to 2040. The sensor clock divides 480 MHz by a whole number up to 32.
+- `WcQuality` sets the size range the hardware encoder aims at, from the next frame on: 20 to
+  35 KiB for VGA at the default 12, in proportion to the pixels and inversely to the value.
+- Three frame buffers of half a byte per pixel are in PSRAM: 152 KiB each at VGA, 452 KiB at
+  1280x720. The encoder's line buffer, 32 bytes per pixel of width, is in internal RAM.
+- There is no stream server on port 81 yet: `WcStream 1` is stored, but the log reports that the
+  server is not available, and Home shows no card. Pictures come from `cam.get_image()`.
+
+`gc2145.be` has `WcResolution` 9 (480x320), 10 (VGA) and 13 (1280x720). It needs no PWDN or RESET
+pin: it resets the sensor by register and puts it into standby when the camera stops. It ignores
+`WcAWBGain`, `WcWBMode`, `WcAECDSP`, `WcAECValue`, `WcAGC`, `WcAGCGain`, `WcGainCeiling`,
+`WcWPC`, `WcDCW` and `WcBPC`.
 
 ## Start-up
 
@@ -98,7 +119,7 @@ at every start. Changing one while streaming applies it at once.
 | `WcGammaCorrect`, `WcLensCorrect`, `WcWPC`, `WcBPC`, `WcDCW`, `WcColorbar` | `0`/`1` | DSP corrections and test pattern |
 | `WcQuality` | `4`…`63` | JPEG quality scale, lower is better; default 12 |
 
-Frame buffers hold a quarter byte per pixel (at least 32 KiB): 76 KiB at VGA, 480 KiB at UXGA,
+On ESP chips, frame buffers hold a quarter byte per pixel (at least 32 KiB): 76 KiB at VGA, 480 KiB at UXGA,
 three of them plus the controller's spare in PSRAM. A frame that does not fit is counted in
 `JpegFail`; raise `WcQuality` or lower the resolution.
 
@@ -136,7 +157,7 @@ A sensor class provides:
 | `set(key, value)` | Apply one setting; return `false` for an unsupported key |
 | `width`, `height`, `name` | Set by `start` for the active mode |
 | `xclk` | Optional sensor clock in Hz; default 20 MHz |
-| `yuv` | DVP, optional: `true` when the sensor sends YUV 4:2:2 (`Y0 U Y1 V`) instead of JPEG. ESP chips refuse it: `chip cannot use the sensor's frame format` |
+| `yuv` | DVP, optional: `true` when the sensor sends YUV 4:2:2 (`Y0 U Y1 V`) instead of JPEG. BK7258 needs it, ESP chips refuse it; the other format fails with `chip cannot use the sensor's frame format`. The chip then applies `WcQuality`, not the sensor |
 
 Register helpers avoid nested Berry lists for large tables:
 

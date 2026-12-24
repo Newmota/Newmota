@@ -226,7 +226,6 @@ SDK_MISSING_FEATURES: dict[str, dict[str, str]] = {
         "USE_WIFI_WPA3_BEARSSL": "BK7258's supplicant runs in the SDK's CP image",
         "USE_WS2812": "BK7258 has no LED strip adapter yet",
         "USE_DISPLAY_QSPI": "BK7258 has no QSPI display adapter yet",
-        "USE_WEBCAM": "BK7258 has no camera adapter yet",
         "USE_BERRY_IMAGE": "BK7258 has no build of the JPEG decoder yet",
         "USE_ETHERNET": "BK7258 has no Ethernet adapter yet",
     },
@@ -1115,7 +1114,7 @@ OPTIONAL_FEATURES = {
             "app/core/storage/driver_settings_file.cpp",
         ),
         dependencies=("USE_BERRY", "USE_I2C", "USE_WIFI"),
-        platforms=("esp",),
+        platforms=("esp", "beken"),
     ),
     "USE_CSI_WEBCAM": FeatureSpec(
         (

@@ -133,8 +133,15 @@ int sensor_integer(bvm* vm, const int sensor, const char* name) {
     return value;
 }
 
-/** @brief Applies one stored setting through the sensor; unsupported keys are ignored. */
+/** @brief Applies one stored setting through the sensor; unsupported keys are ignored. The quality
+ * goes to whoever makes the JPEG, the sensor or the chip. */
 void apply_setting(bvm* vm, const int sensor, const std::size_t index, const int value) {
+#if USE_WEBCAM
+    if (index == camera::kQualitySetting && camera::status().mode.yuv) {
+        platform::camera::set_quality(static_cast<std::uint8_t>(value));
+        return;
+    }
+#endif
     bool accepted{};
     if (call_sensor(
             vm, sensor, "set", 2,
