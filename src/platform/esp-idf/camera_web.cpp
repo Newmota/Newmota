@@ -17,6 +17,7 @@
  * and snapshots.
  */
 #include "newmota/platform/camera.h"
+#include "newmota/platform/camera_web.h"
 #include "newmota_features.h"
 #if USE_CSI_WEBCAM
 #include "newmota/platform/camera_csi.h"
@@ -35,24 +36,13 @@
 
 namespace newmota::platform::camera {
 namespace {
-constexpr char kBoundary[] = "newmotaframe";
-// A full-sensor still takes about a second to capture, convert and encode.
-constexpr std::uint32_t kFrameTimeoutMs = USE_CSI_STILL ? 5000 : 2000;
-constexpr std::size_t kMaxStreams = 3;
-// A refused or broken stream retries, so a viewer turned away while the others were full joins.
-constexpr char kIndex[] =
-    "<!doctype html><html><head><meta name=viewport content=\"width=device-width\">"
-    "<title>Camera</title></head><body style=\"margin:0;background:#000\">"
-    "<img src=\"/stream\" style=\"width:100%\" onerror=\"setTimeout(()=>"
-    "this.src='/stream?'+Date.now(),2000)\"></body></html>";
-
 httpd_handle_t server{};
 std::atomic<bool> stopping{};
 std::atomic<bool> sending{};
 std::atomic<std::uint32_t> started{};
 // The server task fills empty slots. From then on the request is the sender's, which completes it
 // and empties the slot, or closes it on the way out.
-std::array<std::atomic<httpd_req_t*>, kMaxStreams> streams{};
+std::array<std::atomic<httpd_req_t*>, web::kMaxStreams> streams{};
 httpd_req_t* const kClosed = reinterpret_cast<httpd_req_t*>(&streams);
 
 #if USE_CSI_WEBCAM
@@ -167,18 +157,18 @@ esp_err_t index_handler(httpd_req_t* request) {
 #if USE_CSI_WEBCAM
     return httpd_resp_send(request, camera_csi::page(), HTTPD_RESP_USE_STRLEN);
 #else
-    return httpd_resp_send(request, kIndex, HTTPD_RESP_USE_STRLEN);
+    return httpd_resp_send(request, web::kIndex, HTTPD_RESP_USE_STRLEN);
 #endif
 }
 
 esp_err_t snapshot_handler(httpd_req_t* request) {
     Frame frame{};
-    if (!take(frame, 0U, kFrameTimeoutMs)) {
+    if (!take(frame, 0U, web::kFrameTimeoutMs)) {
         httpd_resp_set_status(request, "503 Service Unavailable");
-        return httpd_resp_send(request, "Camera not streaming", HTTPD_RESP_USE_STRLEN);
+        return httpd_resp_send(request, web::kNoFrame, HTTPD_RESP_USE_STRLEN);
     }
     httpd_resp_set_type(request, "image/jpeg");
-    httpd_resp_set_hdr(request, "Content-Disposition", "inline; filename=snapshot.jpg");
+    httpd_resp_set_hdr(request, "Content-Disposition", web::kSnapshotDisposition);
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
     const auto result =
         httpd_resp_send(request, reinterpret_cast<const char*>(frame.data), frame.size);
@@ -205,7 +195,7 @@ void send_frames(void*) {
             continue;
         }
         Frame frame{};
-        if (!take(frame, last, kFrameTimeoutMs)) {
+        if (!take(frame, last, web::kFrameTimeoutMs)) {
             if (!statistics().capturing)
                 for (auto& slot : streams)
                     if (auto* const stream = slot.exchange(nullptr))
@@ -214,9 +204,8 @@ void send_frames(void*) {
         }
         last = frame.sequence;
         char header[96];
-        const int length = std::snprintf(header, sizeof(header),
-            "--%s\r\nContent-Type: image/jpeg\r\nContent-Length: %u\r\n\r\n", kBoundary,
-            unsigned(frame.size));
+        const int length =
+            std::snprintf(header, sizeof(header), web::kPartFormat, unsigned(frame.size));
         for (auto& slot : streams) {
             auto* const stream = slot.load();
             if (stream == nullptr)
@@ -256,9 +245,9 @@ esp_err_t stream_handler(httpd_req_t* request) {
     httpd_req_t* stream{};
     if (empty == nullptr || httpd_req_async_handler_begin(request, &stream) != ESP_OK) {
         httpd_resp_set_status(request, "503 Service Unavailable");
-        return httpd_resp_send(request, "Too many viewers", HTTPD_RESP_USE_STRLEN);
+        return httpd_resp_send(request, web::kTooManyViewers, HTTPD_RESP_USE_STRLEN);
     }
-    httpd_resp_set_type(stream, "multipart/x-mixed-replace;boundary=newmotaframe");
+    httpd_resp_set_type(stream, web::kStreamType);
     httpd_resp_set_hdr(stream, "Cache-Control", "no-store");
     httpd_req_t* expected{};
     if (!empty->compare_exchange_strong(expected, stream)) // closed, so the request stays ours
@@ -294,7 +283,7 @@ bool serve(const bool enable, const std::uint16_t port) {
     config.server_port = port;
     config.ctrl_port = static_cast<std::uint16_t>(32768U + port); // the main server keeps 32768
     config.max_uri_handlers = 6;
-    config.max_open_sockets = kMaxStreams + 1U; // the streams plus a page or snapshot
+    config.max_open_sockets = web::kMaxStreams + 1U; // the streams plus a page or snapshot
     config.lru_purge_enable = true;
     config.stack_size = USE_CSI_WEBCAM ? 8192 : 4096; // the SDP answer needs room
     sending.store(true);
@@ -347,7 +336,7 @@ const char* camera_csi::page() {
         return camera::kStillPage;
 #endif
     default:
-        return camera::kIndex;
+        return camera::web::kIndex;
     }
 }
 } // namespace newmota::platform

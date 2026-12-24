@@ -20,7 +20,6 @@
  */
 #include "newmota/platform/camera.h"
 
-#include "newmota/log.h"
 #include "newmota/platform/camera_ring.h"
 #include "pads.h"
 #include "spinlock_guard.h"
@@ -295,8 +294,8 @@ bool prepare_encoder(const Mode& mode) {
 /** @brief Allocates the frame slots and the line buffer. */
 bool allocate(const Mode& mode) {
     // Half a byte per pixel, well above the upper size of the best quality; see apply_quality().
-    const auto bytes = (std::size_t{capture.pixels} / 2U + kTransferBytes - 1U) / kTransferBytes *
-                       kTransferBytes;
+    const auto bytes =
+        (std::size_t{capture.pixels} / 2U + kTransferBytes - 1U) / kTransferBytes * kTransferBytes;
     for (std::size_t i = 0; i < ring.kSlots; ++i) {
         auto* const slot = static_cast<std::uint8_t*>(psram_malloc(bytes));
         if (slot == nullptr)
@@ -411,20 +410,6 @@ void give(Frame& frame) {
 
 Statistics statistics() {
     return ring.statistics();
-}
-
-bool serve(const bool enable, const std::uint16_t) {
-    if (enable)
-        AddLog(LogLevel::error, "CAM: the stream server is not available on BK7258");
-    return !enable;
-}
-
-bool serving() {
-    return false;
-}
-
-std::uint32_t serves() {
-    return 0;
 }
 
 } // namespace newmota::platform::camera

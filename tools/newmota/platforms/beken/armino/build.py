@@ -455,7 +455,9 @@ def native_requirements(
         sources.append("platform/beken/armino/ble.cpp")
     webcam = values.get("USE_WEBCAM", False)
     if webcam:
-        sources.append("platform/beken/armino/camera.cpp")
+        sources.extend(
+            ("platform/beken/armino/camera.cpp", "platform/beken/armino/camera_web.cpp")
+        )
     if values.get("USE_WEB", False):
         sources.append("platform/beken/web.cpp")
     if ble or values.get("USE_WEB", False):

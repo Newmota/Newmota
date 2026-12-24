@@ -164,7 +164,7 @@ at least 4 MiB flash; supported transports and their SoC limits are listed in th
 [platform guide](../platform/README.md#optional-i2s-audio), with command and session details
 in the [audio guide](drivers/audio/README.md).
 Optional `USE_WEBCAM` captures JPEG frames from a DVP camera whose sensor driver is a Berry
-file, serves snapshot and MJPEG on port 81 (not on BK7258 yet), and keeps Tasmota's `Wc*` commands; see the
+file, serves snapshot and MJPEG on port 81, and keeps Tasmota's `Wc*` commands; see the
 [camera guide](drivers/camera/README.md). `USE_CSI_WEBCAM` does the same for ESP32-P4
 MIPI-CSI sensors with the ISP, H.264 over RTSP and WebSocket, and WebRTC.
 Normal applications expose `PWM`, `PWMRange`, `PWMFrequency`, `Dimmer`,
