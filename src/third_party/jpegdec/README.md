@@ -19,13 +19,15 @@ test images and desktop ports.
 ## Port
 
 JPEGDEC selects its ESP32 SIMD through Arduino board defines and, on the S3, esp-dsp's
-`dsps_fft2r_platform.h`. Newmota builds on ESP-IDF without Arduino, so `port/` compiles the
+`dsps_fft2r_platform.h`. Newmota builds without Arduino, so `port/` compiles the
 unchanged sources with the defines Arduino would set. The S3 header comes from the vendored
 [esp-dsp](../esp_dsp/README.md), whose FFT include folder is on JPEGDEC's include path:
 
 | File | Role |
 | --- | --- |
 | `port/jpegdec_port.cpp` | Defines `ARDUINO_ARCH_ESP32` on the S3 or `ARDUINO_ESP32P4_DEV` on the P4 for this translation unit only, then includes `JPEGDEC.cpp` |
-| `port/jpegdec_simd.S` | Assembles the S3 or P4 colour-conversion files with the same defines; empty on other targets |
+| `port/jpegdec_simd.S` | Assembles the S3 or P4 colour-conversion files with the same defines; empty on other ESP chips, not in the BK7258 build |
+| `port/arduino/Arduino.h` | The standard C headers. `JPEGDEC.h` includes `Arduino.h` where `ESP_PLATFORM` is not defined; only the two files that include it have this folder on their path, and only on BK7258 |
 
-Other ESP chips use JPEGDEC's portable C code.
+BK7258 and the other ESP chips use JPEGDEC's portable C code. `JPEGDEC.h` also includes an
+Arduino `FS.h` when there is one; no include path of these builds has it.

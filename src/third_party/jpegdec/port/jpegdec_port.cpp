@@ -1,5 +1,5 @@
 /*
-  jpegdec_port.cpp - Builds JPEGDEC on ESP-IDF without Arduino for Newmota
+  jpegdec_port.cpp - Builds JPEGDEC without Arduino for Newmota
 
   Copyright (C) 2026 Christian Baars and Newmota contributors
 
@@ -14,7 +14,7 @@
  * JPEGDEC keys its ESP32 colour-conversion SIMD on Arduino board defines. They are defined
  * here only, for this translation unit, from the ESP-IDF target; jpegdec_simd.S does the same
  * for the assembly. The S3 path also reads esp-dsp's dsps_fft2r_platform.h from the vendored
- * esp-dsp.
+ * esp-dsp. On other chips, BK7258 among them, no define is set and JPEGDEC uses its C code.
  */
 #include "sdkconfig.h"
 

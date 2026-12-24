@@ -155,7 +155,8 @@ cam.stop()
 With `USE_BERRY_IMAGE`, `cam.get_image(img [, format])` stores the frame in an
 [`img`](../../services/berry/modules/img/README.md) instead, or decodes it there into RGB565,
 grayscale or RGB888, and returns `true`, or `false` without a frame. The `img` keeps its
-buffer from frame to frame, and there is no 32 KiB limit.
+buffer from frame to frame, and there is no 32 KiB limit. The example
+[`display_camera.be`](../../../../examples/display/display_camera.be) shows the camera on a display.
 
 `get_image()` returns the newest completed frame without waiting for the next one, so two
 quick calls can return the same frame. It is bound by Berry's 32 KiB `bytes` limit and raises

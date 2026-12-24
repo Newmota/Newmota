@@ -226,7 +226,6 @@ SDK_MISSING_FEATURES: dict[str, dict[str, str]] = {
         "USE_WIFI_WPA3_BEARSSL": "BK7258's supplicant runs in the SDK's CP image",
         "USE_WS2812": "BK7258 has no LED strip adapter yet",
         "USE_DISPLAY_QSPI": "BK7258 has no QSPI display adapter yet",
-        "USE_BERRY_IMAGE": "BK7258 has no build of the JPEG decoder yet",
         "USE_ETHERNET": "BK7258 has no Ethernet adapter yet",
     },
     "beken": {
@@ -1145,10 +1144,9 @@ OPTIONAL_FEATURES = {
         (
             "app/services/berry/modules/img/img_module.cpp",
             "third_party/jpegdec/port/jpegdec_port.cpp",
-            "third_party/jpegdec/port/jpegdec_simd.S",
         ),
         dependencies=("USE_BERRY",),
-        platforms=("esp",),
+        platforms=("esp", "beken"),
     ),
     # Full-sensor stills past the ISP's 1920x1080, converted in software.
     "USE_CSI_STILL": FeatureSpec(

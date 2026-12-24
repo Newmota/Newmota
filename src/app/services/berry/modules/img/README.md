@@ -1,9 +1,11 @@
 # Berry images
 
 The global `img` class is Tasmota's: one image in a native buffer, outside the Berry heap.
-It is available with Berry and the optional `USE_BERRY_IMAGE` on ESP-IDF boards with PSRAM.
-JPEG is decoded by the vendored [JPEGDEC](../../../../../third_party/jpegdec/README.md), with
-its SIMD colour conversion on the ESP32-S3 and P4.
+It is available with Berry and the optional `USE_BERRY_IMAGE` on ESP-IDF boards with PSRAM and on
+BK7258. JPEG is decoded by the vendored [JPEGDEC](../../../../../third_party/jpegdec/README.md), with
+its SIMD colour conversion on the ESP32-S3 and P4 and in portable C on the other chips. The image
+and the decoder's working memory of about 18 KiB are in PSRAM. BK7258's hardware decoder is not used.
+The class has not run on hardware yet.
 
 ```berry
 import cam
@@ -45,7 +47,7 @@ BT.601 luma, where Tasmota averages the channels.
 A decode that fails while reading the header leaves the image as it was. One that fails part
 way, on damaged data or the Berry execution deadline, leaves the new size and format with
 partial pixels, unless the frame needed a new buffer. Data inside the buffer itself, such as
-`bytes(info()['buf_addr'], size)`, moves in place.
+`bytes(introspect.toptr(info()['buf_addr']), size)`, moves in place.
 
 ## Regions of interest
 
@@ -76,3 +78,20 @@ must be raw.
 With `USE_WEBCAM` or `USE_CSI_WEBCAM`, `cam.get_image(img [, format])` stores the newest JPEG
 frame in the `img`, or decodes it there, and returns `true`, or `false` when no frame arrives
 within 2 s. See the [camera](../../../../drivers/camera/README.md#berry).
+
+## Display
+
+A two-channel [`pixmat`](../pixmat/README.md) holds big-endian RGB565, so it can wrap an
+`img.RGB565` image without a copy, and `display.blit()` sends it to a color panel. Mapped `bytes`
+have no 32 KiB limit; `introspect.toptr()` turns the address into the pointer that `bytes()` needs:
+
+```berry
+import introspect
+var info = frame.info()              # after every decode: a larger frame moves the buffer
+var pixels = bytes(introspect.toptr(info['buf_addr']), info['size'])
+display().blit(pixmat(pixels, info['width'], info['height'], 2), 0, 0)
+```
+
+`blit` clips to the panel and does not scale. The example
+[`display_camera.be`](../../../../../../examples/display/display_camera.be) shows the middle of the
+camera picture this way, one frame per timer call.

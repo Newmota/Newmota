@@ -928,6 +928,9 @@ def native_requirements(
         # esp-dsp's float radix-2 FFT; each target's assembly file builds empty on the other.
         sources.append("platform/esp-idf/fft.cpp")
         sources.extend(f"third_party/esp_dsp/modules/{source}" for source in ESP_DSP_SOURCES)
+    if values.get("USE_BERRY_IMAGE", False):
+        # JPEGDEC's colour conversion for the S3 and P4; builds empty on the other chips.
+        sources.append("third_party/jpegdec/port/jpegdec_simd.S")
     if values.get("USE_WEBCAM", False):
         # DVP capture through the LCD_CAM controller and a separate port-81 stream server.
         sources.extend(("platform/esp-idf/camera.cpp", "platform/esp-idf/camera_web.cpp"))

@@ -87,6 +87,16 @@ if(NEWMOTA_USE_BERRY)
   # Berry allocates through berry_malloc() in libc_runtime.cpp.
   target_compile_definitions(${COMPONENT_LIB} PRIVATE USE_BERRY_PSRAM=1)
 endif()
+if(NEWMOTA_USE_BERRY_IMAGE)
+  # JPEGDEC.h includes Arduino.h here; only its two users see the stand-in, see its README.
+  set_property(SOURCE
+    "${NEWMOTA_ROOT}/src/app/services/berry/modules/img/img_module.cpp"
+    "${NEWMOTA_ROOT}/src/third_party/jpegdec/port/jpegdec_port.cpp"
+    APPEND PROPERTY INCLUDE_DIRECTORIES
+    "${NEWMOTA_ROOT}/src/third_party/jpegdec/src"
+    "${NEWMOTA_ROOT}/src/third_party/jpegdec/port/arduino"
+  )
+endif()
 # Imported BearSSL and Berry intentionally test undefined macros.
 foreach(source IN LISTS NEWMOTA_SOURCES)
   if(source MATCHES "^${NEWMOTA_ROOT}/src/third_party/(bearssl|berry)/src/")

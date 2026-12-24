@@ -11,13 +11,14 @@
 /** @file img_module.cpp
  * @brief Tasmota's Berry `img` class: one image in a native buffer that is kept across frames.
  *
- * The pixels never live in the Berry heap. The buffer only grows, so a frame of the same or a
- * smaller size reuses it and `info()['buf_addr']` stays valid; a larger one moves it. JPEG is
+ * The pixels are in PSRAM, never in the Berry heap. The buffer only grows, so a frame of the same
+ * or a smaller size reuses it and `info()['buf_addr']` stays valid; a larger one moves it. JPEG is
  * decoded with JPEGDEC into RGB565 (both byte orders), grayscale or RGB888. Encoding JPEG is
  * not supported.
  */
 #include "services/berry/modules/img/img_module.h"
 
+#include "newmota/platform/platform.h"
 #include "services/berry/berry_service.h"
 extern "C" {
 #include "berry.h"
@@ -30,7 +31,6 @@ extern "C" {
 #include "JPEGDEC.h"
 
 #include <algorithm>
-#include <cstdlib>
 #include <cstring>
 #include <new>
 
@@ -41,7 +41,7 @@ struct Image final {
     std::size_t capacity{}; ///< Bytes allocated; never shrinks while the instance lives.
     std::uint16_t width{}, height{};
     Format format{Format::jpeg};
-    JPEGDEC* decoder{}; ///< About 22 KiB of decoder state, kept for the next decode.
+    JPEGDEC* decoder{}; ///< About 18 KiB of decoder state, kept for the next decode.
 };
 } // namespace newmota::img
 
@@ -140,10 +140,10 @@ bool assign(Image& image, const std::uint8_t* data, const std::size_t size, std:
         return true;
     }
     if (need > image.capacity) {
-        auto* const grown = static_cast<std::uint8_t*>(std::malloc(need));
+        auto* const grown = static_cast<std::uint8_t*>(platform::allocate_large(need));
         if (grown == nullptr)
             return false;
-        std::free(image.data);
+        platform::free_large(image.data);
         image.data = grown;
         image.capacity = need;
     }
@@ -297,7 +297,7 @@ int Deinit(bvm* vm) {
     auto* const image = static_cast<Image*>(be_tocomptr(vm, -1));
     be_pop(vm, 1);
     if (image != nullptr) {
-        std::free(image->data);
+        platform::free_large(image->data);
         delete image->decoder;
         delete image;
         be_pushcomptr(vm, nullptr);
@@ -413,7 +413,7 @@ int ConvertTo(bvm* vm) {
     const std::size_t need = pixels * to;
     std::uint8_t* target = image.data;
     if (need > image.capacity) {
-        target = static_cast<std::uint8_t*>(std::malloc(need));
+        target = static_cast<std::uint8_t*>(platform::allocate_large(need));
         if (target == nullptr)
             img::raise(vm, Result::no_memory);
     }
@@ -427,7 +427,7 @@ int ConvertTo(bvm* vm) {
             write_pixel(target + i * to, format, read_pixel(image.data + i * from, image.format));
     }
     if (target != image.data) {
-        std::free(image.data);
+        platform::free_large(image.data);
         image.data = target;
         image.capacity = need;
     }
@@ -536,7 +536,7 @@ Result decode_jpeg(
     const bool own = inside(image, data);
     std::uint8_t* target = image.data;
     if (own || need > image.capacity) {
-        target = static_cast<std::uint8_t*>(std::malloc(need));
+        target = static_cast<std::uint8_t*>(platform::allocate_large(need));
         if (target == nullptr) {
             jpeg.close();
             return Result::no_memory;
@@ -549,10 +549,10 @@ Result decode_jpeg(
     jpeg.close();
     if (target != image.data) {
         if (!decoded) {
-            std::free(target);
+            platform::free_large(target);
             return d.timed_out ? Result::timeout : Result::invalid_jpeg;
         }
-        std::free(image.data);
+        platform::free_large(image.data);
         image.data = target;
         image.capacity = need;
     }

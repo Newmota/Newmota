@@ -73,7 +73,9 @@ colors `pixmat.set` accepts.
 
 The [clock](../../../../examples/display/display_clock.be) and
 [sensor](../../../../examples/display/display_sensors.be) examples replace Tasmota's `DisplayMode`
-pages. Both work with `framebuffer()` and with `blit`.
+pages. Both work with `framebuffer()` and with `blit`. The
+[camera](../../../../examples/display/display_camera.be) example shows the camera on a color panel; it
+needs `USE_BERRY_IMAGE`.
 
 [`berry/drivers/display/display_text.be`](../../../../berry/drivers/display/display_text.be) adds Tasmota's `DisplayText`
 command for existing scripts and automations: `load("display_text.be")  DisplayText().add_command()`
