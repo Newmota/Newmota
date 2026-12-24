@@ -54,8 +54,19 @@ inline constexpr Ccm kIdentityCcm{256, 0, 0, 0, 256, 0, 0, 0, 256};
 Ccm isp_ccm(std::string_view json, const char* sensor);
 
 /**
+ * @brief Bytes of one JPEG slot: half a byte per pixel, at least 64 KiB.
+ *
+ * IDF writes a header of up to 640 bytes before it checks the size, and small pictures compress
+ * worse.
+ */
+constexpr std::size_t jpeg_slot_bytes(const Mode& mode) {
+    const auto bytes = static_cast<std::size_t>(mode.width) * mode.height / 2U;
+    return bytes < 64U * 1024U ? 64U * 1024U : bytes;
+}
+
+/**
  * @brief Creates the JPEG engine and its frame ring for @p mode (camera_csi_jpeg.cpp).
- * @param slots Ring slots of half a pixel each: three for streams, one for stills.
+ * @param slots Ring slots: three for streams, one for stills.
  */
 bool jpeg_open(const Mode& mode, jpeg_enc_input_format_t input, jpeg_down_sampling_type_t sampling,
     std::uint8_t quality, std::size_t slots);
@@ -65,8 +76,8 @@ void jpeg_close();
 bool jpeg_wanted();
 /** @brief Reports whether a reader waits for a frame right now. */
 bool jpeg_waiting();
-/** @brief Drops ready frames no reader holds, so the next reader waits for a new one. */
-void jpeg_drop_ready();
+/** @brief Marks the start of a still's capture; requests made from now on get a later still. */
+void jpeg_begin_still();
 /** @brief Encodes one captured frame into the ring. @return false when it was dropped. */
 bool jpeg_encode(const std::uint8_t* frame, std::size_t frame_size);
 

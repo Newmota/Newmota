@@ -126,14 +126,6 @@ template <typename Port> class FrameRing final {
         return true;
     }
 
-    /** @brief Drops ready frames no reader holds, so the next reader waits for a new one. */
-    void drop_ready() {
-        const typename Port::Guard guard;
-        for (auto& slot : slots_)
-            if (slot.state == SlotState::ready && slot.readers == 0U)
-                slot.state = SlotState::free;
-    }
-
     /** @brief Implements camera::take(). */
     [[nodiscard]] bool take(
         Frame& frame, const std::uint32_t after_sequence, const std::uint32_t timeout_ms) {

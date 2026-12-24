@@ -50,8 +50,10 @@ httpd_handle_t server{};
 std::atomic<bool> stopping{};
 std::atomic<bool> sending{};
 std::atomic<std::uint32_t> started{};
-// The server task fills empty slots and the sender empties them.
+// The server task fills empty slots. From then on the request is the sender's, which completes it
+// and empties the slot, or closes it on the way out.
 std::array<std::atomic<httpd_req_t*>, kMaxStreams> streams{};
+httpd_req_t* const kClosed = reinterpret_cast<httpd_req_t*>(&streams);
 
 #if USE_CSI_WEBCAM
 // H.264 over the port-82 WebSocket into WebCodecs, Tasmota's player. Each message is a key
@@ -232,7 +234,7 @@ void send_frames(void*) {
         give(frame);
     }
     for (auto& slot : streams)
-        if (auto* const stream = slot.exchange(nullptr))
+        if (auto* const stream = slot.exchange(kClosed))
             finish(stream, true);
     sending.store(false);
     vTaskDelete(nullptr);
@@ -246,7 +248,7 @@ void stop_sender() {
 }
 
 esp_err_t stream_handler(httpd_req_t* request) {
-    // Only this task fills slots, so a slot found empty stays empty until it is filled.
+    // Only this task fills slots, so a slot found empty is still empty below, or closed.
     std::atomic<httpd_req_t*>* empty{};
     for (auto& slot : streams)
         if (empty == nullptr && slot.load() == nullptr)
@@ -258,11 +260,9 @@ esp_err_t stream_handler(httpd_req_t* request) {
     }
     httpd_resp_set_type(stream, "multipart/x-mixed-replace;boundary=newmotaframe");
     httpd_resp_set_hdr(stream, "Cache-Control", "no-store");
-    empty->store(stream);
-    // A sender that already swept its slots on the way out leaves this one to us.
-    if (stopping.load())
-        if (auto* const late = empty->exchange(nullptr))
-            finish(late, false);
+    httpd_req_t* expected{};
+    if (!empty->compare_exchange_strong(expected, stream)) // closed, so the request stays ours
+        finish(stream, false);
     return ESP_OK;
 }
 
@@ -288,6 +288,8 @@ bool serve(const bool enable, const std::uint16_t port) {
         return false;
 #endif
     stopping.store(false);
+    for (auto& slot : streams)
+        slot.store(nullptr);
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = port;
     config.ctrl_port = static_cast<std::uint16_t>(32768U + port); // the main server keeps 32768

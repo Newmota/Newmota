@@ -199,7 +199,7 @@ session runs for Berry `cam.get_image()` only.
 | --- | --- | --- |
 | `WcSession` | `0`…`3`, `4` | Output session; a change restarts the camera. `4` needs `USE_CSI_STILL` |
 | `WcRes`, `WcResolution` | `0`…`254` | Sensor preset, as the sensor file defines them |
-| `WcWindow` | `x,y,w,h,bin,fps,format` | Custom window: `x`,`y` shift it from the centre in output pixels (may be negative), binning 1 or 2, format 0 RAW8, 1 RAW10, 2 RAW12; the reply has the applied offsets |
+| `WcWindow` | `x,y,w,h,bin,fps,format` | Custom window: `x`,`y` shift it from the centre in output pixels (may be negative), binning 1 or 2, format 0 RAW8, 1 RAW10, 2 RAW12, which the IMX219, OV5647 and OV02C10 lack: they send RAW10. The reply has the applied format and offsets |
 | `WcStatus` | | Frame counters, encoder time, sizes, motion, SPS/PPS and WebRTC state |
 | `WcConfig` | | Sensor, size, format, lanes, lane rate (`MipiClock`), FPS |
 | `WcPan`, `WcTilt` | `-100`…`100` | Digital pan or tilt: shifts the window within the sensor; positive pans right and tilts up |

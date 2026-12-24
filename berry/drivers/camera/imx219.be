@@ -109,6 +109,7 @@ class IMX219
     self.width = w
     self.height = h
     self.bin_mode = bin
+    if fmt > 1 fmt = 1 end   # the sensor has RAW8 and RAW10 only
     self.format = fmt
 
     var reg_fmt = (fmt == 0) ? 0x08 : 0x0A

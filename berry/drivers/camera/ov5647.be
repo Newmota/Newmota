@@ -109,6 +109,7 @@ class OV5647
     if fps < 1 fps = 1 end
     self.width = w
     self.height = h
+    if fmt > 1 fmt = 1 end   # the sensor has RAW8 and RAW10 only
     self.format = fmt
     self.bin_mode = bin
 

@@ -57,7 +57,6 @@ constexpr UBaseType_t kTaskPriority = 5;
 constexpr std::size_t kBackupSlack = 256;
 constexpr std::size_t kStreamHeadroom = 256U * 1024U;
 #if USE_CSI_STILL
-constexpr std::size_t kStillJpegMinimum = 64U * 1024U;
 constexpr std::size_t kStillHeadroom = 512U * 1024U;
 constexpr std::uint32_t kStillSettleMs = 1000; // the sensor's exposure after a start
 #endif
@@ -176,7 +175,6 @@ void still_loop() {
     const TickType_t frame_wait = pdMS_TO_TICKS(3000U / std::max<std::uint8_t>(mode.fps, 1) + 500U);
     while (!stopping.load()) {
         if (!detail::jpeg_waiting()) {
-            detail::jpeg_drop_ready(); // the next reader gets a new still
             vTaskDelay(pdMS_TO_TICKS(20));
             continue;
         }
@@ -186,6 +184,7 @@ void still_loop() {
         }
         const auto started = now_ms();
         (void)ulTaskNotifyTake(pdTRUE, 0);
+        detail::jpeg_begin_still();
         set_still(Still::armed);
         bool captured{};
         for (TickType_t waited = 0; !captured && waited < frame_wait && !stopping.load();) {
@@ -302,8 +301,8 @@ camera::Result build_still(const Mode& mode, const std::string_view isp_json) {
     pipe.frame_capacity = (pixels * 2U + 63U) & ~std::size_t{63};
     // IDF 5.5 keeps the controller claimed until reboot when its constructor runs out of
     // memory, so check before: our buffer, the controller's raw backup and the JPEG slot.
-    const auto needed = pipe.frame_capacity + pipe.frame_size +
-                        std::max(pixels / 2U, kStillJpegMinimum) + kStillHeadroom;
+    const auto needed =
+        pipe.frame_capacity + pipe.frame_size + detail::jpeg_slot_bytes(mode) + kStillHeadroom;
     const auto free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
     const auto largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
     AddLog(LogLevel::info, "CAM: still needs %u bytes of PSRAM, %u free, largest %u",
@@ -399,8 +398,9 @@ camera::Result build(const Mode& mode, const Session session, const std::string_
         return fail("CSI memory check", ESP_ERR_NO_MEM, camera::Result::no_memory);
     }
     const auto pixels = static_cast<std::size_t>(mode.width) * mode.height;
-    const std::size_t encoders = (detail::silicon::jpeg(session) ? 3U * pixels / 2U : 0U) +
-                                 (session != Session::mjpeg ? 2U * pixels * 3U / 2U : 0U);
+    const std::size_t encoders =
+        (detail::silicon::jpeg(session) ? 3U * detail::jpeg_slot_bytes(mode) : 0U) +
+        (session != Session::mjpeg ? 2U * pixels * 3U / 2U : 0U);
     if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >= pipe.frame_size + encoders + kStreamHeadroom)
         (void)allocate_frame();
     heap_caps_free(backup);

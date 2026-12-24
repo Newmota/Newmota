@@ -35,12 +35,14 @@ constexpr std::uint32_t kDemandMs = 2000;
 struct Jpeg final {
     jpeg_encoder_handle_t engine{};
     jpeg_encode_cfg_t cfg{};
+    std::uint32_t capture{}; ///< The still in the slot, as counted by begun
 };
 
 Jpeg jpeg{};
 camera::FrameRing<camera::RingPort> ring{};
 std::atomic<std::uint32_t> demand_until{};
 std::atomic<std::uint32_t> waiting{};
+std::atomic<std::uint32_t> begun{}; ///< Stills whose capture has begun; 0 in streams
 
 std::uint32_t now_ms() {
     return static_cast<std::uint32_t>(esp_timer_get_time() / 1000);
@@ -63,7 +65,7 @@ bool jpeg_open(const Mode& mode, const jpeg_enc_input_format_t input,
         return false;
     jpeg_encode_memory_alloc_cfg_t memory{};
     memory.buffer_direction = JPEG_ENC_ALLOC_OUTPUT_BUFFER;
-    const auto capacity = static_cast<std::size_t>(mode.width) * mode.height / 2U;
+    const auto capacity = jpeg_slot_bytes(mode);
     for (std::size_t i = 0; i < std::min(slots, ring.kSlots); ++i) {
         std::size_t size{};
         auto* const buffer =
@@ -80,6 +82,7 @@ bool jpeg_open(const Mode& mode, const jpeg_enc_input_format_t input,
     jpeg.cfg.src_type = input;
     jpeg.cfg.sub_sample = sampling;
     jpeg.cfg.image_quality = quality;
+    begun.store(0U);
     ring.open();
     return true;
 }
@@ -100,8 +103,8 @@ bool jpeg_waiting() {
     return waiting.load() != 0U;
 }
 
-void jpeg_drop_ready() {
-    ring.drop_ready();
+void jpeg_begin_still() {
+    ++begun;
 }
 
 bool jpeg_encode(const std::uint8_t* frame, const std::size_t frame_size) {
@@ -110,6 +113,7 @@ bool jpeg_encode(const std::uint8_t* frame, const std::size_t frame_size) {
     auto* const buffer = ring.reserve();
     if (!buffer)
         return false;
+    jpeg.capture = begun.load();
     std::uint32_t size{};
     const auto started = esp_timer_get_time();
     const auto result =
@@ -140,11 +144,21 @@ namespace newmota::platform::camera {
 namespace jpeg = camera_csi::detail;
 
 bool take(Frame& frame, std::uint32_t after_sequence, const std::uint32_t timeout_ms) {
-    if (!jpeg::jpeg_wanted()) // nothing was encoded lately, so the newest frame is old
+    const auto started = jpeg::now_ms();
+    const auto begun = jpeg::begun.load();
+    // Every request gets a new still; a stream encoded nothing lately, so its newest frame is old.
+    if (begun != 0U || !jpeg::jpeg_wanted())
         after_sequence = jpeg::ring.statistics().frames;
-    jpeg::demand_until.store(jpeg::now_ms() + jpeg::kDemandMs);
+    jpeg::demand_until.store(started + jpeg::kDemandMs);
     ++jpeg::waiting;
-    const bool taken = jpeg::ring.take(frame, after_sequence, timeout_ms);
+    bool taken = jpeg::ring.take(frame, after_sequence, timeout_ms);
+    if (taken && begun != 0U && jpeg::jpeg.capture <= begun) { // captured before the request
+        after_sequence = frame.sequence;
+        jpeg::ring.give(frame);
+        const auto elapsed = jpeg::now_ms() - started;
+        taken = jpeg::ring.take(
+            frame, after_sequence, timeout_ms > elapsed ? timeout_ms - elapsed : 0U);
+    }
     --jpeg::waiting;
     return taken;
 }
