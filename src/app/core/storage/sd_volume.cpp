@@ -12,7 +12,6 @@
 #include "core/storage/sd_volume.h"
 
 #include "newmota/platform/sd_card.h"
-#include "support/text.h"
 
 // ff.h defines the integer types diskio.h uses.
 #include "ff.h"
@@ -555,24 +554,20 @@ class SdState final {
             error_ = FR_INVALID_NAME;
             return MutationResult::invalid_path;
         }
-        // FAT names are case-insensitive: a case-only rename finds the source itself.
-        if (!support::ascii_iequals(source, destination)) {
-            FILINFO info{};
-            error_ = f_stat(destination_buffer.data(), &info);
-            if (error_ == FR_OK) {
-                if ((info.fattrib & AM_DIR) != 0) {
-                    error_ = FR_EXIST;
-                    return MutationResult::failed;
-                }
-                error_ = f_unlink(destination_buffer.data());
-                if (error_ != FR_OK) {
-                    return MutationResult::failed;
-                }
-            } else if (error_ != FR_NO_FILE) {
-                return MutationResult::failed;
-            }
+        FILINFO info{};
+        error_ = f_stat(destination_buffer.data(), &info);
+        if (error_ != FR_OK && error_ != FR_NO_FILE) {
+            return MutationResult::failed;
         }
         error_ = f_rename(source_buffer.data(), destination_buffer.data());
+        // FatFs reports FR_EXIST only when the source exists and the destination is another entry,
+        // not another spelling of the source.
+        if (error_ == FR_EXIST && (info.fattrib & AM_DIR) == 0) {
+            error_ = f_unlink(destination_buffer.data());
+            if (error_ == FR_OK) {
+                error_ = f_rename(source_buffer.data(), destination_buffer.data());
+            }
+        }
         return error_ == FR_OK ? MutationResult::succeeded : MutationResult::failed;
     }
 
