@@ -72,8 +72,8 @@ struct Shutter final {
     std::int32_t real{}; /**< Position now. */
     std::int32_t start{};
     std::int32_t target{};
-    std::uint32_t started{};  /**< Time the motor was switched on. */
-    std::uint32_t stopped{};  /**< Time the motor was switched off. */
+    std::uint32_t started{}; /**< Time the motor was switched on; of the last pulse of a stepper. */
+    std::uint32_t stopped{}; /**< Time the motor was switched off. */
     std::uint32_t phase_at{}; /**< Start of the phase, or the last ramp step. */
     Ramp ramp{};
     std::int16_t tilt_steps{}; /**< Steps the slats turn before the shutter moves. */
@@ -106,7 +106,8 @@ struct State final {
     std::uint16_t motor_stop{500U}; /**< Milliseconds. */
     std::uint16_t frequency{1000U}; /**< Stepper pulses per second at full speed. */
     std::uint16_t save_countdown{};
-    std::array<std::uint16_t, 5> measured{30U, 50U, 70U, 90U, 100U}; /**< ShutterCalibration input. */
+    std::array<std::uint16_t, 5> measured{
+        30U, 50U, 70U, 90U, 100U}; /**< ShutterCalibration input. */
     bool enabled{};
     bool loaded{};
     bool ready{}; /**< start() ran: relays, PWM outputs and counters exist. */

@@ -140,6 +140,7 @@ constexpr std::int32_t kNoNumber = -99;
         const char* text;
         std::int32_t value;
     };
+
     constexpr Word kWords[] = {{"off", 0}, {"false", 0}, {"stop", 0}, {"celsius", 0}, {"down", 0},
         {"close", 0}, {"on", 1}, {"true", 1}, {"start", 1}, {"fahrenheit", 1}, {"user", 1},
         {"toggle", 2}, {"admin", 2}, {"blink", 3}, {"blinkoff", 4}, {"up", 100}, {"open", 100},
@@ -253,9 +254,8 @@ struct Call final {
         return refuse_locked(call);
     const auto text = support::trim_ascii(call.request.payload);
     const bool running = call.shutter().direction != 0;
-    const auto is = [text](const std::string_view word) {
-        return support::ascii_iequals(text, word);
-    };
+    const auto is = [text](
+                        const std::string_view word) { return support::ascii_iequals(text, word); };
     const bool stop_open = is("StopOpen");
     const bool stop_close = is("StopClose");
     if (is("Stop") || (running && (stop_open || stop_close)))
@@ -569,10 +569,12 @@ struct Call final {
 /** @brief Reads the four actions and five MQTT fields that follow the button number. */
 [[nodiscard]] Button parse_button(std::string_view text) {
     constexpr std::int8_t kStay = PressAction::kRelative;
+
     struct Preset final {
         std::string_view name;
         std::array<std::int8_t, 4> positions;
     };
+
     constexpr std::array<Preset, 4> kPresets{{{"up", {100, 50, 75, 100}}, {"down", {0, 50, 25, 0}},
         {"updown", {100, 0, 50, kStay}}, {"toggle", {PressAction::kToggle, 50, kStay, kStay}}}};
     Button button{};
@@ -607,20 +609,19 @@ struct Call final {
 
 [[nodiscard]] bool write_action(CommandOutput& output, const PressAction& action) {
     const bool success = action.position == PressAction::kToggle ? output.write(" t")
-                   : action.position >= 0 ? output.format(" %d", int(action.position))
-                   : action.position_change == 0
-                       ? output.write(" -")
-                       : output.format(action.position_change > 0 ? " ++%d" : " -%d",
-                             int(action.position_change));
+                         : action.position >= 0 ? output.format(" %d", int(action.position))
+                         : action.position_change == 0
+                             ? output.write(" -")
+                             : output.format(action.position_change > 0 ? " ++%d" : " -%d",
+                                   int(action.position_change));
     if (action.tilt == kNoTilt)
         return success;
     if (action.tilt != PressAction::kTiltRelative)
         return success && output.format("/%d", int(action.tilt));
     return success &&
-           (action.tilt_change == 0
-                   ? output.write("/t")
-                   : output.format(action.tilt_change > 0 ? "/++%d" : "/-%d",
-                         int(action.tilt_change)));
+           (action.tilt_change == 0 ? output.write("/t")
+                                    : output.format(action.tilt_change > 0 ? "/++%d" : "/-%d",
+                                          int(action.tilt_change)));
 }
 
 /** @brief ShutterButton<shutter> <button> <actions>; button 0 or - frees all of the shutter. */
@@ -775,9 +776,9 @@ CommandStatus command(const CommandRequest& request, CommandOutput& output) {
         command == Command::ShutterToggle || command == Command::ShutterToggleDir ||
         command == Command::ShutterStopToggle || command == Command::ShutterStopToggleDir;
     const auto named = call.payload();
-    if (named != kNoNumber && ((toggles && request.index == 1U) ||
-                                  (!request.has_index &&
-                                      (opens || command == Command::ShutterStop)))) {
+    if (named != kNoNumber &&
+        ((toggles && request.index == 1U) ||
+            (!request.has_index && (opens || command == Command::ShutterStop)))) {
         const bool exists = named > 0 && named <= state.present;
         if (exists)
             call.number = static_cast<std::uint16_t>(named);

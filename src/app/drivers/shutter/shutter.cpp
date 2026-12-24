@@ -46,6 +46,8 @@ State state;
 
 namespace {
 constexpr std::uint32_t kRelayOperationMilliseconds = 100U;
+/// Four pulses at kMinimumFrequency.
+constexpr std::uint32_t kPulseTimeoutMilliseconds = 2000U;
 /// "Shutter16":{"Position":100,"Direction":-1,"Target":100,"Tilt":-128} and a comma.
 constexpr std::size_t kPositionSize = 69U;
 constexpr std::int32_t kEndStopWay = kStepsPerSecond * kResolution; // One second.
@@ -153,8 +155,8 @@ void clear_pulses(const Shutter& shutter) {
 void berry_event(const Shutter& shutter, const bool moved) {
 #if USE_BERRY_DRIVERS
     queue_berry_driver_event(BerryDriverHook::shutter,
-        static_cast<std::uint32_t>(shown(shutter, to_percent(shutter.config, shutter.motion,
-                                                      shutter.real)))
+        static_cast<std::uint32_t>(
+            shown(shutter, to_percent(shutter.config, shutter.motion, shutter.real)))
                 << 8U |
             index_of(shutter),
         moved ? BerryDriverWord::moved : BerryDriverWord::moving);
@@ -171,13 +173,15 @@ void refresh(Shutter& shutter) {
     if (time_based()) {
         const auto elapsed = clock() - shutter.started;
         if (has_tilt(shutter))
-            shutter.tilt =
-                timed_tilt(shutter.config, shutter.tilt_start, shutter.motor, elapsed);
+            shutter.tilt = timed_tilt(shutter.config, shutter.tilt_start, shutter.motor, elapsed);
         shutter.real = timed_position(shutter.config, shutter.motion, shutter.start, shutter.motor,
             elapsed, shutter.tilt_steps);
     } else if (state.mode == Mode::counter) {
+        const auto before = shutter.real;
         shutter.real =
             counted_position(shutter.motion, shutter.start, shutter.motor, pulses(shutter));
+        if (shutter.real != before || shutter.ramp.velocity == 0)
+            shutter.started = clock();
     }
 }
 
@@ -293,8 +297,8 @@ void begin_stop(Shutter& shutter) {
     }
     if (shutter.ramp.velocity > stop_velocity(shutter) &&
         shutter.ramp.velocity > kMinimumFrequency) {
-        shutter.ramp.accelerator =
-            -std::max<std::int32_t>(1, ramp_change(shutter.config, shutter.motion, shutter.motor) * 11 / 10);
+        shutter.ramp.accelerator = -std::max<std::int32_t>(
+            1, ramp_change(shutter.config, shutter.motion, shutter.motor) * 11 / 10);
         shutter.phase = Phase::ramping;
         return;
     }
@@ -334,8 +338,8 @@ void energize(Shutter& shutter) {
     if (has_tilt(shutter)) {
         shutter.tilt = std::clamp<std::int32_t>(
             shutter.tilt, shutter.config.tilt[kTiltMinimum], shutter.config.tilt[kTiltMaximum]);
-        shutter.tilt_steps = static_cast<std::int16_t>(
-            tilt_steps(shutter.config, shutter.tilt, shutter.direction));
+        shutter.tilt_steps =
+            static_cast<std::int16_t>(tilt_steps(shutter.config, shutter.tilt, shutter.direction));
     } else {
         shutter.tilt_steps = 0;
     }
@@ -346,8 +350,8 @@ void energize(Shutter& shutter) {
         clear_pulses(shutter);
     }
     if (uses_direction_relay()) {
-        if (!switch_relay(static_cast<std::uint8_t>(shutter.config.relay + 1U),
-                shutter.direction < 0)) {
+        if (!switch_relay(
+                static_cast<std::uint8_t>(shutter.config.relay + 1U), shutter.direction < 0)) {
             cancel(shutter);
             return;
         }
@@ -368,8 +372,7 @@ void energize(Shutter& shutter) {
     }
     // Both relays of one motor are never on together, whatever Interlock is set to.
     const auto opposite = motor_relay(shutter, static_cast<std::int8_t>(-shutter.direction));
-    if ((relay_on(opposite) || state.power->blinking(opposite)) &&
-        !switch_relay(opposite, false)) {
+    if ((relay_on(opposite) || state.power->blinking(opposite)) && !switch_relay(opposite, false)) {
         cancel(shutter);
         return;
     }
@@ -415,15 +418,34 @@ void step(Shutter& shutter) {
 }
 
 /** @brief Whether somebody switched the motor relay off: FORCE_OFF, or Interlock for a relay
- * outside this driver.
+ * outside this driver. Blink on the other relay counts too, because it would reverse the motor.
  */
 [[nodiscard]] bool lost_relay(const Shutter& shutter) {
+    if (shutter.pulse)
+        return false;
+    const auto motor = motor_relay(shutter, shutter.motor);
+    const auto other = static_cast<std::uint8_t>(2U * shutter.config.relay + 1U - motor);
     bool on = true;
-    return !shutter.pulse && state.power->state(motor_relay(shutter, shutter.motor), on) && !on;
+    return (state.power->state(motor, on) && !on) ||
+           (state.mode != Mode::garage && state.power->blinking(other));
+}
+
+/** @brief Whether the pulses of a stepper no longer come back to its counter. */
+[[nodiscard]] bool stalled(const Shutter& shutter) {
+    return state.mode == Mode::counter && clock() - shutter.started >= kPulseTimeoutMilliseconds;
 }
 
 /** @brief Runs the state machine of one shutter as far as it goes now. */
 void advance(Shutter& shutter) {
+    if (shutter.motor != 0) {
+        refresh(shutter);
+        if (stalled(shutter)) {
+            AddLog(LogLevel::error, "SHT: Shutter%u gets no pulses on its counter. Stopped",
+                number(shutter));
+            complete(shutter, After::halt);
+            return;
+        }
+    }
     switch (shutter.phase) {
     case Phase::idle:
         return;
@@ -462,7 +484,6 @@ void advance(Shutter& shutter) {
             complete(shutter, After::halt);
             return;
         }
-        refresh(shutter);
         if (!time_based()) {
             step(shutter);
             if (shutter.phase != Phase::running)
@@ -472,11 +493,9 @@ void advance(Shutter& shutter) {
             begin_stop(shutter);
         return;
     case Phase::ramping:
-        refresh(shutter);
         step(shutter);
-        if (shutter.phase == Phase::ramping &&
-            (shutter.ramp.velocity <= stop_velocity(shutter) ||
-                shutter.ramp.velocity <= kMinimumFrequency))
+        if (shutter.phase == Phase::ramping && (shutter.ramp.velocity <= stop_velocity(shutter) ||
+                                                   shutter.ramp.velocity <= kMinimumFrequency))
             settle(shutter);
         return;
     case Phase::settling:
@@ -568,8 +587,8 @@ void halt(Shutter& shutter) {
 /** @brief Limits an angle to the range of ShutterTiltConfig. */
 [[nodiscard]] std::int8_t clamp_tilt(const Config& config, const std::int32_t angle) {
     const std::int32_t low = config.tilt[kTiltMinimum];
-    return static_cast<std::int8_t>(
-        std::clamp<std::int32_t>(angle, low, std::max<std::int32_t>(low, config.tilt[kTiltMaximum])));
+    return static_cast<std::int8_t>(std::clamp<std::int32_t>(
+        angle, low, std::max<std::int32_t>(low, config.tilt[kTiltMaximum])));
 }
 
 /** @brief Collects one message in a caller-owned buffer. */
@@ -622,7 +641,8 @@ class Text final {
         complete = (!comma || output.write(",")) && write_position(output, i);
         comma = true;
     }
-    return !complete || !output.write("}") || sender(context, Topic::result, "SHUTTER", text.view());
+    return !complete || !output.write("}") ||
+           sender(context, Topic::result, "SHUTTER", text.view());
 }
 } // namespace
 
@@ -681,8 +701,8 @@ void initialize_shutters() {
         shutter.pulse = pulse_times[config.relay - 1U] != 0U ||
                         (config.relay < pulse_times.size() && pulse_times[config.relay] != 0U);
         shutter.motion = derive(config, state.mode, state.frequency);
-        shutter.real = std::min<std::int32_t>(shutter.motion.open_max,
-            to_real(config, shutter.motion, config.position));
+        shutter.real = std::min<std::int32_t>(
+            shutter.motion.open_max, to_real(config, shutter.motion, config.position));
         shutter.start = shutter.target = shutter.real;
         shutter.tilt = shutter.tilt_target = clamp_tilt(config, config.tilt_position);
         shutter.last_direction = config.position > 50U ? 1 : -1;
@@ -702,10 +722,21 @@ void initialize_shutters() {
     }
     if (!usable)
         state.present = 0U;
-    state.power->reserve_shutter_relays(state.present != 0U ? static_cast<std::uint32_t>(mask)
-                                                            : 0U);
-    for (std::uint8_t i = 0U; i < state.present && state.mode == Mode::pwm_value; ++i)
-        (void)drive_servo(state.shutters[i]);
+    state.power->reserve_shutter_relays(
+        state.present != 0U ? static_cast<std::uint32_t>(mask) : 0U);
+    for (std::uint8_t i = 0U; i < state.present; ++i) {
+        auto& shutter = state.shutters[i];
+        // A relay that was on before runs its motor without a move. The motor relay goes first.
+        const auto first = shutter.config.relay;
+        for (const auto relay : {first, static_cast<std::uint8_t>(first + 1U)}) {
+            if (!relay_on(relay) && !state.power->blinking(relay))
+                continue;
+            (void)switch_relay(relay, false);
+            shutter.stopped = clock();
+        }
+        if (state.mode == Mode::pwm_value)
+            (void)drive_servo(shutter);
+    }
     if (state.present != 0U)
         AddLog(LogLevel::info, "SHT: %u shutters, ShutterMode %u", unsigned(state.present),
             unsigned(state.mode));
@@ -713,8 +744,8 @@ void initialize_shutters() {
 
 void request(Shutter& shutter, const std::int32_t percent, const std::int16_t tilt) {
     const auto present = percent_now(shutter);
-    const auto wanted = percent == kNoPercent ? std::int32_t{present}
-                                              : std::clamp<std::int32_t>(percent, 0, 100);
+    const auto wanted =
+        percent == kNoPercent ? std::int32_t{present} : std::clamp<std::int32_t>(percent, 0, 100);
     const auto& config = shutter.config;
     if (wanted == 0 && present > 0U)
         shutter.tilt_target = clamp_tilt(config, config.tilt[kTiltClosed]);
@@ -967,8 +998,7 @@ bool relay_request(const std::uint8_t instance, const bool on, PowerChangeResult
 bool write_position(CommandOutput& output, const std::uint8_t index) {
     auto& shutter = state.shutters[index];
     const auto position = shown(shutter, percent_now(shutter));
-    const auto target =
-        shown(shutter, to_percent(shutter.config, shutter.motion, shutter.target));
+    const auto target = shown(shutter, to_percent(shutter.config, shutter.motion, shutter.target));
     return output.format("\"Shutter%u\":{\"Position\":%u,\"Direction\":%d,\"Target\":%u,"
                          "\"Tilt\":%d}",
         index + 1U, unsigned(position), int(shutter.direction), unsigned(target),

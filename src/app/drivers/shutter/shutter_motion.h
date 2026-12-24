@@ -72,7 +72,6 @@ struct Config final {
 /** @brief Values derived from Config when it changes. */
 struct Motion final {
     std::int32_t open_max{};
-    std::int32_t close_velocity{};     /**< Units per step while closing; opening has kResolution. */
     std::int32_t open_velocity_max{};  /**< Units, or stepper Hz, at full opening speed. */
     std::int32_t close_velocity_max{}; /**< As open_velocity_max for closing. */
     std::int32_t minimum_move{};       /**< Smaller position differences do not start the motor. */
@@ -98,7 +97,8 @@ struct Ramp final {
 [[nodiscard]] Motion derive(Config& config, Mode mode, std::uint16_t frequency);
 
 /** @brief Converts percent 0..100 to a position. */
-[[nodiscard]] std::int32_t to_real(const Config& config, const Motion& motion, std::int32_t percent);
+[[nodiscard]] std::int32_t to_real(
+    const Config& config, const Motion& motion, std::int32_t percent);
 /** @brief Converts a position to percent 0..100. */
 [[nodiscard]] std::uint8_t to_percent(
     const Config& config, const Motion& motion, std::int32_t real);
@@ -109,8 +109,8 @@ struct Ramp final {
 [[nodiscard]] std::int32_t timed_position(const Config& config, const Motion& motion,
     std::int32_t start, std::int8_t direction, std::uint32_t elapsed, std::int32_t tilt_steps);
 /** @brief Slat angle after a time-based move ran for @p elapsed milliseconds. */
-[[nodiscard]] std::int8_t timed_tilt(const Config& config, std::int8_t start,
-    std::int8_t direction, std::uint32_t elapsed);
+[[nodiscard]] std::int8_t timed_tilt(
+    const Config& config, std::int8_t start, std::int8_t direction, std::uint32_t elapsed);
 /** @brief Steps the slats need from @p tilt to their end in @p direction. */
 [[nodiscard]] std::int32_t tilt_steps(
     const Config& config, std::int8_t tilt, std::int8_t direction);

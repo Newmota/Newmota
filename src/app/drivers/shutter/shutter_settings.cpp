@@ -37,8 +37,8 @@ constexpr std::size_t kHeaderSize = 16U;
 constexpr std::size_t kShutterSize = 30U;
 constexpr std::size_t kButtonSize = 18U;
 constexpr std::size_t kCrcSize = 4U;
-constexpr std::size_t kMaximumSize = kHeaderSize + kMaximumShutters * kShutterSize +
-                                     kMaximumButtons * kButtonSize + kCrcSize;
+constexpr std::size_t kMaximumSize =
+    kHeaderSize + kMaximumShutters * kShutterSize + kMaximumButtons * kButtonSize + kCrcSize;
 
 std::uint8_t loaded_slot = kNoRecordSlot;
 std::uint32_t loaded_generation;
@@ -180,8 +180,8 @@ class Loader final : public RecordSlotReader {
         return true;
     }
 
-    void keep(const std::uint8_t, const std::uint8_t* const bytes,
-        const std::size_t size) override {
+    void keep(
+        const std::uint8_t, const std::uint8_t* const bytes, const std::size_t size) override {
         // As save_settings() calculates it, with generation 0.
         constexpr std::uint8_t kNoGeneration[4]{};
         constexpr auto kContentAt = kGenerationAt + sizeof(kNoGeneration);

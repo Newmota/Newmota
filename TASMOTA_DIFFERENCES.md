@@ -112,13 +112,19 @@ commands. Nothing here has run on hardware yet.
 - Moves run in the background. The pauses that Tasmota spends in `delay()` are steps of the main
   loop, so a `POWER` reply can still show OFF while the motor waits for `ShutterMotorStop`.
 - Shutter relays always start off and are not saved as Power state. `PowerOnState` 4 does not hold
-  them on. `Blink` on a shutter relay is not followed as a position.
+  them on. Relays that are on when shutters are set up go off, the motor relay first. Tasmota leaves
+  them on. `Blink` on a shutter relay is not followed as a position, but on the relay that would
+  reverse a running motor it stops the move first, also without `Interlock`.
 - In `ShutterMode 1` the relay of the other direction is switched off before each start, also with
   pulse motors, where Tasmota relies on `Interlock`.
 - `ShutterMode` 6 and 8 are refused, because Tasmota accepts them without driving anything. Modes 4
   and 5 are refused in builds without PWM or counters. Missing pins disable the shutters with an
   error in the log.
 - `PulseTime` on either relay of a shutter selects pulse motors.
+- `ShutterCloseDuration` is kept exactly. Tasmota rounds the closing speed down, to no movement at
+  all when closing takes more than 1000 times as long as opening, and then never stops the motor.
+- A stepper stops with an error in the log after two seconds without pulses on its counter. Tasmota
+  waits for them without end.
 - `ShutterMotorDelay` works with negative values, for a motor that stops late. Tasmota
   accepts them, but its unsigned arithmetic does not handle them.
 - `ShutterSetHalfway` below 50 mirrors the curve above 50. Tasmota's coefficients give positions

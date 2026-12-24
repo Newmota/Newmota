@@ -35,9 +35,9 @@ constexpr std::array<std::int32_t, 6> kCalibrationPoints{0, 30, 50, 70, 90, 100}
 /** @brief Milliseconds the shutter really moved after the motor delay and @p steps more. */
 [[nodiscard]] std::int64_t moving_time(
     const Config& config, const std::uint32_t elapsed, const std::int32_t steps) {
-    return std::max<std::int64_t>(0, static_cast<std::int64_t>(elapsed) -
-                                         static_cast<std::int64_t>(config.motor_delay + steps) *
-                                             kStepMilliseconds);
+    return std::max<std::int64_t>(
+        0, static_cast<std::int64_t>(elapsed) -
+               static_cast<std::int64_t>(config.motor_delay + steps) * kStepMilliseconds);
 }
 } // namespace
 
@@ -62,7 +62,6 @@ Motion derive(Config& config, const Mode mode, const std::uint16_t frequency) {
 
     Motion motion{};
     motion.open_max = kStepsPerSecond * kResolution * config.open_time / 10;
-    motion.close_velocity = motion.open_max / config.close_time / 2;
     if (config.halfway != 50U) {
         // Tasmota's coefficients only work from about 50 up; the lower half is its mirror image.
         const auto halfway = std::max<std::int32_t>(config.halfway, 100 - config.halfway);
@@ -78,13 +77,14 @@ Motion derive(Config& config, const Mode mode, const std::uint16_t frequency) {
     motion.open_velocity_max = mode == Mode::counter ? frequency : kResolution;
     motion.close_velocity_max =
         std::max<std::int32_t>(1, motion.open_velocity_max * config.open_time / config.close_time);
-    const auto tilt_velocity = config.tilt[kTiltDuration] > 0
-                                   ? (config.tilt[kTiltMaximum] - config.tilt[kTiltMinimum]) /
-                                             config.tilt[kTiltDuration] +
-                                         1
-                                   : 1;
+    const auto tilt_velocity =
+        config.tilt[kTiltDuration] > 0
+            ? (config.tilt[kTiltMaximum] - config.tilt[kTiltMinimum]) / config.tilt[kTiltDuration] +
+                  1
+            : 1;
     motion.minimum_tilt = 2 * tilt_velocity;
-    motion.minimum_move = 2 * std::max<std::int32_t>(motion.open_velocity_max, motion.close_velocity_max);
+    motion.minimum_move =
+        2 * std::max<std::int32_t>(motion.open_velocity_max, motion.close_velocity_max);
     if (mode == Mode::pwm_value)
         motion.minimum_move = 0;
     else if (mode == Mode::counter)
@@ -93,15 +93,15 @@ Motion derive(Config& config, const Mode mode, const std::uint16_t frequency) {
     return motion;
 }
 
-std::int32_t to_real(
-    const Config& config, const Motion& motion, const std::int32_t percent) {
+std::int32_t to_real(const Config& config, const Motion& motion, const std::int32_t percent) {
     if (config.halfway != 50U) {
         const auto& factor = motion.halfway;
         const bool mirrored = config.halfway < 50U;
         const auto shown = mirrored ? 100 - percent : percent;
         const auto real =
             shown <= 5 ? factor[2] * shown * 10 : (factor[1] * shown + factor[0] * 10) * 10;
-        return std::clamp<std::int32_t>(mirrored ? motion.open_max - real : real, 0, motion.open_max);
+        return std::clamp<std::int32_t>(
+            mirrored ? motion.open_max - real : real, 0, motion.open_max);
     }
     const auto& points = config.calibration;
     std::int64_t real = 0;
@@ -150,12 +150,13 @@ std::uint8_t to_percent(const Config& config, const Motion& motion, const std::i
 
 std::int32_t timed_position(const Config& config, const Motion& motion, const std::int32_t start,
     const std::int8_t direction, const std::uint32_t elapsed, const std::int32_t tilt_steps) {
-    const auto way = moving_time(config, elapsed, tilt_steps) *
-                     (direction > 0 ? kResolution : -motion.close_velocity) / kStepMilliseconds;
+    const auto time = moving_time(config, elapsed, tilt_steps);
+    const auto way = direction > 0 ? time * kResolution / kStepMilliseconds
+                                   : -(time * motion.open_max / (config.close_time * 100));
     // Two seconds past either end cover the end stop time; more would only overflow.
-    return static_cast<std::int32_t>(std::clamp<std::int64_t>(start + way,
-        -2 * kStepsPerSecond * kResolution,
-        static_cast<std::int64_t>(motion.open_max) + 2 * kStepsPerSecond * kResolution));
+    return static_cast<std::int32_t>(
+        std::clamp<std::int64_t>(start + way, -2 * kStepsPerSecond * kResolution,
+            static_cast<std::int64_t>(motion.open_max) + 2 * kStepsPerSecond * kResolution));
 }
 
 std::int8_t timed_tilt(const Config& config, const std::int8_t start, const std::int8_t direction,
@@ -163,24 +164,22 @@ std::int8_t timed_tilt(const Config& config, const std::int8_t start, const std:
     if (config.tilt[kTiltDuration] <= 0)
         return start;
     const std::int64_t range = config.tilt[kTiltMaximum] - config.tilt[kTiltMinimum];
-    const auto turned = moving_time(config, elapsed, 0) * range /
-                        (config.tilt[kTiltDuration] * kStepMilliseconds);
+    const auto turned =
+        moving_time(config, elapsed, 0) * range / (config.tilt[kTiltDuration] * kStepMilliseconds);
     return static_cast<std::int8_t>(std::clamp<std::int64_t>(
         start + direction * turned, config.tilt[kTiltMinimum], config.tilt[kTiltMaximum]));
 }
 
-std::int32_t tilt_steps(
-    const Config& config, const std::int8_t tilt, const std::int8_t direction) {
+std::int32_t tilt_steps(const Config& config, const std::int8_t tilt, const std::int8_t direction) {
     if (config.tilt[kTiltDuration] <= 0)
         return 0;
     const auto range = config.tilt[kTiltMaximum] - config.tilt[kTiltMinimum];
-    const auto left = direction > 0 ? config.tilt[kTiltMaximum] - tilt
-                                    : tilt - config.tilt[kTiltMinimum];
+    const auto left =
+        direction > 0 ? config.tilt[kTiltMaximum] - tilt : tilt - config.tilt[kTiltMinimum];
     return static_cast<std::int32_t>(divide_round(left * config.tilt[kTiltDuration], range));
 }
 
-std::int32_t ramp_change(
-    const Config& config, const Motion& motion, const std::int8_t direction) {
+std::int32_t ramp_change(const Config& config, const Motion& motion, const std::int8_t direction) {
     return std::max<std::int32_t>(1, velocity_limit(motion, direction) / delay_steps(config));
 }
 
@@ -191,9 +190,7 @@ void plan_ramp(const Config& config, const Motion& motion, const std::int32_t re
     const auto stop_way =
         runtime_ms * kStepsPerSecond * (ramp.velocity + change) * direction / 2 /
             motion.open_velocity_max -
-        (ramp.accelerator < 0
-                ? direction * 1000LL * ramp.velocity / motion.open_velocity_max
-                : 0);
+        (ramp.accelerator < 0 ? direction * 1000LL * ramp.velocity / motion.open_velocity_max : 0);
     const auto stop_at = (real + stop_way) * direction;
     const std::int64_t goal = static_cast<std::int64_t>(target) * direction;
     if (ramp.accelerator < 0 || stop_at > goal) {
@@ -211,8 +208,9 @@ void plan_ramp(const Config& config, const Motion& motion, const std::int32_t re
 void step_ramp(const Config& config, const Motion& motion, const Mode mode,
     const std::int8_t direction, Ramp& ramp) {
     const auto limit = velocity_limit(motion, direction);
-    ramp.velocity = std::min<std::int32_t>(
-        limit, std::max<std::int32_t>(ramp_change(config, motion, direction), ramp.velocity + ramp.accelerator));
+    ramp.velocity =
+        std::min<std::int32_t>(limit, std::max<std::int32_t>(ramp_change(config, motion, direction),
+                                          ramp.velocity + ramp.accelerator));
     if (mode == Mode::counter)
         ramp.velocity = std::max<std::int32_t>(kMinimumFrequency, ramp.velocity);
 }
@@ -221,9 +219,9 @@ std::int32_t counted_position(const Motion& motion, const std::int32_t start,
     const std::int8_t direction, const std::uint32_t pulses) {
     const auto way = static_cast<std::int64_t>(pulses) * direction * kStepsPerSecond * kResolution /
                      motion.open_velocity_max;
-    return static_cast<std::int32_t>(std::clamp<std::int64_t>(start + way,
-        -2 * kStepsPerSecond * kResolution,
-        static_cast<std::int64_t>(motion.open_max) + 2 * kStepsPerSecond * kResolution));
+    return static_cast<std::int32_t>(
+        std::clamp<std::int64_t>(start + way, -2 * kStepsPerSecond * kResolution,
+            static_cast<std::int64_t>(motion.open_max) + 2 * kStepsPerSecond * kResolution));
 }
 
 std::int32_t pulses_to(const Motion& motion, const std::int32_t start, const std::int32_t target,
@@ -234,10 +232,8 @@ std::int32_t pulses_to(const Motion& motion, const std::int32_t start, const std
 
 std::uint16_t servo_duty(const Config& config, const Motion& motion, const std::int32_t real) {
     const auto range = static_cast<std::int64_t>(config.pwm_open) - config.pwm_closed;
-    const auto duty =
-        config.pwm_closed +
-        (range < 0 ? -divide_round(-range * real, motion.open_max)
-                   : divide_round(range * real, motion.open_max));
+    const auto duty = config.pwm_closed + (range < 0 ? -divide_round(-range * real, motion.open_max)
+                                                     : divide_round(range * real, motion.open_max));
     return static_cast<std::uint16_t>(std::clamp<std::int64_t>(duty, 0, 1023));
 }
 

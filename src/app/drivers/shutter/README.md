@@ -82,7 +82,7 @@ shutter. A release stops a moving shutter. While a button is assigned,
 `SetOption73` stays on, as in Tasmota.
 
 `Power` on a shutter relay, from a switch or any other source, becomes a move: on starts in that
-relay's direction, off stops.
+relay's direction, off stops. As in Tasmota, `ShutterLock` does not block it.
 
 ## Reports
 
@@ -101,11 +101,13 @@ A move is a state machine that the main loop and its idle slices advance, so no 
 The main loop does not sleep while a motor runs. The position follows the elapsed milliseconds,
 so late work moves the stop, but the position still counts it. Every start waits until
 `ShutterMotorStop` has passed since the last stop. A reversal is a stop and a start. In mode 1
-the relay of the other direction is switched off before a start, whatever `Interlock` says.
+the relay of the other direction is switched off before a start, whatever `Interlock` says. A
+stepper stops with an error in the log when its counter gets no pulse for two seconds.
 
-Shutter relays always start off. Settings are saved by the commands that change them. Positions
-are saved `SaveData` seconds after the last stop and before a restart or deep sleep, which first
-stop the motor. A power cut during a move loses the position. The file is `/.newmota/shutter.a`/`.b`.
+Shutter relays always start off, and relays that are on when shutters are set up go off. Settings
+are saved by the commands that change them. Positions are saved `SaveData` seconds after the last
+stop and before a restart or deep sleep, which first stop the motor. A power cut during a move loses
+the position. The file is `/.newmota/shutter.a`/`.b`.
 
 Differences from Tasmota are listed in
 [TASMOTA_DIFFERENCES.md](../../../../TASMOTA_DIFFERENCES.md#shutters).

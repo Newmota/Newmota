@@ -71,8 +71,8 @@ void act(const Button& button, const PressAction& action) {
     const std::int32_t present = percent_now(shutter);
     std::int32_t percent = present;
     if (action.position >= 0) // ShutterButton also takes 101, which is 100.
-        percent = std::clamp<std::int32_t>(
-            inverted ? 100 - action.position : action.position, 0, 100);
+        percent =
+            std::clamp<std::int32_t>(inverted ? 100 - action.position : action.position, 0, 100);
     else
         percent = std::clamp<std::int32_t>(
             present + (inverted ? -action.position_change : action.position_change), 0, 100);

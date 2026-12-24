@@ -143,7 +143,8 @@ void stop(std::uint8_t index);
 /** @brief Publishes stat/SHUTTER<n> of all shutters, for a new Home Assistant entity. */
 void report_positions();
 /** @brief Sends one message; false keeps it for the next call. */
-using Sender = bool (*)(void* context, Topic topic, std::string_view name, std::string_view payload);
+using Sender = bool (*)(
+    void* context, Topic topic, std::string_view name, std::string_view payload);
 /** @brief Hands pending messages to @p sender until it refuses one. */
 void publish(Sender sender, void* context);
 
