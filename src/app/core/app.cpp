@@ -231,11 +231,14 @@
 #if USE_ENERGY
 #include "services/energy/energy_service.h"
 #endif
-#if USE_SENSORS || USE_ENERGY || USE_SWITCHES
+#if USE_SENSORS || USE_ENERGY || USE_SWITCHES || USE_SHUTTER
 #include "services/telemetry/measurement_document.h"
 #endif
 #if USE_TUYA_MCU
 #include "drivers/tuya/tuya_mcu.h"
+#endif
+#if USE_SHUTTER
+#include "drivers/shutter/shutter.h"
 #endif
 
 #include <array>
@@ -281,7 +284,7 @@ void ApplyWifiPowerSave(const Settings& settings) {
 }
 #endif
 
-#if USE_BERRY || USE_ENERGY || USE_COUNTER || USE_SDCARD
+#if USE_BERRY || USE_ENERGY || USE_COUNTER || USE_SDCARD || USE_SHUTTER
 /** @brief Flushes application-owned persisted values before a controlled restart. */
 void save_application_state_before_restart(void* const context) {
 #if USE_BERRY
@@ -295,6 +298,9 @@ void save_application_state_before_restart(void* const context) {
 #if USE_ENERGY
     if (!energy::service().prepare_restart())
         AddLog(LogLevel::error, "NRG: restart checkpoint failed");
+#endif
+#if USE_SHUTTER
+    shutter::stop_and_save(); // A move ends here; the next start cannot follow it.
 #endif
 #if USE_COUNTER
     counter::save();
@@ -332,7 +338,8 @@ SwitchPolicy CurrentSwitchPolicy() {
 }
 #endif
 
-/** @brief Keeps button and switch probes running during main passes and cooperative idle waits.
+/** @brief Keeps button and switch probes and shutter moves running during main passes and
+ * cooperative idle waits.
  */
 void PollInputs(const std::uint32_t now) {
     if (power.button_count() != 0U) {
@@ -351,6 +358,9 @@ void PollInputs(const std::uint32_t now) {
 #if USE_SWITCHES
     if (power.switch_count() != 0U)
         power.poll_switches(now, CurrentSwitchPolicy(), settings.switch_debounce());
+#endif
+#if USE_SHUTTER
+    shutter::poll();
 #endif
 }
 #endif
@@ -890,6 +900,30 @@ void PublishTuya(void*, const tuya::Publication kind, const std::string_view lea
 }
 #endif
 
+#if USE_SHUTTER
+/** @brief Publishes one shutter message, or logs it while MQTT is not connected. */
+bool PublishShutter(void*, const shutter::Topic topic, const std::string_view name,
+    const std::string_view payload) {
+#if USE_MQTT
+    const auto& mqtt = settings.mqtt_settings();
+    if (topic == shutter::Topic::state && mqtt.only_json)
+        return true;
+    if (mqtt_runtime_enabled && mqtt_runtime != nullptr &&
+        mqtt_runtime->client.state() == MqttTransportState::connected) {
+        auto& service = mqtt_runtime->service;
+        return topic == shutter::Topic::group
+                   ? service.queue_group_command(name, payload)
+                   : service.queue_status_event(name, payload, topic == shutter::Topic::result,
+                         topic == shutter::Topic::state && mqtt.power_retain);
+    }
+#endif
+    if (topic != shutter::Topic::group)
+        AddLog(LogLevel::info, "RSL: %.*s = %.*s", static_cast<int>(name.size()), name.data(),
+            static_cast<int>(payload.size()), payload.data());
+    return true;
+}
+#endif
+
 #if USE_HARDWARE_COMMANDS
 /** @brief Finds the selected application module's generated display name. */
 std::string_view SelectedModuleName(const HardwareConfiguration& configuration) {
@@ -1127,7 +1161,7 @@ void PublishChangedStateSnapshot(const std::uint32_t now) {
 #endif
 #endif
 
-#if USE_MESSAGE_ROUTING && (USE_SENSORS || USE_ENERGY || USE_SWITCHES)
+#if USE_MESSAGE_ROUTING && (USE_SENSORS || USE_ENERGY || USE_SWITCHES || USE_SHUTTER)
 /** @brief Publishes the complete sensor document as one canonical snapshot. */
 void PublishSensorSnapshot(MessageRouter& message_router, const std::uint32_t now) {
     static bool capacity_warning_active = false;
@@ -1295,6 +1329,9 @@ void InitializeHardware() {
         tuya::set_time_source(&time_service);
 #endif
     }
+#endif
+#if USE_SHUTTER
+    shutter::prepare(settings, power); // Before Power starts, so the shutter relays start off.
 #endif
     std::uint8_t save_state = 0U;
     (void)settings.option(0U, save_state);
@@ -2107,6 +2144,9 @@ void EnterSafebootOnBootLoop() {
         (void)sensor_history().initialize(exact_history != 0U);
     }
 #endif
+#if USE_SHUTTER
+    shutter::start(); // After Power, the PWM outputs and the counters.
+#endif
 
 #if USE_ESP_HOSTED
     hosted::initialize(hardware_runtime.hardware());
@@ -2226,7 +2266,7 @@ void EnterSafebootOnBootLoop() {
             "CFG: unsupported or invalid record; settings writes locked until explicit Reset");
     }
 
-#if (USE_ENERGY || USE_COUNTER || USE_SDCARD) && !USE_BERRY
+#if (USE_ENERGY || USE_COUNTER || USE_SDCARD || USE_SHUTTER) && !USE_BERRY
     restart.set_before_restart_callback(save_application_state_before_restart, nullptr);
 #endif
 
@@ -2374,7 +2414,7 @@ void EnterSafebootOnBootLoop() {
         }
 #endif
         if (restart.pending() && !restart_power_flushed) {
-            if (settings.flush_power_state(power.state_mask()) == SettingsUpdateResult::failed) {
+            if (settings.flush_power_state(power.saved_state()) == SettingsUpdateResult::failed) {
                 AddLog(LogLevel::error, "CFG: power state save before restart failed");
             }
 #if USE_BERRY_DRIVERS
@@ -2569,6 +2609,12 @@ void EnterSafebootOnBootLoop() {
 #if USE_ENERGY
         energy::service().poll(now);
 #endif
+#if USE_SHUTTER
+        shutter::poll(); // Once more: the network work above may take a while.
+        if (has_tick(ticks, ScheduledTick::every_second))
+            shutter::every_second();
+        shutter::publish(PublishShutter, nullptr);
+#endif
         if (has_tick(ticks, ScheduledTick::every_second)) {
             uptime_seconds(); // keeps counting across the millisecond clock wrap
 #if USE_WEB_CONSOLE
@@ -2587,7 +2633,7 @@ void EnterSafebootOnBootLoop() {
 #if USE_ENERGY_OVERTEMP
             energy::service().poll_overtemperature(now);
 #endif
-#if USE_SENSORS || USE_ENERGY || USE_SWITCHES
+#if USE_SENSORS || USE_ENERGY || USE_SWITCHES || USE_SHUTTER
 #if USE_MESSAGE_ROUTING
 #if USE_APP_MESSAGE_ROUTING
             PublishSensorSnapshot(messages, now);
@@ -2598,7 +2644,7 @@ void EnterSafebootOnBootLoop() {
 #endif
 #endif
 #endif
-            if (settings.poll_power_state(power.state_mask()) == SettingsUpdateResult::failed) {
+            if (settings.poll_power_state(power.saved_state()) == SettingsUpdateResult::failed) {
                 AddLog(LogLevel::error, "CFG: periodic power state save failed");
             }
 #if USE_DEEPSLEEP
@@ -2629,6 +2675,9 @@ void EnterSafebootOnBootLoop() {
 #endif
 #if USE_SERIAL
         busy = busy || serial::any_active(); // receive rings fill within one Sleep period
+#endif
+#if USE_SHUTTER
+        busy = busy || shutter::moving(); // stops within a millisecond
 #endif
 #if USE_BLE
         busy = busy || platform::ble_ready(); // one advertisement slot

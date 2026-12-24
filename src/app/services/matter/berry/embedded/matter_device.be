@@ -192,7 +192,7 @@ class Matter_Device
     log("MTR: QR code " + self.qr_code(), 2)
   end
 
-  # Builds the node from the hardware at boot, in a stable order: lights, relays, sensors
+  # Builds the node from the hardware at boot, in a stable order: lights, relays, shutters, sensors
   def build_endpoints()
     var root = matter.Endpoint(0, [[0x0016, 3]])
     for c : [matter.Descriptor, matter.AccessControl, matter.BasicInformation,
@@ -211,10 +211,15 @@ class Matter_Device
     var powers = self.power_indices()
     var relays = size(powers) - lights
     var first_relay
+    var covering = matter.WindowCovering  # nil without USE_MATTER_SHUTTER
+    covering = type(covering) == 'class' ? covering : nil
+    var covered = covering != nil ? covering.relays() : []
     for i : 0 .. relays - 1
+      if covered.find(powers[i]) != nil   continue    end
       var e = self.add_relay(powers[i])
-      if i == 0   first_relay = e   end
+      if first_relay == nil   first_relay = e   end
     end
+    if covering != nil    covering.add_to(self)   end
     var meter = matter.ElectricalPower    # nil without USE_MATTER_ENERGY
     if type(meter) == 'class'   meter.add_to(self, first_relay)   end
     var sensors = self.add_sensors()

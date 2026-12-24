@@ -25,6 +25,9 @@
 #if USE_MATTER_ENERGY
 #include "solidified_matter_energy.h"
 #endif
+#if USE_MATTER_SHUTTER
+#include "solidified_matter_shutter.h"
+#endif
 #if USE_MATTER_TCP
 #include "solidified_matter_client.h"
 #endif

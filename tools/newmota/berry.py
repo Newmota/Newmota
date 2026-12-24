@@ -30,6 +30,7 @@ SOLIDIFIED_SOURCES = {
     ),
     "USE_MATTER_BRIDGE": (ROOT / "src/app/services/matter/berry/embedded/matter_bridge.be",),
     "USE_MATTER_ENERGY": (ROOT / "src/app/services/matter/berry/embedded/matter_energy.be",),
+    "USE_MATTER_SHUTTER": (ROOT / "src/app/services/matter/berry/embedded/matter_shutter.be",),
     "USE_MATTER_TCP": (ROOT / "src/app/services/matter/berry/embedded/matter_client.be",),
     "USE_MATTER_CAMERA": (ROOT / "src/app/services/matter/berry/embedded/matter_camera.be",),
     "USE_BERRY_DRIVERS": (
@@ -66,6 +67,7 @@ REQUIRED_OUTPUTS = (
 SOLIDIFY_BASES = {
     "matter_bridge": (ROOT / "src/app/services/matter/berry/embedded/matter_model.be",),
     "matter_energy": (ROOT / "src/app/services/matter/berry/embedded/matter_model.be",),
+    "matter_shutter": (ROOT / "src/app/services/matter/berry/embedded/matter_model.be",),
     "matter_camera": (ROOT / "src/app/services/matter/berry/embedded/matter_model.be",),
 }
 

@@ -491,6 +491,7 @@ Tasmota's: an instance with one variable per hook, so `d = Driver()`, `d.every_s
 | `ir_received` | With either IR feature, the latest [infrared report](drivers/gpio/README.md#infrared-remotes) as JSON in `payload`, even when MQTT is offline. Read `IrReceived.Channel` for the input number. | 0 |
 | `rf_received` | With `USE_RC_SWITCH`, the latest [RF report](drivers/gpio/README.md#rf-remotes) as JSON in `payload`, even when MQTT is offline | 0 |
 | `audio` | With `USE_I2S`: an I2S direction starts, changes its rate or stops; output stops when it ends, played out, stopped or failed, and while paused. `cmd` `"rate"` comes first on a start or rate change, then `"power"`; `payload` is `"tx"` or `"rx"` | The sample rate for `rate`; 1 on start, 0 on stop for `power` |
+| `shutter` | With `USE_SHUTTER`: `cmd` `"moving"` when a [shutter](drivers/shutter/README.md) motor starts and `"moved"` when it stops, in place of Tasmota's `Shutter#Moving` and `Shutter#Moved` rules | `position<<8 \| index`, position as shown, zero-based index |
 | `save_before_restart` | Once when a restart or deep sleep is accepted (`Restart 1` and `3`, `Reset`, web and URL updates, restarts after settings changes, `DeepSleepTime`), about a second before it, as Tasmota; not for `Restart 99` | 0 |
 
 As in Tasmota, a method that returns true ends that event's dispatch: the drivers after it do

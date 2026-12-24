@@ -37,8 +37,8 @@ constexpr std::size_t kHookCount = static_cast<std::size_t>(BerryDriverHook::cou
 constexpr std::array<const char*, kHookCount> kHookNames{"every_50ms", "every_100ms", "every_250ms",
     "every_second", "any_key", "switch_action", "button_pressed", "button_multi_pressed",
     "set_power_handler", "network_up", "network_down", "audio", "ir_received", "rf_received",
-    "save_before_restart"};
-constexpr std::array<const char*, 5> kWords{"", "power", "rate", "tx", "rx"};
+    "save_before_restart", "shutter"};
+constexpr std::array<const char*, 7> kWords{"", "power", "rate", "tx", "rx", "moving", "moved"};
 constexpr std::uint8_t kTickHooks = 0x0FU;
 // One Power event per output for a Power0 burst, plus room for input events.
 constexpr std::size_t kInputCapacity = 40;

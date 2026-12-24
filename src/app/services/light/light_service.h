@@ -90,6 +90,17 @@ class LightService final {
         std::uint8_t channel = 0U, std::uint16_t effect_start = 256U, bool fade = true);
     /** @brief Writes one raw electrical-linear PWM value. */
     [[nodiscard]] platform::PwmResult raw_write(std::size_t index, std::uint16_t value);
+#if USE_SHUTTER && USE_PWM
+    /** @brief Drives one PWM output for another driver, without storing the value.
+     * @param duty Electrical-linear duty, 0..65535.
+     * @param frequency Hertz; 0 keeps the present frequency.
+     */
+    [[nodiscard]] platform::PwmResult drive(
+        std::size_t index, std::uint16_t duty, std::uint32_t frequency = 0U);
+
+    /** @brief Returns PWMRange, the full scale of PWM values. */
+    [[nodiscard]] std::uint16_t range() const { return intent().range; }
+#endif
     /** @brief Applies timing-related settings to the selected PWM outputs. */
     [[nodiscard]] platform::PwmResult timing(
         const LightSettings& intent, std::uint16_t selected = 0xFFFFU);

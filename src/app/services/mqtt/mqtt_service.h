@@ -136,6 +136,15 @@ class MqttService final {
         return {command_prefix_.data(), command_prefix_size_};
     }
 
+    /** @brief Returns the result prefix `stat/<topic>/`, empty before the topics are built. */
+    [[nodiscard]] std::string_view status_prefix() const {
+        const std::string_view result =
+            parity_configured_ ? std::string_view{preview_.result.data()}
+                               : std::string_view{result_topic_.data(), result_topic_size_};
+        const auto cut = result.rfind('/');
+        return cut == std::string_view::npos ? std::string_view{} : result.substr(0, cut + 1);
+    }
+
     /** @brief Reports whether publication is enabled and the transport is connected. */
     [[nodiscard]] bool connected() const {
         return enabled_ && transport_.state != nullptr &&
@@ -189,10 +198,17 @@ class MqttService final {
      * @param suffix ASCII topic leaf, normalized to uppercase as in the source publisher.
      * @param payload Complete bounded JSON document.
      * @param result_or_stat Use RESULT unless SO4 selects the supplied leaf.
+     * @param retained Publish with the retain flag.
      * @return false for invalid suffix, disconnected transport or a full queue.
      */
-    [[nodiscard]] bool queue_status_event(
-        std::string_view suffix, std::string_view payload, bool result_or_stat = false);
+    [[nodiscard]] bool queue_status_event(std::string_view suffix, std::string_view payload,
+        bool result_or_stat = false, bool retained = false);
+#if USE_SHUTTER
+    /** @brief Queues a command for all devices of GroupTopic1.
+     * @return false for a disconnected transport or a full queue; true also without a group.
+     */
+    [[nodiscard]] bool queue_group_command(std::string_view name, std::string_view payload);
+#endif
     /** @brief Queues an event under the configured telemetry prefix and base topic.
      * @param suffix Nonempty ASCII letters, digits or underscores; no topic separators.
      * @param payload Complete bounded payload copied into the publication queue.

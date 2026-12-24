@@ -369,8 +369,8 @@ Images with `USE_HA_DISCOVERY` and MQTT publish Home Assistant's MQTT discovery.
 MQTT integration (and openHAB or Domoticz) then finds the device without further setup.
 
 - One retained message per entity on `homeassistant/<platform>/<MAC>/<id>/config`, where `<MAC>`
-  is the 12-digit station MAC. Entities: one `switch` per relay, one `sensor` per sensor
-  reading (energy phases as array elements of `ENERGY`), the diagnostic sensors RSSI, Signal,
+  is the 12-digit station MAC. Entities: one `switch` per relay, one `cover` per shutter,
+  one `sensor` per sensor reading (energy phases as array elements of `ENERGY`), the diagnostic sensors RSSI, Signal,
   Uptime and IP address, and a Restart `button`. Lights, switches and buttons follow later.
 - State comes from `tele/<topic>/STATE` and `tele/<topic>/SENSOR`; commands go to the normal
   `cmnd/<topic>/...` topics. Availability follows the LWT.

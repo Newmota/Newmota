@@ -27,6 +27,9 @@
 #if USE_PWM || USE_WS2812
 #include "services/light/light_service.h"
 #endif
+#if USE_SHUTTER
+#include "drivers/shutter/shutter.h"
+#endif
 
 #include <cstddef>
 #include <cstdint>
@@ -109,6 +112,9 @@ BasicIoInitializationResult PowerService::initialize(const Hardware& hardware,
         save_state)
         record_source(PowerOperationSource::restart);
     startup_state &= relay_mask();
+#if USE_SHUTTER
+    startup_state &= ~shutter_relays_; // A move that starts here would not be followed.
+#endif
 
     if (settings.interlock_enabled) {
         for (std::size_t index = 0; index < kMaximumInterlockGroups; ++index) {
@@ -191,6 +197,9 @@ void PowerService::record_source(PowerOperationSource source) {
     case PowerOperationSource::light:
         name = "Light";
         break;
+    case PowerOperationSource::shutter:
+        name = "Shutter";
+        break;
     case PowerOperationSource::berry:
         name = "Berry";
         break;
@@ -247,6 +256,17 @@ PowerChangeResult PowerService::set(
     if (action == PowerAction::blink_stop) {
         return stop_blink(instance);
     }
+#if USE_SHUTTER
+    if (source != PowerOperationSource::shutter && present &&
+        (shutter_relays_ & (1U << (instance - 1U))) != 0U) {
+        const bool on = action == PowerAction::toggle ? !configured : action == PowerAction::on;
+        auto result = PowerChangeResult::unchanged;
+        if (shutter::relay_request(instance, on, result)) {
+            log_runtime_result(instance, result, source);
+            return result;
+        }
+    }
+#endif
     const auto result = set_logical(instance, action);
     log_runtime_result(instance, result, source);
     return result;
@@ -358,12 +378,12 @@ PowerChangeResult PowerService::set_always_on(const bool enabled) {
     bool available = false;
     for (std::size_t relay = 0; relay < kMaximumPowerOutputs; ++relay) {
         const auto instance = static_cast<std::uint8_t>(relay + 1U);
-        if (!io_.has_relay(instance)) {
+        const auto mask = 1U << relay;
+        if (!io_.has_relay(instance) || (shutter_relays() & mask) != 0U) {
             continue;
         }
         available = true;
         record_source(PowerOperationSource::unspecified);
-        const auto mask = 1U << relay;
         bool grouped = false;
         if (settings_->interlock_enabled) {
             for (std::size_t group_index = 0; group_index < kMaximumInterlockGroups;
@@ -465,6 +485,30 @@ std::uint16_t PowerService::remaining_pulse_time(
     return encode_pulse_remaining(pulse_deadlines_[index] - now);
 }
 
+#if USE_SHUTTER
+bool PowerService::interlocked(const std::uint32_t mask) const {
+    if (!settings_->interlock_enabled)
+        return false;
+    for (std::size_t index = 0; index < kMaximumInterlockGroups; ++index)
+        if ((interlock_group(index) & mask) != 0U)
+            return true;
+    return false;
+}
+
+std::uint32_t PowerService::button_held_milliseconds(const std::uint8_t instance) const {
+    if (instance == 0U || instance > button_press_started_.size() || !io_.button_pressed(instance))
+        return 0U;
+    const auto held = now_ - button_press_started_[instance - 1U];
+    return held == 0U ? 1U : held;
+}
+
+void PowerService::clear_button_presses(const std::uint32_t mask) {
+    for (std::size_t index = 0; index < button_press_counts_.size(); ++index)
+        if ((mask & (1U << index)) != 0U)
+            button_press_counts_[index] = 0U;
+}
+#endif
+
 /** @brief Reports whether one configured relay is in the blink mask. */
 bool PowerService::blinking(const std::uint8_t instance) const {
     return instance != 0U && instance <= kMaximumPowerOutputs &&
@@ -510,6 +554,14 @@ void PowerService::poll_buttons(
             (void)emit_button_event({instance, instance, 3U, ButtonAction::hold, policy.decoupled});
         }
         const auto count = button_press_counts_[index];
+#if USE_SHUTTER
+        if (count != 0U && deadline_reached(now, button_deadlines_[index])) {
+            const auto instance = static_cast<std::uint8_t>(index + 1U);
+            if (shutter::button_pressed(
+                    instance, button_press_counts_[index], io_.button_pressed(instance)))
+                continue;
+        }
+#endif
         if (count == 0U || !deadline_reached(now, button_deadlines_[index]) ||
             io_.button_pressed(static_cast<std::uint8_t>(index + 1U))) {
             continue;
@@ -597,6 +649,11 @@ void PowerService::handle_button_edge(const ButtonEdge& edge) {
             button_level_context_, edge.instance, edge.pressed, button_press_counts_[index]);
 #endif
     const auto bit = 1U << index;
+#if USE_SHUTTER
+    const bool shutter_button = shutter::button_assigned(edge.instance);
+    if (!edge.pressed && shutter::button_released(edge.instance, button_press_counts_[index]))
+        button_press_counts_[index] = 0U;
+#endif
     if (!edge.pressed) {
         const bool clear = (button_hold_armed_ & bit) != 0U &&
                            ((button_hold_sent_ & bit) != 0U || button_policy_.immediate);
@@ -609,7 +666,11 @@ void PowerService::handle_button_edge(const ButtonEdge& edge) {
     button_press_started_[index] = now_;
     button_hold_armed_ |= bit;
     button_hold_sent_ &= ~bit;
+#if USE_SHUTTER
+    if (button_policy_.immediate && !shutter_button) { // A shutter needs the number of presses.
+#else
     if (button_policy_.immediate) {
+#endif
         AddLog(LogLevel::debug, "BTN: Button%u immediate", unsigned(edge.instance));
         const bool consumed = emit_button_event({edge.instance, edge.instance,
             static_cast<std::uint8_t>(button_policy_.decoupled ? 10U : 2U), ButtonAction::single,
@@ -698,7 +759,7 @@ PowerChangeResult PowerService::set_logical(const std::uint8_t instance, const P
     case PowerAction::blink_stop:
         break;
     }
-    if (always_on_) {
+    if (always_on_ && (shutter_relays() & mask) == 0U) {
         next = true;
     }
 

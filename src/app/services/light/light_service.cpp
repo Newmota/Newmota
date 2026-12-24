@@ -794,6 +794,24 @@ platform::PwmResult LightService::update(const LightSettings& value, const bool 
     return retarget(now, selected, true, fade);
 }
 
+#if USE_SHUTTER && USE_PWM
+platform::PwmResult LightService::drive(
+    const std::size_t index, const std::uint16_t duty, const std::uint32_t frequency) {
+    if (owns(index))
+        return platform::PwmResult::ownership_conflict;
+    if (!outputs_.configured(index))
+        return platform::PwmResult::invalid_request;
+    if (frequency != 0U) {
+        const auto result = outputs_.set_channel_frequency(index, frequency);
+        if (result != platform::PwmResult::success)
+            return result;
+    }
+    std::array<std::uint16_t, 16> duties{};
+    duties[index] = duty;
+    return outputs_.write(duties, static_cast<std::uint16_t>(1U << index));
+}
+#endif
+
 platform::PwmResult LightService::raw_write(const std::size_t index, const std::uint16_t value) {
     if (owns(index))
         return platform::PwmResult::ownership_conflict;

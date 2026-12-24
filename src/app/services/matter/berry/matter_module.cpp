@@ -28,6 +28,9 @@
 #if USE_MATTER_ENERGY
 #include "services/energy/energy_service.h"
 #endif
+#if USE_MATTER_SHUTTER
+#include "drivers/shutter/shutter.h"
+#endif
 
 #include "newmota/platform/network.h"
 #include "newmota/platform/platform.h"
@@ -81,11 +84,14 @@ extern "C" {
     X(Remote, USE_MATTER_BRIDGE)                                                                   \
     X(RemoteOutput, USE_MATTER_BRIDGE)                                                             \
     X(RemoteLamp, USE_MATTER_BRIDGE)                                                               \
+    X(RemoteShutter, USE_MATTER_BRIDGE)                                                            \
     X(BridgedInfo, USE_MATTER_BRIDGE)                                                              \
     X(Bridge, USE_MATTER_BRIDGE)                                                                   \
     X(PowerTopology, USE_MATTER_ENERGY)                                                            \
     X(ElectricalPower, USE_MATTER_ENERGY)                                                          \
     X(ElectricalEnergy, USE_MATTER_ENERGY)                                                         \
+    X(LocalShutter, USE_MATTER_SHUTTER)                                                            \
+    X(WindowCovering, USE_MATTER_SHUTTER)                                                          \
     X(CaseInitiator, USE_MATTER_TCP)                                                               \
     X(Client, USE_MATTER_TCP)                                                                      \
     X(CameraStreams, USE_MATTER_CAMERA)                                                            \
@@ -389,6 +395,31 @@ int Energy(bvm* const vm) {
     push_total(reading.imported_mwh);
     push_total(reading.exported_mwh);
     push(reading.exports);
+    be_pop(vm, 1);
+    be_return(vm);
+}
+#endif
+
+#if USE_MATTER_SHUTTER
+/**
+ * @brief matter.shutter(index) gives a zero-based shutter as [position, target, direction, tilt,
+ * tilt target, tilt minimum, tilt maximum, inverted, first relay], or nil without it. Positions
+ * are as shown, so inverted with ShutterInvert; equal tilt limits mean that it has no slats.
+ */
+int Shutter(bvm* const vm) {
+    shutter::View view{};
+    if (!shutter::view(static_cast<std::uint8_t>(be_toint(vm, 1)), view))
+        be_return_nil(vm);
+    const bool inverted = (view.options & shutter::kInvert) != 0U;
+    const auto shown = [inverted](const int percent) { return inverted ? 100 - percent : percent; };
+    be_newobject(vm, "list");
+    for (const int value : {shown(view.position), shown(view.target), int(view.direction),
+             int(view.tilt), int(view.tilt_target), view.has_tilt ? int(view.tilt_minimum) : 0,
+             view.has_tilt ? int(view.tilt_maximum) : 0, int(inverted), int(view.relay)}) {
+        be_pushint(vm, value);
+        be_data_push(vm, -2);
+        be_pop(vm, 1);
+    }
     be_pop(vm, 1);
     be_return(vm);
 }
@@ -872,6 +903,9 @@ be_native_module_attr_table(matter){
     be_native_module_function("sensor_revision", newmota::SensorRevision),
 #if USE_MATTER_ENERGY
     be_native_module_function("energy", newmota::Energy),
+#endif
+#if USE_MATTER_SHUTTER
+    be_native_module_function("shutter", newmota::Shutter),
 #endif
     be_native_module_function("sessions_dirty", newmota::SessionsDirty),
     be_native_module_function("network_ready", newmota::NetworkReady),

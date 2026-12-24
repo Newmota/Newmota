@@ -12,9 +12,9 @@
 /** @file ha_discovery.cpp
  * @brief One retained `homeassistant/<platform>/<MAC>/<id>/config` message per entity.
  *
- * Entities: relays (switch), sensor readings (sensor) and the device status (diagnostic
- * sensors, a Restart button). State comes from the STATE and SENSOR topics Newmota already
- * publishes; commands go to the normal command topics. The ids published last are kept in
+ * Entities: relays (switch), shutters (cover), sensor readings (sensor) and the device status
+ * (diagnostic sensors, a Restart button). State comes from the STATE and SENSOR topics Newmota
+ * already publishes; commands go to the normal command topics. The ids published last are kept in
  * `/.newmota/ha_discovery.txt`, so an entity that disappears is removed even after a restart.
  */
 
@@ -38,6 +38,9 @@
 #if USE_COUNTER
 #include "drivers/sensors/counter.h"
 #endif
+#if USE_SHUTTER
+#include "drivers/shutter/shutter.h"
+#endif
 #include "support/text.h"
 
 #include <array>
@@ -53,13 +56,13 @@ constexpr std::size_t kMaximumEntities = 64U;
 constexpr std::size_t kPayloadCapacity = CanonicalMessage::kPayloadCapacity;
 constexpr std::uint32_t kChangeCheckMilliseconds = 1000U;
 
-enum class Kind : std::uint8_t { relay, sensor, rssi, signal, uptime, address, restart };
+enum class Kind : std::uint8_t { relay, shutter, sensor, rssi, signal, uptime, address, restart };
 
 struct Entity final {
     Kind kind{};
     const char* platform{};
     std::array<char, kIdCapacity> id{};
-    std::uint8_t relay{};
+    std::uint8_t relay{}; ///< One-based relay or shutter.
 #if USE_SENSORS || USE_ENERGY
     std::array<char, kSensorNameCapacity> sensor{};
     std::array<char, 40> field{}; ///< Field name in the SENSOR message, without a phase number.
@@ -194,11 +197,11 @@ std::size_t sensors(std::size_t wanted, Entity* entity) {
 }
 #endif
 
-/** @brief Returns the relay instances that are not owned by the Light. */
+/** @brief Returns the relay instances that no Light or shutter owns. */
 [[nodiscard]] std::size_t relays(const PowerService& power, std::array<std::uint8_t, 32>& list) {
     std::size_t count = 0U;
     for (std::uint8_t i = 1U; i <= 32U; ++i) {
-        if (power.has_relay(i))
+        if (power.has_relay(i) && (power.shutter_relays() & (1U << (i - 1U))) == 0U)
             list[count++] = i;
     }
     return count;
@@ -219,6 +222,18 @@ std::size_t sensors(std::size_t wanted, Entity* entity) {
         return true;
     }
     index -= relay_count;
+#if USE_SHUTTER
+    if (index < shutter::count()) {
+        entity.kind = Kind::shutter;
+        entity.platform = "cover";
+        entity.relay = static_cast<std::uint8_t>(index + 1U);
+        char text[8];
+        std::snprintf(text, sizeof(text), "sht%u", unsigned(entity.relay));
+        append_id(entity.id, text);
+        return true;
+    }
+    index -= shutter::count();
+#endif
 #if USE_SENSORS || USE_ENERGY
     const auto sensor_count = sensors(SIZE_MAX, nullptr);
     if (index < sensor_count) {
@@ -432,6 +447,35 @@ struct Identity final {
                out.write("}}\",\"pl_on\":\"ON\",\"pl_off\":\"OFF\"") && field(out, "stat_on", on) &&
                field(out, "stat_off", off);
     }
+    case Kind::shutter: {
+#if USE_SHUTTER
+        shutter::View view{};
+        const unsigned number = entity.relay;
+        char name[16];
+        std::snprintf(name, sizeof(name), "Shutter %u", number);
+        char position[20];
+        std::snprintf(position, sizeof(position), "ShutterPosition%u", number);
+        char state_leaf[12];
+        std::snprintf(state_leaf, sizeof(state_leaf), "SHUTTER%u", number);
+        char tilt[16];
+        std::snprintf(tilt, sizeof(tilt), "ShutterTilt%u", number);
+        // As Tasmota's covers; ShutterPosition also takes the three words.
+        return shutter::view(static_cast<std::uint8_t>(number - 1U), view) &&
+               field(out, "name", name) && topic_field(out, "cmd_t", command, position) &&
+               out.write(",\"pl_open\":\"OPEN\",\"pl_cls\":\"CLOSE\",\"pl_stop\":\"STOP\"") &&
+               topic_field(out, "pos_t", mqtt.status_prefix(), state_leaf) &&
+               out.write(",\"pos_clsd\":0,\"pos_open\":100") &&
+               topic_field(out, "set_pos_t", command, position) &&
+               (!view.has_tilt ||
+                   (topic_field(out, "tilt_cmd_t", command, tilt) &&
+                       out.format(",\"tilt_min\":%d,\"tilt_max\":%d,\"tilt_opnd_val\":%d,"
+                                  "\"tilt_clsd_val\":%d",
+                           view.tilt_minimum, view.tilt_maximum, view.tilt_open,
+                           view.tilt_closed)));
+#else
+        return false;
+#endif
+    }
     case Kind::sensor: {
 #if USE_SENSORS || USE_ENERGY
         char name[kSensorNameCapacity + 48];
@@ -547,6 +591,9 @@ struct Identity final {
     fnv(hash, mqtt.state_topic());
     fnv(hash, mqtt.sensor_topic());
     fnv(hash, mqtt.lwt_topic());
+#if USE_SHUTTER
+    fnv(hash, mqtt.status_prefix());
+#endif
 #if USE_STATE_TEXT
     fnv(hash, state_text(0U));
     fnv(hash, state_text(1U));
@@ -558,6 +605,15 @@ struct Identity final {
 #if USE_SENSORS || USE_ENERGY
         if (entity.kind == Kind::sensor && entity.unit != nullptr)
             fnv(hash, entity.unit);
+#endif
+#if USE_SHUTTER
+        shutter::View view{};
+        if (entity.kind == Kind::shutter &&
+            shutter::view(static_cast<std::uint8_t>(entity.relay - 1U), view) && view.has_tilt) {
+            const char angles[]{char(view.tilt_minimum), char(view.tilt_maximum),
+                char(view.tilt_open), char(view.tilt_closed)};
+            fnv(hash, {angles, sizeof(angles)});
+        }
 #endif
     }
 #if USE_COUNTER
@@ -718,6 +774,9 @@ void poll(MqttService& mqtt, const Settings& settings, const PowerService& power
         if (on) {
             AddLog(LogLevel::info, "HAD: published %u entities", unsigned(entity_count(power)));
             mqtt.request_telemetry(); // the new entities get their state at once
+#if USE_SHUTTER
+            shutter::report_positions();
+#endif
         } else {
             AddLog(LogLevel::info, "HAD: removed");
         }

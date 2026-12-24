@@ -54,6 +54,7 @@ Unless otherwise stated, boolean defaults are `0`.
 | 73 | 0 | Decouple button actions from their local Power outputs. |
 | 75 | 0 | Use simple MQTT group topics. |
 | 79 | 0 | Restart the pulse counters from zero after each periodic (TelePeriod) MQTT SENSOR message (`USE_COUNTER`). |
+| 80 | 0 | Enable the [shutters](src/app/drivers/shutter/README.md) (`USE_SHUTTER`). Takes effect at once; turning it off stops them and saves their positions. |
 | 90 | 0 | Publish only JSON Power results over MQTT; enabling it also disables Power retain. |
 | 104 | 0 | Disable retained MQTT publications. |
 | 105 | 0 | White blend on PWM RGBW and RGBCW Lights: while white is off, the common part of RGB moves to the white channels at the `RGBWWTable` white level; RGBCW splits it by CT. A fifth `RGBWWTable` value of 0 sets this option at the next restart, as in Tasmota. Applies with the next Light change. |

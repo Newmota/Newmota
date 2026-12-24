@@ -491,6 +491,10 @@
   .range-ct{ background:linear-gradient(to right, #cfe6ff, #fff4e0, #ffb35c); }
   .range-white{ background:linear-gradient(to right, #000, #fff); }
   @media (min-width:861px){ .light-card.light-wide{ grid-column:span 2; } }
+/*#if USE_SHUTTER*/
+  #shutter-grid:not(:empty){ margin-bottom:14px; }
+  .shutter-row .range{ min-width:0; background:var(--panel-2); }
+/*#endif*/
   .pulse-btn-row{ display:flex; align-items:center; justify-content:space-between; gap:10px; }
   .light-mode{ align-self:flex-start; }
 
@@ -928,6 +932,9 @@
       <div class="grid" id="audio-grid"></div>
 <!--#endif-->
       <div class="grid" id="light-grid"></div>
+<!--#if USE_SHUTTER-->
+      <div class="grid" id="shutter-grid"></div>
+<!--#endif-->
       <div class="grid" id="dashboard-grid"></div>
       <div class="grid" id="sensor-grid"></div>
       <div class="grid" id="widget-grid"></div>
@@ -1385,6 +1392,11 @@ const NEWMOTA_I18N = Object.freeze({
   berryUploadInvalid: {{i18n.js.berry_upload_invalid}},
   berryUploading: {{i18n.js.berry_uploading}},
   relay: {{i18n.js.relay}},
+/*#if USE_SHUTTER*/
+  shutter: {{i18n.js.shutter}},
+  shutterOpen: {{i18n.js.shutter_open}},
+  shutterClose: {{i18n.js.shutter_close}},
+/*#endif*/
   setupRecoveryDrops: {{i18n.js.setup_recovery_drops}},
   setupIntroDrops: {{i18n.js.setup_intro_drops}},
   setupRecovery: {{i18n.js.setup_recovery}},
@@ -1965,6 +1977,84 @@ async function setRelay(index, input) {
     poll();
   }
 }
+/*#if USE_SHUTTER*/
+/* ---------- Home shutter controls ----------
+   /api/state lists [first relay, percent shown, option bits] per shutter. As in Tasmota, an arrow
+   stops a shutter that moves, ShutterInvert swaps the arrows and a locked shutter shows "-". */
+const shutterCards = [];
+let shutterRelays = 0;
+function shutterCard(number) {
+  const root = document.createElement("div");
+  root.className = "relay-card shutter-card";
+  const head = document.createElement("div");
+  head.className = "relay-card-head";
+  const name = document.createElement("span");
+  name.className = "relay-name";
+  name.textContent = NEWMOTA_I18N.shutter + " " + number;
+  head.append(name);
+  const card = {root, dragging: false, inflight: 0};
+  const send = async position => {
+    card.inflight++;
+    try {
+      await consoleCommand("ShutterPosition" + number + " " + position);
+      setStatus("");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      card.inflight--;
+      pollConsoleOutput();
+      poll();
+    }
+  };
+  const arrow = first => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn btn-sm";
+    button.addEventListener("click", () => send(card.inverted === first ? "StopOpen" : "StopClose"));
+    return button;
+  };
+  card.buttons = [arrow(true), arrow(false)];
+  const input = card.input = document.createElement("input");
+  input.type = "range";
+  input.className = "range";
+  input.min = 0;
+  input.max = 100;
+  input.setAttribute("aria-label", name.textContent);
+  input.addEventListener("input", () => { card.dragging = true; card.value.textContent = input.value + " %"; });
+  input.addEventListener("change", () => { card.dragging = false; send(input.value); });
+  card.value = document.createElement("span");
+  card.value.className = "color-value";
+  const body = document.createElement("div");
+  body.className = "slider-row shutter-row";
+  body.append(card.buttons[0], input, card.buttons[1], card.value);
+  const foot = document.createElement("div");
+  foot.className = "relay-card-foot";
+  foot.textContent = "Shutter" + number;
+  root.append(head, body, foot);
+  return card;
+}
+function renderShutters(shutters) {
+  if (shutters.length !== shutterCards.length) {
+    shutterCards.length = 0;
+    shutters.forEach((shutter, index) => shutterCards.push(shutterCard(index + 1)));
+    eb("shutter-grid").replaceChildren(...shutterCards.map(card => card.root));
+  }
+  shutterRelays = 0;
+  shutters.forEach(([relay, position, options], index) => {
+    const card = shutterCards[index];
+    shutterRelays = (shutterRelays | (3 << (relay - 1))) >>> 0;
+    card.inverted = (options & 1) !== 0;
+    card.buttons.forEach((button, right) => {
+      const opens = card.inverted === (right === 0);
+      button.textContent = options & 2 ? "-" : opens ? "▲" : "▼";
+      button.setAttribute("aria-label", opens ? NEWMOTA_I18N.shutterOpen : NEWMOTA_I18N.shutterClose);
+    });
+    if (card.dragging || card.inflight) return;
+    card.input.value = position;
+    card.value.textContent = position + " %";
+  });
+}
+/*#endif*/
 /* ---------- Home light controls ----------
    The page knows endpoints only by kind (dimmer, ct, rgb, rgbw, rgbct); /api/light hides
    whether PWM, WS2812 or another source drives them. */
@@ -3092,11 +3182,15 @@ function renderState(data) {
   const grid = eb("dashboard-grid");
   const relays = stateRelays(data);
   lastPowerIndices = relays.map(relay => relay.index);
-  let mask = 0, power = 0;
+  let mask = 0, power = 0, hidden = lightPowerMask;
+/*#if USE_SHUTTER*/
+  renderShutters(data.shutters || []);
+  hidden = (hidden | shutterRelays) >>> 0;
+/*#endif*/
   for (const relay of relays) {
     const bit = (1 << (relay.index - 1)) >>> 0;
     if (relay.on) power = (power | bit) >>> 0;
-    if ((lightPowerMask & bit) === 0) mask = (mask | bit) >>> 0;
+    if ((hidden & bit) === 0) mask = (mask | bit) >>> 0;
   }
   for (const card of lightCards.values()) {
     if (card.power > 0 && !card.inflight && !card.pending) card.switch.checked = ((power >>> (card.power - 1)) & 1) !== 0;

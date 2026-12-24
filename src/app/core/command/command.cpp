@@ -111,6 +111,9 @@
 #if USE_TUYA_MCU
 #include "drivers/tuya/tuya_mcu.h"
 #endif
+#if USE_SHUTTER
+#include "drivers/shutter/shutter.h"
+#endif
 #if USE_WEB_CONSOLE
 #include "newmota/console_history.h"
 #endif
@@ -917,6 +920,10 @@ namespace counter {
 extern const char kCounterCommands[];
 }
 
+namespace shutter {
+extern const char kShutterCommands[];
+}
+
 namespace analog {
 extern const char kAnalogCommands[];
 }
@@ -1028,6 +1035,9 @@ constexpr const char* kHelpTables[] = {
 #endif
 #if USE_COUNTER
     counter::kCounterCommands,
+#endif
+#if USE_SHUTTER
+    shutter::kShutterCommands,
 #endif
 #if USE_ADC
     analog::kAnalogCommands,
@@ -1263,6 +1273,11 @@ CommandStatus CommandProcessor::dispatch(const CommandRequest& request, CommandO
     const auto counter_status = counter::command(request, output);
     if (counter_status != CommandStatus::unknown)
         return counter_status;
+#endif
+#if USE_SHUTTER
+    const auto shutter_status = shutter::command(request, output);
+    if (shutter_status != CommandStatus::unknown)
+        return shutter_status;
 #endif
 #if USE_ADC
     const auto analog_status = analog::command(request, output);

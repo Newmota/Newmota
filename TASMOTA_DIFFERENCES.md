@@ -20,7 +20,7 @@ rather than being presented as a deliberate difference.
 | SD card | Tasmota's `USE_SDCARD` mounts the card at `/sd` from `SDCard CS` (SPI) or `SDIO CMD/CLK/D0–D3`, makes it the primary file system, and toggles the web file manager between card and flash | Same pins, selection and `/sd` mount point; never formatted. Flash stays the primary file system: `/sd` is a folder in one web tree, `df` reports both volumes, and settings never move to the card. FatFs is vendored (no exFAT). Pins a chip cannot route are rejected with a logged reason; ESP-Hosted's SDMMC slot is never taken. Clock capped at 20 MHz. A restart or deep sleep syncs and unmounts the card. ESP-IDF: SPI and SDIO; Bouffalo, AmebaD, Pico and BK7258: SPI, plus four-bit SDIO on BL616/BL618DG and one-bit or four-bit SDIO on BK7258; the other Beken chips deferred | Implemented; hardware qualification open |
 | File download command | Tasmota's Berry-registered `UrlFetch <URL>` downloads HTTP(S) to the final URL basename | Newmota's `wget <URL>` asynchronously downloads HTTP 200 responses with an unencoded Content-Length body, follows up to five redirects (never from HTTPS to HTTP) and atomically replaces the basename of the requested URL (or `/index.html`). `USE_WGET_TLS`, on for Standard and Extended, adds [CA-validated](src/app/README.md#ca-validation) HTTPS. Chunked bodies remain unavailable, and Safeboot omits `wget`. Berry scripts can use `webclient` to select an output path, read chunked responses and use CA-validated or pinned HTTPS | Implemented; hardware qualification open |
 | Command scheduling | Tasmota's `Backlog` queues deferred command execution, with `Delay` and `NoDelay` between its entries | Newmota accepts a bounded synchronous semicolon chain, validates the complete chain first, and executes it in order. `Backlog`, `Delay` and `NoDelay` do not exist; `Defer <ms> <command>` runs one checked command line later, with at most eight waiting | Implemented; hardware qualification open |
-| Discovery | Tasmota publishes `tasmota/discovery/<MAC>/config` for its own Home Assistant integration; `SetOption19 1` selects its legacy Home Assistant discovery instead, which standard builds leave out | With `USE_HA_DISCOVERY`, Newmota publishes Home Assistant's own MQTT discovery, one retained `homeassistant/<platform>/<MAC>/<id>/config` per entity: relays, sensor readings, RSSI, signal, uptime, IP address and a Restart button. It needs only Home Assistant's MQTT integration; openHAB and Domoticz read the same format. No `tasmota/discovery`, `Backlog` or `FriendlyName`. `SetOption19 1` turns it off and removes the device; lights and buttons follow | Phase 1 implemented; hardware qualification open |
+| Discovery | Tasmota publishes `tasmota/discovery/<MAC>/config` for its own Home Assistant integration; `SetOption19 1` selects its legacy Home Assistant discovery instead, which standard builds leave out | With `USE_HA_DISCOVERY`, Newmota publishes Home Assistant's own MQTT discovery, one retained `homeassistant/<platform>/<MAC>/<id>/config` per entity: relays, shutters, sensor readings, RSSI, signal, uptime, IP address and a Restart button. It needs only Home Assistant's MQTT integration; openHAB and Domoticz read the same format. No `tasmota/discovery`, `Backlog` or `FriendlyName`. `SetOption19 1` turns it off and removes the device; lights and buttons follow | Phase 1 implemented; hardware qualification open |
 | I2C scan | Tasmota probes addresses 0x01–0x7f and publishes separate results for active buses | With `USE_I2C`, Newmota scans the shared nonreserved 0x08–0x77 range on its two logical buses. A two-bus result uses one ordered `Results` envelope. Numeric suffixes and payloads are ignored, matching Tasmota | Implemented; host, native build, and hardware validation open |
 | Command result framing | Multi-command sequences can produce separate command responses | Newmota returns one JSON object per command request; chains place ordered component results in a `Results` array. Berry `newmota.cmd()` returns the JSON as a map and retains results suppressed with `_` | Berry API implemented; transport framing pending |
 | Berry host object | Tasmota exposes a global `tasmota` object with command and garbage-collection functions | Newmota exposes a global `newmota` object with command, GC, millisecond, timer, deferred callback, fast-loop, civil-time, formatting, parsing, and cron methods when time is selected. `add_fast_loop()` runs like Tasmota's (every main pass and from the Sleep wait every 5 ms, closures only), but each function runs in its own protected call under the Berry deadline: a function that raises is logged once and removed, and the others keep running, where Tasmota discards the error, skips the rest of that pass and calls the function again next time. Removing a function during a pass never skips the next one | Implemented; compile and hardware qualification status is reported below |
@@ -58,7 +58,7 @@ rather than being presented as a deliberate difference.
 | Console results | Serial shows results as timestamped log lines with an `RSL:` label and topic, such as `RSL: RESULT = {...}` | Newmota timestamps each result line on serial and in the Web Console but prints the JSON without a label. Results of web, MQTT and Berry commands appear on serial too (from `SerialLog 2`), after a `CMD: <command>` line for Web Console commands, so each result shows once per sink; while MQTT is connected they show as the `MQT: <topic> = <payload>` line of their publication instead. Serial and Web Console commands still print their own reply, so with MQTT connected their result also appears once more as that MQT line. MQTT and `POST /api/command` replies stay plain JSON. |
 | Restart reason | `Status 1` and MQTT `Info3` report ESP32 reset text such as `Software reset digital core`, or `Blocked Loop` | Newmota reports `Power On`, `Software`, `Watchdog`, `Panic`, `Brownout`, `Deep Sleep` or `External`, the same on every platform. Where the reason is unknown, `Status 1` leaves it out and `Info3` reports `Power On` or `Restart`. Bouffalo always counts as unknown, and Safeboot `Info3` keeps `Power On` or `Restart`. A blocked loop is not detected | Implemented; hardware qualification open |
 | Boot-loop fallback | From the fourth quick restart (SetOption36 offset 1), Tasmota permanently disables rules, shutters, BLE and autoexec in the settings, then clears the user GPIOs, then selects the fallback module, and switches to Safeboot after ten | Newmota skips BLE, Matter, LVGL autostart, `preinit.be` and `autoexec.be` and keeps WS2812 strips dark, and from the fifth also the user GPIO assignments, for that boot only and never changes the settings; the next boot that is not a loop starts everything again. From the tenth it restarts into the paired Newmota Safeboot only, never a foreign recovery image: checked on the retained count before the filesystem mounts, so a crash while mounting still gets there, and again on the combined count after the settings load. Besides the retained count, a small A/B record on the filesystem (`/.newmota/quick.a`/`.b`) counts boots (at most one write per boot, and one write of 0 after the ten-second stable window), so power-on and brownout resets, which clear retained RAM, count too; it joins after the settings load, because SetOption65 decides whether power cycles count. A warm restart with a retained count keeps that count and stores it, so a record left by a Safeboot entered before the mount never overrides it; other boots count the record plus one. It makes the fallback available on every platform with a mounted filesystem. SetOption65 1, Tasmota's switch for its quick power cycle detection, keeps power-on and brownout resets out (Tasmota has no boot-loop counting of power cycles; its SetOption65 disables erasing the settings after seven quick power cycles, which Newmota lacks); Bouffalo cannot tell a power-on reset, so there every boot counts. A deep-sleep wake is not counted and clears that record, as Tasmota clears its count. `Status 1` reports `BootLoop`. SetOption36 is absent; the fallback-module step is open. ESP32-C2 uses ordinary no-init RAM like Tasmota; power-on, brownout and deep-sleep wakes start a new retained count, and retention across warm-reset paths needs hardware qualification. Other ESP targets require RTC memory. AmebaD uses SDK user backup register 3 with a magic and inverse count; only software and watchdog resets continue a valid count, and ten seconds of runtime clear it. Beken and Bouffalo maintain unqualified diagnostic no-init SRAM counts but keep them out of the guard; there only the filesystem record counts. Bouffalo continues valid records on unknown resets and starts fresh on deep-sleep wakes; no-init placement does not establish power-cycle freshness | Implemented; hardware qualification open |
-| Status availability | `Status 6` without MQTT, `Status 9` without energy, `Status 12` without a crash and `Status 13` without shutters return an error | Newmota does the same and leaves those sections out of `Status 0`. `Status 12` and `Status 13` are always unavailable, because crash capture and shutters do not exist | Implemented |
+| Status availability | `Status 6` without MQTT, `Status 9` without energy, `Status 12` without a crash and `Status 13` without shutters return an error | Newmota does the same and leaves those sections out of `Status 0`. `Status 12` is always unavailable, because crash capture does not exist | Implemented |
 | HTTP command endpoint | Tasmota exposes the `GET /cm` interface | Newmota uses authenticated `POST /api/command` through the common command processor | Implemented |
 | Browser language | Tasmota commonly selects language behavior through its firmware conventions | Newmota embeds one locale catalog at build time. Protocol names, JSON keys, MQTT topics, and errors stay English | Implemented |
 | Normal web product requirement | Web support depends on the selected Tasmota build and target budget | Every network-capable Newmota normal application, including Compact, includes a device-hosted web server and essential browser UI | Design requirement; HTTP+Gzip is current |
@@ -103,6 +103,54 @@ drivers replace a coefficient that still equals one of those values. Newmota kee
 entered coefficient as it is, and it does not rescale old BL0940 current coefficients.
 See the [energy guide](src/app/drivers/energy/README.md) for the
 remaining gaps.
+
+## Shutters
+
+These differences are deliberate. The [driver guide](src/app/drivers/shutter/README.md) describes the
+commands. Nothing here has run on hardware yet.
+
+- Moves run in the background. The pauses that Tasmota spends in `delay()` are steps of the main
+  loop, so a `POWER` reply can still show OFF while the motor waits for `ShutterMotorStop`.
+- Shutter relays always start off and are not saved as Power state. `PowerOnState` 4 does not hold
+  them on. `Blink` on a shutter relay is not followed as a position.
+- In `ShutterMode 1` the relay of the other direction is switched off before each start, also with
+  pulse motors, where Tasmota relies on `Interlock`.
+- `ShutterMode` 6 and 8 are refused, because Tasmota accepts them without driving anything. Modes 4
+  and 5 are refused in builds without PWM or counters. Missing pins disable the shutters with an
+  error in the log.
+- `PulseTime` on either relay of a shutter selects pulse motors.
+- `ShutterMotorDelay` works with negative values, for a motor that stops late. Tasmota
+  accepts them, but its unsigned arithmetic does not handle them.
+- `ShutterSetHalfway` below 50 mirrors the curve above 50. Tasmota's coefficients give positions
+  out of order below about 47.
+- `ShutterStop` also stops slats that turn on their own.
+- `ShutterSetPosition 0` and `ShutterSetClose` record a closed shutter with closed slats. Tasmota falls
+  through to the open case and records the slats and the last direction as open. A running motor is
+  stopped first.
+- `ShutterChange` and buttons count in shown percent when `ShutterInvert` is on.
+- Values are read as Tasmota reads them, but `ShutterChange`, `ShutterTiltChange` and
+  `ShutterOpen <text>` do what they say. Tasmota reads a text of three or more characters
+  (`ShutterTiltChange`: four) a second time as a position or angle, so `ShutterChange -20` closes the
+  shutter.
+- Durations are limited to 6553.5 s and `ShutterMotorDelay` to 1638.35 s, where Tasmota's numbers
+  overflow. `ShutterTiltConfig` ignores a sixth value, `ShutterRelay` above 16 replies 0, and
+  `ShutterStop <n>` for a missing shutter does nothing. Tasmota leaves its arrays there.
+- `ShutterButton<n> 0` clears every assignment of that shutter. Left-out actions mean none. Two
+  buttons pressed together are reported once.
+- `ShutterFrequency` survives a restart.
+- SENSOR shutters take at most half of the message; those
+  beyond that are left out.
+- Settings are saved at once by their command. Positions are saved `SaveData` seconds after the
+  last stop and before a restart or deep sleep.
+- Berry drivers get `shutter(cmd, idx)` with `moving` and `moved` in place of the Rules events.
+  The Rules wait before a start does not exist.
+- Home Assistant covers use `ShutterPosition` for all commands, because there is no `Backlog`. They
+  also carry the tilt range and get their position when they are published.
+- The Matter bridge can carry remote shutters, which Tasmota's MQTT bridge skips.
+- `ShutterSetup` does not exist. It measures the durations from power samples taken every 100 ms
+  while the command blocks for up to four minutes. The energy service samples at its own pace and
+  has no such request.
+- There is no `tasmota/discovery`, so relay type 3 is not published.
 
 ## Current gaps that are not deliberate differences
 

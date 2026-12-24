@@ -8,6 +8,7 @@
 #@ solidify:Matter_Remote,weak
 #@ solidify:Matter_RemoteOutput,weak
 #@ solidify:Matter_RemoteLamp,weak
+#@ solidify:Matter_RemoteShutter,weak
 #@ solidify:Matter_BridgedInfo,weak
 #@ solidify:Matter_Bridge,weak
 
@@ -155,7 +156,9 @@ class Matter_Remote
   def merge(j)
     for k : j.keys()
       var v = j[k]
-      if isinstance(v, map)
+      if isinstance(v, map) && v.contains('Position')
+        self.state[k] = v
+      elif isinstance(v, map)
         for quantity : ['Temperature', 'Humidity', 'Pressure', 'Illuminance']
           var value = v.find(quantity)
           var m = value != nil ? self.sensors.find(k + "#" + quantity) : nil
@@ -228,6 +231,36 @@ class Matter_RemoteLamp : Matter_RemoteOutput
     if change.contains('ct')      self.remote.send("CT", str(change['ct']))   end
     if change.contains('hue')     self.remote.send("HSBColor1", str(change['hue']))   end
     if change.contains('sat')     self.remote.send("HSBColor2", str(change['sat'] * 100 / 255))   end
+  end
+end
+
+# A remote shutter for matter.WindowCovering. ShutterInvert and the tilt range come from discovery.
+class Matter_RemoteShutter
+  var remote, index, inverted, low, high
+
+  def init(remote, d)
+    self.remote = remote
+    self.index = str(d.find('shutter', 1))
+    self.inverted = d.find('invert', 0)
+    var tilt = d.find('tilt', [0, 0])
+    self.low = tilt[0]
+    self.high = tilt[1]
+  end
+
+  def ready()
+    return self.remote.can_send()
+  end
+
+  def get()
+    var s = self.remote.state.find("Shutter" + self.index)
+    if s == nil   return nil    end
+    var position = s.find('Position', 0)
+    var tilt = s.find('Tilt', 0)
+    return [position, s.find('Target', position), s.find('Direction', 0), tilt, tilt, self.low, self.high, self.inverted]
+  end
+
+  def send(command, value)
+    self.remote.send("Shutter" + command + self.index, value != nil ? str(value) : "")
   end
 end
 
@@ -310,6 +343,9 @@ class Matter_Bridge
       return e
     elif kind == 'light0' || kind == 'light1' || kind == 'light2' || kind == 'light3'
       return self.device.add_light(matter.RemoteLamp(remote, relay, kind))
+    elif kind == 'shutter'
+      var covering = matter.WindowCovering    # nil without USE_MATTER_SHUTTER
+      return type(covering) == 'class' ? covering.add(self.device, matter.RemoteShutter(remote, d)) : nil
     elif d.contains('filter')
       var m = self.device.add_sensor(kind, nil)
       remote.sensors[d['filter']] = m
@@ -367,7 +403,7 @@ class Matter_Bridge
     return nil
   end
 
-  # Adds a discovered device under its own topic. Shutters have no bridged form and are skipped.
+  # Adds a discovered device under its own topic. Each shutter shows as two relays of type 3.
   def add_discovered(id)
     var entry = self.discovered != nil ? self.discovered.find(id) : nil
     var config = entry != nil ? entry.find('config') : nil
@@ -376,6 +412,7 @@ class Matter_Bridge
     var rl = config.find('rl', [])
     var lt_st = config.find('lt_st', 0)
     var so = config.find('so', {})
+    var shutter_relays = 0
     for i : 0 .. size(rl) - 1
       if rl[i] == 1
         devices.push({'type': 'relay', 'relay': i + 1})
@@ -386,7 +423,16 @@ class Matter_Bridge
         elif lt_st >= 3                           kind = 'light3'
         end
         devices.push({'type': kind, 'relay': i + 1})
+      elif rl[i] == 3
+        shutter_relays += 1
       end
+    end
+    var options = config.find('sho', [])
+    var tilts = config.find('sht', [])
+    for i : 0 .. shutter_relays / 2 - 1
+      var d = {'type': 'shutter', 'shutter': i + 1, 'invert': i < size(options) ? options[i] & 1 : 0}
+      if i < size(tilts) && tilts[i][2] > 0   d['tilt'] = [tilts[i][0], tilts[i][1]]    end
+      devices.push(d)
     end
     var sensors = entry.find('sensors', {}).find('sn', {})
     for name : sensors.keys()

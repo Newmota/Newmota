@@ -59,8 +59,11 @@
 #include "drivers/rtc/rtc_service.h"
 #endif
 
-#if USE_SENSORS || USE_ENERGY || USE_SWITCHES
+#if USE_SENSORS || USE_ENERGY || USE_SWITCHES || USE_SHUTTER
 #include "services/telemetry/measurement_document.h"
+#endif
+#if USE_SHUTTER
+#include "drivers/shutter/shutter.h"
 #endif
 
 #include <array>
@@ -120,6 +123,10 @@ constexpr std::array<std::uint8_t, 13> kAllSections{0, 1, 2, 3, 4, 5, 6, 7, 9, 1
         return "StatusSNS";
     case 11:
         return "StatusSTS";
+#if USE_SHUTTER
+    case 13:
+        return "StatusSHT";
+#endif
     default:
         return nullptr;
     }
@@ -153,8 +160,13 @@ constexpr std::array<std::uint8_t, 13> kAllSections{0, 1, 2, 3, 4, 5, 6, 7, 9, 1
         return false;
 #endif
     case 12:
-    case 13:
         return false;
+    case 13:
+#if USE_SHUTTER
+        return shutter::enabled();
+#else
+        return false;
+#endif
     default:
         return true;
     }
@@ -710,7 +722,7 @@ enum class MemoryUnit : std::uint8_t {
 #endif
     case 8:
     case 10:
-#if USE_SENSORS || USE_ENERGY || USE_SWITCHES
+#if USE_SENSORS || USE_ENERGY || USE_SWITCHES || USE_SHUTTER
         return output.write("\"StatusSNS\":{") && telemetry::write_measurement_fields(output) &&
                output.write("}");
 #else
@@ -728,6 +740,10 @@ enum class MemoryUnit : std::uint8_t {
             return output.write("\"StatusSTS\":{") && state_writer(output) && output.write("}");
 #endif
         return write_state_section(output, power);
+#if USE_SHUTTER
+    case 13:
+        return output.write("\"StatusSHT\":") && shutter::write_status(output);
+#endif
     default:
         return write_empty_section(output, section);
     }

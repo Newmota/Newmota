@@ -304,8 +304,18 @@ bool MqttService::queue_command_result(std::string_view suffix, const std::strin
     return true;
 }
 
-bool MqttService::queue_status_event(
-    std::string_view suffix, std::string_view payload, bool result_or_stat) {
+#if USE_SHUTTER
+bool MqttService::queue_group_command(const std::string_view name, const std::string_view payload) {
+    const std::string_view group{preview_.groups[0].data()};
+    std::array<char, kTopicCapacity> topic{};
+    if (group.empty() || !append_suffix(group, name, topic))
+        return true;
+    return queue_publish(topic.data(), payload, false);
+}
+#endif
+
+bool MqttService::queue_status_event(const std::string_view suffix, const std::string_view payload,
+    const bool result_or_stat, const bool retained) {
     if (suffix.empty())
         return false;
     for (const auto c : suffix)
@@ -314,20 +324,17 @@ bool MqttService::queue_status_event(
             return false;
     if (!result_topic_size_ && !build_command_topics())
         return false;
-    const std::string_view result =
-        parity_configured_ ? std::string_view{preview_.result.data()}
-                           : std::string_view{result_topic_.data(), result_topic_size_};
-    const auto cut = result.rfind('/');
+    const auto prefix = status_prefix();
     std::array<char, kTopicCapacity> topic{};
-    if (cut == std::string_view::npos ||
-        !append_suffix(result.substr(0, cut + 1),
+    if (prefix.empty() ||
+        !append_suffix(prefix,
             result_or_stat && !config_.response_topic ? std::string_view{"RESULT"} : suffix, topic))
         return false;
     /** Tasmota uppercases the event leaf, preserving the configured prefix/topic. */
-    for (auto i = cut + 1; i < topic.size() && topic[i]; ++i)
+    for (auto i = prefix.size(); i < topic.size() && topic[i]; ++i)
         if (topic[i] >= 'a' && topic[i] <= 'z')
             topic[i] = char(topic[i] - 'a' + 'A');
-    return queue_publish(topic.data(), payload, false);
+    return queue_publish(topic.data(), payload, retained);
 }
 
 bool MqttService::queue_sensor_event(std::string_view payload) {

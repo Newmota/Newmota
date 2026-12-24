@@ -45,6 +45,7 @@ enum class BerryDriverHook : std::uint8_t {
     ir_received,         ///< One IrReceived event, with JSON in payload.
     rf_received,         ///< One RfReceived event, with JSON in payload.
     save_before_restart, ///< Once when a restart or deep sleep is accepted, before its delay.
+    shutter, ///< Tasmota's Shutter#Moving and Shutter#Moved: cmd, idx = percent<<8 | index.
     count,
 };
 
@@ -57,6 +58,8 @@ enum class BerryDriverWord : std::uint8_t {
     rate,
     tx,
     rx,
+    moving,
+    moved,
 };
 
 /** @brief One pending hook call; @p idx is Tasmota's packed integer argument. */

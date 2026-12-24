@@ -22,6 +22,10 @@
 #if USE_ENERGY
 #include "services/energy/energy_service.h"
 #endif
+#if USE_SHUTTER
+#include "core/message/message.h"
+#include "drivers/shutter/shutter.h"
+#endif
 #include <cstring>
 
 namespace newmota::telemetry {
@@ -41,6 +45,14 @@ bool write_measurement_fields(CommandOutput& output, bool period) {
 #if USE_SWITCHES
     // Switch states lead, as in Tasmota's MqttShowSensor.
     if (switch_writer != nullptr && !switch_writer(output))
+        return false;
+#endif
+#if USE_SHUTTER
+    // With the switches they take at most half of the message.
+    constexpr std::size_t kLeadingBudget = CanonicalMessage::kPayloadCapacity / 2U;
+    const auto taken = output.size() - start;
+    if (!shutter::write_sensor_fields(
+            output, taken != 0U, taken < kLeadingBudget ? kLeadingBudget - taken : 0U))
         return false;
 #endif
     const auto leading = output.size() - start;

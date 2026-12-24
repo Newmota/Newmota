@@ -31,7 +31,7 @@
 #if USE_BERRY_DRIVERS
 #include "services/berry/modules/newmota/commands.h"
 #include "services/berry/modules/newmota/drivers.h"
-#if USE_SENSORS || USE_ENERGY || USE_SWITCHES
+#if USE_SENSORS || USE_ENERGY || USE_SWITCHES || USE_SHUTTER
 #include "core/message/message.h"
 #include "services/telemetry/measurement_document.h"
 #endif
@@ -797,7 +797,7 @@ int ReadSensors(bvm* const vm) {
     if (be_top(vm) > 1) {
         be_raise(vm, "type_error", "newmota.read_sensors expects an optional display flag");
     }
-#if USE_SENSORS || USE_ENERGY || USE_SWITCHES
+#if USE_SENSORS || USE_ENERGY || USE_SWITCHES || USE_SHUTTER
     // A Berry-owned scratch string: an allocation that raises leaves it to the collector.
     constexpr std::size_t capacity = newmota::CanonicalMessage::kPayloadCapacity + 1U;
     auto* const document = static_cast<char*>(be_pushbuffer(vm, capacity));

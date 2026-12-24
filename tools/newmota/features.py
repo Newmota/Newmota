@@ -998,6 +998,7 @@ OPTIONAL_FEATURES = {
         profiles=STANDARD_PROFILES,
     ),
     "USE_MATTER_ENERGY": FeatureSpec((), dependencies=("USE_MATTER", "USE_ENERGY")),
+    "USE_MATTER_SHUTTER": FeatureSpec((), dependencies=("USE_MATTER", "USE_SHUTTER")),
     # Large messages over TCP, and the device as a client of its controllers.
     "USE_MATTER_TCP": FeatureSpec(
         ("platform/lwip/matter_tcp.cpp",), dependencies=("USE_MATTER",), platforms=("esp",)
@@ -1306,6 +1307,17 @@ OPTIONAL_FEATURES = {
             remote=True,
         ),
         dependencies=("USE_EDGE_CAPTURE", "USE_TIME"),
+        profiles=STANDARD_PROFILES,
+    ),
+    # Tasmota's xdrv_27_esp32_shutter; the stepper mode also needs USE_COUNTER and USE_PWM.
+    "USE_SHUTTER": FeatureSpec(
+        (
+            "app/drivers/shutter/shutter.cpp",
+            "app/drivers/shutter/shutter_buttons.cpp",
+            "app/drivers/shutter/shutter_commands.cpp",
+            "app/drivers/shutter/shutter_motion.cpp",
+            "app/drivers/shutter/shutter_settings.cpp",
+        ),
         profiles=STANDARD_PROFILES,
     ),
     # Tasmota's xsns_01_counter: pulse counters on up to four pins.
@@ -1894,7 +1906,7 @@ def _requirements(
     ):
         # The BL602 supplicant keeps SAE on the SDK's blcrypto_suite; only its hashes move.
         sources.remove("platform/crypto/hostap_sae_crypto.c")
-    if values["USE_SENSORS"] or values["USE_ENERGY"] or values["USE_SWITCHES"]:
+    if any(values[key] for key in ("USE_SENSORS", "USE_ENERGY", "USE_SWITCHES", "USE_SHUTTER")):
         sources.append("app/services/telemetry/measurement_document.cpp")
     if values["USE_SENSORS"]:
         sources.append("app/drivers/sensors/sensor_service.cpp")
@@ -2281,6 +2293,8 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
     # Matter shows the energy meter only where both are built, unless it is set.
     if "USE_MATTER_ENERGY" not in overrides:
         values["USE_MATTER_ENERGY"] = values["USE_MATTER"] and values["USE_ENERGY"]
+    if "USE_MATTER_SHUTTER" not in overrides:
+        values["USE_MATTER_SHUTTER"] = values["USE_MATTER"] and values["USE_SHUTTER"]
     for name in ("USE_BERRY_WEBCLIENT_TLS", "USE_MQTT_TLS", "USE_WGET_TLS"):
         if values[name] and not webclient_entropy:
             raise BuildError(f"{name} requires a supported platform entropy source")

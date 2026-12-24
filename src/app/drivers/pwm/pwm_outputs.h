@@ -47,6 +47,13 @@ class PwmOutputs final {
     /** @brief Stages settings changes and optionally activates them immediately. */
     [[nodiscard]] platform::PwmResult reconfigure(
         const LightSettings& settings, bool activate = true, std::uint16_t selected = 0xFFFFU);
+#if USE_SHUTTER
+    /** @brief Changes the frequency of one output at once, without allocating.
+     * It runs on each step of a stepper's speed ramp and leaves the stored settings alone.
+     */
+    [[nodiscard]] platform::PwmResult set_channel_frequency(
+        std::size_t index, std::uint32_t frequency_hz);
+#endif
     /** @brief Activates a previously staged output configuration. */
     [[nodiscard]] platform::PwmResult activate_reconfiguration();
     /** @brief Returns the last duty value confirmed by the platform. */

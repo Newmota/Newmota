@@ -56,6 +56,7 @@ enum class PowerOperationSource : std::uint8_t {
     max_energy = 14,
     overtemperature = 15,
     light = 16,
+    shutter = 23,
     berry = 27
 };
 
@@ -247,6 +248,9 @@ class PowerService final {
 #else
     [[nodiscard]] constexpr std::uint32_t state_mask() const { return state_mask_; }
 #endif
+    /** @brief Returns the state to save for the next start; shutter relays always start off. */
+    [[nodiscard]] std::uint32_t saved_state() const { return state_mask() & ~shutter_relays(); }
+
     /**
      * @brief Returns the semantic revision of the logical relay state.
      *
@@ -277,6 +281,25 @@ class PowerService final {
 #endif
     /** @brief Reports whether a one-based relay instance is configured. */
     [[nodiscard]] bool has_relay(std::uint8_t instance) const;
+#if !USE_SHUTTER
+    [[nodiscard]] static constexpr std::uint32_t shutter_relays() { return 0U; }
+#else
+    /** @brief Names the relays that belong to shutters, one bit per one-based instance.
+     * Their Power operations go through the shutter driver, and initialize() starts them off.
+     */
+    void reserve_shutter_relays(std::uint32_t mask) { shutter_relays_ = mask; }
+
+    /** @brief Returns the relays that belong to shutters. */
+    [[nodiscard]] constexpr std::uint32_t shutter_relays() const { return shutter_relays_; }
+
+    /** @brief Reports whether Interlock is on and one of its groups has a relay of @p mask. */
+    [[nodiscard]] bool interlocked(std::uint32_t mask) const;
+    /** @brief Milliseconds a one-based button has been pressed, 0 while it is released. */
+    [[nodiscard]] std::uint32_t button_held_milliseconds(std::uint8_t instance) const;
+
+    /** @brief Forgets the counted presses of the buttons in @p mask. */
+    void clear_button_presses(std::uint32_t mask);
+#endif
     /** @brief Enables or releases Tasmota's immutable always-on relay mode. */
     [[nodiscard]] PowerChangeResult set_always_on(bool enabled);
     /** @brief Restarts one configured pulse timer after a setting change. */
@@ -503,6 +526,9 @@ class PowerService final {
     std::uint16_t switch_debounce_{};
 #endif
     std::array<std::uint32_t, kMaximumPowerOutputs> pulse_deadlines_{};
+#if USE_SHUTTER
+    std::uint32_t shutter_relays_{};
+#endif
     std::uint32_t state_mask_{};
     std::uint32_t state_revision_{};
 #if USE_ENERGY_POWER_DELTA || USE_POWER_TARGETS

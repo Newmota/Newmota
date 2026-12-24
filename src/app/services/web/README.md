@@ -49,7 +49,8 @@ firmware uploads until its asynchronous download finishes. Existing browser uplo
 - `WebPassword <value>` provisions an 8..64-byte browser password through the physical
   console. `WebPassword 0` deliberately leaves the listener open. Password changes and
   settings resets invalidate existing sessions.
-- `/api/state` supplies the small complete power snapshot, optional `/api/sensors` supplies
+- `/api/state` supplies the small complete power snapshot, with
+  `"shutters":[[first relay, percent, option bits],...]` when there are shutters; optional `/api/sensors` supplies
   the latest canonical sensor document, and `/api/sensors/readings` supplies current typed
   sensor values with display labels, units and, except for derived dew point, a `series` id.
   `/api/sensors/updates` supplies only sensors with new data, as StatusSNS members plus any
@@ -106,6 +107,10 @@ firmware uploads until its asynchronous download finishes. Existing browser uplo
   `USE_WEB_FILESYSTEM`, the source field suggests the audio files in the flash root and the SD
   card root. The card polls once a second while a session runs and every 5 seconds otherwise,
   only while Home is shown. The feature is off by default and adds the card's page section.
+- With [shutters](../../drivers/shutter/README.md), Home shows one card per shutter with open and
+  close arrows, which stop a moving shutter, and a position slider. They send
+  `ShutterPosition<n>` through `/api/command`. The relay grid omits their relays. The Beken page
+  has the same controls.
 - With PWM or WS2812 Light configured, Home shows one light card per Light endpoint above the
   relay and sensor cards, and the relay grid omits the `POWERn` indices those lights own.
   `GET /api/light` returns `{"Lights":[...]}` with each endpoint's `Kind` (`dimmer`, `ct`,

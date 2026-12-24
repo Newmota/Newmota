@@ -42,7 +42,7 @@
 <main id="app" hidden>
 <aside class="sidebar" id="sidebar"><div><div class="device-name" id="deviceName">Newmota</div><div class="device-sub" id="deviceSub">Beken · Connecting…</div></div><nav aria-label="Main navigation"><button type="button" data-page="home" aria-current="page">Home</button><button type="button" data-page="configuration">Configuration</button><button type="button" data-page="information">Information</button><!--#if USE_BEKEN_UPDATE_WEB--><button type="button" data-page="firmware">Firmware update</button><!--#endif--><!--#if USE_WEB_CONSOLE--><button type="button" data-page="console">Console</button><!--#endif--><!--#if USE_WEB_FILESYSTEM--><button type="button" data-page="tools">Tools</button><!--#endif--></nav><div class="sidebar-foot"><p>IP <span id="netIp">—</span></p><p>Uptime <span id="netUptime">—</span></p><span>Newmota · Beken</span></div></aside>
 <div class="content"><header class="topbar"><button id="menu" type="button" aria-label="Open menu" aria-expanded="false">☰</button><span id="status" role="status" aria-live="polite"></span><label for="theme" class="muted">Theme</label><select id="theme" aria-label="Theme"><option value="dark">Dark mint</option><option value="slate">Tasmota dark</option><option value="warm">Warm amber</option><option value="light">Light</option></select><button id="logout" type="button">Sign out</button></header><div class="workspace"><h1 id="pageTitle">Home</h1>
-<div data-panel="home"><!--#if USE_WEBCAM--><div id="camera-grid"></div><!--#endif--><div id="light-grid" class="cards"></div><div id="relay-grid" class="cards"></div><!--#if USE_SENSORS--><div id="sensor-grid" class="cards"></div><!--#endif--><!--#if USE_BERRY--><div id="widget-grid" class="cards"></div><!--#endif--></div>
+<div data-panel="home"><!--#if USE_WEBCAM--><div id="camera-grid"></div><!--#endif--><div id="light-grid" class="cards"></div><!--#if USE_SHUTTER--><div id="shutter-grid" class="cards"></div><!--#endif--><div id="relay-grid" class="cards"></div><!--#if USE_SENSORS--><div id="sensor-grid" class="cards"></div><!--#endif--><!--#if USE_BERRY--><div id="widget-grid" class="cards"></div><!--#endif--></div>
 <div data-panel="configuration" hidden><div class="tabs" role="tablist"><button type="button" role="tab" id="tab-wifi" data-sub="wifi" aria-selected="true">Wi-Fi</button><!--#if USE_MQTT--><button type="button" role="tab" id="tab-mqtt" data-sub="mqtt" aria-selected="false">MQTT</button><!--#endif--><!--#if USE_WEB_GPIO--><button type="button" role="tab" id="tab-module" data-sub="module" aria-selected="false">Module</button><!--#endif--><!--#if USE_WEB_GPIO--><button type="button" role="tab" id="tab-template" data-sub="template" aria-selected="false">Template</button><!--#endif--><!--#if USE_TIMERS--><button type="button" role="tab" id="tab-timers" data-sub="timers" aria-selected="false">Timers</button><!--#endif--></div><section role="tabpanel" data-sub="wifi" aria-labelledby="tab-wifi"><form id="wifiForm"><div class="form-grid"><div><label for="wifiSsid1">Wi-Fi SSID 1</label><input id="wifiSsid1" type="text" maxlength="32"></div><div><label for="wifiPassword1">Wi-Fi password 1</label><input id="wifiPassword1" type="password" maxlength="64" autocomplete="new-password" placeholder="Leave blank to keep current"></div><div><label for="wifiSsid2">Wi-Fi SSID 2</label><input id="wifiSsid2" type="text" maxlength="32"></div><div><label for="wifiPassword2">Wi-Fi password 2</label><input id="wifiPassword2" type="password" maxlength="64" autocomplete="new-password" placeholder="Leave blank to keep current"></div></div><div class="actions"><button class="primary">Save Wi-Fi</button></div></form><p class="field-hint">Restart the device after saving to use the new network.</p></section><!--#if USE_MQTT--><section role="tabpanel" data-sub="mqtt" aria-labelledby="tab-mqtt" hidden>
 <form id="mqtt-form">
 <div class="check-row"><input type="checkbox" id="mqtt-enabled"><label for="mqtt-enabled">Enable MQTT</label></div>
@@ -567,8 +567,27 @@ function relayCard(n){
  head.textContent="Relay "+n;sw.type="checkbox";sw.className="sw";sw.setAttribute("aria-label","Relay "+n+" power");head.append(sw);root.append(head);
  sw.addEventListener("change",async()=>{const on=sw.checked;sw.disabled=true;try{const data=await hw("Power"+n+(on?" ON":" OFF")),word=data["POWER"+n]??(n===1?data.POWER:undefined);if(typeof word!=="string")throw Error("Request failed");sw.checked=word===onWord}catch(error){sw.checked=!on;say(error.message)}finally{sw.disabled=false}});
  relays.set(n,sw);return root}
+/*#if USE_SHUTTER*/
+// /api/state lists [first relay, percent shown, option bits] per shutter; as in Tasmota an arrow stops a
+// moving shutter, ShutterInvert (bit 0) swaps the arrows and a locked shutter (bit 1) shows "-".
+let shutters=[];
+function shutterCard(n){
+ const root=document.createElement("section"),head=document.createElement("h3"),row=document.createElement("div"),range=document.createElement("input"),value=document.createElement("span"),card={root,range,value};
+ const send=async p=>{card.busy=true;try{await hw("ShutterPosition"+n+" "+p)}catch(error){say(error.message)}finally{card.busy=false}};
+ head.textContent="Shutter "+n;row.className="row";range.type="range";range.style.cssText="flex:1;width:auto;min-width:5rem";range.min=0;range.max=100;range.setAttribute("aria-label","Shutter "+n);
+ range.addEventListener("input",()=>{card.drag=true;value.textContent=range.value+" %"});range.addEventListener("change",()=>{card.drag=false;send(range.value)});
+ card.arrows=[1,0].map(first=>{const b=document.createElement("button");b.type="button";b.addEventListener("click",()=>send(card.inverted===first?"StopOpen":"StopClose"));return b});
+ row.append(card.arrows[0],range,card.arrows[1],value);root.append(head,row);return card}
+function renderShutters(list){
+ if(list.length!==shutters.length){shutters=list.map((s,i)=>shutterCard(i+1));byId("shutter-grid").replaceChildren(...shutters.map(c=>c.root))}
+ list.forEach(([relay,position,options],i)=>{const c=shutters[i];c.inverted=options&1;
+  c.arrows.forEach((b,right)=>{const opens=c.inverted!==right;b.textContent=options&2?"-":opens?"▲":"▼";b.setAttribute("aria-label",opens?"Open":"Close")});
+  if(!c.drag&&!c.busy){c.range.value=position;c.value.textContent=position+" %"}})}
+/*#endif*/
 function renderRelays(data){
- const owned=new Set([...lights.values()].map(c=>c.l.Power)),shown=powerIndices.filter(n=>!owned.has(n)),layout=shown.join();
+ const owned=new Set([...lights.values()].map(c=>c.l.Power));
+ /*#if USE_SHUTTER*/renderShutters(data.shutters||[]);for(const [relay] of data.shutters||[])owned.add(relay).add(relay+1);/*#endif*/
+ const shown=powerIndices.filter(n=>!owned.has(n)),layout=shown.join();
  if(layout!==relayLayout){relayLayout=layout;relays.clear();byId("relay-grid").replaceChildren(...shown.map(relayCard))}
  for(const [n,sw] of relays)if(!sw.disabled)sw.checked=(data["POWER"+n]??(n===1?data.POWER:""))===onWord}
 // The dot before the device name is lit while the device answers; the state poll asks every second.

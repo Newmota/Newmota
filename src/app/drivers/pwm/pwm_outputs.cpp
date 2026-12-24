@@ -234,6 +234,37 @@ platform::PwmResult PwmOutputs::reconfigure(
     return activate ? activate_reconfiguration() : platform::PwmResult::success;
 }
 
+#if USE_SHUTTER
+platform::PwmResult PwmOutputs::set_channel_frequency(
+    const std::size_t index, const std::uint32_t frequency_hz) {
+    auto result = status(index);
+    if (result != platform::PwmResult::success)
+        return result;
+    auto& output = outputs_[index];
+    if (output.request.frequency_hz == frequency_hz)
+        return platform::PwmResult::success;
+    platform::PwmReconfiguration change{output.handle, output.request};
+    change.request.frequency_hz = frequency_hz;
+    change.request.initial_duty = applied(index);
+    platform::PwmPlanToken token;
+    platform::PwmRequestResult outcome{};
+    result = platform::pwm_prepare_reconfigure(&change, 1U, token, &outcome);
+    if (result == platform::PwmResult::success)
+        result = outcome.result;
+    if (result != platform::PwmResult::success)
+        return result; // The output keeps its frequency.
+    result = platform::pwm_activate(token, &outcome, 1U);
+    if (result == platform::PwmResult::success)
+        result = outcome.result;
+    if (outcome.result == platform::PwmResult::success) {
+        output.request = change.request;
+        output.handle = outcome.handle;
+    }
+    output.result = output.last_operation = outcome.result;
+    return result;
+}
+#endif
+
 platform::PwmResult PwmOutputs::activate_reconfiguration() {
     const auto count = staged_count_;
     if (count == 0U)

@@ -63,7 +63,7 @@ after the artifacts.
 A device replaces its stored code at the next start when the build's differs, which takes a moment
 once. Existing fabrics keep working. Going back to `USE_MATTER: true` keeps the stored code.
 
-The node is built from the hardware at each start, in the order lights, relays, sensors:
+The node is built from the hardware at each start, in the order lights, relays, shutters, sensors:
 
 - Each light becomes an on/off, dimmable, colour temperature or extended colour light, from what
   `light.get()` reports. Move, Step and "move to" commands with a transition time run on the stack's
@@ -75,6 +75,11 @@ The node is built from the hardware at each start, in the order lights, relays, 
   mode, a colour changed elsewhere stays in XY with the point worked out from the new colour. That
   includes the state a bridged light sends back, so its XY is not exactly what was commanded.
 - Each remaining `POWER` becomes an on/off plug-in unit.
+- With `USE_MATTER_SHUTTER`, on by default when Matter and shutters are built, each
+  [shutter](../../drivers/shutter/README.md) becomes a Window Covering with lift, and tilt when it
+  has slats. Its two relays get no endpoint of their own. Matter counts percent closed and always
+  sees the real position, so `ShutterInvert` makes no difference. As in Tasmota, UpOrOpen and
+  DownOrClose stop a shutter that moves.
 - With `USE_MATTER_ENERGY`, on by default when Matter and an energy driver are built, an energy
   meter with one channel adds an Electrical Sensor to the first plug-in unit, or gets an endpoint
   of its own without relays. Power Topology names the whole node. Electrical Power Measurement
@@ -110,13 +115,15 @@ remotes are configured from the console and take effect at the next restart:
 ```berry
 Br _matter.bridge.discover(true)            # Listens to tasmota/discovery/#
 Br print(_matter.bridge.discovered.keys())  # Discovered device ids, a few seconds later
-Br _matter.bridge.add_discovered("<id>")    # Relays, lights and sensors from its discovery data
+Br _matter.bridge.add_discovered("<id>")    # Relays, lights, shutters and sensors from its discovery data
 Br _matter.bridge.discover(false)
 Br _matter.bridge.add("topic", [{'type': 'relay', 'relay': 1}]) # Without discovery
 Br _matter.bridge.remove("topic")
 ```
 
-Newmota publishes Home Assistant discovery, not Tasmota discovery, so Newmota remotes need `add`. Commands fail while a remote
+Newmota publishes Home Assistant discovery, not Tasmota discovery, so Newmota remotes need `add`.
+A shutter is `{'type': 'shutter', 'shutter': 1}`, with `'invert': 1` for a remote with `ShutterInvert`
+and `'tilt': [-90, 90]` for slats. It needs `USE_MATTER_SHUTTER`. Commands fail while a remote
 is unreachable or has not answered live since the last link change. An MQTT publication above the
 packet limit is now skipped with a log line, instead of ending the session.
 

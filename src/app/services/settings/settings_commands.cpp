@@ -27,6 +27,9 @@
 #if USE_BLE
 #include "newmota/platform/ble.h"
 #endif
+#if USE_SHUTTER
+#include "drivers/shutter/shutter.h"
+#endif
 #include "core/system/restart.h"
 #include "newmota/log.h"
 #include "services/settings/settings.h"
@@ -940,6 +943,10 @@ CommandStatus set_option_command(const CommandRequest& request, Settings& settin
         if (request.index == 8U || request.index == 24U || request.index == 139U)
             sensor_service().set_presentation(settings.sensor_presentation());
 #endif
+#if USE_SHUTTER
+        if (request.index == 80U)
+            shutter::enable(value != 0U);
+#endif
 #if USE_BLE
         if (result == SettingsUpdateResult::saved && platform::ble_change_needs_restart() &&
             (request.index == 115U || (USE_MATTER && request.index == 151U)))
@@ -961,7 +968,7 @@ CommandStatus save_data_command(const CommandRequest& request, Settings& setting
             return CommandStatus::invalid;
         }
         const auto status = update_status(
-            settings.set_save_data(static_cast<std::uint16_t>(seconds), power.state_mask()));
+            settings.set_save_data(static_cast<std::uint16_t>(seconds), power.saved_state()));
         if (status != CommandStatus::handled) {
             return status;
         }
@@ -1054,6 +1061,9 @@ CommandStatus pulse_time_command(
             return status;
         }
         power.update_pulse_time(index, now);
+#if USE_SHUTTER
+        shutter::configuration_changed();
+#endif
     }
     return output.format("{\"PulseTime%u\":{\"Set\":%u,\"Remaining\":%u}}",
                static_cast<unsigned int>(command_index),
@@ -1240,6 +1250,9 @@ CommandStatus interlock_command(
         if (power.apply_interlock() == PowerChangeResult::failed) {
             return CommandStatus::failed;
         }
+#if USE_SHUTTER
+        shutter::configuration_changed();
+#endif
     }
     return write_interlock(output, settings, power) ? CommandStatus::handled
                                                     : CommandStatus::failed;

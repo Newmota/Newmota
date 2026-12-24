@@ -136,6 +136,7 @@ Standard and Extended applications take the `tasmota32` defaults that Newmota im
 | `USE_RC_SWITCH` | On for Standard and Extended | Fixed-code RF remotes. TX only on Beken and BL602. [RF commands](../src/app/drivers/gpio/README.md#rf-remotes) |
 | `USE_RF_SENSOR` | On for Standard and Extended with both-edge GPIO | [Alecto V2](../src/app/drivers/gpio/README.md#alecto-v2) outdoor weather reports. Off by default on Beken and BL602. |
 | `USE_COUNTER` | On for Standard and Extended | Tasmota's pulse counters on up to four pins, with the Berry `gpio.counter_*` functions; selects `USE_EDGE_CAPTURE`. [Pulse counters](../src/app/drivers/gpio/README.md#pulse-counters) |
+| `USE_SHUTTER` | On for Standard and Extended | Tasmota's shutters on relays, a servo or a stepper motor, enabled with `SetOption80 1`; the stepper also needs `USE_COUNTER`. [Shutters](../src/app/drivers/shutter/README.md) |
 | `USE_ADC` | On for Standard and Extended | Tasmota's analog GPIO functions with `AdcParam` and `AdcGpio`. [Analog inputs](../src/app/drivers/adc/README.md) |
 | RTC chips (`USE_DS3231`, `USE_DS1307`, `USE_BM8563`, `USE_PCF85063`, `USE_PCF85363`, `USE_RV3028`, `USE_RX8010`, `USE_RX8025`, `USE_RX8130`) | Off | Each selects the generic `USE_RTC_CHIPS` owner, Time, and I2C; application-only on all families. Select one physical model per address. [RTC behavior](../src/app/drivers/rtc/README.md) |
 | `USE_GPS` | Off | UBX setup, time and navigation through configured GPS RX/TX and shared UART; excludes BL616/BL618DG. [GPS behavior](../src/app/drivers/gps/README.md) |

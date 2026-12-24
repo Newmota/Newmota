@@ -34,6 +34,7 @@ class Driver
   var audio
   var ir_received
   var rf_received
+  var shutter
 
   def add_cmd(c, f)
     newmota.add_cmd(c, / cmd, idx, payload, payload_json -> f(self, cmd, idx, payload, payload_json))

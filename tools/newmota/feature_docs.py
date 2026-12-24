@@ -154,6 +154,10 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
         "Network and time",
         "Electrical sensor clusters for the energy meter (on with Matter and energy).",
     ),
+    "USE_MATTER_SHUTTER": (
+        "Network and time",
+        "Window coverings for shutters, also for bridged ones (on with Matter and shutters).",
+    ),
     "USE_MATTER_TCP": (
         "Network and time",
         "Matter over TCP for large messages, with CASE and commands started by the device.",
@@ -225,6 +229,7 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
     "USE_RC_SWITCH": ("Buses and I/O", "Fixed-code RF remote transmitter and receiver."),
     "USE_RF_SENSOR": ("Sensors", "Alecto V2 radio weather stations."),
     "USE_COUNTER": ("Sensors", "Pulse counters for meters and flow sensors."),
+    "USE_SHUTTER": ("Buses and I/O", "Shutters and blinds on relays, a stepper or a servo."),
     # Display and UI
     "USE_DISPLAY": ("Display and UI", "Descriptor-driven display service and Berry module."),
     "USE_UNIVERSAL_TOUCH": ("Display and UI", "Descriptor-driven I2C touch input."),
@@ -421,6 +426,7 @@ DEPENDENCY_REASONS: dict[str | tuple[str, str], str] = {
     "USE_I2S": "extends the I2S audio service",
     "USE_MATTER": "extends the Matter stack",
     "USE_MATTER_TCP": "sends large messages over Matter's TCP transport",
+    "USE_SHUTTER": "shows the shutters to Matter",
     "USE_CSI_WEBCAM": "streams from the CSI camera",
     ("USE_MATTER_CAMERA", "USE_AUDIO_OPUS"): "Matter cameras send Opus, not G.711",
     "USE_MESSAGE_ROUTING": "publishes through the message router",

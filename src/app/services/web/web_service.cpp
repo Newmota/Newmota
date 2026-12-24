@@ -27,6 +27,9 @@
 #if USE_PWM
 #include "services/web/light_web.h"
 #endif
+#if USE_SHUTTER
+#include "drivers/shutter/shutter.h"
+#endif
 #if USE_WEB_GPIO
 #include "core/hardware/hardware_commands.h"
 #endif
@@ -2009,10 +2012,22 @@ void WebService::handle(platform::WebExchange& exchange, const std::uint32_t now
         // The STATE object gains the boot identifier, so the page sees a restart in its poll.
         if (payload.size() < 2 || payload.back() != '}' ||
             !output.write(payload.substr(0, payload.size() - 1)) ||
-            !output.format(",\"boot\":%lu}", static_cast<unsigned long>(web_boot_id()))) {
+            !output.format(",\"boot\":%lu", static_cast<unsigned long>(web_boot_id()))) {
             error(response, 503, "State unavailable");
             return;
         }
+#if USE_SHUTTER
+        shutter::View view{};
+        for (std::uint8_t i = 0; shutter::view(i, view); ++i) {
+            const bool inverted = (view.options & shutter::kInvert) != 0;
+            (void)output.format("%s[%u,%u,%u]", i == 0 ? ",\"shutters\":[" : ",",
+                unsigned(view.relay), unsigned(inverted ? 100 - view.position : view.position),
+                unsigned(view.options));
+        }
+        if (shutter::count() != 0)
+            (void)output.write("]");
+#endif
+        (void)output.write("}");
     } else if (!post && path == "/api/sensors") {
         const auto* const sensors = messages_.latest_snapshot("sensors");
         if (sensors == nullptr || !output.write(sensors->payload())) {
