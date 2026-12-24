@@ -493,6 +493,56 @@ void test_writes() {
     check(removed, "remove the written files");
 }
 
+/** @brief A directory is not moved below itself, which would unlink it with its content. */
+void test_rename() {
+    using newmota::filesystem::MutationResult;
+    const auto rename = [](const char* const from, const char* const to) {
+        return newmota::filesystem::rename(from, to) == MutationResult::succeeded;
+    };
+    check(newmota::filesystem::ensure_directory("/a") == MutationResult::succeeded &&
+              newmota::filesystem::ensure_directory("/a/b") == MutationResult::succeeded &&
+              newmota::filesystem::ensure_directory("/c") == MutationResult::succeeded,
+        "create directories to rename");
+    write_test_file("/a/f", "kept");
+    for (const char* const inside :
+        {"/a/x", "/a/b/x", "/a/b", "a/b/x", "//a/x", "/./a/x", "/c/../a/x", "/a/b/../x"}) {
+        check(
+            !rename("/a", inside) && !rename("/c/../a/", inside) && file_content("/a/f") == "kept",
+            inside);
+    }
+    check(rename("/a", "/a") && rename("/a", "/ab") && rename("/ab/b", "/ab/bc") &&
+              rename("/ab", "/c/a") && rename("/c/a", "/c/../a") && file_content("/a/f") == "kept",
+        "other directory renames work");
+    check(rename("/a/f", "/f") && file_content("/f") == "kept", "move a file up");
+    for (const char* const path : {"/f", "/a/bc", "/a", "/c"}) {
+        check(newmota::filesystem::remove(path) == MutationResult::succeeded, "remove renamed");
+    }
+}
+
+/** @brief A write that fails on a full flash leaves the last committed content. */
+void test_full_flash() {
+    const std::string block(kBlockSize, 'n');
+    for (const char* const mode : {"w", "a", "r+"}) {
+        for (const bool restart : {false, true}) {
+            write_test_file("/full.txt", "old");
+            void* const handle = be_fopen("/full.txt", mode);
+            std::uint32_t blocks = 0U;
+            while (blocks < kBlockCount && write_text(handle, block)) {
+                ++blocks;
+            }
+            check(blocks != 0U && blocks < kBlockCount, "fill the flash");
+            if (restart) {
+                newmota::filesystem::sync_flash_writers();
+            }
+            check(be_fflush(handle) == -1 && be_fclose(handle) == -1, "a failed write is reported");
+            check(file_content("/full.txt") == "old", "a failed write keeps the old content");
+        }
+    }
+    check(
+        newmota::filesystem::remove("/full.txt") == newmota::filesystem::MutationResult::succeeded,
+        "remove the full file");
+}
+
 /** @brief A handle kept across an unmount fails every access, and close still releases it. */
 void test_unmounted() {
     write_test_file("/kept.txt", "kept\n");
@@ -543,6 +593,8 @@ int main() {
     test_package();
     test_package_rejects();
     test_writes();
+    test_rename();
+    test_full_flash();
     test_unmounted();
     if (failures != 0) {
         return 1;

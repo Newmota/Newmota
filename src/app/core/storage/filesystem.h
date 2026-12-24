@@ -115,11 +115,16 @@ enum class WriteMode : std::uint8_t {
 [[nodiscard]] MutationResult open_file(
     std::string_view path, WriteMode mode, bool exclusive, FileWriter& writer);
 /** @brief Commits what a writer has written so far without closing it; unavailable after the
- * volume unmounted. */
+ * volume unmounted, failed on flash after a failed write. */
 [[nodiscard]] MutationResult flush(FileWriter& writer);
 /** @brief Writes all supplied bytes or reports the native write failure. */
 [[nodiscard]] MutationResult write(FileWriter& writer, const void* data, std::size_t size);
-/** @brief Synchronizes, closes, and releases a writer even after failure. */
+/**
+ * @brief Synchronizes, closes, and releases a writer even after failure.
+ *
+ * After a failed write, a flash file keeps its last committed content and this returns false.
+ * FAT writes in place: a file on the card keeps what was written.
+ */
 [[nodiscard]] bool close(FileWriter& writer);
 /** @brief Positions a live reader at the supplied absolute byte offset. */
 [[nodiscard]] ReadResult seek(FileReader& reader, std::uint32_t offset);
@@ -232,7 +237,8 @@ void set_sd_clock(LocalClock clock, void* context);
  * @brief Renames or moves one entry within one volume, replacing a destination file.
  *
  * LittleFS replaces atomically; FAT removes the destination file first.
- * @return The mutation outcome; invalid_path when the paths are on different volumes.
+ * @return The mutation outcome; invalid_path when the paths are on different volumes or
+ * @p destination lies below the directory @p source.
  */
 [[nodiscard]] MutationResult rename(std::string_view source, std::string_view destination);
 /**

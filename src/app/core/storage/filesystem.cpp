@@ -26,6 +26,7 @@
 #include "core/storage/sd_volume.h"
 #endif
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -59,6 +60,30 @@ static_assert(LFS_VERSION == 0x0002000b, "Newmota requires LittleFS 2.11.x");
     }
     buffer[path.size()] = '\0';
     return true;
+}
+
+/**
+ * @brief Writes @p path to @p buffer as LittleFS follows it: every name after one slash, without
+ * empty, "." and ".." names.
+ * @return The path in @p buffer; empty for the root and for an oversized path.
+ */
+[[nodiscard]] std::string_view resolve_path(
+    std::string_view path, std::array<char, kPathCapacity>& buffer) {
+    std::size_t size = 0;
+    if (path.size() >= buffer.size()) {
+        return {};
+    }
+    while (!path.empty()) {
+        const auto name = path.substr(0, path.find('/'));
+        path.remove_prefix(std::min(name.size() + 1, path.size()));
+        if (name == "..") {
+            while (size != 0 && buffer[--size] != '/') {}
+        } else if (!name.empty() && name != ".") {
+            buffer[size++] = '/';
+            size += name.copy(&buffer[size], name.size());
+        }
+    }
+    return {buffer.data(), size};
 }
 
 /**
@@ -277,7 +302,7 @@ class FilesystemState final {
             return;
         }
         for (auto* writer = writers_; writer != nullptr; writer = writer->next_writer) {
-            const int synced = lfs_file_sync(&filesystem_, &writer->file);
+            const int synced = sync_file(writer->file);
             if (synced != LFS_ERR_OK) {
                 error_ = synced;
             }
@@ -639,7 +664,7 @@ class FilesystemState final {
         auto* native = static_cast<NativeFile*>(writer.native);
         if (!native)
             return MutationResult::invalid_path;
-        error_ = lfs_file_sync(&filesystem_, &native->file);
+        error_ = sync_file(native->file);
         return error_ == LFS_ERR_OK ? MutationResult::succeeded : MutationResult::failed;
     }
 
@@ -653,9 +678,9 @@ class FilesystemState final {
                 break;
             }
         }
-        bool closed = (native->file.flags & (LFS_F_DIRTY | LFS_F_WRITING)) == 0U;
+        bool closed = (native->file.flags & (LFS_F_DIRTY | LFS_F_WRITING | LFS_F_ERRED)) == 0U;
         if (mounted_) { // After unmount only the memory is released; unmount() synced it.
-            const auto sync = lfs_file_sync(&filesystem_, &native->file);
+            const auto sync = sync_file(native->file);
             const auto result = lfs_file_close(&filesystem_, &native->file);
             error_ = sync != LFS_ERR_OK ? sync : result;
             closed = error_ == LFS_ERR_OK;
@@ -774,6 +799,8 @@ class FilesystemState final {
 
     /**
      * @brief Renames or moves one filesystem entry.
+     *
+     * LittleFS itself accepts a directory moved below itself, which unlinks it with its content.
      * @return The mutation outcome.
      */
     [[nodiscard]] MutationResult rename(
@@ -784,7 +811,12 @@ class FilesystemState final {
 
         std::array<char, kPathCapacity> source_buffer{};
         std::array<char, kPathCapacity> destination_buffer{};
-        if (!copy_path(source, source_buffer) || !copy_path(destination, destination_buffer)) {
+        const auto from = resolve_path(source, source_buffer);
+        const auto to = resolve_path(destination, destination_buffer);
+        const bool below_itself =
+            to.size() > from.size() && to[from.size()] == '/' && to.substr(0, from.size()) == from;
+        if (below_itself || !copy_path(source, source_buffer) ||
+            !copy_path(destination, destination_buffer)) {
             error_ = LFS_ERR_INVAL;
             return MutationResult::invalid_path;
         }
@@ -796,6 +828,17 @@ class FilesystemState final {
     [[nodiscard]] int error() const { return error_; }
 
   private:
+    /**
+     * @brief Commits a file unless its last write failed.
+     *
+     * lfs_file_sync() would commit the part written before the failure and clear the error, after
+     * which lfs_file_close() no longer discards it.
+     */
+    [[nodiscard]] int sync_file(lfs_file_t& file) {
+        return (file.flags & LFS_F_ERRED) != 0U ? static_cast<int>(LFS_ERR_IO)
+                                                : lfs_file_sync(&filesystem_, &file);
+    }
+
     /** @brief Validates device geometry against the fixed LittleFS cache geometry. */
     [[nodiscard]] bool valid_geometry() const {
         return device_.valid() && device_.read_size() <= kReadSize &&

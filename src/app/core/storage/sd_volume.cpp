@@ -551,6 +551,10 @@ class SdState final {
             error_ = FR_INVALID_NAME;
             return MutationResult::invalid_path;
         }
+        if (inside_directory(source_buffer.data(), destination_buffer.data())) {
+            error_ = FR_INVALID_NAME;
+            return MutationResult::invalid_path;
+        }
         // FAT names are case-insensitive: a case-only rename finds the source itself.
         if (!support::ascii_iequals(source, destination)) {
             FILINFO info{};
@@ -575,6 +579,35 @@ class SdState final {
     [[nodiscard]] int error() const { return error_; }
 
   private:
+    /**
+     * @brief Reports whether @p destination lies below the directory @p source; FatFs would move
+     * it there and unlink it with its content.
+     *
+     * Compares start clusters, because one FAT name has several spellings: letter case, the 8.3
+     * alias, trailing dots and backslashes. @p destination is unchanged on return.
+     */
+    [[nodiscard]] static bool inside_directory(const char* const source, char* const destination) {
+        DIR directory{};
+        if (f_opendir(&directory, source) != FR_OK) {
+            return false; // A file or missing.
+        }
+        const DWORD cluster = directory.obj.sclust;
+        for (char* end = destination + 1; *end != '\0'; ++end) {
+            const char separator = *end;
+            if (separator != '/' && separator != '\\') {
+                continue;
+            }
+            *end = '\0';
+            const bool same =
+                f_opendir(&directory, destination) == FR_OK && directory.obj.sclust == cluster;
+            *end = separator;
+            if (same) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     [[nodiscard]] bool not_found() const { return error_ == FR_NO_FILE || error_ == FR_NO_PATH; }
 
     /** @brief Frees the FatFs work area and closes the card. */
