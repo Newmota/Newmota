@@ -159,9 +159,9 @@ firmware uploads until its asynchronous download finishes. Existing browser uplo
 - Enabled browser controls currently cover Wi-Fi slots 1 and 2, Wi-Fi scan/setup, relay commands, Light controls, Module and Template GPIO editors, timers, firmware URL update and Safeboot handoff,
   restart, MQTT configuration/topic previews/connection diagnostics, read-only device information, the LittleFS browser and text editor, the Web Console, and
   the Berry Console when Berry is present in the firmware. The filesystem browser lists entry
-  names, types, and sizes, follows bounded continuation pages automatically, and provides per-file
-  Edit, Rename and Delete actions plus Rename and Delete for directories. Directory deletion is
-  limited to empty directories. Rename takes the new full path, so it also moves an entry within
+  names, types, and sizes, follows bounded continuation pages automatically, saves a file to the
+  computer when its name is clicked, and provides per-file Edit, Rename and Delete actions plus
+  Rename and Delete for directories. Directory deletion is limited to empty directories. Rename takes the new full path, so it also moves an entry within
   its volume (`POST /api/filesystem/rename` with `source\ndestination`); it refuses an existing
   target (409) and a directory moved into itself. Upload accepts multiple files, folder selection, and dropped files or
   folders where the browser supports directory traversal. Relative folder paths are preserved;
@@ -222,7 +222,9 @@ configuration/onboarding for both credential slots, read-only device information
 `/api/light` cards in a compact English form (colour wheel, dimmer, white or CT slider, and the
 light mode button),
 one relay switch per `POWERn` that no light owns, and sensor cards, the energy meter among
-them, from `/api/sensors/readings`. Its Configuration page
+them, from `/api/sensors/readings`. With `USE_WEBCAM` it also
+shows the [camera's](../../drivers/camera/README.md#stream-endpoint) stream and a card with its basic
+settings. Its Configuration page
 splits Wi-Fi, MQTT, Module, Template, and Timers into tabs, with compact Module and Template
 GPIO editors on the same `/api/gpio` routes. Information and the filesystem browser show
 LittleFS used, free, and total space from `/api/info`.

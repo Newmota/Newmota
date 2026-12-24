@@ -142,7 +142,11 @@ bool send_response(const int client, const WebResponseView& response) {
         "Referrer-Policy: no-referrer\r\n"
         "Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; "
         "style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; "
-        "form-action 'self'; frame-ancestors 'none'\r\n",
+        "form-action 'self'; frame-ancestors 'none'"
+#if USE_WEBCAM
+        "; frame-src *:81" // the Home camera card embeds the port-81 stream page
+#endif
+        "\r\n",
         web_status_line(response.status), content_type, static_cast<unsigned long>(response.size),
         request_close ? "close" : "keep-alive");
     if (written < 0 || static_cast<std::size_t>(written) >= header.size())

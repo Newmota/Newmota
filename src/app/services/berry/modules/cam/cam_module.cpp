@@ -714,7 +714,17 @@ bool write_setting(CommandOutput& output, const std::size_t index, const int val
     return output.format("{\"%s\":%d}", name, value);
 }
 
-bool write_overview(CommandOutput& output) {
+/** @brief Adds the optional `modes` of the sensor, its WcResolution values with their sizes. */
+bool write_modes(bvm* vm, CommandOutput& output) {
+    const int top = be_top(vm);
+    const int sensor = push_sensor(vm);
+    const bool ok = !sensor || !be_getmember(vm, sensor, "modes") || !be_isstring(vm, -1) ||
+                    (output.write(",\"Modes\":") && output.json_string(be_tostring(vm, -1)));
+    be_pop(vm, be_top(vm) - top);
+    return ok;
+}
+
+bool write_overview(bvm* vm, CommandOutput& output) {
     const auto& stored = camera::stored();
     if (!output.format("{\"Webcam\":{\"Stream\":%d,\"Resolution\":%u", stored.stream ? 1 : 0,
             unsigned(stored.resolution)))
@@ -728,7 +738,8 @@ bool write_overview(CommandOutput& output) {
     if (!output.format(",\"State\":\"%s\",\"Sensor\":", phase_name(status.phase)) ||
         !output.json_string(status.sensor.data()) ||
         !output.format(",\"Width\":%u,\"Height\":%u", unsigned(status.mode.width),
-            unsigned(status.mode.height)))
+            unsigned(status.mode.height)) ||
+        !write_modes(vm, output))
         return false;
 #if USE_CSI_WEBCAM
     if (!output.format(",\"Session\":%u", unsigned(stored.session)))
@@ -968,7 +979,7 @@ CommandStatus handle(bvm* vm, const CommandRequest& request, CommandOutput& outp
     };
     const auto selected = find_command<WcCommand>(kWcCommands, request.name);
     if (selected == WcCommand::Webcam)
-        return done(write_overview(output));
+        return done(write_overview(vm, output));
     if (selected == WcCommand::count_)
         return CommandStatus::unknown;
     const auto payload = support::trim_ascii(request.payload);

@@ -48,8 +48,13 @@ The camera is built but not tested on hardware yet. It differs from the ESP chip
   35 KiB for VGA at the default 12, in proportion to the pixels and inversely to the value.
 - Three frame buffers of half a byte per pixel are in PSRAM: 152 KiB each at VGA, 452 KiB at
   1280x720. The encoder's line buffer, 32 bytes per pixel of width, is in internal RAM.
-- There is no stream server on port 81 yet: `WcStream 1` is stored, but the log reports that the
-  server is not available, and Home shows no card. Pictures come from `cam.get_image()`.
+- The [stream endpoint](#stream-endpoint) answers as on ESP chips. While it is on it takes about
+  11 KiB of internal RAM, and up to 15 KiB more per viewer for data on its way.
+- Home has a second card with the basic settings: stream, resolution, quality, mirror, flip and a link
+  to a snapshot. It sends the `Wc*` commands and shows what `Webcam` and `WcStream` answer. It is there
+  while the camera runs, so the stream can be switched on again from it.
+- The stream card on Home is as wide as the picture, up to the width of the page, and loads the
+  stream page again when that failed.
 
 `gc2145.be` has `WcResolution` 9 (480x320), 10 (VGA) and 13 (1280x720). It needs no PWDN or RESET
 pin: it resets the sensor by register and puts it into standby when the camera stops. It ignores
@@ -78,18 +83,20 @@ service's bounded responses:
 
 | Path | Response |
 | --- | --- |
-| `/` | A page showing the stream |
+| `/` | A page showing the stream; it connects again by itself |
 | `/snapshot.jpg`, `/cam.jpg` | The newest JPEG frame |
 | `/stream`, `/cam.mjpeg` | `multipart/x-mixed-replace` MJPEG |
 
 While the camera streams and the server runs, the web UI's Home page shows the port-81 page
 in a card, as Tasmota's main page shows the stream. The card is dropped when Home leaves the
-screen, so it does not take a viewer slot. A page loaded over HTTPS may not embed the plain
+screen or the browser tab is hidden, so it does not take a viewer slot, and loads again when the
+server restarts. A page loaded over HTTPS may not embed the plain
 HTTP stream and shows only the link to it.
 
 The endpoint has no password, like Tasmota's. One sender task writes each frame to up to three
 MJPEG viewers, as Tasmota's stream serves several clients; a slow viewer slows the others, and a
-fourth gets `503`, which the `/` page retries every 2 s. The audio listener also uses port 81, so `I2SStream` listening
+fourth gets `503`. The `/` page retries a refused stream every 2 s, asks for a new one within about
+10 s when the picture stops changing, and closes its stream while its tab is hidden. The audio listener also uses port 81, so `I2SStream` listening
 and `WcStream 1` exclude each other.
 
 ## Commands
@@ -99,7 +106,7 @@ at every start. Changing one while streaming applies it at once.
 
 | Command | Payload | Meaning |
 | --- | --- | --- |
-| `Webcam` | | Stored settings, state, sensor and frame size |
+| `Webcam` | | Stored settings, state, sensor, frame size and the sensor's `modes` |
 | `WcInit` | | Restart the camera |
 | `WcStop` | | Stop the camera and stream server, PWDN high |
 | `WcStream` | `0`/`1`, `off`/`on` | Stream server on port 81 |
@@ -157,6 +164,7 @@ A sensor class provides:
 | `set(key, value)` | Apply one setting; return `false` for an unsupported key |
 | `width`, `height`, `name` | Set by `start` for the active mode |
 | `xclk` | Optional sensor clock in Hz; default 20 MHz |
+| `modes` | Optional string of the `WcResolution` values the sensor takes, each with its size, such as `"9 480x320,10 640x480"`. `Webcam` reports it as `Modes`, and the Beken page offers these resolutions; without it the page offers none |
 | `yuv` | DVP, optional: `true` when the sensor sends YUV 4:2:2 (`Y0 U Y1 V`) instead of JPEG. BK7258 needs it, ESP chips refuse it; the other format fails with `chip cannot use the sensor's frame format`. The chip then applies `WcQuality`, not the sensor |
 
 Register helpers avoid nested Berry lists for large tables:

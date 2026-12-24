@@ -3318,13 +3318,14 @@ function renderFilesystemEntries(entries, append = false) {
     const row = document.createElement("tr");
     const name = document.createElement("td");
     const isDirectory = entry.type === "directory";
-    const childPath = isDirectory ? filesystemChildPath(String(entry.name)) : "";
-    if (childPath) {
+    const childPath = filesystemChildPath(String(entry.name));
+    if (childPath && (isDirectory || !fsProtected(childPath))) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "file-link";
       button.textContent = String(entry.name);
-      button.addEventListener("click", () => openFilesystemDirectory(childPath));
+      button.addEventListener("click", () => isDirectory ? openFilesystemDirectory(childPath)
+        : fsDownload(childPath, Number(entry.size) || 0));
       name.append(button);
     } else {
       name.textContent = String(entry.name);
@@ -3334,7 +3335,7 @@ function renderFilesystemEntries(entries, append = false) {
     const size = document.createElement("td");
     size.textContent = isDirectory ? "—" : String(Number(entry.size) || 0) + " B";
     const actions = document.createElement("td");
-    fsActions(actions, filesystemChildPath(String(entry.name)), isDirectory);
+    fsActions(actions, childPath, isDirectory);
     row.append(name, type, size, actions);
     body.append(row);
   }
@@ -3342,7 +3343,7 @@ function renderFilesystemEntries(entries, append = false) {
 const fsElement=name=>eb(({up:"fs-up",message:"fs-message",list:"file-list",controls:"fs-transfer-controls",drop:"fs-drop",editor:"fs-editor",filename:"fs-filename",text:"fs-text",files:"fs-files",upload:"fs-upload",new:"fs-new",save:"fs-save",back:"fs-back",cancel:"fs-cancel",transferProgress:"fs-transfer-progress"})[name]);
 const fsRender=renderFilesystemEntries,fsBreadcrumb=renderFilesystemBreadcrumb;
 const fsWords={edit:{{i18n.js.fs_edit}},rename:{{i18n.js.fs_rename}},renamePrompt:{{i18n.js.fs_renameprompt}},remove:{{i18n.js.fs_remove}},discard:{{i18n.js.fs_discard}},deleteConfirm:{{i18n.js.fs_deleteconfirm}},deleteDirectoryConfirm:{{i18n.js.fs_deletedirectoryconfirm}},replace:{{i18n.js.fs_replace}},cancelled:{{i18n.js.fs_cancelled}},cancelling:{{i18n.js.fs_cancelling}},failed:{{i18n.js.fs_failed}},pathInvalid:{{i18n.js.fs_pathinvalid}},done:{{i18n.js.fs_done}},binary:{{i18n.js.fs_binary}},unsupported:{{i18n.js.fs_unsupported}},loading:{{i18n.js.fs_loading}},empty:{{i18n.js.fs_empty}},new:{{i18n.js.fs_new}},save:{{i18n.js.fs_save}},back:{{i18n.js.fs_back}},cancel:{{i18n.js.fs_cancel}},drop:{{i18n.js.fs_drop}},filename:{{i18n.js.fs_filename}},text:{{i18n.js.fs_text}}};
-let fsBusy=false,fsCancelled=false,fsEditorOriginal="",fsEditorSaved="",fsEditorSavedPath="";
+let fsBusy=false,fsCancelled=false,fsListed=false,fsEditorOriginal="",fsEditorSaved="",fsEditorSavedPath="";
 function fsDirty(){return !fsElement("editor").hidden&&(fsElement("text").value!==fsEditorSaved||fsElement("filename").value!==fsEditorSavedPath)}
 function fsLeave(){return !fsDirty()||confirm(fsWords.discard)}
 function fsMessage(text){fsElement("message").textContent=text||""}
@@ -3374,7 +3375,7 @@ async function loadFilesystemPage(){
  if(fsBusy)return;
  const id=++filesystemRequestId,path=filesystemPath;
  fsBreadcrumb();fsMessage(fsWords.loading);filesystemPlaceholder("—");
- let offset=0,count=0;
+ let offset=0,count=0;fsListed=false;
  try{
   while(true){
    const data=await fsRequest("list",`${offset}\n${path}`);
@@ -3386,7 +3387,7 @@ async function loadFilesystemPage(){
    if(!Number.isInteger(data.next)||data.next<=offset)throw new Error(fsWords.failed);
    offset=data.next;
   }
-  fsMessage(count?"":fsWords.empty);
+  fsListed=true;fsMessage(count?"":fsWords.empty);
  }catch(error){if(id===filesystemRequestId)fsMessage(error.message)}
  fsElement("up").disabled=filesystemPath==="/";
 }
@@ -3403,10 +3404,13 @@ function renderFsBar(){
  setText("fs-size",volume.total?(card?NEWMOTA_I18N.sdCard+" · ":"")+formatBytes(volume.total):card?NEWMOTA_I18N.sdCard:NEWMOTA_I18N.filesystem);
  setText("fs-usage",volume.total?formatBytes(volume.used)+" "+NEWMOTA_I18N.used+" · "+formatBytes(Math.max(0,volume.total-volume.used))+" "+NEWMOTA_I18N.free:NEWMOTA_I18N.capacityUnavailable);
 }
-function fsActions(cell,path,isDirectory=false){
- // The card root and each volume's staging directory stay untouchable, as on the server.
+// The card root and each volume's staging directory stay untouchable, as on the server.
+function fsProtected(path){
  const local=fsOnCard(path)?path.slice(3):path;
- if(!local||local==="/.newmota"||local.startsWith("/.newmota/"))return;
+ return !local||local==="/.newmota"||local.startsWith("/.newmota/");
+}
+function fsActions(cell,path,isDirectory=false){
+ if(fsProtected(path))return;
  const actions=[["⇄",fsWords.rename,()=>fsRename(path)],["🗑︎",fsWords.remove,()=>fsDelete(path,isDirectory)]];
  if(!isDirectory)actions.unshift(["✎",fsWords.edit,()=>fsEdit(path)]);
  for(const [icon,label,action]of actions){
@@ -3470,21 +3474,37 @@ async function fsUploadFiles(files,destination=filesystemPath){
  }catch(error){errorMessage=error.message}
  finally{fsSetBusy(false);fsElement("files").value="";await loadFilesystemPage();fsMessage(errorMessage||fsWords.done)}
 }
+async function fsReadFile(path,size=0){
+ const chunks=[];let offset=0;
+ while(true){
+  if(fsCancelled)throw new Error(fsWords.cancelled);
+  const chunk=await fsRequest("read",`${offset}\n${path}`,"text/plain",{},true);
+  if(fsCancelled)throw new Error(fsWords.cancelled);
+  chunks.push(chunk);offset+=chunk.length;
+  if(size){fsElement("transferProgress").value=offset/size;fsMessage(`${path}: ${offset}/${size} B`)}
+  if(chunk.length<4096)return new Blob(chunks,{type:"application/octet-stream"});
+ }
+}
+async function fsDownload(path,size){
+ if(fsBusy)return;
+ fsSetBusy(true,true);fsCancelled=false;let message="",file;
+ try{file=await fsReadFile(path,size)}catch(error){message=error.message}finally{fsSetBusy(false)}
+ if(file){
+  const link=document.createElement("a"),url=URL.createObjectURL(file);
+  link.href=url;link.download=path.slice(path.lastIndexOf("/")+1);link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),60000);
+ }
+ // The transfer ends a listing that was still loading.
+ if(!fsListed)await loadFilesystemPage();
+ fsMessage(message);
+}
 async function fsEdit(path=""){
  if(fsBusy||!fsLeave())return;
  fsSetBusy(true,true);fsCancelled=false;
  try{
   let text="";
   if(path){
-   const chunks=[];let offset=0;
-   while(true){
-    if(fsCancelled)throw new Error(fsWords.cancelled);
-    const chunk=await fsRequest("read",`${offset}\n${path}`,"text/plain",{},true);
-    if(fsCancelled)throw new Error(fsWords.cancelled);
-    chunks.push(chunk);offset+=chunk.length;
-    if(chunk.length<4096)break;
-   }
-   const data=new Uint8Array(offset);let at=0;for(const chunk of chunks){data.set(chunk,at);at+=chunk.length}
+   const data=new Uint8Array(await (await fsReadFile(path)).arrayBuffer());
    if(data.includes(0))throw new Error(fsWords.binary);
    try{text=new TextDecoder("utf-8",{fatal:true}).decode(data)}catch{throw new Error(fsWords.binary)}
   }
