@@ -34,6 +34,7 @@
 #include "support/text.h"
 extern "C" {
 #include "berry.h"
+#include "be_exec.h"
 }
 
 #include <algorithm>
@@ -442,6 +443,12 @@ int Info(bvm* vm) {
     be_return(vm);
 }
 
+/** @brief Pushes the frame's JPEG as bytes; runs protected, because it may raise. */
+void push_frame(bvm* vm, void* opaque) {
+    const auto& frame = *static_cast<const platform::camera::Frame*>(opaque);
+    be_pushbytes(vm, frame.data, frame.size);
+}
+
 /**
  * @brief `cam.get_image()` copies the newest JPEG frame into bytes, or returns nil.
  *
@@ -478,8 +485,10 @@ int GetImage(bvm* vm) {
         platform::camera::give(frame);
         be_raise(vm, "value_error", "camera frame exceeds the Berry bytes limit");
     }
-    be_pushbytes(vm, frame.data, frame.size);
+    const int error = be_execprotected(vm, push_frame, &frame);
     platform::camera::give(frame);
+    if (error)
+        be_throw(vm, error);
     be_return(vm);
 }
 
@@ -740,6 +749,15 @@ void apply_live(bvm* vm, const std::size_t index, const int value) {
 }
 
 #if USE_CSI_WEBCAM
+/** @brief Restarts a running camera in its mode, a preset or WcWindow's window. */
+void restart_camera(bvm* vm) {
+    const auto resolution = camera::status().resolution;
+    const auto mode = camera::status().mode;
+    const Window window{
+        mode.offset_x, mode.offset_y, mode.width, mode.height, mode.binning, mode.fps, mode.format};
+    (void)start_camera(vm, resolution, resolution == camera::kWindowResolution ? &window : nullptr);
+}
+
 const char* session_name(const unsigned session) {
     static constexpr const char* kNames[] = {"None", "MJPEG", "RTSP", "WebRTC", "Still"};
     return session < 5U ? kNames[session] : "Unknown";
@@ -992,8 +1010,14 @@ CommandStatus handle(bvm* vm, const CommandRequest& request, CommandOutput& outp
         const auto values = camera::defaults(stored);
         if (!camera::store(values))
             return CommandStatus::failed;
+#if USE_CSI_WEBCAM
+        // Quality, mirror and flip need a restart, which applies every setting.
+        if (camera::status().phase == camera::Phase::streaming)
+            restart_camera(vm);
+#else
         for (std::size_t i = 0; i < camera::kSettings.size(); ++i)
             apply_live(vm, i, values.values[i]);
+#endif
         return done(output.write("{\"WcSetDefaults\":\"Done\"}"));
     }
     if (selected == WcCommand::WcStats) {
@@ -1023,7 +1047,7 @@ CommandStatus handle(bvm* vm, const CommandRequest& request, CommandOutput& outp
         if ((i == camera::kQualitySetting || i == camera::kMirrorSetting ||
                 i == camera::kFlipSetting) &&
             camera::status().phase == camera::Phase::streaming)
-            (void)start_camera(vm, camera::status().resolution);
+            restart_camera(vm);
         else
 #endif
             apply_live(vm, i, value);

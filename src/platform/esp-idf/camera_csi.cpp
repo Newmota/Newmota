@@ -13,8 +13,9 @@
  *
  * Ported from Tasmota's xdrv_81_0_esp32_webcam_CSI_core.ino. The CSI controller writes ISP
  * output into two or three PSRAM frame buffers; the buffer the processing task reads is
- * never handed to the controller. Per frame the task encodes H.264 for the H.264 and WebRTC
- * sessions, and JPEG when a reader waits and the silicon can (camera_csi_silicon.h).
+ * never handed to the controller, which fills its own spare one when no other is free. Per
+ * frame the task encodes H.264 for the H.264 and WebRTC sessions, and JPEG when a reader
+ * waits and the silicon can (camera_csi_silicon.h).
  *
  * The still session (USE_CSI_STILL) bypasses the ISP. Sensor and controller run all the
  * time, and the controller writes into its own spare buffer except for the one frame the
@@ -87,14 +88,17 @@ Pipeline pipe{};
 portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 std::atomic<bool> running{}, stopping{};
 // Frame buffer indices shared with the ISR; -1 means none.
-volatile int write_index{}, ready_index{-1}, locked_index{-1};
+volatile int write_index{-1}, ready_index{-1}, locked_index{-1};
 volatile Still still{Still::idle};
 
 std::uint32_t now_ms() {
     return static_cast<std::uint32_t>(esp_timer_get_time() / 1000);
 }
 
-/** @brief Picks the next buffer for the controller: never the one being encoded. */
+/**
+ * @brief Picks the next buffer for the controller: never the one being encoded or the newest
+ * frame. IDF asks for it before it reports the frame that just ended.
+ */
 bool IRAM_ATTR on_get_new_trans(esp_cam_ctlr_handle_t, esp_cam_ctlr_trans_t* trans, void*) {
     portENTER_CRITICAL_ISR(&lock);
     if (pipe.session == Session::still) {
@@ -107,27 +111,31 @@ bool IRAM_ATTR on_get_new_trans(esp_cam_ctlr_handle_t, esp_cam_ctlr_trans_t* tra
         portEXIT_CRITICAL_ISR(&lock);
         return false;
     }
-    int next = write_index;
-    for (std::size_t step = 1; step <= pipe.frame_count; ++step) {
-        const int candidate = static_cast<int>((write_index + step) % pipe.frame_count);
-        if (candidate != locked_index) {
-            next = candidate;
-            break;
-        }
-    }
+    // After a frame in the spare buffer, the newest one still waits for the task.
+    const int newest = write_index >= 0 ? write_index : ready_index;
+    int next = -1;
+    for (int i = 0; i < static_cast<int>(pipe.frame_count) && next < 0; ++i)
+        if (i != newest && i != locked_index)
+            next = i;
     write_index = next;
-    trans->buffer = pipe.frames[static_cast<std::size_t>(next)];
-    trans->buflen = pipe.frame_size;
+    if (next >= 0) {
+        if (ready_index == next)
+            ready_index = -1;
+        trans->buffer = pipe.frames[static_cast<std::size_t>(next)];
+        trans->buflen = pipe.frame_size;
+    }
     portEXIT_CRITICAL_ISR(&lock);
     return false;
 }
 
 /** @brief Publishes the finished buffer and wakes the processing task. */
-bool IRAM_ATTR on_trans_finished(esp_cam_ctlr_handle_t, esp_cam_ctlr_trans_t*, void*) {
+bool IRAM_ATTR on_trans_finished(esp_cam_ctlr_handle_t, esp_cam_ctlr_trans_t* trans, void*) {
     if (!running.load())
         return false;
     portENTER_CRITICAL_ISR(&lock);
-    ready_index = write_index;
+    for (std::size_t i = 0; i < pipe.frame_count; ++i)
+        if (pipe.frames[i] == trans->buffer)
+            ready_index = static_cast<int>(i);
     if (still == Still::filling) // only frames in our buffer finish here
         still = Still::ready;
     portEXIT_CRITICAL_ISR(&lock);
@@ -229,6 +237,7 @@ void processing_task(void*) {
         portENTER_CRITICAL(&lock);
         index = ready_index;
         locked_index = index;
+        ready_index = -1;
         portEXIT_CRITICAL(&lock);
         if (index < 0)
             continue;
@@ -395,7 +404,7 @@ camera::Result build(const Mode& mode, const Session session, const std::string_
     if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >= pipe.frame_size + encoders + kStreamHeadroom)
         (void)allocate_frame();
     heap_caps_free(backup);
-    write_index = 0;
+    write_index = -1;
     ready_index = -1;
     locked_index = -1;
 
@@ -539,8 +548,9 @@ bool resume() {
     if (!pipe.csi || running.load())
         return false;
     portENTER_CRITICAL(&lock);
+    write_index = -1; // the stop cut that frame
     ready_index = -1;
-    if (still == Still::filling) // the stop cut that frame; the task asks again
+    if (still == Still::filling) // the task asks again
         still = Still::idle;
     portEXIT_CRITICAL(&lock);
     running.store(true);

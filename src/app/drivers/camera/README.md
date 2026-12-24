@@ -124,7 +124,8 @@ buffer from frame to frame, and there is no 32 KiB limit.
 `get_image()` returns the newest completed frame without waiting for the next one, so two
 quick calls can return the same frame. It is bound by Berry's 32 KiB `bytes` limit and raises
 `value_error` for a larger frame; use a lower resolution or a higher `WcQuality`, or fetch
-`/snapshot.jpg` on port 81.
+`/snapshot.jpg` on port 81. A CSI camera encodes JPEG only while frames are asked for, so the first
+request after a pause of two seconds waits for a new frame.
 
 A sensor class provides:
 

@@ -68,13 +68,30 @@ gpio_num_t pad(PinId pin) {
     return pin.valid() ? static_cast<gpio_num_t>(pin.value()) : GPIO_NUM_NC;
 }
 
-/** @brief Frees every slot buffer; callers own the lock-free teardown window. */
-void free_slots() {
-    for (auto& slot : state.slots) {
-        heap_caps_free(slot.data);
-        slot = {};
+using Buffers = std::array<std::uint8_t*, kSlots>;
+
+/** @brief Empties the slots under the lock, so that only one caller frees the buffers after it. */
+Buffers detach_buffers() {
+    Buffers buffers{};
+    for (std::size_t i = 0; i < kSlots; ++i) {
+        buffers[i] = state.slots[i].data;
+        state.slots[i] = {};
     }
     state.release_pending = false;
+    return buffers;
+}
+
+void free_buffers(const Buffers& buffers) {
+    for (auto* const buffer : buffers)
+        heap_caps_free(buffer);
+}
+
+/** @brief Frees every slot buffer after a failed start. */
+void free_slots() {
+    portENTER_CRITICAL(&lock);
+    const auto buffers = detach_buffers();
+    portEXIT_CRITICAL(&lock);
+    free_buffers(buffers);
 }
 
 /** @brief Gives the controller a free slot, reclaiming an unread ready frame if needed. */
@@ -254,15 +271,18 @@ void stop() {
         state.clock = false;
     }
     bool held{};
+    Buffers buffers{};
     portENTER_CRITICAL(&lock);
     for (auto& slot : state.slots) {
         held = held || slot.readers != 0U;
         slot.state = SlotState::free;
     }
-    state.release_pending = held;
+    if (held)
+        state.release_pending = true;
+    else
+        buffers = detach_buffers();
     portEXIT_CRITICAL(&lock);
-    if (!held)
-        free_slots();
+    free_buffers(buffers);
     if (frame_signal)
         xSemaphoreGive(frame_signal); // wake a waiting reader so it sees the stop
 }
@@ -309,19 +329,20 @@ bool take(Frame& frame, const std::uint32_t after_sequence, const std::uint32_t 
 void give(Frame& frame) {
     if (frame.slot >= kSlots)
         return;
-    bool release{};
+    Buffers buffers{};
     portENTER_CRITICAL(&lock);
     auto& slot = state.slots[frame.slot];
     if (slot.readers != 0U)
         --slot.readers;
     if (state.release_pending) {
-        release = true;
+        bool release = true;
         for (const auto& item : state.slots)
             release = release && item.readers == 0U;
+        if (release)
+            buffers = detach_buffers();
     }
     portEXIT_CRITICAL(&lock);
-    if (release)
-        free_slots();
+    free_buffers(buffers);
     frame = {};
 }
 

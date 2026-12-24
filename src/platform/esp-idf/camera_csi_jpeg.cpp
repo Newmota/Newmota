@@ -76,12 +76,22 @@ bool new_engine() {
     return false;
 }
 
-void free_slots() {
-    for (auto& slot : jpeg.slots) {
-        heap_caps_free(slot.data);
-        slot = {};
+using Buffers = std::array<std::uint8_t*, kSlots>;
+
+/** @brief Empties the slots under the lock, so that only one caller frees the buffers after it. */
+Buffers detach_buffers() {
+    Buffers buffers{};
+    for (std::size_t i = 0; i < kSlots; ++i) {
+        buffers[i] = jpeg.slots[i].data;
+        jpeg.slots[i] = {};
     }
     jpeg.release_pending = false;
+    return buffers;
+}
+
+void free_buffers(const Buffers& buffers) {
+    for (auto* const buffer : buffers)
+        heap_caps_free(buffer);
 }
 
 /** @brief Finds the slot to encode into, reclaiming the oldest unread ready one. */
@@ -165,15 +175,18 @@ void jpeg_close() {
         (void)jpeg_del_encoder_engine(jpeg.engine);
     jpeg.engine = nullptr;
     bool held{};
+    Buffers buffers{};
     portENTER_CRITICAL(&lock);
     for (auto& slot : jpeg.slots) {
         held = held || slot.readers != 0U;
         slot.state = SlotState::free;
     }
-    jpeg.release_pending = held;
+    if (held)
+        jpeg.release_pending = true;
+    else
+        buffers = detach_buffers();
     portEXIT_CRITICAL(&lock);
-    if (!held)
-        free_slots();
+    free_buffers(buffers);
     if (signal)
         xSemaphoreGive(signal); // waiting readers see the stop
 }
@@ -233,8 +246,13 @@ std::size_t jpeg_capacity() {
 namespace newmota::platform::camera {
 namespace jpeg = camera_csi::detail;
 
-bool take(Frame& frame, const std::uint32_t after_sequence, const std::uint32_t timeout_ms) {
+bool take(Frame& frame, std::uint32_t after_sequence, const std::uint32_t timeout_ms) {
     using jpeg::lock;
+    if (!jpeg::jpeg_wanted()) { // nothing was encoded lately, so the newest frame is old
+        portENTER_CRITICAL(&lock);
+        after_sequence = jpeg::jpeg.sequence;
+        portEXIT_CRITICAL(&lock);
+    }
     jpeg::demand_until.store(jpeg::now_ms() + jpeg::kDemandMs);
     const TickType_t start = xTaskGetTickCount();
     const TickType_t limit = pdMS_TO_TICKS(timeout_ms);
@@ -280,19 +298,20 @@ void give(Frame& frame) {
     using jpeg::lock;
     if (frame.slot >= jpeg::kSlots)
         return;
-    bool release{};
+    jpeg::Buffers buffers{};
     portENTER_CRITICAL(&lock);
     auto& slot = jpeg::jpeg.slots[frame.slot];
     if (slot.readers != 0U)
         --slot.readers;
     if (jpeg::jpeg.release_pending) {
-        release = true;
+        bool release = true;
         for (const auto& item : jpeg::jpeg.slots)
             release = release && item.readers == 0U;
+        if (release)
+            buffers = jpeg::detach_buffers();
     }
     portEXIT_CRITICAL(&lock);
-    if (release)
-        jpeg::free_slots();
+    jpeg::free_buffers(buffers);
     frame = {};
 }
 
