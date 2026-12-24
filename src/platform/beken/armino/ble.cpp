@@ -62,9 +62,9 @@ void __real_gattc_send_complete_evt(
 namespace newmota::platform {
 namespace {
 constexpr unsigned kServices = 4, kCharacteristics = 12, kSubscriptions = 8, kWatches = 8;
-constexpr unsigned kBonds = 3;               ///< As NimBLE keeps on ESP.
-/** @brief Four full writes, the receive window of Matter's BTP, take 258 bytes each. ESP's 1024 bytes
- *  cannot hold them; the rest is for the small events in between.
+constexpr unsigned kBonds = 3; ///< As NimBLE keeps on ESP.
+/** @brief Four full writes, the receive window of Matter's BTP, take 258 bytes each. ESP's 1024
+ * bytes cannot hold them; the rest is for the small events in between.
  */
 constexpr std::size_t kQueueBytes = 1152;
 constexpr std::uint16_t kDescriptorSearch = 8;
@@ -72,7 +72,7 @@ constexpr TickType_t kTimeout = BK_MS_TO_TICKS(5000);
 constexpr TickType_t kConnectTimeout = BK_MS_TO_TICKS(10000);
 constexpr TickType_t kNotifyTimeout = BK_MS_TO_TICKS(15000);
 constexpr TickType_t kSecurityTimeout = BK_MS_TO_TICKS(30000);
-constexpr std::uint32_t kStackBytes = 4096; // rtos_create_thread() takes bytes.
+constexpr std::uint32_t kStackBytes = 4096;  // rtos_create_thread() takes bytes.
 constexpr std::uint16_t kPreferredMtu = 256; // as on ESP
 constexpr std::uint8_t kNoActivity = 0xFF;
 constexpr std::uint16_t kClientConfiguration = 0x2902; // CCC, the descriptor of a subscription
@@ -82,7 +82,8 @@ constexpr std::uint8_t kPeerKeys = BK_BLE_GAP_KDIST_ENCKEY | BK_BLE_GAP_KDIST_ID
 constexpr std::uint8_t kBase[16] = {
     0xFB, 0x34, 0x9B, 0x5F, 0x80, 0, 0, 0x80, 0, 0x10, 0, 0, 0, 0, 0, 0};
 
-/** @brief ATT and host status codes, as gattc_send_complete_evt() and the encryption report them. */
+/** @brief ATT and host status codes, as gattc_send_complete_evt() and the encryption report them.
+ */
 constexpr std::uint8_t kAttInsufficientAuthentication = 0x05;
 constexpr std::uint8_t kAttNotFound = 0x0A;
 constexpr std::uint8_t kAttInsufficientEncryption = 0x0F;
@@ -135,7 +136,7 @@ struct Service {
 /** @brief What the next advertisement uses. */
 struct Advertising {
     std::uint16_t interval_min, interval_max; ///< In 0.625 ms units; both 0 is the default.
-    std::uint8_t mode;                        ///< 0 not connectable, otherwise undirected connectable.
+    std::uint8_t mode; ///< 0 not connectable, otherwise undirected connectable.
     std::uint8_t data[31], data_size, response[31], response_size;
 };
 
@@ -222,7 +223,7 @@ struct State {
 
     // The worker's own.
     std::uint8_t scan_index{kNoActivity}, advertising_index{kNoActivity};
-    bool connectable{}; ///< What the created advertising is.
+    bool connectable{};                  ///< What the created advertising is.
     std::uint8_t peer[6]{}, peer_type{}; ///< Of the outgoing link, as the script staged it.
     bool watching{};
     TickType_t rssi_time{};
@@ -392,7 +393,8 @@ bool resolves(const std::uint8_t* irk, const std::uint8_t* address) {
 }
 
 bool has_identity(const bk_ble_key_t& key) {
-    return std::any_of(key.pirk.irk, key.pirk.irk + 16, [](std::uint8_t byte) { return byte != 0; });
+    return std::any_of(
+        key.pirk.irk, key.pirk.irk + 16, [](std::uint8_t byte) { return byte != 0; });
 }
 
 /** @brief The bond with this peer, or null. Needs the mutex. */
@@ -457,8 +459,7 @@ bool start_new_pairing(std::uint8_t connection) {
     const std::uint8_t command[8] = {10, BK_BLE_GAP_IO_CAP_KB_DISPLAY,
         GAP_OOB_AUTH_DATA_NOT_PRESENT, GAP_AUTH_REQ_SEC_CON_BOND, 16, kOurKeys, kPeerKeys,
         GAP_NO_SEC};
-    auto* message =
-        kernel_msg_alloc(kBondCommand, connection_task(connection), 0, sizeof(command));
+    auto* message = kernel_msg_alloc(kBondCommand, connection_task(connection), 0, sizeof(command));
     std::memcpy(message, command, sizeof(command));
     kernel_msg_send(message);
     return true;
@@ -617,7 +618,8 @@ void on_disconnect(const ble_discon_ind_t& event) {
         st->server->paused = false;
 }
 
-/** @brief What a peer subscribed to on a local characteristic: bit 0 notifications, 1 indications. */
+/** @brief What a peer subscribed to on a local characteristic: bit 0 notifications, 1 indications.
+ */
 std::uint8_t& subscribed(Link& link, const Characteristic& characteristic) {
     return link.ccc[&characteristic - st->server->characteristics];
 }
@@ -685,7 +687,8 @@ void on_sent(const bk_ble_gatt_cmp_evt_t& event) {
     link->sending = false;
     if (const auto* characteristic = local_characteristic(event.prf_id, event.att_id)) {
         const int status = event.status;
-        post(229, short_uuid(characteristic->uuid), characteristic->handle, &status, sizeof(status));
+        post(
+            229, short_uuid(characteristic->uuid), characteristic->handle, &status, sizeof(status));
     }
 }
 
@@ -701,7 +704,8 @@ void on_pairing_request(std::uint8_t connection) {
     forget_bond(*link);
     link->securing = true;
     bk_ble_sec_send_auth_mode_ext(connection, GAP_AUTH_REQ_SEC_CON_BOND,
-        BK_BLE_GAP_IO_CAP_KB_DISPLAY, GAP_NO_SEC, GAP_OOB_AUTH_DATA_NOT_PRESENT, kPeerKeys, kOurKeys);
+        BK_BLE_GAP_IO_CAP_KB_DISPLAY, GAP_NO_SEC, GAP_OOB_AUTH_DATA_NOT_PRESENT, kPeerKeys,
+        kOurKeys);
 }
 
 /** @brief A peripheral without a bond asks for security: pair, as on ESP. */
@@ -722,8 +726,8 @@ void security_done(Link& link, int status) {
  *  counts. Without the mutex, because the host also sends from inside callbacks.
  *  @return Whether the message may be sent.
  */
-bool admit_message(std::uint16_t id, std::uint16_t destination, std::uint16_t source,
-    std::uint8_t* parameters) {
+bool admit_message(
+    std::uint16_t id, std::uint16_t destination, std::uint16_t source, std::uint8_t* parameters) {
     if (id != kEncryptConfirmation && (id != kEncryptCommand || source != 0))
         return true; // the host also sends itself the command, with a source, for a central
     bool bonded = false;
@@ -740,8 +744,8 @@ bool admit_message(std::uint16_t id, std::uint16_t destination, std::uint16_t so
     return true;
 }
 
-/** @brief A link is encrypted with its bond: operation 230, and the peer's subscriptions hold again.
- *  Needs the mutex.
+/** @brief A link is encrypted with its bond: operation 230, and the peer's subscriptions hold
+ * again. Needs the mutex.
  */
 void bond_used(Link& link) {
     const auto* bond = find_bond(link.peer, link.peer_type);
@@ -791,7 +795,8 @@ void on_notice(ble_notice_t notice, void* parameter) {
         break;
     case BLE_5_CONNECT_EVENT:
     case BLE_5_INIT_CONNECT_EVENT:
-        on_connect(*static_cast<const ble_conn_ind_t*>(parameter), notice == BLE_5_INIT_CONNECT_EVENT);
+        on_connect(
+            *static_cast<const ble_conn_ind_t*>(parameter), notice == BLE_5_INIT_CONNECT_EVENT);
         break;
     case BLE_5_INIT_CONNECT_FAILED_EVENT:
         st->connecting = false;
@@ -840,8 +845,8 @@ void on_notice(ble_notice_t notice, void* parameter) {
         on_write(*static_cast<const ble_write_req_t*>(parameter));
         break;
     case BLE_5_ATT_INFO_REQ: {
-        // Only prepared writes ask. The host joins their parts and checks the size of the value, but
-        // on_write() does not learn the offset: a length of 0 makes the host refuse all but 0.
+        // Only prepared writes ask. The host joins their parts and checks the size of the value,
+        // but on_write() does not learn the offset: a length of 0 makes the host refuse all but 0.
         auto& request = *static_cast<ble_att_info_req_t*>(parameter);
         request.length = 0;
         request.status = 0;
@@ -940,7 +945,8 @@ void on_value(CHAR_TYPE type, std::uint8_t connection, std::uint16_t handle, std
     // Service Changed may also arrive on a configuration the peer kept from an earlier bond or
     // that a script subscribed. Erring towards forgetting costs one rediscovery.
     const bool watched = handle == st->service_changed;
-    if (watched || (!notify && (selected == nullptr || selected->uuid == cache::kServiceChangedUuid)))
+    if (watched ||
+        (!notify && (selected == nullptr || selected->uuid == cache::kServiceChangedUuid)))
         ++st->cache_generation;
     if (!watched || selected != nullptr) { // else only our own watch asked for it
         st->notified = true;
@@ -1031,7 +1037,8 @@ void remove_scan() {
     if (st->scan_index == kNoActivity)
         return;
     if (st->scanning)
-        (void)command(BLE_STOP_SCAN, [] { return bk_ble_stop_scaning(st->scan_index, command_done); });
+        (void)command(
+            BLE_STOP_SCAN, [] { return bk_ble_stop_scaning(st->scan_index, command_done); });
     if (command(
             BLE_DELETE_SCAN, [] { return bk_ble_delete_scaning(st->scan_index, command_done); }))
         st->scan_index = kNoActivity;
@@ -1127,24 +1134,19 @@ bool advertise() {
     parameters.second_phy = PHY_TYPE_LE_1M;
     bool started = false, valid = true;
     if (st->advertising_index == kNoActivity && index < bk_ble_get_max_actv_idx_count() &&
-        command(BLE_CREATE_ADV,
+        command(
+            BLE_CREATE_ADV,
             [&] { return bk_ble_create_advertising(index, &parameters, command_done); })) {
         st->advertising_index = index;
-        valid = command(BLE_SET_ADV_DATA,
-                    [&] {
-                        return bk_ble_set_adv_data(
-                            index, server.data, server.data_size, command_done);
-                    }) &&
-                command(BLE_SET_RSP_DATA, [&] {
-                    return bk_ble_set_scan_rsp_data(
-                        index, server.response, server.response_size, command_done);
-                });
-        started = valid &&
-                  (!random || command(BLE_SET_ADV_RANDOM_ADDR,
-                                  [&] {
-                                      return bk_ble_set_adv_random_addr(index, address, command_done);
-                                  })) &&
-                  start_advertising();
+        valid = command(BLE_SET_ADV_DATA, [&] {
+            return bk_ble_set_adv_data(index, server.data, server.data_size, command_done);
+        }) && command(BLE_SET_RSP_DATA, [&] {
+            return bk_ble_set_scan_rsp_data(
+                index, server.response, server.response_size, command_done);
+        });
+        started = valid && (!random || command(BLE_SET_ADV_RANDOM_ADDR, [&] {
+            return bk_ble_set_adv_random_addr(index, address, command_done);
+        })) && start_advertising();
     }
     if (!started) {
         remove_advertising();
@@ -1203,8 +1205,8 @@ void disconnect(Link& link) {
         link_ended(link);
 }
 
-/** @brief Selects the link of the current job. The cache and the Service Changed handle belong to the
- *  link selected before, even when they were learned after the other one came up.
+/** @brief Selects the link of the current job. The cache and the Service Changed handle belong to
+ * the link selected before, even when they were learned after the other one came up.
  */
 void select(Link& link) {
     Lock lock;
@@ -1238,8 +1240,8 @@ bool connect(const BleRequest& request) {
     parameters.sup_to = 256;
     parameters.init_phys = INIT_PHY_TYPE_LE_1M;
     parameters.conn_idx = index;
-    if (!command(BLE_INIT_CREATE,
-            [&] { return bk_ble_create_init(index, &parameters, command_done); }))
+    if (!command(
+            BLE_INIT_CREATE, [&] { return bk_ble_create_init(index, &parameters, command_done); }))
         return false;
     bd_addr_t peer{};
     std::memcpy(peer.addr, address, 6);
@@ -1363,8 +1365,7 @@ bool discover_service(const BleRequest& request, bool listing) {
 }
 
 bool enumerate_characteristics(std::uint16_t first, std::uint16_t last) {
-    return procedure(
-        [&] { return bk_ble_discover_characteristic(st->link->index, first, last); });
+    return procedure([&] { return bk_ble_discover_characteristic(st->link->index, first, last); });
 }
 
 bool discover_characteristics(bool listing, const std::uint8_t* wanted = nullptr) {
@@ -1418,7 +1419,8 @@ cache::Watch watch_database() {
         } else {
             const auto handle = st->handle;
             // Its CCC follows the value directly; a short range keeps the search to one exchange.
-            const auto end = static_cast<std::uint16_t>(std::min(0xFFFF, handle + kDescriptorSearch));
+            const auto end =
+                static_cast<std::uint16_t>(std::min(0xFFFF, handle + kDescriptorSearch));
             if (handle < end && discover_ccc(handle + 1, end)) {
                 constexpr std::uint8_t kIndications[2] = {2, 0};
                 // Set before the write: the first indication may follow at once.
@@ -1737,7 +1739,8 @@ void notify_peer(Link& link, const Characteristic& characteristic) {
         link.sending = false;
 }
 
-/** @brief Op 211: define a service and characteristic before the server starts, or set its value. */
+/** @brief Op 211: define a service and characteristic before the server starts, or set its value.
+ */
 BleError server_characteristic(const BleRequest& request, BleEvent& event) {
     auto* server = ensure_server();
     if (server == nullptr)
