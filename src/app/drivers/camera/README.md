@@ -38,7 +38,8 @@ in the [template guide](../../../../TEMPLATE.md#esp-idf-esp32-s3-eye-camera).
 
 ## DVP on the BK7258
 
-The camera is built but not tested on hardware yet. It differs from the ESP chips:
+On the NiceMCU T5-E1 board the GC2145 streams at 640x480 and 1280x720. 480x320, long runs and other
+boards are not tested yet. It differs from the ESP chips:
 
 - The DVP port has fixed pads, and the camera does not start with a Template that names others:
   XCLK 27, PCLK 29, HREF 30, VSYNC 31 and DATA1 … DATA8 on 32 … 39. HREF and VSYNC are active high.
@@ -53,8 +54,6 @@ The camera is built but not tested on hardware yet. It differs from the ESP chip
 - Home has a second card with the basic settings: stream, resolution, quality, mirror, flip and a link
   to a snapshot. It sends the `Wc*` commands and shows what `Webcam` and `WcStream` answer. It is there
   while the camera runs, so the stream can be switched on again from it.
-- The stream card on Home is as wide as the picture, up to the width of the page, and loads the
-  stream page again when that failed.
 
 `gc2145.be` has `WcResolution` 9 (480x320), 10 (VGA) and 13 (1280x720). It needs no PWDN or RESET
 pin: it resets the sensor by register and puts it into standby when the camera stops. It ignores
@@ -76,6 +75,9 @@ A start runs in this order: PWDN low, XCLK on, RESET pulse, sensor `start(resolu
 sensor `stream(true)`, then every stored setting through sensor `set(key, value)`. A failure
 stops XCLK and leaves the reason in `Webcam` and `cam.info()`.
 
+Before deep sleep the camera and its stream server stop as with `WcStop`, which also puts the sensor
+into standby where its file does that. Tasmota leaves the camera as it is.
+
 ## Stream endpoint
 
 Port 81 runs a separate plain HTTP server, because frames are larger than the main web
@@ -83,21 +85,27 @@ service's bounded responses:
 
 | Path | Response |
 | --- | --- |
-| `/` | A page showing the stream; it connects again by itself |
+| `/` | A page showing the stream; it connects again by itself, but the WebRTC page of a CSI camera must be reloaded |
 | `/snapshot.jpg`, `/cam.jpg` | The newest JPEG frame |
 | `/stream`, `/cam.mjpeg` | `multipart/x-mixed-replace` MJPEG |
 
 While the camera streams and the server runs, the web UI's Home page shows the port-81 page
-in a card, as Tasmota's main page shows the stream. The card is dropped when Home leaves the
+in a card, as Tasmota's main page shows the stream. The card is as wide as the picture, up to the
+width of the page, and loads the port-81 page again when that failed. It is dropped when Home leaves the
 screen or the browser tab is hidden, so it does not take a viewer slot, and loads again when the
 server restarts. A page loaded over HTTPS may not embed the plain
 HTTP stream and shows only the link to it.
 
 The endpoint has no password, like Tasmota's. One sender task writes each frame to up to three
 MJPEG viewers, as Tasmota's stream serves several clients; a slow viewer slows the others, and a
-fourth gets `503`. The `/` page retries a refused stream every 2 s, asks for a new one within about
+fourth gets `503`. The MJPEG page at `/` retries a refused stream every 2 s, asks for a new one within about
 10 s when the picture stops changing, and closes its stream while its tab is hidden. The audio listener also uses port 81, so `I2SStream` listening
 and `WcStream 1` exclude each other.
+
+Wi-Fi power saving is off while a stream has a viewer, on port 81 and through RTSP, WebSocket or
+WebRTC. When the last one leaves or the camera stops, `Sleep` and `SetOption127` decide again.
+A viewer that vanished counts up to 30 s longer through RTSP and WebRTC.
+Tasmota does not do this. ESP builds with Bluetooth keep power saving on, which coexistence requires.
 
 ## Commands
 

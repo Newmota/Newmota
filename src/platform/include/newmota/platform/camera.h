@@ -122,6 +122,9 @@ void give(Frame& frame);
 /** @brief Reports whether the stream endpoint listens. */
 [[nodiscard]] bool serving();
 
+/** @brief Reports whether the stream endpoint sends MJPEG to a viewer. */
+[[nodiscard]] bool watched();
+
 /** @brief Counts stream endpoint starts since boot; a change means its viewers were dropped. */
 [[nodiscard]] std::uint32_t serves();
 

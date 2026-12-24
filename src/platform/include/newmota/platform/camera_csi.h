@@ -157,6 +157,9 @@ void poll_awb();
 /** @brief Reports whether the WebRTC peer completed DTLS and takes media. */
 [[nodiscard]] bool webrtc_streaming();
 
+/** @brief Reports whether an RTSP, WebSocket or WebRTC viewer takes the H.264 stream. */
+[[nodiscard]] bool watched();
+
 /** @brief Payload type and RTP clock step of the WebRTC audio track. */
 struct AudioCodec final {
     std::uint8_t payload_type;

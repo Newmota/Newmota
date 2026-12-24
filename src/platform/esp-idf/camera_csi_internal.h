@@ -104,12 +104,16 @@ void h264_request_idr();
 /** @brief Starts RTSP on 554, the WebSocket on 82 and the RTP socket (camera_csi_rtsp.cpp). */
 bool h264_net_start();
 void h264_net_stop();
+/** @brief Reports whether a WebSocket client is connected or RTSP plays; any task. */
+bool h264_net_watched();
 /** @brief Sends one access unit to the WebSocket client and, after PLAY, over RTP. */
 void h264_net_send(const Encoded& frame);
 
 /** @brief Starts the DTLS/STUN socket on UDP 5005 and its handshake task. */
 bool webrtc_start();
 void webrtc_stop();
+/** @brief Reports whether media flows to a viewer whose STUN requests still arrive; any task. */
+bool webrtc_watched();
 /** @brief Sends one access unit over SRTP once DTLS is done. */
 void webrtc_send_video(const Encoded& frame);
 

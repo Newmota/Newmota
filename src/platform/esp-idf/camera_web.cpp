@@ -76,7 +76,7 @@ constexpr char kH264Page[] =
     "try{d.decode(new EncodedVideoChunk({type:key?'key':'delta',"
     "timestamp:performance.now()*1000,data:u.subarray(1)}));}catch(x){console.error(x);}"
     "if(performance.now()-t>1000){fps=n;kb=Math.round(b/1024);n=0;b=0;t=performance.now();}};}"
-    "start();})();</script></body></html>";
+    "start();})();parent.postMessage('camera','*');</script></body></html>";
 
 // WebRTC with the offer posted to this server; LAN only, so no STUN servers.
 #if USE_CSI_STILL
@@ -90,7 +90,7 @@ constexpr char kStillPage[] =
     "s=document.getElementById('s');b.disabled=true;s.textContent='\u2026';"
     "i.onload=function(){s.textContent=i.naturalWidth+'\u00d7'+i.naturalHeight;"
     "b.disabled=false};i.onerror=function(){s.textContent='\u2715';b.disabled=false};"
-    "i.src='/snapshot.jpg?'+Date.now()}c()</script></body></html>";
+    "i.src='/snapshot.jpg?'+Date.now()}c();parent.postMessage('camera','*')</script></body></html>";
 #endif
 
 constexpr char kWebRtcPage[] =
@@ -110,7 +110,7 @@ constexpr char kWebRtcPage[] =
     "{method:'POST',headers:{'Content-Type':'text/plain'},body:p.localDescription.sdp}))"
     ".then(r=>{if(!r.ok)throw new Error('Server '+r.status);return r.text();})"
     ".then(s=>p.setRemoteDescription({type:'answer',sdp:s})).then(()=>l('Answer set'))"
-    ".catch(e=>l('ERROR: '+e.message));</script></body></html>";
+    ".catch(e=>l('ERROR: '+e.message));parent.postMessage('camera','*');</script></body></html>";
 
 constexpr std::size_t kMaxOffer = 16384;
 constexpr std::size_t kMaxAnswer = 4096;
@@ -187,10 +187,7 @@ void finish(httpd_req_t* stream, const bool sent) {
 void send_frames(void*) {
     std::uint32_t last{};
     while (!stopping.load()) {
-        bool viewers = false;
-        for (auto& slot : streams)
-            viewers = viewers || slot.load() != nullptr;
-        if (!viewers) {
+        if (!watched()) {
             vTaskDelay(pdMS_TO_TICKS(50));
             continue;
         }
@@ -315,6 +312,15 @@ bool serve(const bool enable, const std::uint16_t port) {
 
 bool serving() {
     return server != nullptr;
+}
+
+bool watched() {
+    for (const auto& slot : streams) {
+        const auto* const stream = slot.load();
+        if (stream != nullptr && stream != kClosed)
+            return true;
+    }
+    return false;
 }
 
 std::uint32_t serves() {

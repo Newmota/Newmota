@@ -111,9 +111,10 @@ Sleep period spent working in percent, averaged over about one second as Tasmota
 kept in thousandths, so passes shorter than the rounding step still count.
 
 Wi-Fi follows Tasmota's rule: `Sleep 0` or `SetOption127 1` turn power saving off, any other
-value selects modem sleep. ESP-IDF builds with Bluetooth keep modem sleep, which coexistence
+value selects modem sleep. While a [camera stream](../../drivers/camera/README.md#stream-endpoint) has a
+viewer, power saving is off too. ESP-IDF builds with Bluetooth keep modem sleep, which coexistence
 requires. Pico 2 W keeps power saving off at any value, because its power-save mode delays
-requests by seconds. Beken, Bouffalo and AmebaD keep their SDK defaults.
+requests by seconds. Beken except BK7258, Bouffalo and AmebaD keep their SDK defaults.
 
 ## Deep sleep
 
@@ -125,7 +126,7 @@ stays reachable), and then sleeps until the next whole multiple of `DeepSleepTim
 clock. Fifteen seconds without a network address also start the countdown. Before it sleeps it
 publishes the retained `tele/<topic>/DeepSleep`
 `{"DeepSleep":{"Time":"<wake>","DeepSleep":<now>,"Wakeup":<wake epoch>}}`, saves the same state as
-a restart and closes MQTT. A `DeepSleep` pin held low keeps the device awake. While deep sleep is
+a restart, stops a camera and audio, and closes MQTT. A `DeepSleep` pin held low keeps the device awake. While deep sleep is
 on, the boot count only grows with `SetOption76 1`.
 
 Where the platform keeps memory through deep sleep (ESP except the C2, AmebaD, Pico), the

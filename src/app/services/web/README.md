@@ -90,7 +90,7 @@ firmware uploads until its asynchronous download finishes. Existing browser uplo
   `{"stream","port","width","height","starts","sensor"}`. While `stream` is true, Home shows a
   card above the lights that embeds the camera's port-81 page (`frame-src *:81` in the CSP), or
   only links to it when the UI runs over HTTPS. A change of `starts`, the stream server's starts
-  since boot, reloads the embedded page. See the
+  since boot, reloads the embedded page, and so does a page that did not load. See the
   [camera driver](../../drivers/camera/README.md#stream-endpoint).
 - With `USE_WEB_AUDIO` and an I2S output in the template, `/api/info` carries `"audio":true`,
   and Home shows an audio player card below the camera. `GET /api/audio` reports the command

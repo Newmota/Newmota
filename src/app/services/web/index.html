@@ -451,10 +451,12 @@
   .switch-input:checked ~ .state-off{ display:none; }
   .relay-card-foot{ font-size:12px; color:var(--text-faint); font-family:var(--mono); }
   #light-grid:not(:empty){ margin-bottom:14px; }
+  #camera-grid{ grid-template-columns:minmax(0,1fr); }
   #camera-grid:not(:empty){ margin-bottom:14px; }
   .camera-head{ display:flex; align-items:baseline; justify-content:space-between; gap:10px; }
+  .camera-card{ max-width:100%; }
   .camera-frame{ display:block; width:100%; border:0; background:#000; aspect-ratio:var(--ratio, 4 / 3); }
-  @media (min-width:861px){ .camera-card{ grid-column:span 2; } }
+  .panel-dashboard:has(.camera-card){ max-width:1400px; }
   .camera-pad{ display:grid; grid-template-columns:repeat(3, 44px); gap:6px; justify-content:center; margin-top:10px; }
   .camera-pad .btn{ padding:7px 0; }
 /*#if USE_WEB_AUDIO*/
@@ -788,6 +790,12 @@
     .topbar{ padding:12px 16px; }
     .form-grid{ grid-template-columns:1fr; }
     .console-grid{ grid-template-columns:1fr; }
+  }
+
+  /* the status text gets a line of its own under the buttons, and none while it is empty */
+  @media (max-width:600px){
+    .topbar{ flex-wrap:wrap; gap:0 16px; }
+    #web-status{ order:1; flex:0 0 100%; }
   }
 
   @media (min-width:861px){
@@ -3347,14 +3355,21 @@ let fsBusy=false,fsCancelled=false,fsListed=false,fsEditorOriginal="",fsEditorSa
 function fsDirty(){return !fsElement("editor").hidden&&(fsElement("text").value!==fsEditorSaved||fsElement("filename").value!==fsEditorSavedPath)}
 function fsLeave(){return !fsDirty()||confirm(fsWords.discard)}
 function fsMessage(text){fsElement("message").textContent=text||""}
-const fsPause=()=>new Promise(resolve=>setTimeout(resolve,100));
+// The server answers 429, without doing anything, from the 26th request of a second on. 100 ms before
+// a request, or 50 ms before a block of a download, stay below that and leave room for other requests.
+// An upload goes without a wait. After a 429 every request waits 100 ms and is sent again.
+const fsPause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 function fsRequest(route,body,type="text/plain",headers={},binary=false){
  return queueRequest(async()=>{
- await fsPause();
- if(route==="upload/finish"&&fsCancelled)throw new Error(fsWords.cancelled);
+ if(!route.startsWith("upload/"))await fsPause(route==="read"?50:100);
  const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),10000);
  try{
-  const response=await fetch("/api/filesystem/"+route,{method:"POST",body,credentials:"same-origin",cache:"no-store",signal:controller.signal,headers:{"Content-Type":type,"X-Newmota-CSRF":csrf,...headers}});
+  const send=()=>{
+   if(route==="upload/finish"&&fsCancelled)throw new Error(fsWords.cancelled);
+   return fetch("/api/filesystem/"+route,{method:"POST",body,credentials:"same-origin",cache:"no-store",signal:controller.signal,headers:{"Content-Type":type,"X-Newmota-CSRF":csrf,...headers}});
+  };
+  let response=await send();
+  while(response.status===429){await fsPause(100);response=await send()}
   deviceAnswered();
   if(!response.ok){let message=fsWords.failed;try{message=(await response.json()).error||message}catch{}throw new Error(message)}
   return binary?new Uint8Array(await response.arrayBuffer()):response.json();
@@ -4708,7 +4723,7 @@ function pollAudio(now) {
    With a camera configured, Home embeds the stream page on port 81 while it streams. That server
    has room for a few viewers, so the card is dropped whenever Home is not on screen. An HTTPS
    page may not embed the plain HTTP stream and links to it instead. */
-let cameraTimer = null, cameraPolling = false, cameraBuilt = false, cameraKey = "";
+let cameraTimer = null, cameraPolling = false, cameraBuilt = false, cameraKey = "", cameraLoaded = false;
 function cameraCard(data) {
   const card = document.createElement("div");
   card.className = "sensor-card camera-card";
@@ -4726,7 +4741,9 @@ function cameraCard(data) {
   link.textContent = NEWMOTA_I18N.cameraOpen;
   head.append(label, link);
   card.append(head);
+  if (data.width) card.style.width = `calc(${data.width}px + 34px)`; // the picture's own size, padding and border
   if (location.protocol === "http:") {
+    cameraLoaded = false;
     const frame = document.createElement("iframe");
     frame.className = "camera-frame";
     frame.title = data.sensor || NEWMOTA_I18N.cameraOpen;
@@ -4794,6 +4811,10 @@ function pollCamera() {
     if (eb("app").hidden || document.hidden || !onHome()) return; // left Home meanwhile
     // A server restart, such as WcStream off and on or a WcSession change, drops the viewers.
     const key = data.stream ? [data.starts, data.port, data.width, data.height, data.sensor].join() : "";
+    // Once loaded the MJPEG and H.264 pages on port 81 connect again by themselves, the WebRTC page
+    // does not. A load that failed is tried again here.
+    const frame = eb("camera-grid").querySelector("iframe");
+    if (frame && !cameraLoaded) frame.src = frame.src;
     if (key === cameraKey) return;
     cameraKey = key;
     eb("camera-grid").replaceChildren(...(data.stream ? [cameraCard(data)] : []));
@@ -4802,6 +4823,7 @@ function pollCamera() {
     if (!eb("app").hidden && !document.hidden && onHome()) cameraTimer = setTimeout(pollCamera, 5000);
   });
 }
+addEventListener("message", event => { if (event.data === "camera") cameraLoaded = true; });
 try {
   const saved = localStorage.getItem("gc-theme");
   if (saved && eb(saved)) eb(saved).checked = true;

@@ -210,6 +210,9 @@ void fail(const char* reason);
 /** @brief Records the active mode and sensor name of a successful start. */
 void set_mode(std::uint8_t resolution, const Capture& mode, const char* sensor);
 
+/** @brief Reports whether anyone watches a stream: MJPEG, or H.264 and WebRTC of a CSI camera. */
+[[nodiscard]] bool watched();
+
 /** @brief Runs periodic work: CSI auto white balance and the WebRTC audio track. */
 void poll(std::uint32_t now);
 

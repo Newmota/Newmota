@@ -289,6 +289,14 @@ void set_mode(const std::uint8_t resolution, const Capture& mode, const char* se
         std::strncpy(state.sensor.data(), sensor, state.sensor.size() - 1U);
 }
 
+bool watched() {
+#if USE_CSI_WEBCAM
+    if (platform::camera_csi::watched())
+        return true;
+#endif
+    return platform::camera::watched();
+}
+
 void poll(const std::uint32_t now) {
 #if USE_CSI_WEBCAM
     if (state.phase != Phase::streaming)

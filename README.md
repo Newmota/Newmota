@@ -39,7 +39,8 @@ Available features depend on platform and flash size.
 
 BK7258 is a Beken chip that uses the Armino SDK instead of the BDK. Newmota runs on it with Wi-Fi,
 the web interface, MQTT, TLS, updates over the network and
-[displays, audio and SD cards](src/platform/README.md#bk7258-peripherals). It has been tested on one board, a
+[displays, audio and SD cards](src/platform/README.md#bk7258-peripherals), and optionally a
+[camera](src/app/drivers/camera/README.md#dvp-on-the-bk7258). It has been tested on one board, a
 NiceMCU T5-E1. Bluetooth and Matter build, but are off in the environment and not tested on hardware yet.
 
 `make list` shows all environments.

@@ -57,6 +57,8 @@ constexpr std::uint8_t kLabelEncryption = 0x00, kLabelAuthentication = 0x01, kLa
 constexpr std::uint8_t kRtcpLabels = 0x03; // SRTCP's labels follow SRTP's
 constexpr std::uint32_t kReportMilliseconds = 5000;
 constexpr std::size_t kSrtcpTrailer = 4; // E flag and the 31-bit index
+// As long as ICE consent lasts.
+constexpr TickType_t kViewerTimeout = pdMS_TO_TICKS(30000);
 
 constexpr std::uint16_t kDtlsVersion = 0xFEFD; // DTLS 1.2
 constexpr std::uint8_t kChangeCipherSpec = 20, kAlert = 21, kHandshake = 22;
@@ -128,6 +130,9 @@ int udp = -1;
 SemaphoreHandle_t udp_lock{};
 TaskHandle_t handshake_task{};
 std::atomic<bool> task_running{};
+// Apart from the session, so the application task can read them without it.
+std::atomic<bool> viewer{};          // media flows and the viewer's STUN requests arrive
+std::atomic<TickType_t> last_stun{}; // time of the last STUN request
 
 // Self-signed P-256 certificate and private key, Tasmota's fixed DTLS identity.
 const std::uint8_t kCertificateDer[] = {0x30, 0x82, 0x01, 0x7d, 0x30, 0x82, 0x01, 0x23, 0xa0, 0x03,
@@ -284,6 +289,9 @@ void handle_stun(const std::uint8_t* message, const std::size_t size, const sock
         message[5] != 0x12 || message[6] != 0xA4 || message[7] != 0x42)
         return;
     rtc->peer = from; // latch, or follow an ICE restart
+    last_stun.store(xTaskGetTickCount());
+    if (rtc->state == State::streaming)
+        viewer.store(true);
     std::uint8_t response[100]{};
     response[0] = 0x01; // Binding success
     response[1] = 0x01;
@@ -607,6 +615,7 @@ void handshake_complete() {
     rtc->waiting_for_idr = true;
     rtc->video.active = rtc->audio.active = true;
     rtc->state = State::streaming;
+    viewer.store(true);
     AddLog(LogLevel::info, "WebRTC: DTLS-SRTP established");
 }
 
@@ -928,6 +937,7 @@ bool reset_session() {
     auto& s = *rtc;
     const auto keep_peer = s.peer;
     std::memset(&s, 0, sizeof(s));
+    viewer.store(false);
     s.peer = keep_peer;
     std::uint32_t ice[5];
     if (crypto_random(ice, sizeof(ice)) != CryptoRandomResult::success ||
@@ -1029,6 +1039,7 @@ void webrtc_stop() {
         vTaskDelete(handshake_task);
         handshake_task = nullptr;
     }
+    viewer.store(false);
     if (udp_lock)
         xSemaphoreTake(udp_lock, portMAX_DELAY);
     if (udp >= 0)
@@ -1041,6 +1052,16 @@ void webrtc_stop() {
     }
     if (udp_lock)
         xSemaphoreGive(udp_lock);
+}
+
+bool webrtc_watched() {
+    if (!viewer.load())
+        return false;
+    const TickType_t last = last_stun.load(); // before the clock, so the age is never negative
+    if (xTaskGetTickCount() - last < kViewerTimeout) // also right when the tick count wraps
+        return true;
+    viewer.store(false); // else the age would be small again one wrap later
+    return false;
 }
 
 void webrtc_send_video(const Encoded& frame) {

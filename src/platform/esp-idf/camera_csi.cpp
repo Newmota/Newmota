@@ -612,6 +612,10 @@ void poll_awb() {
         detail::isp_awb(pipe.isp);
 }
 
+bool watched() {
+    return detail::h264_net_watched() || detail::webrtc_watched();
+}
+
 Info info() {
     Info result{};
     result.session = pipe.session;

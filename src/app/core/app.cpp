@@ -253,16 +253,24 @@ constexpr std::uint32_t kIdleSleepMilliseconds = 1;
 
 #if USE_WIFI && USE_SLEEP
 /**
- * @brief Applies Tasmota's Wi-Fi sleep rule once Wi-Fi runs and whenever it changes: Sleep 0
- * or SetOption127 1 turn power saving off, any other Sleep selects the platform's modem sleep.
+ * @brief Applies Tasmota's Wi-Fi sleep rule once Wi-Fi runs, whenever it changes and, as Tasmota,
+ * at every connection: Sleep 0 or SetOption127 1 turn power saving off, any other Sleep selects
+ * the platform's modem sleep. Unlike in Tasmota, it is also off while a camera stream has a viewer.
  */
 void ApplyWifiPowerSave(const Settings& settings) {
     static int applied = -1;
+    static bool connected = false;
     std::uint8_t no_sleep = 0U;
     (void)settings.option(127U, no_sleep);
-    const int wanted = settings.sleep() != 0U && no_sleep == 0U ? 1 : 0;
+    int wanted = settings.sleep() != 0U && no_sleep == 0U ? 1 : 0;
+#if USE_CAMERA
+    if (camera::watched())
+        wanted = 0;
+#endif
     const auto state = platform::wifi_state();
-    if (wanted == applied || state == platform::WifiState::disabled ||
+    const bool joined = state == platform::WifiState::connected && !connected;
+    connected = state == platform::WifiState::connected;
+    if ((wanted == applied && !joined) || state == platform::WifiState::disabled ||
         state == platform::WifiState::initializing)
         return;
     (void)platform::set_wifi_power_save(wanted != 0);
@@ -481,10 +489,15 @@ bool mqtt_runtime_enabled{};
 SerialConsole console;
 
 #if NEWMOTA_DEEP_SLEEP
-/** @brief Tasmota's WifiShutdown before deep sleep: send what MQTT holds, then close it. Audio
- * closes first, because a stream runs over the network and a powered codec blocks BK7258's sleep.
+/** @brief Tasmota's WifiShutdown before deep sleep: send what MQTT holds, then close it. Camera and
+ * audio close first, because their streams run over the network, the sensor stays powered during
+ * the sleep and a powered codec blocks BK7258's sleep.
  */
 void ShutdownNetworkForDeepSleep(void*) {
+#if USE_CAMERA
+    CommandOutput output{[](void*, std::string_view) { return true; }, nullptr};
+    (void)berry.camera_command({CommandSource::internal, "WcStop", {}, 1U, false, false}, output);
+#endif
 #if USE_I2S
     audio::stop_all();
 #endif

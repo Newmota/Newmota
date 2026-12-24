@@ -41,7 +41,7 @@ using std::string_view;
 constexpr std::size_t kSessions = web::kMaxStreams + 1U; // the streams plus a page or snapshot
 constexpr int kBacklog = 5;
 constexpr std::uint32_t kStackBytes = 4096; // rtos_create_thread() takes bytes.
-constexpr std::uint32_t kPollMs = 100;      // How soon the server sees a stop or a returned session.
+constexpr std::uint32_t kPollMs = 100; // How soon the server sees a stop or a returned session.
 constexpr timeval kSocketTimeout{5, 0};
 constexpr int kNoSocket = -1;
 constexpr char kText[] = "text/html";
@@ -65,6 +65,13 @@ struct Server final {
 
 Server* server{}; // Of the application task, like started.
 std::uint32_t started{};
+
+std::size_t viewers() {
+    std::size_t count{};
+    for (const auto& session : server->sessions)
+        count += session.streaming.load() ? 1U : 0U;
+    return count;
+}
 
 void close_socket(int& socket) {
     if (socket != kNoSocket)
@@ -118,10 +125,7 @@ bool send_snapshot(const int socket) {
 
 /** @brief Answers a stream request and passes the session to the sender. */
 bool begin_stream(Session& session) {
-    std::size_t viewers{};
-    for (const auto& other : server->sessions)
-        viewers += other.streaming.load() ? 1U : 0U;
-    if (viewers == web::kMaxStreams)
+    if (viewers() == web::kMaxStreams)
         return respond(session.socket, "503 Service Unavailable", web::kTooManyViewers);
     char head[160];
     const int length = std::snprintf(head, sizeof(head),
@@ -154,8 +158,8 @@ bool answer(Session& session, const string_view headers) {
         return false;
     }
     if (line.substr(0, method_end) != "GET") {
-        (void)respond(socket, "405 Method Not Allowed",
-            "Specified method is invalid for this resource");
+        (void)respond(
+            socket, "405 Method Not Allowed", "Specified method is invalid for this resource");
         return false;
     }
     if (index)
@@ -185,7 +189,8 @@ bool serve_client(Session& session) {
         const auto received = recv(session.socket, request.data() + size, request.size() - size, 0);
         if (received <= 0) {
             if (received < 0 && size != 0U && (errno == EAGAIN || errno == EWOULDBLOCK))
-                (void)respond(session.socket, "408 Request Timeout", "Server closed this connection");
+                (void)respond(
+                    session.socket, "408 Request Timeout", "Server closed this connection");
             return false;
         }
         size += static_cast<std::size_t>(received);
@@ -258,7 +263,7 @@ void server_task(void*) {
     finish_task();
 }
 
-/** @brief Ends a viewer's stream. The session goes back to the server, without a socket on error. */
+/** @brief Ends a viewer's stream: the server gets the session back, without a socket on error. */
 void end_stream(Session& session, const bool sent) {
     if (!sent)
         close_socket(session.socket);
@@ -283,10 +288,7 @@ void sender_task(void*) {
     auto& sessions = server->sessions;
     std::uint32_t last{};
     while (!server->stopping.load()) {
-        bool viewers = false;
-        for (const auto& session : sessions)
-            viewers = viewers || session.streaming.load();
-        if (!viewers) {
+        if (viewers() == 0U) {
             rtos_delay_milliseconds(50);
             continue;
         }
@@ -314,8 +316,8 @@ void sender_task(void*) {
 
 bool start_task(const char* const name, const beken_thread_function_t function) {
     server->tasks.fetch_add(1U);
-    if (rtos_create_thread(nullptr, BEKEN_APPLICATION_PRIORITY, name, function, kStackBytes,
-            nullptr) == kNoErr)
+    if (rtos_create_thread(
+            nullptr, BEKEN_APPLICATION_PRIORITY, name, function, kStackBytes, nullptr) == kNoErr)
         return true;
     server->tasks.fetch_sub(1U);
     return false;
@@ -372,6 +374,10 @@ bool serve(const bool enable, const std::uint16_t port) {
 
 bool serving() {
     return server != nullptr;
+}
+
+bool watched() {
+    return server != nullptr && viewers() != 0U;
 }
 
 std::uint32_t serves() {

@@ -60,6 +60,7 @@ struct Net final {
 
 Net net{};
 std::atomic<bool> net_running{};
+std::atomic<bool> net_watched{};
 
 int open_listener(const std::uint16_t port) {
     const int fd = lwip_socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -91,6 +92,15 @@ void set_send_timeout(const int fd) {
     (void)lwip_setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
 }
 
+/** @brief Lets TCP notice an RTSP client that vanished while the video goes over UDP. */
+void set_keep_alive(const int fd) {
+    const int on = 1, idle_s = 10, interval_s = 5, count = 3;
+    (void)lwip_setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on));
+    (void)lwip_setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle_s, sizeof(idle_s));
+    (void)lwip_setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &interval_s, sizeof(interval_s));
+    (void)lwip_setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &count, sizeof(count));
+}
+
 bool send_all(const int fd, const void* data, std::size_t size) {
     const auto* bytes = static_cast<const std::uint8_t*>(data);
     while (size > 0U) {
@@ -119,8 +129,10 @@ void rtsp_reply(const unsigned cseq, const char* extra = nullptr, const char* bo
     } else if (ok) {
         ok = send_text(net.rtsp_client, "\r\n");
     }
-    if (!ok)
+    if (!ok) {
+        net.playing = false;
         close_socket(net.rtsp_client);
+    }
 }
 
 /** @brief Handles one complete RTSP request in net.request. */
@@ -255,6 +267,7 @@ bool websocket_handshake(const int fd) {
 /** @brief Serves the RTSP and WebSocket listeners until stopped. */
 void net_task(void*) {
     while (net_running.load()) {
+        net_watched.store(net.playing || net.ws_client >= 0);
         fd_set read{};
         FD_ZERO(&read);
         int highest = -1;
@@ -272,6 +285,7 @@ void net_task(void*) {
                 lwip_close(fd); // busy: one RTSP client
             } else if (fd >= 0) {
                 set_send_timeout(fd);
+                set_keep_alive(fd);
                 net.rtsp_client = fd;
                 net.request_size = 0;
                 AddLog(LogLevel::info, "RTSP: client connected");
@@ -397,6 +411,11 @@ void h264_net_stop() {
     if (net.lock)
         vSemaphoreDelete(net.lock);
     net = {};
+    net_watched.store(false);
+}
+
+bool h264_net_watched() {
+    return net_watched.load();
 }
 
 void h264_net_send(const Encoded& frame) {
