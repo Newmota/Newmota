@@ -173,7 +173,8 @@ class GC2145
     elif key == "awb"        return self.flag(0, 0x82, 0x02, value)
     elif key == "raw_gma"    return self.flag(0, 0x80, 0x40, value)
     elif key == "lenc"       return self.flag(0, 0x80, 0x01, value)
-    elif key == "colorbar"   return self.flag(0, 0x8C, 0x08, value)            # test image
+    elif key == "colorbar"                                                     # test image
+      return self.write(0, 0x8C, value ? 0x09 : 0x00) && self.write(0, 0x8D, 0x00)
     end
     return false
   end
