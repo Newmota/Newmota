@@ -9,7 +9,7 @@
   (at your option) any later version.
 */
 /** @file jpegdec_port.cpp
- * @brief Compiles the unchanged JPEGDEC sources with the SIMD path Arduino would select.
+ * @brief Compiles the JPEGDEC sources with the SIMD path Arduino would select.
  *
  * JPEGDEC keys its ESP32 colour-conversion SIMD on Arduino board defines. They are defined
  * here only, for this translation unit, from the ESP-IDF target; jpegdec_simd.S does the same

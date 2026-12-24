@@ -10,17 +10,24 @@ vendors the same commit. `USE_BERRY_IMAGE` compiles it for the Berry `img` class
 | --- | --- |
 | `JPEGDEC-ff585f2.tar.gz` (`archive/ff585f2fd2bdc2c5776a368aaae818071e1b60a5.tar.gz`) | `47f9010370e4fe97f44ffaa9b18061f17aed0c7340bdd397d5de1fb85e399020` |
 
-`src/` holds these files of the archive's `src/`, unchanged: `JPEGDEC.cpp`, `JPEGDEC.h`,
+`src/` holds these files of the archive's `src/`: `JPEGDEC.cpp`, `JPEGDEC.h`,
 `jpeg.inl`, `s3_simd_420.S`, `s3_simd_444.S`, `p4_simd_420.S`, `p4_simd_444.S`. Omitted:
 `JPEGDisplay.*` (display helper), `my_cm4_simd.h` (Teensy only), `s3_simd_dequant.S` (its
 function is declared but never called) and `s3_simd_idct.S_FUTURE`, as well as the examples,
 test images and desktop ports.
 
+They are unchanged except for one line in `jpeg.inl`, to be carried over at the next update:
+after an invalid marker, `JPEGParseInfo()` has `iOffset--` where upstream has `iOffset++`. The
+offset is already two bytes further there, so upstream skips three bytes instead of the one its
+comment names and can miss a segment behind fill bytes. JPEG allows any number of `FF` fill bytes
+before a marker (ITU T.81, B.1.1.2), and BK7258's hardware encoder writes two before SOS.
+`make test-host` checks it with `tools/tests/jpeg_fill_bytes.cpp`.
+
 ## Port
 
 JPEGDEC selects its ESP32 SIMD through Arduino board defines and, on the S3, esp-dsp's
 `dsps_fft2r_platform.h`. Newmota builds without Arduino, so `port/` compiles the
-unchanged sources with the defines Arduino would set. The S3 header comes from the vendored
+sources with the defines Arduino would set. The S3 header comes from the vendored
 [esp-dsp](../esp_dsp/README.md), whose FFT include folder is on JPEGDEC's include path:
 
 | File | Role |

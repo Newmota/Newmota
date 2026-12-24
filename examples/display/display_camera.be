@@ -20,8 +20,15 @@ class DisplayCamera
   end
 
   def show()
-    # RGB565 is big endian, the byte order of a two-channel pixmat.
-    if cam.get_image(self.frame, img.RGB565)
+    var ready = false
+    try
+      # RGB565 is big endian, the byte order of a two-channel pixmat.
+      ready = cam.get_image(self.frame, img.RGB565)
+    except "value_error" as e, m
+      # A damaged frame is skipped; other errors end the script.
+      if m != "img: invalid JPEG" raise e, m end
+    end
+    if ready
       # The buffer moves when a larger frame arrives, so its address is read for every frame.
       var info = self.frame.info()
       var width = info["width"]

@@ -102,10 +102,13 @@ test: validate-catalog test-host
 # Host tests cover only pure logic whose failure could brick a device or corrupt
 # persistent data without a visible runtime symptom: flash/image/OTA bounds, settings
 # layout, update sessions, and MQTT wire parsing. The native matrix covers the rest.
+# jpeg-fill-bytes guards the one local change to the vendored JPEGDEC.
 COMMA := ,
 HOST_TEST_FLAGS := -std=c++17 -fno-exceptions -fno-rtti -Wall -Wextra -Wconversion -Werror
 HOST_APP_INC := -Isrc/app -Isrc/app/include -Isrc/platform/include
 COREMQTT := src/third_party/coremqtt/v2.3.1
+JPEGDEC := src/third_party/jpegdec
+HOST_JPEGDEC_INC := -isystem $(JPEGDEC)/src -isystem $(JPEGDEC)/port/arduino
 # The ESP firmware's LittleFS configuration; it is the strictest, as it compiles out malloc.
 HOST_LFS_DEFS := -DLFS_MULTIVERSION -DLFS_NO_DEBUG -DLFS_NO_ERROR -DLFS_NO_MALLOC -DLFS_NO_WARN
 host_test = $(HOST_CXX) $(HOST_TEST_FLAGS) $(2) -o build/host/$(1)-test && build/host/$(1)-test
@@ -140,6 +143,8 @@ test-host:
 	@$(HOST_CC) -std=c99 -w -DTAMP_LAZY_MATCHING=0 -c src/third_party/tamp/compressor.c -o build/host/tamp-compressor.o
 	@$(call host_test,berry-file-port,-fsanitize=address$(COMMA)undefined -fno-omit-frame-pointer $(HOST_LFS_DEFS) -DTAMP_LAZY_MATCHING=0 $(HOST_APP_INC) -Itools/tests/berry -isystem src/third_party/littlefs -isystem src/third_party -Isrc/third_party/berry/src -Isrc/third_party/berry/default src/app/core/storage/filesystem.cpp src/app/services/berry/berry_port.cpp tools/tests/berry_file_port.cpp build/host/lfs.o build/host/lfs-util.o build/host/tamp.o build/host/tamp-compressor.o)
 	@$(call host_test,mqtt-codec,$(HOST_APP_INC) -I$(COREMQTT)/include -I$(COREMQTT)/interface -Itools/tests/mqtt src/app/services/mqtt/mqtt_wire.cpp src/app/services/mqtt/mqtt_codec.cpp tools/tests/mqtt_codec.cpp build/host/core-mqtt-serializer.o)
+	@$(HOST_CXX) -std=c++17 -w $(HOST_JPEGDEC_INC) -c $(JPEGDEC)/src/JPEGDEC.cpp -o build/host/jpegdec.o
+	@$(call host_test,jpeg-fill-bytes,$(HOST_JPEGDEC_INC) tools/tests/jpeg_fill_bytes.cpp build/host/jpegdec.o)
 	@PYTHONPATH=tools $(PYTHON) -m unittest discover -s tools/tests -p 'test_*.py'
 
 # Opt-in BearSSL checks; run after changing the crypto import or its extensions.

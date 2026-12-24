@@ -98,7 +98,7 @@ if(NEWMOTA_USE_CSI_WEBCAM)
   )
 endif()
 
-# JPEGDEC for the Berry img class; port/ wraps the unchanged sources, see its README.
+# JPEGDEC for the Berry img class; port/ wraps the sources, see its README.
 # esp-dsp's FFT platform header tells it that the S3 vector unit exists.
 if(NEWMOTA_USE_BERRY_IMAGE)
   target_include_directories(${COMPONENT_LIB} PRIVATE
