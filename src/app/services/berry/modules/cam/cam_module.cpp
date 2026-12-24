@@ -212,6 +212,9 @@ const char* read_mode(bvm* vm, const int sensor, camera::Capture& mode) {
         static_cast<std::uint8_t>(std::clamp(sensor_integer(vm, sensor, "bin_mode"), 1, 2));
     if (mode.lane_mbps == 0U)
         return "sensor reported no lane rate";
+#else
+    mode.yuv = be_getmember(vm, sensor, "yuv") && be_tobool(vm, -1);
+    be_pop(vm, 1);
 #endif
     return nullptr;
 }

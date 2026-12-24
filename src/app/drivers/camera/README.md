@@ -136,6 +136,7 @@ A sensor class provides:
 | `set(key, value)` | Apply one setting; return `false` for an unsupported key |
 | `width`, `height`, `name` | Set by `start` for the active mode |
 | `xclk` | Optional sensor clock in Hz; default 20 MHz |
+| `yuv` | DVP, optional: `true` when the sensor sends YUV 4:2:2 (`Y0 U Y1 V`) instead of JPEG. ESP chips refuse it: `chip cannot use the sensor's frame format` |
 
 Register helpers avoid nested Berry lists for large tables:
 

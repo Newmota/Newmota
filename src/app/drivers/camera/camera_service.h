@@ -114,9 +114,10 @@ struct Stored final {
     std::array<std::int16_t, kSettings.size()> values{};
 };
 
-/** @brief The mode a sensor driver reports after `start`; DVP uses the frame size. */
+/** @brief The mode a sensor driver reports after `start`; DVP uses the frame size and yuv. */
 struct Capture final {
     std::uint16_t width{}, height{};
+    bool yuv{};                       ///< DVP: the sensor sends YUYV instead of JPEG
     std::uint8_t format{1}, lanes{2}; ///< CSI: 0 RAW8, 1 RAW10, 2 RAW12
     std::uint16_t lane_mbps{};
     std::uint8_t fps{30};

@@ -28,6 +28,7 @@ inline constexpr std::size_t kDataPins = 8;
 enum class Result : std::uint8_t {
     success,
     unavailable,
+    unsupported_format,
     invalid_argument,
     busy,
     no_memory,
@@ -40,12 +41,23 @@ struct Pins final {
     std::array<PinId, kDataPins> data{};
 };
 
+/** @brief What the sensor sends. */
+enum class Format : std::uint8_t {
+    jpeg,
+    yuyv, ///< YUV 4:2:2 in the byte order Y0 U Y1 V; the chip makes the JPEG
+};
+
+/** @brief The mode the sensor was configured for. */
+struct Mode final {
+    std::uint16_t width{}, height{};
+    Format format{Format::jpeg};
+};
+
 /** @brief One completed JPEG frame, valid until give(). */
 struct Frame final {
     const std::uint8_t* data{};
     std::size_t size{};
     std::uint32_t sequence{};
-    std::uint32_t timestamp_ms{};
     std::uint8_t slot{0xffU};
 };
 
@@ -64,10 +76,10 @@ struct Statistics final {
 [[nodiscard]] Result start_clock(const Pins& pins, std::uint32_t xclk_hz);
 
 /**
- * @brief Allocates frame buffers and starts JPEG capture after the sensor streams.
- * @param buffer_size Bytes per frame buffer; a larger JPEG frame is dropped.
+ * @brief Allocates frame buffers for @p mode and starts capture.
+ * @return unsupported_format when the chip cannot make JPEG frames from the sensor's format.
  */
-[[nodiscard]] Result start(std::size_t buffer_size);
+[[nodiscard]] Result start(const Mode& mode);
 
 /**
  * @brief Stops capture, the controller and XCLK.

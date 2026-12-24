@@ -91,6 +91,8 @@ const char* result_text(const platform::camera::Result result) {
         return "ok";
     case platform::camera::Result::unavailable:
         return "not available";
+    case platform::camera::Result::unsupported_format:
+        return "chip cannot use the sensor's frame format";
     case platform::camera::Result::invalid_argument:
         return "invalid pins, clock or mode";
     case platform::camera::Result::busy:
@@ -104,20 +106,11 @@ const char* result_text(const platform::camera::Result result) {
 }
 
 #if USE_WEBCAM
-constexpr std::size_t kMinimumBufferBytes = 32U * 1024U;
-constexpr std::size_t kBufferAlignment = 4096U;
 constexpr std::uint32_t kPowerSettleMs = 10;
 
 platform::camera::Pins pins{};
 PinId pwdn{}, reset{};
 bool complete{};
-
-/** @brief Sizes a JPEG frame buffer for a sensor that compresses on the chip. */
-std::size_t buffer_bytes(const std::uint16_t width, const std::uint16_t height) {
-    const auto pixels = static_cast<std::size_t>(width) * height;
-    const auto bytes = std::max(kMinimumBufferBytes, pixels / 4U);
-    return (bytes + kBufferAlignment - 1U) / kBufferAlignment * kBufferAlignment;
-}
 #endif
 
 #if USE_CSI_WEBCAM
@@ -238,7 +231,8 @@ bool power_up(const std::uint32_t xclk_hz) {
 
 bool start_capture(const Capture& mode) {
 #if USE_WEBCAM
-    const auto result = platform::camera::start(buffer_bytes(mode.width, mode.height));
+    const auto result = platform::camera::start({mode.width, mode.height,
+        mode.yuv ? platform::camera::Format::yuyv : platform::camera::Format::jpeg});
 #else
     platform::camera_csi::Mode csi{};
     csi.width = mode.width;

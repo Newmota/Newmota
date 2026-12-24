@@ -11,11 +11,12 @@
 /** @file camera.cpp
  * @brief JPEG capture through esp_cam_ctlr_dvp into a three-slot PSRAM frame ring.
  *
- * The controller ISR picks the next buffer and publishes completed frames. Only the newest
- * completed frame stays ready; readers may hold it while the ISR fills the other slots.
+ * The controller ISR picks the next buffer and publishes completed frames (camera_ring.h).
  * When no slot is free the driver's backup buffer absorbs the frame and it is dropped.
  */
 #include "newmota/platform/camera.h"
+#include "camera_ring_port.h"
+#include "newmota/platform/camera_ring.h"
 
 #include "esp_attr.h"
 #include "esp_cam_ctlr.h"
@@ -23,132 +24,50 @@
 #include "esp_heap_caps.h"
 #include "esp_idf_version.h"
 #include "esp_private/esp_cam_dvp.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/semphr.h"
-#include "freertos/task.h"
 
 #include <algorithm>
-#include <array>
 
 namespace newmota::platform::camera {
 namespace {
 constexpr int kController = 0;
-constexpr std::size_t kSlots = 3;
-constexpr std::uint32_t kWaitSliceMs = 50;
 constexpr std::uint32_t kDmaBurstBytes = 128;
-
-enum class SlotState : std::uint8_t { free, filling, ready };
-
-struct Slot final {
-    std::uint8_t* data{};
-    std::size_t size{};
-    std::uint32_t sequence{};
-    std::uint32_t timestamp_ms{};
-    SlotState state{SlotState::free};
-    std::uint8_t readers{};
-};
+constexpr std::size_t kMinimumBufferBytes = 32U * 1024U;
+constexpr std::size_t kBufferAlignment = 4096U;
 
 struct State final {
     esp_cam_ctlr_handle_t handle{};
-    std::array<Slot, kSlots> slots{};
     esp_cam_ctlr_dvp_pin_config_t pins{};
-    std::size_t buffer_size{};
     std::uint32_t xclk_hz{};
-    std::uint32_t sequence{}, dropped{}, invalid{};
-    bool clock{}, capturing{};
-    // Stop found a held slot; the last give() frees the ring.
-    bool release_pending{};
+    bool clock{};
 };
 
 State state{};
-portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
-SemaphoreHandle_t frame_signal{};
+FrameRing<RingPort> ring{};
 
 gpio_num_t pad(PinId pin) {
     return pin.valid() ? static_cast<gpio_num_t>(pin.value()) : GPIO_NUM_NC;
 }
 
-using Buffers = std::array<std::uint8_t*, kSlots>;
-
-/** @brief Empties the slots under the lock, so that only one caller frees the buffers after it. */
-Buffers detach_buffers() {
-    Buffers buffers{};
-    for (std::size_t i = 0; i < kSlots; ++i) {
-        buffers[i] = state.slots[i].data;
-        state.slots[i] = {};
-    }
-    state.release_pending = false;
-    return buffers;
+/** @brief Sizes a JPEG frame buffer for a sensor that compresses on the chip. */
+std::size_t buffer_bytes(const Mode& mode) {
+    const auto pixels = static_cast<std::size_t>(mode.width) * mode.height;
+    const auto bytes = std::max(kMinimumBufferBytes, pixels / 4U);
+    return (bytes + kBufferAlignment - 1U) / kBufferAlignment * kBufferAlignment;
 }
 
-void free_buffers(const Buffers& buffers) {
-    for (auto* const buffer : buffers)
-        heap_caps_free(buffer);
-}
-
-/** @brief Frees every slot buffer after a failed start. */
-void free_slots() {
-    portENTER_CRITICAL(&lock);
-    const auto buffers = detach_buffers();
-    portEXIT_CRITICAL(&lock);
-    free_buffers(buffers);
-}
-
-/** @brief Gives the controller a free slot, reclaiming an unread ready frame if needed. */
+/** @brief Gives the controller the next buffer; without one its backup buffer takes the frame. */
 bool IRAM_ATTR on_get_new_trans(esp_cam_ctlr_handle_t, esp_cam_ctlr_trans_t* trans, void*) {
-    portENTER_CRITICAL_ISR(&lock);
-    Slot* chosen{};
-    for (auto& slot : state.slots)
-        if (slot.data && slot.state == SlotState::free && slot.readers == 0U) {
-            chosen = &slot;
-            break;
-        }
-    if (!chosen)
-        for (auto& slot : state.slots)
-            if (slot.data && slot.state == SlotState::ready && slot.readers == 0U &&
-                (!chosen || slot.sequence < chosen->sequence))
-                chosen = &slot;
-    if (chosen) {
-        if (chosen->state == SlotState::ready)
-            ++state.dropped;
-        chosen->state = SlotState::filling;
-        trans->buffer = chosen->data;
-        trans->buflen = state.buffer_size;
-    } else {
-        ++state.dropped; // the driver's backup buffer takes this frame
+    if (auto* const buffer = ring.reserve()) {
+        trans->buffer = buffer;
+        trans->buflen = ring.capacity();
     }
-    portEXIT_CRITICAL_ISR(&lock);
     return false;
 }
 
-/** @brief Publishes a completed JPEG frame as the only ready slot. */
+/** @brief Publishes a completed JPEG frame. */
 bool IRAM_ATTR on_trans_finished(esp_cam_ctlr_handle_t, esp_cam_ctlr_trans_t* trans, void*) {
-    bool published{};
-    portENTER_CRITICAL_ISR(&lock);
-    Slot* done{};
-    for (auto& slot : state.slots)
-        if (slot.data && slot.data == trans->buffer)
-            done = &slot;
-    if (done) {
-        if (trans->received_size == 0U || trans->received_size > state.buffer_size) {
-            ++state.invalid;
-            done->state = SlotState::free;
-        } else {
-            for (auto& slot : state.slots)
-                if (&slot != done && slot.state == SlotState::ready && slot.readers == 0U)
-                    slot.state = SlotState::free;
-            done->size = trans->received_size;
-            done->sequence = ++state.sequence;
-            done->timestamp_ms = xTaskGetTickCountFromISR() * portTICK_PERIOD_MS;
-            done->state = SlotState::ready;
-            published = true;
-        }
-    }
-    portEXIT_CRITICAL_ISR(&lock);
-    BaseType_t woken = pdFALSE;
-    if (published && frame_signal)
-        xSemaphoreGiveFromISR(frame_signal, &woken);
-    return woken == pdTRUE;
+    return ring.publish(static_cast<const std::uint8_t*>(trans->buffer), trans->received_size) &&
+           RingPort::wake_from_isr();
 }
 
 /** @brief Releases the controller handle after capture has stopped. */
@@ -171,11 +90,8 @@ Result start_clock(const Pins& pins, const std::uint32_t xclk_hz) {
     for (const auto pin : pins.data)
         if (!pin.valid())
             return Result::invalid_argument;
-    if (!frame_signal) {
-        frame_signal = xSemaphoreCreateBinary();
-        if (!frame_signal)
-            return Result::no_memory;
-    }
+    if (!RingPort::create())
+        return Result::no_memory;
     state.pins = {};
     state.pins.data_width = CAM_CTLR_DATA_WIDTH_8;
     for (auto& io : state.pins.data_io) // the signal count macro differs between IDF 5 and 6
@@ -197,18 +113,18 @@ Result start_clock(const Pins& pins, const std::uint32_t xclk_hz) {
     return Result::success;
 }
 
-Result start(const std::size_t buffer_size) {
+Result start(const Mode& mode) {
     if (!state.clock)
         return Result::unavailable;
-    if (state.handle || state.release_pending)
+    if (mode.format != Format::jpeg)
+        return Result::unsupported_format;
+    if (state.handle || ring.attached())
         return Result::busy;
-    if (buffer_size == 0U)
-        return Result::invalid_argument;
     // JPEG mode sizes the DMA buffer as h_res * v_res and ignores line geometry.
     esp_cam_ctlr_dvp_config_t config{};
     config.ctlr_id = kController;
     config.clk_src = CAM_CLK_SRC_DEFAULT;
-    config.h_res = static_cast<std::uint32_t>(buffer_size);
+    config.h_res = static_cast<std::uint32_t>(buffer_bytes(mode));
     config.v_res = 1U;
     config.input_data_color_type = CAM_CTLR_COLOR_RGB565;
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
@@ -230,61 +146,36 @@ Result start(const std::size_t buffer_size) {
         delete_controller();
         return Result::failed;
     }
-    for (auto& slot : state.slots) {
-        slot = {};
-        slot.data = static_cast<std::uint8_t*>(
+    for (std::size_t i = 0; i < ring.kSlots; ++i) {
+        auto* const buffer = static_cast<std::uint8_t*>(
             esp_cam_ctlr_alloc_buffer(state.handle, length, MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA));
-        if (!slot.data) {
-            free_slots();
+        if (!buffer) {
             delete_controller();
+            ring.close();
             return Result::no_memory;
         }
+        ring.add(buffer, length);
     }
-    state.buffer_size = length;
-    state.sequence = state.dropped = state.invalid = 0U;
+    ring.open();
     esp_cam_ctlr_evt_cbs_t callbacks{}; // IDF 6 adds members after these two
     callbacks.on_get_new_trans = on_get_new_trans;
     callbacks.on_trans_finished = on_trans_finished;
     if (esp_cam_ctlr_register_event_callbacks(state.handle, &callbacks, nullptr) != ESP_OK ||
-        esp_cam_ctlr_enable(state.handle) != ESP_OK) {
+        esp_cam_ctlr_enable(state.handle) != ESP_OK || esp_cam_ctlr_start(state.handle) != ESP_OK) {
         delete_controller();
-        free_slots();
-        return Result::failed;
-    }
-    state.capturing = true;
-    if (esp_cam_ctlr_start(state.handle) != ESP_OK) {
-        state.capturing = false;
-        delete_controller();
-        free_slots();
+        ring.close();
         return Result::failed;
     }
     return Result::success;
 }
 
 void stop() {
-    portENTER_CRITICAL(&lock);
-    state.capturing = false;
-    portEXIT_CRITICAL(&lock);
     delete_controller();
     if (state.clock) {
         (void)esp_cam_ctlr_dvp_deinit(kController);
         state.clock = false;
     }
-    bool held{};
-    Buffers buffers{};
-    portENTER_CRITICAL(&lock);
-    for (auto& slot : state.slots) {
-        held = held || slot.readers != 0U;
-        slot.state = SlotState::free;
-    }
-    if (held)
-        state.release_pending = true;
-    else
-        buffers = detach_buffers();
-    portEXIT_CRITICAL(&lock);
-    free_buffers(buffers);
-    if (frame_signal)
-        xSemaphoreGive(frame_signal); // wake a waiting reader so it sees the stop
+    ring.close();
 }
 
 bool clock_running() {
@@ -292,70 +183,15 @@ bool clock_running() {
 }
 
 bool take(Frame& frame, const std::uint32_t after_sequence, const std::uint32_t timeout_ms) {
-    const TickType_t start = xTaskGetTickCount();
-    const TickType_t limit = pdMS_TO_TICKS(timeout_ms);
-    for (;;) {
-        bool capturing{}, found{};
-        portENTER_CRITICAL(&lock);
-        capturing = state.capturing;
-        Slot* newest{};
-        for (auto& slot : state.slots)
-            if (slot.state == SlotState::ready && slot.sequence > after_sequence &&
-                (!newest || slot.sequence > newest->sequence))
-                newest = &slot;
-        if (capturing && newest) {
-            ++newest->readers;
-            frame.data = newest->data;
-            frame.size = newest->size;
-            frame.sequence = newest->sequence;
-            frame.timestamp_ms = newest->timestamp_ms;
-            frame.slot = static_cast<std::uint8_t>(newest - state.slots.data());
-            found = true;
-        }
-        portEXIT_CRITICAL(&lock);
-        if (!capturing)
-            return false;
-        if (found)
-            return true;
-        const TickType_t elapsed = xTaskGetTickCount() - start;
-        if (elapsed >= limit)
-            return false;
-        // Several readers share one binary semaphore, so wait in short slices.
-        const TickType_t slice = std::min<TickType_t>(limit - elapsed, pdMS_TO_TICKS(kWaitSliceMs));
-        (void)xSemaphoreTake(frame_signal, slice > 0 ? slice : 1);
-    }
+    return ring.take(frame, after_sequence, timeout_ms);
 }
 
 void give(Frame& frame) {
-    if (frame.slot >= kSlots)
-        return;
-    Buffers buffers{};
-    portENTER_CRITICAL(&lock);
-    auto& slot = state.slots[frame.slot];
-    if (slot.readers != 0U)
-        --slot.readers;
-    if (state.release_pending) {
-        bool release = true;
-        for (const auto& item : state.slots)
-            release = release && item.readers == 0U;
-        if (release)
-            buffers = detach_buffers();
-    }
-    portEXIT_CRITICAL(&lock);
-    free_buffers(buffers);
-    frame = {};
+    ring.give(frame);
 }
 
 Statistics statistics() {
-    Statistics result{};
-    portENTER_CRITICAL(&lock);
-    result.frames = state.sequence;
-    result.dropped = state.dropped;
-    result.invalid = state.invalid;
-    result.buffer_size = state.buffer_size;
-    result.capturing = state.capturing;
-    portEXIT_CRITICAL(&lock);
-    return result;
+    return ring.statistics();
 }
 
 } // namespace newmota::platform::camera
