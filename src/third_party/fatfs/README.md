@@ -22,6 +22,6 @@ unchanged. The sample `diskio.c` is omitted: Newmota's disk glue is
 | `FF_CODE_PAGE` | 437 | Short names only; long names carry all characters |
 | `FF_USE_LFN` | 3 | Long names with heap work buffers (`ffsystem.c`) |
 | `FF_LFN_UNICODE` | 2 | UTF-8 paths, the same as LittleFS |
-| `FF_NORTC_YEAR` | 2026 | Year of the fixed timestamp `get_fattime()` uses before the clock is set |
+| `FF_NORTC_YEAR` | 2026 | Unused: Newmota's `get_fattime()` gives files no date before the clock is set |
 
 exFAT stays off.

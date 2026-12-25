@@ -65,7 +65,7 @@ See the [energy API](services/berry/modules/energy/README.md).
 Berry also provides owner-backed `light.get()`/`light.set()` for configured
 Light endpoints, plus Tasmota-compatible `light.gamma10()`, `light.reverse_gamma10()`,
 and `light.gamma8()` integer helpers, and an importable `path` module for LittleFS entry queries, bounded
-directory listings, creation, removal, and renaming. The application also provides LittleFS
+directory listings, file dates, creation, removal, and renaming. The application also provides LittleFS
 settings, asynchronous IPv4 ICMP reachability checks with `Ping <address>` and HTTP file downloads with `wget <URL>` on Wi-Fi application images
 (see the [command interface](core/command/README.md)), Tasmota-style command shapes, and
 GPIO/Module/Template configuration, with physical capability differences reported by each
@@ -340,11 +340,16 @@ to a FAT volume on an SD card through the vendored [FatFs](../third_party/fatfs/
 other paths stay on LittleFS. Listing `/` shows `sd` while the card is mounted, renames stay
 within one volume, and web uploads stage on their destination volume.
 
+Every commit of a file on flash or card stores the device's local time with it, as in Tasmota: a
+rename keeps the date, and reading, or closing a file without a write, does not change it. A file
+written while the time service is not synchronized, a folder, a file from the factory image and a
+new flash file opened with `a` and closed without a write have no date. The web file browser and
+Berry's `path.last_modified(name)` (local Unix seconds, or `nil` without a date) show it.
+
 The card mounts once at boot, right after GPIO init, with Tasmota's pins: `SDCard CS` with the
 SPI pins of its bus (instance 2 wins over 1), otherwise `SDIO CMD`, `CLK` and `D0`, four-bit
 when `D1`–`D3` are all assigned. It is never formatted; the log names why a mount failed (no
-card, no FAT volume, unusable pins). Files carry local time once the time service is
-synchronized, 2026-01-01 before. A controlled restart or deep sleep syncs open writers and
+card, no FAT volume, unusable pins). A controlled restart or deep sleep syncs open writers and
 unmounts the card first. ESP-IDF supports SPI and SDIO cards; Bouffalo, AmebaD and Pico
 support SPI mode, and BL616/BL618DG also four-bit SDIO. BK7258 supports SPI and one-bit or
 four-bit SDIO; on the other Beken chips the card reports unavailable.

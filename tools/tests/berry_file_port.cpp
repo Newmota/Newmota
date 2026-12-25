@@ -38,6 +38,7 @@ constexpr std::uint32_t kBlockCount = 32U;
 constexpr std::uint32_t kPageSize = 128U;
 
 std::array<std::uint8_t, kBlockSize * kBlockCount> flash{};
+std::uint32_t programs = 0U;
 int failures = 0;
 
 void check(const bool condition, const char* const what) {
@@ -55,6 +56,7 @@ bool flash_read(
 
 bool flash_program(
     const void*, const std::uint32_t offset, const void* const buffer, const std::size_t size) {
+    ++programs;
     std::memcpy(flash.data() + offset, buffer, size);
     return true;
 }
@@ -519,6 +521,46 @@ void test_rename() {
     }
 }
 
+/** @brief A commit stores its time with the data; closing an unchanged writer writes no flash. */
+void test_modified() {
+    static std::uint32_t now = 1000U;
+    newmota::filesystem::set_clock([](void*) { return now; }, nullptr);
+    const auto modified = [](const char* const path) {
+        std::uint32_t seconds = 0U;
+        check(newmota::filesystem::last_modified(path, seconds) ==
+                  newmota::filesystem::ReadResult::succeeded,
+            "read a file time");
+        return seconds;
+    };
+    write_test_file("/t.txt", "one");
+    check(modified("/t.txt") == 1000U, "write_file stores the time");
+    now = 2000U;
+    const auto before = programs;
+    for (const char* const mode : {"r", "a", "a+", "r+"}) {
+        void* const handle = be_fopen("/t.txt", mode);
+        check(handle != nullptr && be_fflush(handle) == 0 && be_fclose(handle) == 0,
+            "open and close without a write");
+    }
+    check(programs == before && modified("/t.txt") == 1000U, "an unchanged file is not committed");
+    void* handle = be_fopen("/t.txt", "a");
+    check(handle != nullptr && write_text(handle, "+") && be_fclose(handle) == 0 &&
+              modified("/t.txt") == 2000U,
+        "an append stores the time");
+    now = 3000U;
+    check(newmota::filesystem::rename("/t.txt", "/u.txt") ==
+                  newmota::filesystem::MutationResult::succeeded &&
+              modified("/u.txt") == 2000U,
+        "a rename keeps the time");
+    now = 0U;
+    handle = be_fopen("/u.txt", "r+");
+    check(handle != nullptr && write_text(handle, "x") && be_fclose(handle) == 0 &&
+              modified("/u.txt") == 0U,
+        "a write at an unknown time clears the old one");
+    newmota::filesystem::set_clock(nullptr, nullptr);
+    check(newmota::filesystem::remove("/u.txt") == newmota::filesystem::MutationResult::succeeded,
+        "remove the timed file");
+}
+
 /** @brief A write that fails on a full flash leaves the last committed content. */
 void test_full_flash() {
     const std::string block(kBlockSize, 'n');
@@ -594,6 +636,7 @@ int main() {
     test_package_rejects();
     test_writes();
     test_rename();
+    test_modified();
     test_full_flash();
     test_unmounted();
     if (failures != 0) {

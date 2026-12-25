@@ -49,6 +49,18 @@ int Isdir(bvm* vm) {
     be_return(vm);
 }
 
+/** @brief Returns a file's local Unix seconds as in Tasmota, or nil without a file or a date. */
+int LastModified(bvm* vm) {
+    std::string_view path;
+    std::uint32_t seconds{};
+    if (path_at(vm, 1, path) && fs::last_modified(path, seconds) == fs::ReadResult::succeeded &&
+        seconds != 0U)
+        be_pushint(vm, static_cast<bint>(seconds));
+    else
+        be_pushnil(vm);
+    be_return(vm);
+}
+
 struct Listing final {
     bvm* vm;
     int list;
@@ -146,6 +158,7 @@ extern "C" {
 be_native_module_attr_table(path){
     be_native_module_function("exists", Exists),
     be_native_module_function("isdir", Isdir),
+    be_native_module_function("last_modified", LastModified),
     be_native_module_function("listdir", Listdir),
     be_native_module_function("mkdir", Mkdir),
     be_native_module_function("rmdir", Rmdir),

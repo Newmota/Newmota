@@ -134,6 +134,12 @@ enum class WriteMode : std::uint8_t {
 [[nodiscard]] ReadResult file_size(FileReader& reader, std::uint32_t& size);
 /** @brief Reports entry type and file size without reading contents. */
 [[nodiscard]] ReadResult stat(std::string_view path, EntryType& type, std::uint32_t& size);
+/**
+ * @brief Reports when a file was last written, as Unix seconds of local time.
+ *
+ * @p seconds is 0 for a folder and for a file written while the time was unknown.
+ */
+[[nodiscard]] ReadResult last_modified(std::string_view path, std::uint32_t& seconds);
 
 using DirectoryVisitor = bool (*)(void* context, const DirectoryEntry& entry);
 
@@ -169,10 +175,10 @@ void sync_flash_writers();
 void unmount_sd();
 /** @brief Returns local wall-clock Unix seconds, or 0 while the time is unknown. */
 using LocalClock = std::uint32_t (*)(void* context);
-/**
- * @brief Supplies the time stamped on SD card files; without it files carry 2026-01-01.
- */
-void set_sd_clock(LocalClock clock, void* context);
+/** @brief Supplies the time stamped on written files; without it they carry no date. */
+void set_clock(LocalClock clock, void* context);
+/** @brief Returns the time for a file written now; 0 while it is unknown. */
+[[nodiscard]] std::uint32_t local_time();
 /**
  * @brief Reads the flash volume's total capacity from its mounted block geometry.
  * @return true when mounted and @p total_bytes is populated; false when

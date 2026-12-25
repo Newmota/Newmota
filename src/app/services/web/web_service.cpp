@@ -676,6 +676,7 @@ std::size_t decimal_digits(std::uint32_t value) {
 
 struct FilesystemListOutput final {
     CommandOutput* output{};
+    std::string_view path{};
     std::uint32_t offset{};
     std::uint32_t next{};
     std::size_t visited{};
@@ -683,6 +684,22 @@ struct FilesystemListOutput final {
     bool more{};
     bool too_large{};
 };
+
+/** @brief Returns the date of the file @p name in @p directory; 0 without one. */
+std::uint32_t file_date(std::string_view directory, const std::string_view name) {
+    if (directory == "/") {
+        directory = {};
+    }
+    std::array<char, 192> path{};
+    const int size =
+        std::snprintf(path.data(), path.size(), "%.*s/%.*s", static_cast<int>(directory.size()),
+            directory.data(), static_cast<int>(name.size()), name.data());
+    std::uint32_t seconds = 0U;
+    if (size > 0 && static_cast<std::size_t>(size) < path.size()) {
+        (void)filesystem::last_modified({path.data(), static_cast<std::size_t>(size)}, seconds);
+    }
+    return seconds;
+}
 
 /** @brief Serializes one direct child while keeping the response page bounded. */
 bool write_filesystem_entry(void* const context, const filesystem::DirectoryEntry& entry) {
@@ -696,9 +713,12 @@ bool write_filesystem_entry(void* const context, const filesystem::DirectoryEntr
 
     const std::string_view type =
         entry.type == filesystem::EntryType::directory ? "directory" : "file";
+    const auto modified =
+        entry.type == filesystem::EntryType::file ? file_date(page.path, entry.name) : 0U;
     constexpr std::size_t kEntryFixedSize = 25U;
     const auto entry_size = kEntryFixedSize + json_string_size(entry.name) +
                             json_string_size(type) + decimal_digits(entry.size_bytes) +
+                            (modified == 0U ? 0U : 12U + decimal_digits(modified)) +
                             (page.emitted == 0U ? 0U : 1U);
     const auto response_capacity = page.output->size() <= 4096U ? 4096U - page.output->size() : 0U;
     if (entry_size > response_capacity ||
@@ -715,7 +735,10 @@ bool write_filesystem_entry(void* const context, const filesystem::DirectoryEntr
     if ((page.emitted != 0U && !output.write(",")) || !output.write("{\"name\":") ||
         !output.json_string(entry.name) || !output.write(",\"type\":") ||
         !output.json_string(type) ||
-        !output.format(",\"size\":%lu}", static_cast<unsigned long>(entry.size_bytes))) {
+        !output.format(",\"size\":%lu", static_cast<unsigned long>(entry.size_bytes)) ||
+        (modified != 0U &&
+            !output.format(",\"modified\":%lu", static_cast<unsigned long>(modified))) ||
+        !output.write("}")) {
         return false;
     }
     ++page.emitted;
@@ -1862,7 +1885,8 @@ void WebService::handle(platform::WebExchange& exchange, const std::uint32_t now
             return;
         }
 
-        FilesystemListOutput page{&output, list_request.offset, list_request.offset};
+        FilesystemListOutput page{
+            &output, list_request.path, list_request.offset, list_request.offset};
         const auto result = filesystem::list(list_request.path, write_filesystem_entry, &page);
         if (result == filesystem::DirectoryResult::unavailable) {
             error(response, 503, "Filesystem unavailable");

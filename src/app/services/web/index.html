@@ -800,6 +800,8 @@
   @media (max-width:600px){
     .topbar{ flex-wrap:wrap; gap:0 16px; }
     #web-status{ order:1; flex:0 0 100%; }
+    #fs-drop :is(th,td):nth-child(2){ display:none; }
+    #fs-drop td:first-child{ overflow-wrap:anywhere; }
   }
 
   @media (min-width:861px){
@@ -1321,8 +1323,8 @@
         </div>
         <div class="table-wrap" id="fs-drop">
           <table class="file-table">
-            <thead><tr><th>{{i18n.web.fs_name}}</th><th>{{i18n.web.fs_type}}</th><th>{{i18n.web.fs_size}}</th><th>{{i18n.web.fs_actions}}</th></tr></thead>
-            <tbody id="file-list"><tr><td colspan="4">—</td></tr></tbody>
+            <thead><tr><th>{{i18n.web.fs_name}}</th><th>{{i18n.web.fs_type}}</th><th>{{i18n.web.fs_size}}</th><th>{{i18n.web.fs_modified}}</th><th>{{i18n.web.fs_actions}}</th></tr></thead>
+            <tbody id="file-list"><tr><td colspan="5">—</td></tr></tbody>
           </table>
         </div>
         <p id="fs-message" role="status" aria-live="polite"></p>
@@ -3378,7 +3380,7 @@ function filesystemPlaceholder(message) {
   body.replaceChildren();
   const row = document.createElement("tr");
   const cell = document.createElement("td");
-  cell.colSpan = 4;
+  cell.colSpan = 5;
   cell.textContent = message;
   row.append(cell);
   body.append(row);
@@ -3437,9 +3439,12 @@ function renderFilesystemEntries(entries, append = false) {
     type.textContent = isDirectory ? NEWMOTA_I18N.fsDirectory : NEWMOTA_I18N.fsFile;
     const size = document.createElement("td");
     size.textContent = isDirectory ? "—" : String(Number(entry.size) || 0) + " B";
+    // The device's local time, so no conversion to the browser's time zone.
+    const modified = document.createElement("td");
+    modified.textContent = entry.modified ? new Date(entry.modified * 1000).toISOString().slice(0, 16).replace("T", " ") : "—";
     const actions = document.createElement("td");
     fsActions(actions, childPath, isDirectory);
-    row.append(name, type, size, actions);
+    row.append(name, type, size, modified, actions);
     body.append(row);
   }
 }

@@ -12,6 +12,7 @@
 #include "core/storage/sd_volume.h"
 
 #include "newmota/platform/sd_card.h"
+#include "support/utc_calendar.h"
 
 // ff.h defines the integer types diskio.h uses.
 #include "ff.h"
@@ -80,9 +81,6 @@ void release_native_file(NativeFile* const native) {
 /** @brief The opened card; FatFs reaches it through the disk glue below. */
 platform::SectorDevice device;
 
-LocalClock wall_clock{};
-void* wall_clock_context{};
-
 /**
  * @brief Packs local Unix seconds into the FAT date and time word.
  * @return 0 before 1980 or after 2107, which FAT cannot store.
@@ -106,6 +104,18 @@ void* wall_clock_context{};
     const std::uint32_t time_of_day = seconds % 86400U;
     return (year - 1980U) << 25U | month << 21U | day << 16U | (time_of_day / 3600U) << 11U |
            (time_of_day / 60U % 60U) << 5U | (time_of_day % 60U) / 2U;
+}
+
+/** @brief Returns a file's date as local Unix seconds; 0 for a folder and without a date. */
+[[nodiscard]] std::uint32_t modified(const FILINFO& info) {
+    const unsigned date = info.fdate;
+    const unsigned time = info.ftime;
+    std::uint32_t seconds = 0;
+    if ((info.fattrib & AM_DIR) == 0) {
+        (void)utc_calendar::epoch(1980U + (date >> 9U), date >> 5U & 15U, date & 31U, time >> 11U,
+            time >> 5U & 63U, (time & 31U) * 2U, seconds);
+    }
+    return seconds;
 }
 
 class SdState final {
@@ -377,6 +387,27 @@ class SdState final {
         return ReadResult::succeeded;
     }
 
+    [[nodiscard]] ReadResult last_modified(const std::string_view path, std::uint32_t& seconds) {
+        seconds = 0;
+        if (filesystem_ == nullptr) {
+            return ReadResult::unavailable;
+        }
+        if (path == "/") {
+            return ReadResult::succeeded;
+        }
+        std::array<char, kPathCapacity> buffer{};
+        if (!copy_path(path, buffer)) {
+            return ReadResult::invalid_path;
+        }
+        FILINFO info{};
+        error_ = f_stat(buffer.data(), &info);
+        if (error_ != FR_OK) {
+            return not_found() ? ReadResult::not_found : ReadResult::failed;
+        }
+        seconds = modified(info);
+        return ReadResult::succeeded;
+    }
+
     [[nodiscard]] MutationResult open_file(const std::string_view path, const WriteMode mode,
         const bool exclusive, FileWriter& writer) {
         if (filesystem_ == nullptr) {
@@ -629,11 +660,6 @@ void unmount() {
     state.unmount();
 }
 
-void set_clock(const LocalClock clock, void* const context) {
-    wall_clock = clock;
-    wall_clock_context = context;
-}
-
 bool mounted() {
     return state.mounted();
 }
@@ -679,6 +705,10 @@ ReadResult file_size(FileReader& reader, std::uint32_t& size) {
 
 ReadResult stat(const std::string_view path, EntryType& type, std::uint32_t& size) {
     return state.stat(path, type, size);
+}
+
+ReadResult last_modified(const std::string_view path, std::uint32_t& seconds) {
+    return state.last_modified(path, seconds);
 }
 
 MutationResult open_file(
@@ -727,16 +757,9 @@ int error() {
 
 // FatFs disk glue: the single physical drive 0 is the opened SD card.
 
-/** @brief Stamps files with local time, or FatFs's fixed date while the time is unknown. */
+/** @brief Stamps files with local time, or with 0, no date, while the time is unknown. */
 extern "C" DWORD get_fattime() {
-    namespace sd = newmota::filesystem::sd;
-    const std::uint32_t seconds =
-        sd::wall_clock != nullptr ? sd::wall_clock(sd::wall_clock_context) : 0U;
-    const DWORD packed = seconds != 0U ? sd::fat_time(seconds) : 0U;
-    return packed != 0U ? packed
-                        : static_cast<DWORD>(FF_NORTC_YEAR - 1980) << 25U |
-                              static_cast<DWORD>(FF_NORTC_MON) << 21U |
-                              static_cast<DWORD>(FF_NORTC_MDAY) << 16U;
+    return newmota::filesystem::sd::fat_time(newmota::filesystem::local_time());
 }
 
 extern "C" DSTATUS disk_status(const BYTE drive) {

@@ -80,7 +80,8 @@ firmware uploads until its asynchronous download finishes. Existing browser uplo
   [widget module](berry/README.md). `/api/info`
   supplies the slower authenticated device
   metadata snapshot, `POST /api/filesystem/list` returns a bounded
-  LittleFS directory page, `POST /api/command` submits commands,
+  LittleFS directory page with each file's `modified` date (Unix seconds of the device's local time,
+  left out when unknown), `POST /api/command` submits commands,
   `POST /api/console/command` submits a command and returns its timestamped result to the page
   that sent it,
   `POST /api/console/poll` reads bounded Web and Berry console histories, and

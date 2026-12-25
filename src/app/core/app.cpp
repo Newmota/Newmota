@@ -1759,6 +1759,14 @@ void EnterSafebootOnBootLoop() {
         millisecond = time_service.millisecond(now);
         return snapshot.valid;
     });
+    filesystem::set_clock(
+        [](void* const context) -> std::uint32_t {
+            const auto& clock = *static_cast<const TimeService*>(context);
+            return clock.synchronized()
+                       ? clock.snapshot(platform::monotonic_milliseconds()).local_seconds
+                       : 0U;
+        },
+        &time_service);
 #endif
 #if USE_OTA_PULL
     url_update.set_filesystem_busy_probe(filesystem_transfer_active, nullptr);
@@ -1941,16 +1949,6 @@ void EnterSafebootOnBootLoop() {
     autoexec.run_preinit();
 #endif
 #if USE_SDCARD
-#if USE_TIME
-    filesystem::set_sd_clock(
-        [](void* const context) -> std::uint32_t {
-            const auto& clock = *static_cast<const TimeService*>(context);
-            return clock.synchronized()
-                       ? clock.snapshot(platform::monotonic_milliseconds()).local_seconds
-                       : 0U;
-        },
-        &time_service);
-#endif
     // After /preinit.be, which may switch on the card's supply; autoexec.be reaches /sd.
     mount_sd_card(hardware_runtime.hardware());
 #endif

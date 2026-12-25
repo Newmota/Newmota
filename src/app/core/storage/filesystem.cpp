@@ -47,6 +47,12 @@ constexpr std::size_t kPathCapacity = 192;
 
 static_assert(LFS_VERSION == 0x0002000b, "Newmota requires LittleFS 2.11.x");
 
+/** @brief Attribute with a file's local time, as ESP-IDF's LittleFS layer stores it for Tasmota. */
+constexpr std::uint8_t kModifiedAttribute = 't';
+
+LocalClock wall_clock{};
+void* wall_clock_context{};
+
 /**
  * @brief Copies a validated string view into a null-terminated path buffer.
  * @return false for empty, oversized, or embedded-null paths.
@@ -248,6 +254,9 @@ class FilesystemState final {
         config_.prog_buffer = program_buffer_.data();
         config_.lookahead_buffer = lookahead_buffer_.data();
         config_.disk_version = kDiskVersion;
+#if USE_TIME
+        modified_attribute_ = {kModifiedAttribute, &modified_, sizeof(modified_)};
+#endif
 
         error_ = lfs_mount(&filesystem_, &config_);
         if (error_ != LFS_ERR_OK) {
@@ -548,6 +557,21 @@ class FilesystemState final {
         return ReadResult::succeeded;
     }
 
+    [[nodiscard]] ReadResult last_modified(std::string_view path, std::uint32_t& seconds) {
+        seconds = 0U;
+        if (!mounted_)
+            return ReadResult::unavailable;
+        std::array<char, kPathCapacity> buffer{};
+        if (!copy_path(path, buffer))
+            return ReadResult::invalid_path;
+        const auto result =
+            lfs_getattr(&filesystem_, buffer.data(), kModifiedAttribute, &seconds, sizeof(seconds));
+        error_ = result < 0 && result != LFS_ERR_NOATTR ? static_cast<int>(result) : LFS_ERR_OK;
+        if (error_ != LFS_ERR_OK)
+            return error_ == LFS_ERR_NOENT ? ReadResult::not_found : ReadResult::failed;
+        return ReadResult::succeeded;
+    }
+
     [[nodiscard]] ReadResult seek(FileReader& reader, std::uint32_t offset) {
         if (!mounted_)
             return ReadResult::unavailable;
@@ -626,12 +650,21 @@ class FilesystemState final {
         if (exclusive) {
             flags |= LFS_O_EXCL; // As ESP-IDF's LittleFS layer: fails on an existing file.
         }
+#if USE_TIME
+        // LittleFS commits a file opened with attributes even if nothing is written. Only a
+        // truncating open commits anyway; the other modes get the attribute after the open.
+        native->config.attrs = &modified_attribute_;
+        native->config.attr_count = (flags & LFS_O_TRUNC) != 0 ? 1U : 0U;
+#endif
         error_ =
             lfs_file_opencfg(&filesystem_, &native->file, buffer.data(), flags, &native->config);
         if (error_ != LFS_ERR_OK) {
             release_native_file(native);
             return MutationResult::failed;
         }
+#if USE_TIME
+        native->config.attr_count = 1U;
+#endif
         native->next_writer = writers_;
         writers_ = native;
         writer.native = native;
@@ -713,6 +746,10 @@ class FilesystemState final {
         }
 
         auto& file = state->file;
+#if USE_TIME
+        state->config.attrs = &modified_attribute_;
+        state->config.attr_count = 1U;
+#endif
         error_ = lfs_file_opencfg(&filesystem_, &file, state->path.data(),
             LFS_O_WRONLY | LFS_O_CREAT | LFS_O_TRUNC, &state->config);
         if (error_ != LFS_ERR_OK) {
@@ -726,7 +763,7 @@ class FilesystemState final {
             (void)lfs_file_close(&filesystem_, &file);
             return MutationResult::failed;
         }
-        error_ = lfs_file_sync(&filesystem_, &file);
+        error_ = sync_file(file);
         if (error_ != LFS_ERR_OK) {
             (void)lfs_file_close(&filesystem_, &file);
             return MutationResult::failed;
@@ -829,12 +866,15 @@ class FilesystemState final {
 
   private:
     /**
-     * @brief Commits a file unless its last write failed.
+     * @brief Commits a file with the current time unless its last write failed.
      *
      * lfs_file_sync() would commit the part written before the failure and clear the error, after
      * which lfs_file_close() no longer discards it.
      */
     [[nodiscard]] int sync_file(lfs_file_t& file) {
+#if USE_TIME
+        modified_ = local_time();
+#endif
         return (file.flags & LFS_F_ERRED) != 0U ? static_cast<int>(LFS_ERR_IO)
                                                 : lfs_file_sync(&filesystem_, &file);
     }
@@ -852,6 +892,12 @@ class FilesystemState final {
     alignas(std::uint32_t) std::array<std::byte, kCacheSize> read_buffer_{};
     alignas(std::uint32_t) std::array<std::byte, kCacheSize> program_buffer_{};
     alignas(std::uint32_t) std::array<std::byte, kLookaheadSize> lookahead_buffer_{};
+#if USE_TIME
+    // Every commit of a file writes modified_ through the attribute, which mount() sets: an
+    // initializer would move this object to .data.
+    std::uint32_t modified_{};
+    lfs_attr modified_attribute_{};
+#endif
     bool mounted_{false};
     NativeFile* writers_{nullptr};
     int error_{LFS_ERR_OK};
@@ -949,14 +995,15 @@ void unmount_sd() {
 #endif
 }
 
-/** @brief Installs the wall clock for SD card file times. */
-void set_sd_clock(const LocalClock clock, void* const context) {
-#if USE_SDCARD
-    sd::set_clock(clock, context);
-#else
-    (void)clock;
-    (void)context;
-#endif
+/** @brief Reads the installed wall clock. */
+std::uint32_t local_time() {
+    return wall_clock != nullptr ? wall_clock(wall_clock_context) : 0U;
+}
+
+/** @brief Installs the wall clock for file times on both volumes. */
+void set_clock(const LocalClock clock, void* const context) {
+    wall_clock = clock;
+    wall_clock_context = context;
 }
 
 /** @brief Reads total capacity from the process-wide filesystem state. */
@@ -1153,6 +1200,19 @@ ReadResult stat(const std::string_view path, EntryType& type, std::uint32_t& siz
     return state.stat(path, type, size);
 }
 
+/** @brief Reports a file's time on the volume that owns @p path. */
+ReadResult last_modified(const std::string_view path, std::uint32_t& seconds) {
+#if USE_SDCARD
+    std::string_view relative;
+    if (sd_path(path, relative)) {
+        last_volume = Volume::sd;
+        return sd::last_modified(relative, seconds);
+    }
+    last_volume = Volume::flash;
+#endif
+    return state.last_modified(path, seconds);
+}
+
 /** @brief Writes a file on the volume that owns @p path. */
 MutationResult write_file(
     const std::string_view path, const void* const data, const std::size_t size) {
@@ -1270,7 +1330,12 @@ void sync_flash_writers() {}
 void unmount_sd() {}
 
 /** @brief Performs no work when filesystem support is excluded. */
-void set_sd_clock(LocalClock, void*) {}
+void set_clock(LocalClock, void*) {}
+
+/** @brief Reports an unknown time when filesystem support is excluded. */
+std::uint32_t local_time() {
+    return 0U;
+}
 
 /** @brief Reports no capacity when filesystem support is excluded. */
 bool total_capacity(std::uint32_t&) {
@@ -1345,6 +1410,10 @@ ReadResult file_size(FileReader&, std::uint32_t&) {
 }
 
 ReadResult stat(std::string_view, EntryType&, std::uint32_t&) {
+    return ReadResult::unavailable;
+}
+
+ReadResult last_modified(std::string_view, std::uint32_t&) {
     return ReadResult::unavailable;
 }
 
