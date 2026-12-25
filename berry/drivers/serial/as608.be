@@ -210,10 +210,13 @@ class As608 : Serial_Reader
     end
   end
 
+  # Berry calls deinit() again when it frees the instance. A newer one may own the commands by then.
   def deinit()
+    if self.port == nil return end
     for command : ["FpEnroll", "FpDelete", "FpCount"]
       newmota.remove_cmd(command)
     end
     super(self).deinit()
+    self.port = nil
   end
 end

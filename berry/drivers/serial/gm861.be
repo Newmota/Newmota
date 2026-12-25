@@ -143,10 +143,13 @@ class Gm861 : Serial_Reader
     self.event(event)
   end
 
+  # Berry calls deinit() again when it frees the instance. A newer one may own the commands by then.
   def deinit()
+    if self.port == nil return end
     for command : ["Zone", "Save", "Reset", "Dump"]
       newmota.remove_cmd("GM861" + command)
     end
     super(self).deinit()
+    self.port = nil
   end
 end

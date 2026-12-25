@@ -223,12 +223,13 @@ class Ap33772s : I2C_Sensor
     newmota.resp_cmnd_str(on ? "ON" : "OFF")
   end
 
+  # Berry calls deinit() again when it frees the instance. A newer one may own the commands by then.
   def deinit()
-    if self.sensor != nil
-      newmota.remove_cmd("PDVoltage")
-      newmota.remove_cmd("PDCurrent")
-      newmota.remove_cmd("PDOutput")
-    end
+    if self.sensor == nil || self.wire == nil return end
+    newmota.remove_cmd("PDVoltage")
+    newmota.remove_cmd("PDCurrent")
+    newmota.remove_cmd("PDOutput")
+    self.wire = nil
     super(self).deinit()
   end
 end

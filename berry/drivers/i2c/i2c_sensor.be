@@ -110,6 +110,49 @@ class I2C_Sensor : I2C_Driver
     while !newmota.time_reached(until) end
   end
 
+  # CRC-8 of count bytes of a buffer from at on, highest bit first, with a start value.
+  static def crc8(buf, at, count, polynomial, crc)
+    while count > 0
+      crc ^= buf[at]
+      var bit = 8
+      while bit > 0
+        crc = crc & 0x80 ? ((crc << 1) ^ polynomial) & 0xFF : crc << 1
+        bit -= 1
+      end
+      at += 1
+      count -= 1
+    end
+    return crc
+  end
+
+  # For Sensirion chips: a 16-bit command and a list of 16-bit values, each sent with its checksum.
+  def send_words(code, words)
+    var data = bytes()
+    data.add(code & 0xFF, 1)
+    if words != nil
+      for word : words
+        data.add(word, -2)
+        data.add(self.crc8(data, data.size() - 2, 2, 0x31, 0xFF), 1)
+      end
+    end
+    return self.wire.write_bytes(self.addr, code >> 8, data)
+  end
+
+  # Their answer: so many 16-bit values as bytes, or nil when a checksum is wrong.
+  def receive_words(count)
+    var wire = self.wire
+    if wire._request_from(self.addr, 3 * count) != 3 * count return nil end
+    var data = bytes(-2 * count)
+    var at = 0
+    while at < 2 * count
+      data[at] = wire._read()
+      data[at + 1] = wire._read()
+      if self.crc8(data, at, 2, 0x31, 0xFF) != wire._read() return nil end
+      at += 2
+    end
+    return data
+  end
+
   # Two's complement of so many bits.
   static def signed(value, bits)
     var sign = 1 << (bits - 1)
