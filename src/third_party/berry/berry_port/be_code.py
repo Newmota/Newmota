@@ -1682,6 +1682,10 @@ if BE_USE_SCRIPT_COMPILER:
         else:
             c.v.ss.obj = exp2anyreg(finfo, c)
             key = exp2anyreg(finfo, k)
+        # Loading the object can release registers below the key: keep the key right above it.
+        if not isK(key) and key >= finfo.freereg:
+            code_move(finfo, finfo.freereg, key)
+            key = be_code_allocregs(finfo, 1)
         c.v.ss.tt = c.type
         c.v.ss.idx = key
 

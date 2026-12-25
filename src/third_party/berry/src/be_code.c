@@ -913,6 +913,11 @@ static void package_suffix(bfuncinfo *finfo, bexpdesc *c, bexpdesc *k)
         c->v.ss.obj = exp2anyreg(finfo, c);
         key = exp2anyreg(finfo, k);
     }
+    /* Loading the object can release registers below the key: keep the key right above it. */
+    if (!isK(key) && key >= finfo->freereg) {
+        code_move(finfo, finfo->freereg, key);
+        key = be_code_allocregs(finfo, 1);
+    }
     c->v.ss.tt = c->type;
     c->v.ss.idx = key;
 }
