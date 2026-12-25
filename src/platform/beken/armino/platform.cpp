@@ -25,6 +25,7 @@ extern "C" {
 // Needs bk_typedef.h before it.
 #include <components/shell_task.h>
 #include <components/system.h>
+#include <driver/aon_rtc.h>
 #include <driver/mailbox_channel.h>
 #include <driver/pwr_clk.h>
 #include <os/os.h>
@@ -235,6 +236,10 @@ MemoryInfo memory_info() {
 /** @brief Returns the RTOS millisecond count; the SDK ticks once per millisecond. */
 std::uint32_t monotonic_milliseconds() {
     return rtos_get_time();
+}
+
+std::uint32_t monotonic_microseconds() {
+    return static_cast<std::uint32_t>(bk_aon_rtc_get_us());
 }
 
 bool reset_was_power_on() {

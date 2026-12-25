@@ -115,6 +115,12 @@ not a general native SPI-controller adapter. Existing display transports remain
 separate, and their reserved pads cannot be reused by the device owner. See the
 [device SPI contract](../app/drivers/spi/README.md) for timing and cleanup limits.
 
+`USE_BERRY_SPI` uses `spi_device.h`: devices with their own CS, rate and mode on the controllers
+that displays, SD cards and Ethernet use. On ESP-IDF it is an adapter over the SPI master driver and
+`spi_host`, on Bouffalo, AmebaD, Pico and BK7258 over the shared SPI controller owner. The Beken BDK
+chips have no controller adapter and reject the feature. See the
+[Berry module](../app/services/berry/modules/spi/README.md) for limits.
+
 Optional `USE_DISPLAY` loads `/display.ini` across all five families. Shared GPIO
 SPI, I2C and EPD work on each family; non-ESP I80 uses GPIO writes where the board
 exposes enough pads. Bouffalo (BL602, BL616, BL618DG, BL702), AmebaD, Pico and BK7258

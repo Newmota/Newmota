@@ -483,8 +483,8 @@ def native_requirements(
                 "pico_rand",
             )
         )
-    if values.get("USE_DISPLAY", False) or values.get("USE_SDCARD", False):
-        # Both reach SPI0/SPI1 through platform/pico-sdk/spi_controller.cpp.
+    if any(values.get(name, False) for name in ("USE_DISPLAY", "USE_SDCARD", "USE_BERRY_SPI")):
+        # All reach SPI0/SPI1 through platform/pico-sdk/spi_controller.cpp.
         sdk_requirements.extend(("hardware_spi", "hardware_clocks"))
     if values.get("USE_DISPLAY_QSPI", False):
         sdk_requirements.extend(("hardware_pio", "hardware_dma"))

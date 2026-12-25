@@ -21,6 +21,9 @@
 #if USE_BERRY_GPIO
 #include "services/berry/modules/gpio/gpio_module.h"
 #endif
+#if USE_BERRY_SPI
+#include "services/berry/modules/spi/spi_module.h"
+#endif
 #if USE_DISPLAY_FONTS
 #include "services/berry/modules/font/font_module.h"
 #endif
@@ -386,6 +389,9 @@ BerryService::~BerryService() {
 #if USE_BERRY_GPIO
         remove_gpio_module();
 #endif
+#if USE_BERRY_SPI
+        remove_spi_module();
+#endif
 #if USE_I2C
         remove_wire_module();
 #endif
@@ -481,6 +487,9 @@ bool BerryService::initialize(CommandProcessor& commands, LightService* const li
 #if USE_BERRY_GPIO
     install_gpio_module(hardware);
 #endif
+#if USE_BERRY_SPI
+    install_spi_module(hardware);
+#endif
 #if USE_SERIAL
     if (modules_ready)
         modules_ready = install_serial_module(vm_);
@@ -525,6 +534,9 @@ bool BerryService::initialize(CommandProcessor& commands, LightService* const li
 #endif
 #if USE_BERRY_GPIO
         remove_gpio_module();
+#endif
+#if USE_BERRY_SPI
+        remove_spi_module();
 #endif
         AddLog(LogLevel::error, "BRY: Newmota module registration failed");
 #if USE_I2C

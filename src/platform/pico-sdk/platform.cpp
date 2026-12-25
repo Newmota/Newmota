@@ -388,6 +388,10 @@ std::uint32_t monotonic_milliseconds() {
     return static_cast<std::uint32_t>(to_ms_since_boot(get_absolute_time()));
 }
 
+std::uint32_t monotonic_microseconds() {
+    return time_us_32();
+}
+
 /** @brief Distinguishes watchdog software reboot from a power-on/reset. */
 bool reset_was_power_on() {
     return !watchdog_caused_reboot();

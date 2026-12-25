@@ -298,6 +298,10 @@ std::uint32_t monotonic_milliseconds() {
     return static_cast<std::uint32_t>(bflb_mtimer_get_time_ms());
 }
 
+std::uint32_t monotonic_microseconds() {
+    return static_cast<std::uint32_t>(bflb_mtimer_get_time_us());
+}
+
 /** @brief Treats BL602 POR-style startup as a power-on reset. */
 bool reset_was_power_on() {
     return true;

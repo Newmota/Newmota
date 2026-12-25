@@ -219,6 +219,10 @@ std::uint32_t monotonic_milliseconds() {
     return rtos_get_time();
 }
 
+std::uint32_t monotonic_microseconds() {
+    return static_cast<std::uint32_t>(rtos_get_time_us());
+}
+
 /** @brief Recognizes the Beken SDK's retained power-on reset source. */
 bool reset_was_power_on() {
     return bk_misc_get_start_type() == RESET_SOURCE_POWERON;

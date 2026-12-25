@@ -68,6 +68,13 @@ class Lease final {
     spi_host_device_t host, const spi_bus_config_t& bus, Use use, Lease& lease);
 
 /**
+ * @brief Reserves the bus for @p device, whose chip select is a GPIO, and sets the idle level of
+ * the clock to its mode. Lower the chip select only afterwards: a selected device would take the
+ * change of the level for a clock edge. Ends with `spi_device_release_bus()`.
+ */
+[[nodiscard]] esp_err_t acquire_bus(const Lease& lease, spi_device_handle_t device);
+
+/**
  * @brief Drops one lease after its devices are removed; the last lease frees the bus.
  * @return failed when ESP-IDF refuses to free the bus; @p lease is kept for a retry.
  */

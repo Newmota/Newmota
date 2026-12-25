@@ -6,6 +6,9 @@
 # app.be:       var seg = Max7219(DIN_PIN, CS_PIN, CLK_PIN)  seg.set_on(4)  seg.print(1234)
 #
 # A fourth value gives the digits of a chain, a multiple of 8.
+#
+# With the module on the template's SPI pins, DIN on MOSI, pass an spi device instead of the pins:
+# app.be:       import spi  var seg = Max7219(spi.device(CS_PIN), nil, nil, 8)
 
 #@ solidify:Max7219Chain
 #@ solidify:Max7219
@@ -18,18 +21,24 @@ class Max7219Chain
   static var SHUTDOWN = 12
   static var DISPLAY_TEST = 15
 
-  var din, cs, clk, devices
+  var din, cs, clk, devices, port, frame
 
+  # din is a GPIO, or an spi device that replaces all three pins.
   def init(din, cs, clk, devices)
-    import gpio
-    self.din = din
-    self.cs = cs
-    self.clk = clk
     self.devices = devices
-    gpio.pin_mode(din, gpio.OUTPUT)
-    gpio.pin_mode(clk, gpio.OUTPUT)
-    gpio.pin_mode(cs, gpio.OUTPUT)
-    gpio.digital_write(cs, 1)
+    if type(din) == "instance"
+      self.port = din
+      self.frame = bytes(-2 * devices)
+    else
+      import gpio
+      self.din = din
+      self.cs = cs
+      self.clk = clk
+      gpio.pin_mode(din, gpio.OUTPUT)
+      gpio.pin_mode(clk, gpio.OUTPUT)
+      gpio.pin_mode(cs, gpio.OUTPUT)
+      gpio.digital_write(cs, 1)
+    end
     self.fill(self.DISPLAY_TEST, 0)
     self.fill(self.SCAN_LIMIT, 7)
     self.fill(self.DECODE_MODE, 0)
@@ -47,6 +56,16 @@ class Max7219Chain
 
   # Writes one register of every device; the first value is for the device nearest the pins.
   def send(register, values)
+    if self.port != nil
+      var at = 0
+      for device: range(self.devices - 1, 0, -1)
+        self.frame[at] = register
+        self.frame[at + 1] = values[device]
+        at += 2
+      end
+      self.port.write(self.frame)
+      return
+    end
     import gpio
     gpio.digital_write(self.cs, 0)
     for device: range(self.devices - 1, 0, -1)

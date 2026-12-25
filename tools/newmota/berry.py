@@ -20,6 +20,7 @@ BERRY_NEWMOTA_CONFIG = BERRY_ROOT / "default" / "newmota_conf.h"
 BERRY_COC = BERRY_ROOT / "tools" / "coc" / "coc"
 BERRY_PORT = BERRY_ROOT / "berry_port"
 CRYPTO_MODULE = ROOT / "src/app/services/berry/modules/crypto"
+SPI_MODULE = ROOT / "src/app/services/berry/modules/spi"
 SOLIDIFY_DRIVER = ROOT / "tools/newmota/berry_solidify.be"
 # Each source becomes solidified_<stem>.h, included by a C file of the owning module.
 SOLIDIFIED_SOURCES = {
@@ -99,7 +100,8 @@ def _input_files(context: BuildContext) -> tuple[Path, ...]:
     files.extend(
         sorted(
             path
-            for path in CRYPTO_MODULE.iterdir()
+            for module in (CRYPTO_MODULE, SPI_MODULE)
+            for path in module.iterdir()
             if path.is_file() and path.suffix in {".h", ".c", ".cc", ".cpp"}
         )
     )
@@ -279,6 +281,7 @@ def generate_berry(context: BuildContext) -> None:
             str(directory),
             str(BERRY_SOURCE),
             str(CRYPTO_MODULE),
+            str(SPI_MODULE),
             *(str(path) for path in LVGL_INPUTS if context.features.enabled("USE_LVGL")),
             *(
                 [str(CALLBACK_INPUT)]

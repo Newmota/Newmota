@@ -280,6 +280,10 @@ std::uint32_t monotonic_milliseconds() {
     return static_cast<std::uint32_t>(esp_timer_get_time() / 1000);
 }
 
+std::uint32_t monotonic_microseconds() {
+    return static_cast<std::uint32_t>(esp_timer_get_time());
+}
+
 /** @brief Recognizes the ESP-IDF power-on reset used by PowerOnState. */
 bool reset_was_power_on() {
     return esp_reset_reason() == ESP_RST_POWERON;

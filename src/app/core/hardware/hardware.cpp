@@ -367,7 +367,8 @@ ResolutionResult HardwareResolver::resolve(
             const bool same_function = first.role == PinRole::none
                                            ? first.function == second.function
                                            : first.instance == second.instance;
-            if (first.role == second.role && same_function) {
+            // A template may set any number of pins to a fixed level, as in Tasmota.
+            if (first.role == second.role && same_function && first.role != PinRole::fixed_output) {
                 duplicate_functions[left] = true;
                 duplicate_functions[right] = true;
             }

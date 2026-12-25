@@ -66,19 +66,20 @@ Card card;
     return transfer(nullptr, &value, 1);
 }
 
-[[nodiscard]] bool select(const bool selected) {
-    return gpio_write(card.cs, !selected) == GpioResult::success;
+/** @brief Lowers CS once the clock idles at the card's level. */
+[[nodiscard]] bool select() {
+    return spi_controller::prepare(card.lease, card.format) == spi_controller::Result::success &&
+           gpio_write(card.cs, false) == GpioResult::success;
 }
 
-/** @brief Releases CS and clocks one more byte so the card frees MISO. Its mode 3 leaves the clock
- * high: a mode 3 display on the same bus lowers its CS before the controller changes the mode, and
- * would count a rising clock as a bit. The card's own next CS sees a falling edge, which it
- * ignores. */
+void release_cs() {
+    (void)gpio_write(card.cs, true);
+}
+
+/** @brief Releases CS and clocks one more byte so the card frees MISO. */
 void deselect() {
-    (void)select(false);
-    auto format = card.format;
-    format.mode = 3U;
-    (void)spi_controller::exchange(card.lease, format, nullptr, nullptr, 1);
+    release_cs();
+    (void)transfer(nullptr, nullptr, 1);
 }
 
 [[nodiscard]] bool expired(const std::uint32_t start, const std::uint32_t limit) {
@@ -103,7 +104,7 @@ void deselect() {
  * @return the R1 response, or 0xff when the card did not answer.
  */
 [[nodiscard]] std::uint8_t command(const std::uint8_t index, const std::uint32_t argument) {
-    if (!select(true))
+    if (!select())
         return 0xff;
     if (index != kGoIdle && !wait_ready(kWriteMs))
         return 0xff;
@@ -162,7 +163,7 @@ void deselect() {
 /** @brief Runs the SPI-mode identification sequence; @p sectors receives the capacity. */
 [[nodiscard]] SdCardResult identify(std::uint32_t& sectors) {
     // At least 74 clocks with CS high put the card into its native idle state.
-    (void)select(false);
+    release_cs();
     if (!transfer(nullptr, nullptr, 10))
         return SdCardResult::failed;
     std::uint8_t response = 0xff;
@@ -266,7 +267,7 @@ bool write_sectors(
 
 /** @brief Each write already waited for its busy state; this confirms the card is idle. */
 bool sync_card(void*) {
-    const bool ready = select(true) && wait_ready(kWriteMs); // Busy shows only while selected.
+    const bool ready = select() && wait_ready(kWriteMs); // Busy shows only while selected.
     deselect();
     return ready;
 }

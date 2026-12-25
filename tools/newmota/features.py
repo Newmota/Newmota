@@ -234,6 +234,7 @@ SDK_MISSING_FEATURES: dict[str, dict[str, str]] = {
         "USE_BLE": "the BDK chips have no BLE adapter",
         "USE_MATTER_BRIDGE": "the BDK chips have no Matter bridge",
         "USE_BERRY_TF_LITE": "the BDK chips have no worker task for the inference",
+        "USE_BERRY_SPI": "the BDK chips have no SPI controller adapter",
     },
 }
 
@@ -310,7 +311,7 @@ CMSIS_DSP_SOURCES = (
     "TransformFunctions/arm_cfft_f32.c",
     "TransformFunctions/arm_cfft_radix8_f32.c",
 )
-# Families whose display SPI and SD card share platform/<family>/spi_controller.cpp. BK7258's
+# Families whose display, SD card and Berry SPI share platform/<family>/spi_controller.cpp. BK7258's
 # Armino SDK has one as well, the BDK of the other Beken chips has none.
 SPI_CONTROLLER_PLATFORMS = ("pico", "amebad", "bouffalo")
 # Bouffalo targets whose SDH controller carries SDIO cards (sd_card_sdh.cpp).
@@ -335,6 +336,12 @@ IR_SOURCES = ("app/drivers/gpio/infrared.cpp", "app/drivers/gpio/ir_protocol.cpp
 # Optional modules, off unless their profiles name the environment's profile. Extend this
 # registry when a module is added; native adapters translate the resolved requirements only.
 OPTIONAL_FEATURES = {
+    # Tasmota's Berry spi module on the bus of displays, SD cards and Ethernet.
+    "USE_BERRY_SPI": FeatureSpec(
+        ("app/services/berry/modules/spi/spi_module.cpp",),
+        dependencies=("USE_BERRY",),
+        profiles=STANDARD_PROFILES,
+    ),
     "USE_BERRY_TCP": FeatureSpec(
         (
             "app/services/berry/modules/tcp/tcp_module.cpp",
@@ -1965,8 +1972,14 @@ def _requirements(
                 sources.append("platform/sd_card_sdio_unavailable.cpp")
         else:
             sources.append("platform/sd_card_unavailable.cpp")
-    if spi_controller and (values["USE_SDCARD"] or values["USE_DISPLAY"]):
+    if spi_controller and any(
+        values[name] for name in ("USE_SDCARD", "USE_DISPLAY", "USE_BERRY_SPI")
+    ):
         sources.append(f"platform/{platform}/spi_controller.cpp")
+    if values["USE_BERRY_SPI"]:
+        sources.append(
+            "platform/spi_device.cpp" if spi_controller else f"platform/{platform}/spi_device.cpp"
+        )
     if values["USE_BERRY_SOLIDIFY"]:
         sources.append("app/services/berry/modules/newmota/solidified_drivers.c")
     if values["USE_TAMP"]:

@@ -188,6 +188,11 @@ struct DeleteLarge {
 [[nodiscard]] HardwareInfo hardware_info();
 /** @brief Returns a wrapping monotonic millisecond counter. */
 [[nodiscard]] std::uint32_t monotonic_milliseconds();
+/**
+ * @brief Returns a wrapping monotonic microsecond counter for short intervals.
+ * AmebaD and BK7258 count at 32 kHz, so one step is about 31 us there.
+ */
+[[nodiscard]] std::uint32_t monotonic_microseconds();
 /** @brief Reports whether startup followed a power-on-equivalent reset. */
 [[nodiscard]] bool reset_was_power_on();
 /** @brief Reports why the device last started, for diagnostics. */

@@ -314,7 +314,8 @@ the examples.
 
 `USE_RC_SWITCH` sends and receives fixed-code remotes using Tasmota protocol numbers.
 Connect an external RF module's **data** pin to the corresponding GPIO. The module
-sets the carrier frequency. Use `RFSend` (1120), `RFrecv` (1152) or both and restart.
+sets the carrier frequency. A CC1101 needs [`cc1101.be`](../../../../berry/drivers/spi/cc1101.be) to
+tune it over SPI; its GDO0 pin goes to `RFrecv`. Use `RFSend` (1120), `RFrecv` (1152) or both and restart.
 Each function takes one GPIO. These are digital pulse signals. Serial RF Bridge
 commands and rolling codes are outside this driver.
 

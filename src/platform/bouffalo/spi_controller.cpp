@@ -93,6 +93,31 @@ Bus spi0{};
     return divider == 0U || divider > 256U ? 0U : half / divider;
 }
 
+[[nodiscard]] bool supported(bflb_device_s* const device, const Format& format) {
+    return format.hz != 0U && format.hz <= kMaximumHz && ceiling_rate(device, format.hz) != 0U &&
+           format.mode <= 3U && format.bits == 8U;
+}
+
+/** @brief Clocks bytes and waits until the last bit left the wire. */
+[[nodiscard]] Result clock_bytes(bflb_device_s* const device, const std::uint8_t* const tx,
+    std::uint8_t* const rx, const std::size_t size) {
+    if (tx != nullptr) {
+        if (size != 0U && bflb_spi_poll_exchange(device, tx, rx, size) < 0)
+            return Result::failed;
+    } else {
+        // The ROM exchange's fill byte is unspecified; SD reads need MOSI high.
+        std::array<std::uint8_t, 64> idle{};
+        idle.fill(0xff);
+        for (std::size_t done = 0; done < size; done += idle.size()) {
+            const auto chunk = size - done < idle.size() ? size - done : idle.size();
+            if (bflb_spi_poll_exchange(
+                    device, idle.data(), rx != nullptr ? rx + done : nullptr, chunk) < 0)
+                return Result::failed;
+        }
+    }
+    return wait_idle(device) ? Result::success : Result::timeout;
+}
+
 void release_pin(const int pin) {
     if (pin >= 0)
         (void)gpio_configure_input(PinId{static_cast<std::uint16_t>(pin)}, GpioPull::none);
@@ -102,10 +127,18 @@ void release_pin(const int pin) {
 
 Result preflight(const Wiring& wiring, const Format& format) {
     if (wiring.bus != 0U || !route(wiring.clock, kClock) || !route(wiring.mosi, kMosi) ||
-        (wiring.miso >= 0 && !route(wiring.miso, kMiso)) || format.hz == 0U ||
-        format.hz > kMaximumHz || format.mode > 3U || format.bits != 8U)
+        (wiring.miso >= 0 && !route(wiring.miso, kMiso)))
         return Result::unsupported;
-    return Result::success;
+    auto* const device = bflb_device_get_by_name("spi0");
+    return device != nullptr && supported(device, format) ? Result::success : Result::unsupported;
+}
+
+std::uint32_t maximum_hz(const std::uint8_t bus) {
+    return bus != 0U ? 0U : kMaximumHz;
+}
+
+bool miso_readable() {
+    return true;
 }
 
 Result acquire(const Wiring& wiring, Lease& lease) {
@@ -166,37 +199,31 @@ Result release(Lease& lease) {
     return Result::success;
 }
 
+Result prepare(const Lease& lease, const Format& format) {
+    if (!lease.valid() || spi0.device == nullptr)
+        return Result::failed;
+    if (same(spi0.format, format))
+        return Result::success;
+    auto* const device = spi0.device;
+    if (!supported(device, format))
+        return Result::unsupported;
+    if (!wait_idle(device))
+        return Result::timeout;
+    bflb_spi_feature_control(device, SPI_CMD_SET_FREQ, ceiling_rate(device, format.hz));
+    bflb_spi_feature_control(device, SPI_CMD_SET_MODE, format.mode);
+    spi0.format = format;
+    return Result::success;
+}
+
 Result exchange(const Lease& lease, const Format& format, const std::uint8_t* const tx,
     std::uint8_t* const rx, const std::size_t size) {
-    if (!lease.valid() || spi0.device == nullptr ||
-        preflight(spi0.wiring, format) != Result::success)
-        return format.bits != 8U ? Result::unsupported : Result::failed;
-    auto* const device = spi0.device;
-    if (!same(spi0.format, format)) {
-        if (!wait_idle(device))
-            return Result::timeout;
-        const auto rate = ceiling_rate(device, format.hz);
-        if (rate == 0U)
-            return Result::unsupported;
-        bflb_spi_feature_control(device, SPI_CMD_SET_FREQ, rate);
-        bflb_spi_feature_control(device, SPI_CMD_SET_MODE, format.mode);
-        spi0.format = format;
-    }
-    if (tx != nullptr || size == 0U) {
-        if (size != 0U && bflb_spi_poll_exchange(device, tx, rx, size) < 0)
-            return Result::failed;
-    } else {
-        // The ROM exchange's fill byte is unspecified; SD reads need MOSI high.
-        std::array<std::uint8_t, 64> idle{};
-        idle.fill(0xff);
-        for (std::size_t done = 0; done < size; done += idle.size()) {
-            const auto chunk = size - done < idle.size() ? size - done : idle.size();
-            if (bflb_spi_poll_exchange(
-                    device, idle.data(), rx != nullptr ? rx + done : nullptr, chunk) < 0)
-                return Result::failed;
-        }
-    }
-    return wait_idle(device) ? Result::success : Result::timeout;
+    const auto prepared = prepare(lease, format);
+    if (prepared != Result::success)
+        return prepared;
+    const auto result = clock_bytes(spi0.device, tx, rx, size);
+    if (result != Result::success)
+        spi0.format = {};
+    return result;
 }
 
 Result write_9bit(const Lease&, const Format&, bool, const std::uint8_t*, std::size_t) {

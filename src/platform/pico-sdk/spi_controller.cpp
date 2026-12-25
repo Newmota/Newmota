@@ -50,20 +50,12 @@ std::array<Bus, 2> buses{};
     return left.hz == right.hz && left.mode == right.mode && left.bits == right.bits;
 }
 
-/** @brief Programs rate and framing when the previous transfer used another format. */
-[[nodiscard]] spi_inst_t* prepare(const Lease& lease, const Format& format) {
-    if (!lease.valid() || format.hz == 0U || format.mode > 3U ||
-        (format.bits != 8U && format.bits != 9U))
-        return nullptr;
-    auto& bus = buses[lease.bus()];
-    auto* const device = instance(lease.bus());
-    if (!same(bus.format, format)) {
-        spi_set_baudrate(device, format.hz); // Rounds down to the nearest divider.
-        spi_set_format(device, format.bits, (format.mode & 2U) ? SPI_CPOL_1 : SPI_CPOL_0,
-            (format.mode & 1U) ? SPI_CPHA_1 : SPI_CPHA_0, SPI_MSB_FIRST);
-        bus.format = format;
-    }
-    return device;
+/** @brief Checks a format against the dividers: 2 to 254 in steps of two, times 1 to 256. */
+[[nodiscard]] bool supported(const Format& format) {
+    constexpr std::uint32_t kSlowest = 254U * 256U;
+    const auto input = clock_get_hz(clk_peri);
+    return format.hz >= (input + kSlowest - 1U) / kSlowest && format.hz <= input / 2U &&
+           format.mode <= 3U && (format.bits == 8U || format.bits == 9U);
 }
 
 void release_pin(const int pin) {
@@ -76,11 +68,17 @@ void release_pin(const int pin) {
 Result preflight(const Wiring& wiring, const Format& format) {
     if (wiring.bus > 1U || !route(wiring.clock, 2U, wiring.bus) ||
         !route(wiring.mosi, 3U, wiring.bus) ||
-        (wiring.miso >= 0 && !route(wiring.miso, 0U, wiring.bus)) || format.hz == 0U ||
-        format.hz > clock_get_hz(clk_peri) / 2U || format.mode > 3U ||
-        (format.bits != 8U && format.bits != 9U))
+        (wiring.miso >= 0 && !route(wiring.miso, 0U, wiring.bus)) || !supported(format))
         return Result::unsupported;
     return Result::success;
+}
+
+std::uint32_t maximum_hz(const std::uint8_t bus) {
+    return bus > 1U ? 0U : clock_get_hz(clk_peri) / 2U;
+}
+
+bool miso_readable() {
+    return true;
 }
 
 Result acquire(const Wiring& wiring, Lease& lease) {
@@ -124,15 +122,30 @@ Result release(Lease& lease) {
     return Result::success;
 }
 
+Result prepare(const Lease& lease, const Format& format) {
+    if (!lease.valid())
+        return Result::failed;
+    auto& bus = buses[lease.bus()];
+    if (same(bus.format, format))
+        return Result::success;
+    if (!supported(format))
+        return Result::unsupported;
+    auto* const device = instance(lease.bus());
+    spi_set_baudrate(device, format.hz); // Rounds down to the nearest divider.
+    spi_set_format(device, format.bits, (format.mode & 2U) ? SPI_CPOL_1 : SPI_CPOL_0,
+        (format.mode & 1U) ? SPI_CPHA_1 : SPI_CPHA_0, SPI_MSB_FIRST);
+    bus.format = format;
+    return Result::success;
+}
+
 Result exchange(const Lease& lease, const Format& format, const std::uint8_t* const tx,
     std::uint8_t* const rx, const std::size_t size) {
     if (format.bits != 8U)
         return Result::unsupported;
-    auto* const device = prepare(lease, format);
-    if (device == nullptr)
-        return Result::failed;
-    if (size == 0U)
-        return Result::success;
+    const auto prepared = prepare(lease, format);
+    if (prepared != Result::success || size == 0U)
+        return prepared;
+    auto* const device = instance(lease.bus());
     const auto length = static_cast<int>(size);
     int done = 0;
     if (tx != nullptr && rx != nullptr)
@@ -149,6 +162,8 @@ Result exchange(const Lease& lease, const Format& format, const std::uint8_t* co
             done += spi_write_blocking(device, kIdle, chunk);
         }
     }
+    while (spi_is_busy(device)) // The SDK's receiving calls return with the last byte read.
+        tight_loop_contents();
     return done == length ? Result::success : Result::failed;
 }
 
@@ -156,9 +171,10 @@ Result write_9bit(const Lease& lease, const Format& format, const bool high,
     const std::uint8_t* const bytes, const std::size_t size) {
     if (format.bits != 9U || (bytes == nullptr && size != 0U))
         return Result::unsupported;
-    auto* const device = prepare(lease, format);
-    if (device == nullptr)
-        return Result::failed;
+    const auto prepared = prepare(lease, format);
+    if (prepared != Result::success)
+        return prepared;
+    auto* const device = instance(lease.bus());
     for (std::size_t index = 0; index < size; ++index) {
         const std::uint16_t word = bytes[index] | (high ? 0x100U : 0U);
         if (spi_write16_blocking(device, &word, 1) != 1)

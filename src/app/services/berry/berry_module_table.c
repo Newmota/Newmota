@@ -34,6 +34,9 @@ be_extern_native_module(persist);
 #if USE_BERRY_GPIO
 be_extern_native_module(gpio);
 #endif
+#if USE_BERRY_SPI
+be_extern_native_module(spi);
+#endif
 #if USE_BERRY_ULP
 be_extern_native_module(ULP);
 #endif
@@ -120,6 +123,9 @@ BERRY_LOCAL const bntvmodule_t* const be_module_table[] = {
 #endif
 #if USE_BERRY_GPIO
     &be_native_module(gpio),
+#endif
+#if USE_BERRY_SPI
+    &be_native_module(spi),
 #endif
 #if USE_BERRY_ULP
     &be_native_module(ULP),

@@ -1099,7 +1099,7 @@ def native_requirements(
             native_settings.update(APPLICATION_WIFI_BUFFER_SETTINGS)
     if any(
         values.get(name, False)
-        for name in ("USE_DISPLAY", "USE_ETHERNET", "USE_WS2812", "USE_SDCARD")
+        for name in ("USE_DISPLAY", "USE_ETHERNET", "USE_WS2812", "USE_SDCARD", "USE_BERRY_SPI")
     ):
         # Every SPI host user leases its controller from the one owner.
         sources.append("platform/esp-idf/spi_host.cpp")

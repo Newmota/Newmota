@@ -14,6 +14,7 @@
 
 #include "spi_host.h"
 
+#include "hal/spi_ll.h"
 #include "soc/soc_caps.h"
 
 #include <array>
@@ -103,6 +104,15 @@ Result acquire(
     lease.host_ = host;
     lease.held_ = true;
     return Result::success;
+}
+
+esp_err_t acquire_bus(const Lease& lease, const spi_device_handle_t device) {
+    const auto result = spi_device_acquire_bus(device, portMAX_DELAY);
+    // The driver has written the device's mode, but newer chips take it over with the next
+    // transaction only. This is the step that starts one; it does nothing on the ESP32 and S2.
+    if (result == ESP_OK)
+        spi_ll_apply_config(SPI_LL_GET_HW(lease.host()));
+    return result;
 }
 
 Result release(Lease& lease) {

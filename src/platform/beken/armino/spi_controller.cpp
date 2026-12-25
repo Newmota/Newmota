@@ -48,8 +48,8 @@ constexpr std::uint32_t kTxFinished = 1U << 13U;
 constexpr std::uint32_t kFlags = 0x7f00U;
 constexpr std::uint32_t kClearFifos = 3U << 16U;
 
-/** @brief State before the first transfer. The clock idles high as displays expect: they lower
- * their chip select first, so a later change of the idle level would be a clock edge to them. */
+/** @brief State before the first transfer. The clock idles high for a panel without CS, which
+ * would take a later change to mode 3 for a clock edge. */
 constexpr Format kIdleFormat{400000U, 3U, 8U};
 
 struct Bus final {
@@ -164,6 +164,14 @@ Result preflight(const Wiring& wiring, const Format& format) {
     return route(wiring) && supported(format) ? Result::success : Result::unsupported;
 }
 
+std::uint32_t maximum_hz(const std::uint8_t bus) {
+    return bus > 1U ? 0U : kCrystalHz;
+}
+
+bool miso_readable() {
+    return false; // The SDK switches the GPIO input of a pad off when it maps a signal to it.
+}
+
 Result acquire(const Wiring& wiring, Lease& lease) {
     if (lease.valid())
         return Result::failed;
@@ -220,24 +228,33 @@ Result release(Lease& lease) {
     return Result::success;
 }
 
-Result exchange(const Lease& lease, const Format& format, const std::uint8_t* const tx,
-    std::uint8_t* const rx, const std::size_t size) {
+Result prepare(const Lease& lease, const Format& format) {
     if (!lease.valid())
         return Result::failed;
     if (!supported(format))
         return Result::unsupported;
-    auto* const spi = device(lease.bus());
     auto& active = buses[lease.bus()].format;
     if (active.hz != format.hz || active.mode != format.mode) {
-        program(spi, format);
+        program(device(lease.bus()), format);
         active = format;
     }
+    return Result::success;
+}
+
+Result exchange(const Lease& lease, const Format& format, const std::uint8_t* const tx,
+    std::uint8_t* const rx, const std::size_t size) {
+    const auto prepared = prepare(lease, format);
+    if (prepared != Result::success)
+        return prepared;
+    auto* const spi = device(lease.bus());
     for (std::size_t done = 0; done < size;) {
         const auto run = std::min(size - done, kMaximumRun);
         const auto result = clock_bytes(
             spi, tx != nullptr ? tx + done : nullptr, rx != nullptr ? rx + done : nullptr, run);
-        if (result != Result::success)
+        if (result != Result::success) {
+            buses[lease.bus()].format = {}; // The next user programs the controller again.
             return result;
+        }
         done += run;
     }
     return Result::success;

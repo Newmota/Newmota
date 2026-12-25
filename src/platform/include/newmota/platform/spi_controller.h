@@ -15,8 +15,10 @@
  * whose SDKs expose the controller registers directly. Users with identical clock, MOSI and
  * MISO pins share one controller; each transfer names its own clock and mode, and the owner
  * reprograms the controller only when the previous transfer used another format. CS is a
- * GPIO driven by the device driver around its transfers. Calls belong to the application task
- * and run synchronously: a transfer returns after the last bit left the wire.
+ * GPIO driven by the device driver around its transfers. A driver calls @ref prepare before it
+ * lowers CS, because the idle level of the clock changes with the mode and a selected device
+ * would take that change for a clock edge. Calls belong to the application task and run
+ * synchronously: a transfer returns after the last bit left the wire.
  */
 #pragma once
 
@@ -65,15 +67,24 @@ class Lease final {
 /** @brief Checks that the pins reach the controller and that it can clock @p format. */
 [[nodiscard]] Result preflight(const Wiring& wiring, const Format& format);
 
+/** @brief Returns the fastest clock of @p bus, or 0 for a bus the chip does not have. */
+[[nodiscard]] std::uint32_t maximum_hz(std::uint8_t bus);
+
 /** @brief Starts the controller for its first user or joins identical wiring. */
 [[nodiscard]] Result acquire(const Wiring& wiring, Lease& lease);
 
 /** @brief Drops one lease; the last one stops the controller and releases its pins. */
 [[nodiscard]] Result release(Lease& lease);
 
+/** @brief Reports whether `gpio_read()` sees the MISO pin while the controller has it. */
+[[nodiscard]] bool miso_readable();
+
+/** @brief Sets clock rate, mode and frame size, and so the idle level of the clock. */
+[[nodiscard]] Result prepare(const Lease& lease, const Format& format);
+
 /**
  * @brief Clocks @p size bytes: sends @p tx (0xff when null) and stores into @p rx when set.
- * @p format must use 8 bits.
+ * @p tx and @p rx may be the same buffer. @p format must use 8 bits.
  */
 [[nodiscard]] Result exchange(const Lease& lease, const Format& format, const std::uint8_t* tx,
     std::uint8_t* rx, std::size_t size);

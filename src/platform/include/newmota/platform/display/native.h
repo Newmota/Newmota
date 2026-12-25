@@ -19,6 +19,8 @@ namespace newmota::platform::display::detail {
 Result native_spi_preflight(const Config&);
 /** @brief Configures one reserved native SPI bus, retaining it until restart. */
 Result native_spi_open(const Config&);
+/** @brief Sets the panel's rate and mode; called before the chip select goes low. */
+Result native_spi_prepare();
 /** @brief Transmits a complete byte span and drains the wire before returning. */
 Result native_spi_write(bool data, const std::uint8_t*, std::size_t);
 /** @brief Validates native quad routes and rate without touching hardware. */

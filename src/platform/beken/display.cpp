@@ -24,6 +24,10 @@ Result native_spi_open(const Config&) {
     return Result::unsupported;
 }
 
+Result native_spi_prepare() {
+    return Result::unsupported;
+}
+
 Result native_spi_write(bool, const std::uint8_t*, std::size_t) {
     return Result::unsupported;
 }

@@ -113,6 +113,8 @@ The global [`udp` class](services/berry/modules/udp/README.md) sends and receive
 in Wi-Fi builds with Berry.
 The global [`tcpclientasync` and `tcpserver` classes](services/berry/modules/tcp/README.md)
 (`USE_BERRY_TCP`, on for Standard and Extended) open and accept TCP connections without blocking.
+[`import spi`](services/berry/modules/spi/README.md) (`USE_BERRY_SPI`, on for Standard and
+Extended) exchanges bytes with devices on the template's hardware SPI bus.
 The global [`webclient` class](services/berry/modules/webclient/README.md) makes HTTP requests
 from Berry and can stream responses to LittleFS. Supported builds also offer CA-validated or certificate-pinned HTTPS.
 Optional `USE_BERRY_IMAGE` adds Tasmota's global [`img` class](services/berry/modules/img/README.md):

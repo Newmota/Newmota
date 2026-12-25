@@ -90,7 +90,8 @@ Seven-segment and LED matrix chips are not panels and have no native driver.
 TM1637, TM1640 and MAX7219 over free GPIOs and the TM1650 on I2C, with text, numbers, raw segments,
 scrolling and a clock. `autoexec.be` loads `segment_display.be`, the driver and then the script
 that uses it, each with `load()`. The GPIOs must stay unassigned in the device configuration,
-because Berry cannot drive assigned pins.
+because Berry cannot drive assigned pins. The MAX7219 classes also take a device of the
+[`spi` module](../../services/berry/modules/spi/README.md) in place of their pins.
 
 ## High-level UI
 

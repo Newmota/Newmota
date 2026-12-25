@@ -298,14 +298,17 @@ Result command(Owner& o, int opcode, const std::uint8_t* data = nullptr, std::si
 #endif
     if (c.bus != Bus::spi && c.bus != Bus::epd)
         return Result::unsupported;
-#if defined(ESP_PLATFORM)
-    // CS is a GPIO across several transactions; keep other devices on a shared bus out.
+    // The clock takes the panel's idle level before CS goes low.
     if (o.spi) {
-        const auto acquired = native(spi_device_acquire_bus(o.spi, portMAX_DELAY));
+#if defined(ESP_PLATFORM)
+        // CS is a GPIO across several transactions; keep other devices on a shared bus out.
+        const auto acquired = native(spi_host::acquire_bus(o.spi_lease, o.spi));
+#else
+        const auto acquired = detail::native_spi_prepare();
+#endif
         if (acquired != Result::success)
             return acquired;
     }
-#endif
     auto result = set(c.cs, false) ? Result::success : Result::failed;
     if (result == Result::success && opcode >= 0) {
         const auto byte = static_cast<std::uint8_t>(opcode);

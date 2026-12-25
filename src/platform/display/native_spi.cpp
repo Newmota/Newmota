@@ -64,6 +64,10 @@ Result native_spi_open(const Config& c) {
     return acquired;
 }
 
+Result native_spi_prepare() {
+    return result(spi_controller::prepare(lease, format));
+}
+
 Result native_spi_write(bool data, const std::uint8_t* bytes, std::size_t length) {
     if (!lease.valid())
         return Result::failed;

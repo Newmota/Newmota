@@ -13,12 +13,25 @@
  */
 
 #pragma once
+#include "newmota/core/hardware/pin.h"
+
 struct bvm;
 
 namespace newmota {
 class Hardware;
 /** @brief Installs Berry GPIO bindings backed by the resolved hardware model. */
 void install_gpio_module(const Hardware* hardware);
+/** @brief What a script did with a pin through `gpio`. */
+enum class ScriptPinState {
+    unused,
+    input,
+    output,
+    held, ///< Runs PWM or failed; stays with `gpio`.
+};
+/** @brief Reports how `gpio` uses @p pin. */
+ScriptPinState gpio_script_pin(PinId pin);
+/** @brief Hands an `input` or `output` pin over: `gpio` forgets it without changing the pad. */
+void release_gpio_script_pin(PinId pin);
 /** @brief Removes Berry GPIO bindings before the VM is destroyed. */
 void remove_gpio_module();
 } // namespace newmota

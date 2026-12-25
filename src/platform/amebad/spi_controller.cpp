@@ -29,7 +29,8 @@ namespace newmota::platform::spi_controller {
 namespace {
 
 constexpr std::uint32_t kTimeoutMs = 100U;
-constexpr std::uint32_t kInFlight = 32U; // Below the 64-entry RX FIFO.
+constexpr std::uint32_t kInFlight = 32U;          // Below the 64-entry RX FIFO.
+constexpr std::uint32_t kSlowestDivider = 65534U; // Even values of a 16-bit field.
 
 struct Bus final {
     Wiring wiring{};
@@ -72,32 +73,24 @@ std::array<Bus, 2> buses{};
     return ((input + hz * 2U - 1U) / (hz * 2U)) * 2U;
 }
 
-[[nodiscard]] SPI_TypeDef* prepare(const Lease& lease, const Format& format) {
-    if (!lease.valid() || format.hz == 0U || format.hz > input_hz(lease.bus()) / 2U ||
-        format.mode > 3U || (format.bits != 8U && format.bits != 9U))
-        return nullptr;
-    auto& bus = buses[lease.bus()];
-    auto* const spi = device(lease.bus());
-    if (!same(bus.format, format)) {
-        SSI_Cmd(spi, DISABLE);
-        SSI_SetSclkPolarity(
-            spi, (format.mode & 2U) ? SCPOL_INACTIVE_IS_HIGH : SCPOL_INACTIVE_IS_LOW);
-        SSI_SetSclkPhase(spi, (format.mode & 1U) ? SCPH_TOGGLES_AT_START : SCPH_TOGGLES_IN_MIDDLE);
-        SSI_SetDataFrameSize(spi, format.bits - 1U);
-        SSI_SetBaudDiv(spi, divider(lease.bus(), format.hz));
-        SSI_Cmd(spi, ENABLE);
-        bus.format = format;
-    }
-    return spi;
+[[nodiscard]] bool supported(const std::uint8_t bus, const Format& format) {
+    return format.hz != 0U && format.hz <= input_hz(bus) / 2U &&
+           divider(bus, format.hz) <= kSlowestDivider && format.mode <= 3U &&
+           (format.bits == 8U || format.bits == 9U);
 }
 
-/** @brief Keeps TX and RX in step so the RX FIFO never overflows, then drains the wire. */
+/**
+ * @brief Keeps TX and RX in step so the RX FIFO never overflows, then drains the wire.
+ *
+ * The time limit restarts with each word, so it only ends a transfer that stands still.
+ */
 [[nodiscard]] Result clock_words(SPI_TypeDef* const spi, const std::uint8_t* const tx,
     std::uint8_t* const rx, const std::size_t size, const std::uint32_t high) {
-    const auto start = monotonic_milliseconds();
+    auto last_progress = monotonic_milliseconds();
     std::size_t sent = 0;
     std::size_t received = 0;
     while (received < size) {
+        const auto before = sent + received;
         while (sent < size && sent - received < kInFlight && SSI_Writeable(spi)) {
             SSI_WriteData(spi, (tx != nullptr ? tx[sent] : 0xffU) | high);
             ++sent;
@@ -108,14 +101,31 @@ std::array<Bus, 2> buses{};
                 rx[received] = static_cast<std::uint8_t>(word);
             ++received;
         }
-        if (monotonic_milliseconds() - start >= kTimeoutMs)
+        const auto now = monotonic_milliseconds();
+        if (sent + received != before)
+            last_progress = now;
+        else if (now - last_progress >= kTimeoutMs)
             return Result::timeout;
     }
+    last_progress = monotonic_milliseconds();
     while (SSI_Busy(spi)) {
-        if (monotonic_milliseconds() - start >= kTimeoutMs)
+        if (monotonic_milliseconds() - last_progress >= kTimeoutMs)
             return Result::timeout;
     }
     return Result::success;
+}
+
+/** @brief Clocks words; after a timeout the next user reprograms the controller, which also
+ * empties its FIFOs. */
+[[nodiscard]] Result run(const Lease& lease, const Format& format, const std::uint8_t* const tx,
+    std::uint8_t* const rx, const std::size_t size, const std::uint32_t high) {
+    const auto prepared = prepare(lease, format);
+    if (prepared != Result::success)
+        return prepared;
+    const auto result = clock_words(device(lease.bus()), tx, rx, size, high);
+    if (result != Result::success)
+        buses[lease.bus()].format = {};
+    return result;
 }
 
 void release_pin(const int pin) {
@@ -126,10 +136,15 @@ void release_pin(const int pin) {
 } // namespace
 
 Result preflight(const Wiring& wiring, const Format& format) {
-    if (!route(wiring) || format.hz == 0U || format.hz > input_hz(wiring.bus) / 2U ||
-        format.mode > 3U || (format.bits != 8U && format.bits != 9U))
-        return Result::unsupported;
-    return Result::success;
+    return route(wiring) && supported(wiring.bus, format) ? Result::success : Result::unsupported;
+}
+
+std::uint32_t maximum_hz(const std::uint8_t bus) {
+    return bus > 1U ? 0U : input_hz(bus) / 2U;
+}
+
+bool miso_readable() {
+    return true;
 }
 
 Result acquire(const Wiring& wiring, Lease& lease) {
@@ -190,24 +205,35 @@ Result release(Lease& lease) {
     return Result::success;
 }
 
+Result prepare(const Lease& lease, const Format& format) {
+    if (!lease.valid())
+        return Result::failed;
+    auto& bus = buses[lease.bus()];
+    if (same(bus.format, format))
+        return Result::success;
+    if (!supported(lease.bus(), format))
+        return Result::unsupported;
+    auto* const spi = device(lease.bus());
+    SSI_Cmd(spi, DISABLE);
+    SSI_SetSclkPolarity(spi, (format.mode & 2U) ? SCPOL_INACTIVE_IS_HIGH : SCPOL_INACTIVE_IS_LOW);
+    SSI_SetSclkPhase(spi, (format.mode & 1U) ? SCPH_TOGGLES_AT_START : SCPH_TOGGLES_IN_MIDDLE);
+    SSI_SetDataFrameSize(spi, format.bits - 1U);
+    SSI_SetBaudDiv(spi, divider(lease.bus(), format.hz));
+    SSI_Cmd(spi, ENABLE);
+    bus.format = format;
+    return Result::success;
+}
+
 Result exchange(const Lease& lease, const Format& format, const std::uint8_t* const tx,
     std::uint8_t* const rx, const std::size_t size) {
-    if (format.bits != 8U)
-        return Result::unsupported;
-    auto* const spi = prepare(lease, format);
-    if (spi == nullptr)
-        return Result::failed;
-    return clock_words(spi, tx, rx, size, 0U);
+    return format.bits != 8U ? Result::unsupported : run(lease, format, tx, rx, size, 0U);
 }
 
 Result write_9bit(const Lease& lease, const Format& format, const bool high,
     const std::uint8_t* const bytes, const std::size_t size) {
     if (format.bits != 9U || (bytes == nullptr && size != 0U))
         return Result::unsupported;
-    auto* const spi = prepare(lease, format);
-    if (spi == nullptr)
-        return Result::failed;
-    return clock_words(spi, bytes, nullptr, size, high ? 0x100U : 0U);
+    return run(lease, format, bytes, nullptr, size, high ? 0x100U : 0U);
 }
 
 } // namespace newmota::platform::spi_controller

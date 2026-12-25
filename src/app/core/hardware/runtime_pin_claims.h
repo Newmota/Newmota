@@ -33,7 +33,9 @@ enum class OwnerKind : std::uint8_t {
     /** @brief General device SPI bus-wire and chip-select generations. */
     device_spi,
     /** @brief Configured ADC input generations. */
-    adc
+    adc,
+    /** @brief Chip selects of Berry SPI devices, one generation per device. */
+    berry_spi
 };
 
 /** @brief Identifies a service and its retained instance without numeric namespaces. */
@@ -55,6 +57,7 @@ struct Owner {
         case OwnerKind::energy:
         case OwnerKind::device_spi:
         case OwnerKind::adc:
+        case OwnerKind::berry_spi:
             return instance != 0;
         case OwnerKind::none:
             return false;

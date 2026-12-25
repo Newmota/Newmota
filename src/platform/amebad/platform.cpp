@@ -283,6 +283,16 @@ std::uint32_t monotonic_milliseconds() {
     return static_cast<std::uint32_t>(xTaskGetTickCount()) * portTICK_PERIOD_MS;
 }
 
+/** @brief Extends the 32-kHz system timer, whose own wrap is no power of two in microseconds. */
+std::uint32_t monotonic_microseconds() {
+    static std::uint32_t previous_tick{};
+    static std::uint64_t ticks{};
+    const auto tick = SYSTIMER_TickGet();
+    ticks += static_cast<std::uint32_t>(tick - previous_tick);
+    previous_tick = tick;
+    return static_cast<std::uint32_t>(ticks * 15625U / 512U); // 1000000 / 32768
+}
+
 /** @brief Recognizes an AmebaD boot without retained reset-cause flags. */
 bool reset_was_power_on() {
     return BOOT_Reason() == 0U;

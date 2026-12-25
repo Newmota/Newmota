@@ -365,6 +365,30 @@ void install_gpio_module(const Hardware* view) {
     runtime_pins::initialize(view);
 }
 
+ScriptPinState gpio_script_pin(const PinId pin) {
+    const auto* const claim = script_pin(pin);
+    if (claim == nullptr)
+        return ScriptPinState::unused;
+    if (claim->faulted)
+        return ScriptPinState::held;
+    switch (claim->mode) {
+    case ScriptPinMode::unconfigured:
+    case ScriptPinMode::input:
+        return ScriptPinState::input;
+    case ScriptPinMode::output:
+        return ScriptPinState::output;
+    case ScriptPinMode::pwm:
+        break;
+    }
+    return ScriptPinState::held;
+}
+
+void release_gpio_script_pin(const PinId pin) {
+    if (auto* const claim = script_pin(pin); claim != nullptr)
+        *claim = ScriptPin{};
+    runtime_pins::release(runtime_pins::kGpio, pin);
+}
+
 void remove_gpio_module() {
     hardware = nullptr;
 }

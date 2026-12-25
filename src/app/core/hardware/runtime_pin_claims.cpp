@@ -88,6 +88,14 @@ bool analog_authorized(Owner token, PinId pin) {
                binding->role == PinRole::energy_current);
 }
 
+/** @brief Lets a Berry SPI device take an active Output Hi pin as its chip select. */
+bool chip_select_authorized(Owner token, PinId pin) {
+    const auto* binding = hardware ? hardware->find_pin(pin) : nullptr;
+    return token.kind == OwnerKind::berry_spi && binding && binding->active() &&
+           binding->role == PinRole::fixed_output &&
+           (binding->modifiers & static_cast<std::uint8_t>(PinModifier::initial_high));
+}
+
 struct Claim {
     PinId pin{};
     Owner owner{};
@@ -165,7 +173,7 @@ bool claim(Owner token, const PinId* pins, std::size_t count) {
         if (!pins[i].valid() || !platform::gpio_available(pins[i]) ||
             (configured(pins[i]) && !energy_authorized(token, pins[i]) &&
                 !script_authorized(token, pins[i]) && !timing_authorized(token, pins[i]) &&
-                !analog_authorized(token, pins[i])))
+                !analog_authorized(token, pins[i]) && !chip_select_authorized(token, pins[i])))
             return false;
         for (std::size_t j = 0; j < i; ++j)
             if (pins[i].value() == pins[j].value())

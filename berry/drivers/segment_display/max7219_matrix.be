@@ -10,7 +10,8 @@
 #
 # Further values: modules across, modules down, Tasmota's DisplayRotate 0..3 (default 2).
 # Draw into led.page and call led.show(), or set face for text() and clock(). A frame takes about
-# 400 GPIO calls per module.
+# 400 GPIO calls per module. With an spi device in place of the pins, as in max7219.be, it takes 8
+# transfers for the whole chain: Max7219Matrix(spi.device(CS_PIN), nil, nil, 4, 1).
 
 #@ solidify:Max7219Matrix
 #@ requires:USE_BERRY_PIXMAT
