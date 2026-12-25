@@ -113,8 +113,10 @@ commands. Nothing here has run on hardware yet.
   loop, so a `POWER` reply can still show OFF while the motor waits for `ShutterMotorStop`.
 - Shutter relays always start off and are not saved as Power state. `PowerOnState` 4 does not hold
   them on. Relays that are on when shutters are set up go off, the motor relay first. Tasmota leaves
-  them on. `Blink` on a shutter relay is not followed as a position, but on the relay that would
-  reverse a running motor it stops the move first, also without `Interlock`.
+  them on.
+- `Blink` on a shutter relay is not followed as a position. It stops a running move. A move that
+  starts ends the blink, and waits `ShutterMotorStop` when the blink could drive the motor. Neither
+  applies to pulse motors and garage doors. Tasmota's driver has no handling for `Blink`.
 - In `ShutterMode 1` the relay of the other direction is switched off before each start, also with
   pulse motors, where Tasmota relies on `Interlock`.
 - `ShutterMode` 6 and 8 are refused, because Tasmota accepts them without driving anything. Modes 4

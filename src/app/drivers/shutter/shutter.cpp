@@ -89,6 +89,11 @@ enum class After : std::uint8_t {
     return state.power->state(instance, on) && on;
 }
 
+/** @brief Whether a relay is on or blinks; Blink does not show in the logical state. */
+[[nodiscard]] bool energized(const std::uint8_t instance) {
+    return relay_on(instance) || state.power->blinking(instance);
+}
+
 /** @brief Switches one relay; a relay that does not exist is skipped, as in Tasmota. */
 [[nodiscard]] bool switch_relay(const std::uint8_t instance, const bool on) {
     const auto result = state.power->set(
@@ -194,17 +199,42 @@ void refresh(Shutter& shutter) {
            std::abs(shutter.tilt_target - shutter.tilt) > shutter.motion.minimum_tilt;
 }
 
+/** @brief Whether Blink or a failed stop drives a motor that should stand still.
+ * Not for pulse motors and garage doors, where the next direction follows from the switching so
+ * far.
+ */
+[[nodiscard]] bool motor_driven(const Shutter& shutter) {
+    return !shutter.pulse && state.mode != Mode::garage &&
+           (energized(motor_relay(shutter, 1)) || energized(motor_relay(shutter, -1)));
+}
+
+/** @brief Switches off each relay that drives the motor and notes the time.
+ * @return false when a relay failed, so the motor may still run.
+ */
+[[nodiscard]] bool cut_motor(Shutter& shutter) {
+    bool off = true;
+    for (auto relay = motor_relay(shutter, 1); relay <= motor_relay(shutter, -1); ++relay) {
+        if (!energized(relay))
+            continue;
+        off = switch_relay(relay, false) && off;
+        shutter.stopped = clock();
+    }
+    return off;
+}
+
 /** @brief Switches the motor off, or sends the pulse that stops it.
  * @param pulse False when somebody else already sent that pulse.
  */
 void switch_off(Shutter& shutter, const bool pulse) {
     const auto first = shutter.config.relay;
-    if (!shutter.pulse) {
+    if (!shutter.pulse && state.mode == Mode::garage) {
+        if (relay_on(first))
+            (void)switch_relay(first, false);
+    } else if (!shutter.pulse) {
         // The motor relay goes first, so the direction relay never switches a load.
-        const auto last = first + (state.mode == Mode::garage ? 0U : 1U);
-        for (std::uint8_t relay = first; relay <= last; ++relay)
-            if (relay_on(relay))
-                (void)switch_relay(relay, false);
+        const auto second = static_cast<std::uint8_t>(first + 1U);
+        if (cut_motor(shutter) && uses_direction_relay() && energized(second))
+            (void)switch_relay(second, false);
     } else {
         const auto motor = motor_relay(shutter, shutter.motor);
         if (pulse && shutter.motor != 0)
@@ -370,9 +400,10 @@ void energize(Shutter& shutter) {
         power_up(shutter);
         return;
     }
-    // Both relays of one motor are never on together, whatever Interlock is set to.
+    // Both relays of one motor are never on together, whatever Interlock is set to. Only a pulse
+    // motor can get here with the opposite one on.
     const auto opposite = motor_relay(shutter, static_cast<std::int8_t>(-shutter.direction));
-    if ((relay_on(opposite) || state.power->blinking(opposite)) && !switch_relay(opposite, false)) {
+    if (energized(opposite) && !switch_relay(opposite, false)) {
         cancel(shutter);
         return;
     }
@@ -418,7 +449,8 @@ void step(Shutter& shutter) {
 }
 
 /** @brief Whether somebody switched the motor relay off: FORCE_OFF, or Interlock for a relay
- * outside this driver. Blink on the other relay counts too, because it would reverse the motor.
+ * outside this driver. Blink counts too: on the motor relay it falsifies the position, on the other
+ * one it would reverse the motor.
  */
 [[nodiscard]] bool lost_relay(const Shutter& shutter) {
     if (shutter.pulse)
@@ -427,7 +459,8 @@ void step(Shutter& shutter) {
     const auto other = static_cast<std::uint8_t>(2U * shutter.config.relay + 1U - motor);
     bool on = true;
     return (state.power->state(motor, on) && !on) ||
-           (state.mode != Mode::garage && state.power->blinking(other));
+           (state.mode != Mode::garage &&
+               (state.power->blinking(motor) || state.power->blinking(other)));
 }
 
 /** @brief Whether the pulses of a stepper no longer come back to its counter. */
@@ -445,6 +478,20 @@ void advance(Shutter& shutter) {
             complete(shutter, After::halt);
             return;
         }
+        if (lost_relay(shutter)) {
+            complete(shutter, After::halt);
+            return;
+        }
+    } else if ((shutter.phase == Phase::waiting || shutter.phase == Phase::direction_relay) &&
+               motor_driven(shutter)) {
+        // The motor has to stand still before its direction changes, so the pause starts again.
+        shutter.phase = Phase::waiting;
+        if (!cut_motor(shutter))
+            cancel(shutter);
+        return;
+    } else if (shutter.phase == Phase::direction_relay && !shutter.pulse &&
+               state.power->blinking(static_cast<std::uint8_t>(shutter.config.relay + 1U))) {
+        shutter.phase = Phase::waiting; // Set the direction again.
     }
     switch (shutter.phase) {
     case Phase::idle:
@@ -480,10 +527,6 @@ void advance(Shutter& shutter) {
         }
         return;
     case Phase::running:
-        if (lost_relay(shutter)) {
-            complete(shutter, After::halt);
-            return;
-        }
         if (!time_based()) {
             step(shutter);
             if (shutter.phase != Phase::running)
@@ -729,7 +772,7 @@ void initialize_shutters() {
         // A relay that was on before runs its motor without a move. The motor relay goes first.
         const auto first = shutter.config.relay;
         for (const auto relay : {first, static_cast<std::uint8_t>(first + 1U)}) {
-            if (!relay_on(relay) && !state.power->blinking(relay))
+            if (!energized(relay))
                 continue;
             (void)switch_relay(relay, false);
             shutter.stopped = clock();

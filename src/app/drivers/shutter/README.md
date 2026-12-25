@@ -101,8 +101,10 @@ A move is a state machine that the main loop and its idle slices advance, so no 
 The main loop does not sleep while a motor runs. The position follows the elapsed milliseconds,
 so late work moves the stop, but the position still counts it. Every start waits until
 `ShutterMotorStop` has passed since the last stop. A reversal is a stop and a start. In mode 1
-the relay of the other direction is switched off before a start, whatever `Interlock` says. A
-stepper stops with an error in the log when its counter gets no pulse for two seconds.
+the relay of the other direction is switched off before a start, whatever `Interlock` says.
+`Power<n> Blink` on a relay of the shutter stops a move. A start ends the blink, and waits for
+`ShutterMotorStop` when the blink could drive the motor. Neither applies to pulse motors and garage
+doors. A stepper stops with an error in the log when its counter gets no pulse for two seconds.
 
 Shutter relays always start off, and relays that are on when shutters are set up go off. Settings
 are saved by the commands that change them. Positions are saved `SaveData` seconds after the last
