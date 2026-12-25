@@ -37,11 +37,7 @@ class Rg15 : Serial_Sensor
   end
 
   def fields(sensor)
-    var fields = {}
-    for field : self.FIELDS
-      fields[field] = sensor.COUNT
-    end
-    return fields
+    return {"Active": ["mm", 2], "Event": ["mm", 2], "Total": ["mm", 2], "FlowRate": ["mm/h", 2]}
   end
 
   def command(letter)
@@ -61,11 +57,13 @@ class Rg15 : Serial_Sensor
     return self.line_size(buf, at)
   end
 
-  # "Acc 0.01 mm, EventAcc 2.07 mm, TotalAcc 54.85 mm, RInt 2.89 mmph", or in and iph
+  # "Acc  0.01 mm, EventAcc  2.07 mm, TotalAcc 54.85 mm, RInt  2.89 mmph", or in and iph. The gauge
+  # pads numbers with a space to five characters.
   def frame(buf, at, count)
     import string
     if buf[at] != 0x41 return true end
-    var parts = string.split(buf[at .. at + count - 2].asstring(), ", ")
+    var line = string.replace(buf[at .. at + count - 2].asstring(), "  ", " ")
+    var parts = string.split(line, ", ")
     if parts.size() != 4 return true end
     var read = []
     for i : 0 .. 3
