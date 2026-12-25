@@ -252,7 +252,15 @@ void switch_off(Shutter& shutter, const bool pulse) {
 
 [[nodiscard]] bool pursue(Shutter& shutter);
 
-/** @brief Ends a move whose motor never started. */
+/** @brief Starts the SaveData delay once the last shutter stands still. A position that did not
+ * change is not written again.
+ */
+void rest() {
+    if (!moving())
+        state.save_countdown = state.settings->save_data_seconds();
+}
+
+/** @brief Ends a move whose motor never started; a stop may have come before it. */
 void cancel(Shutter& shutter) {
     if (shutter.phase == Phase::direction_relay)
         switch_off(shutter, false);
@@ -262,6 +270,7 @@ void cancel(Shutter& shutter) {
     shutter.tilt_target = shutter.tilt;
     shutter.tilt_moving = false;
     shutter.report = true;
+    rest();
 }
 
 /** @brief Switches the motor off and settles the position. */
@@ -299,8 +308,7 @@ void complete(Shutter& shutter, const After after, const bool pulse = true) {
     berry_event(shutter, true);
     AddLog(LogLevel::debug, "SHT: Shutter%u stopped at %u%%", number(shutter),
         unsigned(shutter.config.position));
-    if (!moving())
-        state.save_countdown = state.settings->save_data_seconds();
+    rest();
 }
 
 /** @brief Speed at which a ramp ends and the motor may be switched off. */
@@ -524,6 +532,8 @@ void advance(Shutter& shutter) {
         if (shutter.direction != 0) { // Not stopped, but perhaps reversed meanwhile.
             shutter.phase = Phase::waiting;
             energize(shutter);
+        } else {
+            rest();
         }
         return;
     case Phase::running:
@@ -1035,6 +1045,16 @@ bool relay_request(const std::uint8_t instance, const bool on, PowerChangeResult
     }
     if (relay_on(instance) != was_on)
         result = PowerChangeResult::changed;
+    if (state.power->blinking(instance)) {
+        // No start or stop ended the blink, so Power does, as in Tasmota. A motor that blinks as
+        // well goes off first, because its direction may change here.
+        const bool off = shutter.motor != 0 || !motor_driven(shutter) || cut_motor(shutter);
+        if (!off || state.power->set(instance, PowerAction::blink_stop,
+                        PowerOperationSource::shutter) == PowerChangeResult::failed)
+            result = PowerChangeResult::failed;
+        if (instance <= motor_relay(shutter, -1))
+            shutter.stopped = clock(); // The motor may have run until now.
+    }
     return true;
 }
 
