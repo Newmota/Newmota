@@ -252,15 +252,22 @@ void switch_off(Shutter& shutter, const bool pulse) {
 
 [[nodiscard]] bool pursue(Shutter& shutter);
 
-/** @brief Starts the SaveData delay once the last shutter stands still. A position that did not
- * change is not written again.
+/** @brief Reports the end of a move in which the motor ran, and starts the SaveData delay once the
+ * last shutter stands still. A position that did not change is not written again.
  */
-void rest() {
+void rest(Shutter& shutter) {
+    if (shutter.ran) {
+        shutter.ran = false;
+        shutter.arrived = true;
+        berry_event(shutter, true);
+        AddLog(LogLevel::debug, "SHT: Shutter%u stopped at %u%%", number(shutter),
+            unsigned(shutter.config.position));
+    }
     if (!moving())
         state.save_countdown = state.settings->save_data_seconds();
 }
 
-/** @brief Ends a move whose motor never started; a stop may have come before it. */
+/** @brief Ends a move while the motor stands still; it may have run before, as in a reversal. */
 void cancel(Shutter& shutter) {
     if (shutter.phase == Phase::direction_relay)
         switch_off(shutter, false);
@@ -270,7 +277,7 @@ void cancel(Shutter& shutter) {
     shutter.tilt_target = shutter.tilt;
     shutter.tilt_moving = false;
     shutter.report = true;
-    rest();
+    rest(shutter);
 }
 
 /** @brief Switches the motor off and settles the position. */
@@ -304,11 +311,8 @@ void complete(Shutter& shutter, const After after, const bool pulse = true) {
     shutter.target = shutter.real;
     shutter.tilt_target = shutter.tilt;
     shutter.tilt_moving = false;
-    shutter.arrived = shutter.report = true;
-    berry_event(shutter, true);
-    AddLog(LogLevel::debug, "SHT: Shutter%u stopped at %u%%", number(shutter),
-        unsigned(shutter.config.position));
-    rest();
+    shutter.report = true;
+    rest(shutter);
 }
 
 /** @brief Speed at which a ramp ends and the motor may be switched off. */
@@ -349,6 +353,7 @@ void run(Shutter& shutter) {
     shutter.started = shutter.phase_at = clock();
     shutter.motor = shutter.direction;
     shutter.phase = Phase::running;
+    shutter.ran = true;
     berry_event(shutter, false);
     AddLog(LogLevel::debug, "SHT: Shutter%u %s from %u%% to %u%%", number(shutter),
         shutter.motor > 0 ? "opens" : "closes",
@@ -533,7 +538,7 @@ void advance(Shutter& shutter) {
             shutter.phase = Phase::waiting;
             energize(shutter);
         } else {
-            rest();
+            rest(shutter);
         }
         return;
     case Phase::running:

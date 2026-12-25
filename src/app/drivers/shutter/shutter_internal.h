@@ -88,6 +88,7 @@ struct Shutter final {
     bool pulse{};        /**< PulseTime is set: a pulse starts and a pulse stops the motor. */
     bool tilt_moving{};  /**< The move only turns the slats. */
     bool restart{};      /**< Go on to the target after the stop. */
+    bool ran{};          /**< The motor ran and the end of the move is not reported yet. */
     bool report{};       /**< Position JSON is to be published. */
     bool arrived{};      /**< stat/SHUTTER<n> is to be published. */
     bool both_buttons{}; /**< Two buttons of this shutter were pressed together. */
