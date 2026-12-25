@@ -35,13 +35,14 @@ Newmota carries these small integration changes:
   `be_oslib` and `be_strlib`) are taken from the later Tasmota commit
   `48b2cb947ac614ed36953576e1cde49f8cdda748`. Its `tojson()` support in
   `json.dump()` is a new feature and not included.
-- the compiler gets five fixes that Tasmota lacks, in the C and Python versions of
+- the compiler gets six fixes that Tasmota lacks, in the C and Python versions of
   `be_code`, `be_parser` and `be_decoder`: `code_move()` redirects the
   result of the previous instruction only when it is in a temporary register, not
   in a local variable; jump targets are tracked per function instead of per
   block; `:=` and the end of a statement release all temporary registers; the
   integer literal -131072, which `LDINT` cannot encode, becomes a constant;
-  `package_suffix()` keeps the key of a nested index in a reserved register.
+  `package_suffix()` keeps the key of a nested index in a reserved register;
+  `a && b = 1` and `a || b := 1` are syntax errors instead of an endless loop.
 
 The C runtime, Python port, configuration, and generators must be updated from
 one recorded Tasmota revision as a unit.

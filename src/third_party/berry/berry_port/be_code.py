@@ -1367,6 +1367,10 @@ if BE_USE_SCRIPT_COMPILER:
         """Assign expr e2 to e1. Returns 0 on success, 1 on incompatible type."""
         from berry_port.be_parser import _copy_expdesc
 
+        # `a && b` with a local variable `b` still looks like `b`, but it is not a valid target
+        if hasjump(e1):
+            return 1
+
         free_e2_flag = (e2.type == ETINDEX or e2.type == ETMEMBER) and \
                        (((e2.v.ss.idx != e1.v.idx) and (e2.v.ss.idx == finfo.freereg - 1)) or
                         ((e2.v.ss.obj != e1.v.idx) and (e2.v.ss.obj == finfo.freereg - 1)))
