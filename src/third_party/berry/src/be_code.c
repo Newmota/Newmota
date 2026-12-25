@@ -81,16 +81,17 @@ static int codeABx(bfuncinfo *finfo, bopcode op, int a, int bx)
 /* Move value from register b to register a */
 /* Check the previous instruction to compact both instruction as one if possible */
 /* If b is a constant, add LDCONST or add MOVE otherwise */
+/* Only a temporary register may lose the value this way: a local variable is still readable after the move */
 /* returns false if the move operation happened, or true if there was a register optimization and `b` should be replaced by `a` */
 static bbool code_move(bfuncinfo *finfo, int a, int b)
 {
-    if (finfo->pc > finfo->binfo->lastjmp) {  /* If not the first instruction of the function */
+    if (finfo->pc > finfo->lastjmp) {  /* If not the first instruction of the function */
         binstruction *i = be_vector_end(&finfo->code);  /* get the last instruction */
         bopcode op = IGET_OP(*i);
         if (op <= OP_LDNIL) { /* binop or unop */
             /* remove redundant MOVE instruction */
             int x = IGET_RA(*i), y = IGET_RKB(*i), z = IGET_RKC(*i);
-            if (b == x && (a == y || (op < OP_NEG && a == z))) {
+            if (b == x && b >= be_list_count(finfo->local) && (a == y || (op < OP_NEG && a == z))) {
                 *i = (*i & ~IRA_MASK) | ISET_RA(a);
                 return btrue;
             }
@@ -175,11 +176,11 @@ static int get_jump(bfuncinfo *finfo, int pc)
 static void patchlistaux(bfuncinfo *finfo, int list, int vtarget, int dtarget)
 {
     /* mark the last destination point of a jump to avoid false register optimization */
-    if (vtarget > finfo->binfo->lastjmp) {
-        finfo->binfo->lastjmp = vtarget;
+    if (vtarget > finfo->lastjmp) {
+        finfo->lastjmp = vtarget;
     }
-    if (dtarget > finfo->binfo->lastjmp) {
-        finfo->binfo->lastjmp = dtarget;
+    if (dtarget > finfo->lastjmp) {
+        finfo->lastjmp = dtarget;
     }
     while (list != NO_JUMP) {
         int next = get_jump(finfo, list);
@@ -509,6 +510,11 @@ static int exp2reg(bfuncinfo *finfo, bexpdesc *e, int dst)
         pct = code_bool(finfo, reg, 1, 0);
         patchlistaux(finfo, e->f, finfo->pc, pcf);
         patchlistaux(finfo, e->t, finfo->pc, pct);
+        /* the LDBOOL pair wrote the value to `reg`; record that in `e`, so that
+         * callers which re-read the descriptor instead of using the return
+         * value do not pick up the register of the last operand */
+        e->type = ETREG;
+        e->v.idx = reg;
         e->t = NO_JUMP;
         e->f = NO_JUMP;
         e->not = 0;
@@ -559,7 +565,7 @@ static void binaryexp(bfuncinfo *finfo, bopcode op, bexpdesc *e1, bexpdesc *e2, 
     e1->v.idx = dst; /* update register as output */
 }
 
-void be_code_prebinop(bfuncinfo *finfo, int op, bexpdesc *e)
+void be_code_prebinop(bfuncinfo *finfo, int op, bexpdesc *e, int dst)
 {
     switch (op) {
     case OptAnd:
@@ -569,7 +575,7 @@ void be_code_prebinop(bfuncinfo *finfo, int op, bexpdesc *e)
         be_code_jumpbool(finfo, e, btrue);
         break;
     default:
-        exp2anyreg(finfo, e);
+        exp2reg(finfo, e, dst);
         break;
     }
 }
@@ -754,17 +760,25 @@ int be_code_setvar(bfuncinfo *finfo, bexpdesc *e1, bexpdesc *e2, bbool keep_reg)
     case ETMEMBER: /* store to member R(A).RK(B) <- RK(C) */
     case ETINDEX: /* store to member R(A)[RK(B)] <- RK(C) */
         setsfxvar(finfo, (e1->type == ETMEMBER) ? OP_SETMBR : OP_SETIDX, e1, src);
-        if (keep_reg && e2->type == ETREG && e1->v.ss.obj >= be_list_count(finfo->local)) {
-            /* special case of walrus assignemnt when we need to recreate an ETREG */
-            code_move(finfo, e1->v.ss.obj, src);    /* move from ETREG to MEMBER instance*/
-            free_expreg(finfo, e2); /* free source (checks only ETREG) */
-            e2->v.idx = e1->v.ss.obj; /* update to new register */
-        }
         break;
     default:
         return 1;
     }
     return 0;
+}
+
+/* Keep only the value of `e`, and release all registers from `base` up */
+/* a temporary value moves down to `base`, any other value does not need a register */
+void be_code_keepvalue(bfuncinfo *finfo, bexpdesc *e, int base)
+{
+    finfo->freereg = (bbyte)base;
+    if (e->type == ETREG) {
+        if (e->v.idx != base) {
+            code_move(finfo, base, e->v.idx);
+            e->v.idx = base;
+        }
+        be_code_allocregs(finfo, 1);
+    }
 }
 
 /* Get the expdesc as a register */
@@ -878,8 +892,27 @@ void be_code_ret(bfuncinfo *finfo, bexpdesc *e)
 /* Both expdesc are materialized in kregs */
 static void package_suffix(bfuncinfo *finfo, bexpdesc *c, bexpdesc *k)
 {
-    c->v.ss.obj = exp2anyreg(finfo, c);
-    int key = exp2anyreg(finfo, k);
+    int key;
+    if (hasjump(k) || k->type == ETINDEX || k->type == ETMEMBER) {
+        /* Materialize the key before the object in two cases:
+         * - The key still carries open short-circuit jumps. Loading the object
+         *   first would place that load between those jumps, where it is
+         *   skipped whenever the short circuit is taken.
+         * - The key is itself an index or member expression that is not
+         *   materialized yet, as in `a[b[i+1]]` or `a[o.(n)]`. Loading the
+         *   object first puts it in a register above the key's own object and
+         *   index, and suffix_destreg() then releases it together with them
+         *   although it is still in use; an assignment then leaves freereg
+         *   below the number of active locals.
+         * Materializing the object first is what 2785c08 changed in order to
+         * save a register in `self.a[128]`, so keep that order for every
+         * other key. */
+        key = exp2anyreg(finfo, k);
+        c->v.ss.obj = exp2anyreg(finfo, c);
+    } else {
+        c->v.ss.obj = exp2anyreg(finfo, c);
+        key = exp2anyreg(finfo, k);
+    }
     c->v.ss.tt = c->type;
     c->v.ss.idx = key;
 }

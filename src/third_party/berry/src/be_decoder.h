@@ -44,7 +44,7 @@
 #define IAx_MASK                INS_MASK(0, IAx_BITS)
 #define IBx_MASK                INS_MASK(0, IBx_BITS)
 #define IsBx_MAX                cast_int(IBx_MASK >> 1)
-#define IsBx_MIN                cast_int(-IsBx_MAX - 1)
+#define IsBx_MIN                cast_int(-IsBx_MAX)
 
 /* mask for K/R values */
 #define KR_MASK                 ((1 << (IRKB_BITS-1)) - 1)

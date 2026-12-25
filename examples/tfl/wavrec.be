@@ -29,10 +29,10 @@ class WavRec
     log(f"WAV: {seconds} s to {name}, {mic['rate']} Hz, {mic['bits']} bit")
   end
 
-  def header(rate, channels, bits, size)
+  def header(rate, channels, bits, length)
     var frame = channels * bits / 8
     var h = bytes().fromstring("RIFF")
-    h.add(size + 36, 4)           # bytes after this field
+    h.add(length + 36, 4)         # bytes after this field
     h += bytes().fromstring("WAVEfmt ")
     h.add(16, 4)                  # bytes of the format, up to "data"
     h.add(1, 2)                   # PCM
@@ -42,7 +42,7 @@ class WavRec
     h.add(frame, 2)               # bytes per sample of all channels
     h.add(bits, 2)
     h += bytes().fromstring("data")
-    h.add(size, 4)
+    h.add(length, 4)
     return h
   end
 

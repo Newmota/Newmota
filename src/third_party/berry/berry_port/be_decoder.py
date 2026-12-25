@@ -62,7 +62,7 @@ def INS_MASK(pos, bits):
 # #define IAx_MASK   INS_MASK(0, IAx_BITS)
 # #define IBx_MASK   INS_MASK(0, IBx_BITS)
 # #define IsBx_MAX   cast_int(IBx_MASK >> 1)
-# #define IsBx_MIN   cast_int(-IsBx_MAX - 1)
+# #define IsBx_MIN   cast_int(-IsBx_MAX)
 IOP_MASK  = INS_MASK(IOP_POS, IOP_BITS)
 IRA_MASK  = INS_MASK(IRA_POS, IRA_BITS)
 IRKB_MASK = INS_MASK(IRKB_POS, IRKB_BITS)
@@ -70,7 +70,7 @@ IRKC_MASK = INS_MASK(IRKC_POS, IRKC_BITS)
 IAx_MASK  = INS_MASK(0, IAx_BITS)
 IBx_MASK  = INS_MASK(0, IBx_BITS)
 IsBx_MAX  = IBx_MASK >> 1   # 131071
-IsBx_MIN  = -IsBx_MAX - 1   # -131072
+IsBx_MIN  = -IsBx_MAX       # -131071
 
 # #define KR_MASK  ((1 << (IRKB_BITS-1)) - 1)
 KR_MASK = (1 << (IRKB_BITS - 1)) - 1  # 0xFF

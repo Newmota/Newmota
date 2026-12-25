@@ -74,7 +74,5 @@ new one, with `ads1115.be`, `pms5003.be` and `max31855.be` as models:
   the other wide reads of `I2C_Driver` raise.
 - A model with other constants is a small subclass that overrides the static ones (`Pms3003`).
 - A tick method returns nothing, because `true` keeps the event from the drivers after it.
-- Berry miscompiles `a[b[i]] = (x + 1) - 2`: compute the value first, then assign it. It also gives
-  `a` a wrong value in `var a = (x + 1) * (y + 2)` when `var b = a` is the next statement.
 - The header names the source of the protocol, every constant without one, and whether the driver
   ran on hardware.

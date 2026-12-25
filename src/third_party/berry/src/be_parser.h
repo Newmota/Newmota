@@ -54,10 +54,12 @@ typedef struct bblockinfo {
     bbyte type;       /* block type mask */
     bbyte hasupval;   /* has upvalue mark */
     bbyte sideeffect; /* did the last expr/statement had a side effect */
-    int lastjmp;      /* pc for the last jump, prevents false register optimizations */ 
     int breaklist;    /* break list */
     int beginpc;      /* begin pc */
     int continuelist; /* continue list */
+#if BE_DEBUG_VAR_INFO
+    int nvarinfo;     /* number of variable debug entries before this block */
+#endif
 } bblockinfo;
 
 typedef struct bfuncinfo {
@@ -77,6 +79,7 @@ typedef struct bfuncinfo {
     bvector varvec;
 #endif
     int pc; /* program count */
+    int lastjmp; /* last pc that a jump can reach, prevents false register optimizations */
     bbyte freereg; /* first free register */
     bbyte flags; /* some flages */
 } bfuncinfo;

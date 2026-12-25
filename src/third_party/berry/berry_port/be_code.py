@@ -224,16 +224,17 @@ if BE_USE_SCRIPT_COMPILER:
     # /* Move value from register b to register a */
     # /* Check the previous instruction to compact both instruction as one if possible */
     # /* If b is a constant, add LDCONST or add MOVE otherwise */
+    # /* Only a temporary register may lose the value this way: a local variable is still readable after the move */
     # /* returns false if the move operation happened, or true if there was a register
     #    optimization and `b` should be replaced by `a` */
     # static bbool code_move(bfuncinfo *finfo, int a, int b)
     # {
-    #     if (finfo->pc > finfo->binfo->lastjmp) {
+    #     if (finfo->pc > finfo->lastjmp) {
     #         binstruction *i = be_vector_end(&finfo->code);
     #         bopcode op = IGET_OP(*i);
     #         if (op <= OP_LDNIL) { /* binop or unop */
     #             int x = IGET_RA(*i), y = IGET_RKB(*i), z = IGET_RKC(*i);
-    #             if (b == x && (a == y || (op < OP_NEG && a == z))) {
+    #             if (b == x && b >= be_list_count(finfo->local) && (a == y || (op < OP_NEG && a == z))) {
     #                 *i = (*i & ~IRA_MASK) | ISET_RA(a);
     #                 return btrue;
     #             }
@@ -253,7 +254,7 @@ if BE_USE_SCRIPT_COMPILER:
     # }
     def code_move(finfo, a, b):
         """Move value from register b to register a with peephole optimization."""
-        if finfo.pc > finfo.binfo.lastjmp:
+        if finfo.pc > finfo.lastjmp:
             i_val = be_vector_end(finfo.code)
             if i_val is not None:
                 op = IGET_OP(i_val)
@@ -261,7 +262,8 @@ if BE_USE_SCRIPT_COMPILER:
                     x = IGET_RA(i_val)
                     y = IGET_RKB(i_val)
                     z = IGET_RKC(i_val)
-                    if b == x and (a == y or (op < OP_NEG and a == z)):
+                    if b == x and b >= be_list_count(finfo.local) and \
+                            (a == y or (op < OP_NEG and a == z)):
                         new_val = (i_val & ~IRA_MASK) | ISET_RA(a)
                         new_val = new_val & 0xFFFFFFFF
                         finfo.code.data[finfo.code.end] = new_val
@@ -385,11 +387,11 @@ if BE_USE_SCRIPT_COMPILER:
 
     # static void patchlistaux(bfuncinfo *finfo, int list, int vtarget, int dtarget)
     # {
-    #     if (vtarget > finfo->binfo->lastjmp) {
-    #         finfo->binfo->lastjmp = vtarget;
+    #     if (vtarget > finfo->lastjmp) {
+    #         finfo->lastjmp = vtarget;
     #     }
-    #     if (dtarget > finfo->binfo->lastjmp) {
-    #         finfo->binfo->lastjmp = dtarget;
+    #     if (dtarget > finfo->lastjmp) {
+    #         finfo->lastjmp = dtarget;
     #     }
     #     while (list != NO_JUMP) {
     #         int next = get_jump(finfo, list);
@@ -403,10 +405,10 @@ if BE_USE_SCRIPT_COMPILER:
     # }
     def patchlistaux(finfo, list_, vtarget, dtarget):
         """Patch a jump list with value target and default target."""
-        if vtarget > finfo.binfo.lastjmp:
-            finfo.binfo.lastjmp = vtarget
-        if dtarget > finfo.binfo.lastjmp:
-            finfo.binfo.lastjmp = dtarget
+        if vtarget > finfo.lastjmp:
+            finfo.lastjmp = vtarget
+        if dtarget > finfo.lastjmp:
+            finfo.lastjmp = dtarget
         while list_ != NO_JUMP:
             next_ = get_jump(finfo, list_)
             if isjumpbool(finfo, list_):
@@ -935,6 +937,11 @@ if BE_USE_SCRIPT_COMPILER:
     #         pct = code_bool(finfo, reg, 1, 0);
     #         patchlistaux(finfo, e->f, finfo->pc, pcf);
     #         patchlistaux(finfo, e->t, finfo->pc, pct);
+    #         /* the LDBOOL pair wrote the value to `reg`; record that in `e`, so that
+    #          * callers which re-read the descriptor instead of using the return
+    #          * value do not pick up the register of the last operand */
+    #         e->type = ETREG;
+    #         e->v.idx = reg;
     #         e->t = NO_JUMP;
     #         e->f = NO_JUMP;
     #         e->not = 0;
@@ -957,6 +964,11 @@ if BE_USE_SCRIPT_COMPILER:
             pct = codeABC(finfo, OP_LDBOOL, reg, 1, 0)
             patchlistaux(finfo, e.f, finfo.pc, pcf)
             patchlistaux(finfo, e.t, finfo.pc, pct)
+            # the LDBOOL pair wrote the value to `reg`; record that in `e`, so that
+            # callers which re-read the descriptor instead of using the return
+            # value do not pick up the register of the last operand
+            e.type = ETREG
+            e.v.idx = reg
             e.t = NO_JUMP
             e.f = NO_JUMP
             e.not_ = 0
@@ -1044,7 +1056,7 @@ if BE_USE_SCRIPT_COMPILER:
     # be_code_prebinop — pre-process binary operator
     # ========================================================================
 
-    # void be_code_prebinop(bfuncinfo *finfo, int op, bexpdesc *e)
+    # void be_code_prebinop(bfuncinfo *finfo, int op, bexpdesc *e, int dst)
     # {
     #     switch (op) {
     #     case OptAnd:
@@ -1054,18 +1066,18 @@ if BE_USE_SCRIPT_COMPILER:
     #         be_code_jumpbool(finfo, e, btrue);
     #         break;
     #     default:
-    #         exp2anyreg(finfo, e);
+    #         exp2reg(finfo, e, dst);
     #         break;
     #     }
     # }
-    def be_code_prebinop(finfo, op, e):
+    def be_code_prebinop(finfo, op, e, dst):
         """Pre-process binary operator (short-circuit for && and ||)."""
         if op == OptAnd:
             be_code_jumpbool(finfo, e, bfalse)
         elif op == OptOr:
             be_code_jumpbool(finfo, e, btrue)
         else:
-            exp2anyreg(finfo, e)
+            exp2reg(finfo, e, dst)
 
     # ========================================================================
     # be_code_binop — Apply binary operator
@@ -1345,11 +1357,6 @@ if BE_USE_SCRIPT_COMPILER:
     #         break;
     #     case ETMEMBER: case ETINDEX:
     #         setsfxvar(finfo, OP_SETMBR if e1->type == ETMEMBER else OP_SETIDX, e1, src);
-    #         if (keep_reg && e2->type == ETREG && e1->v.ss.obj >= be_list_count(finfo->local)) {
-    #             code_move(finfo, e1->v.ss.obj, src);
-    #             free_expreg(finfo, e2);
-    #             e2->v.idx = e1->v.ss.obj;
-    #         }
     #         break;
     #     default:
     #         return 1;
@@ -1389,13 +1396,35 @@ if BE_USE_SCRIPT_COMPILER:
             setsupvar(finfo, OP_SETUPV, e1, src)
         elif t == ETMEMBER or t == ETINDEX:
             setsfxvar(finfo, OP_SETMBR if t == ETMEMBER else OP_SETIDX, e1, src)
-            if keep_reg and e2.type == ETREG and e1.v.ss.obj >= be_list_count(finfo.local):
-                code_move(finfo, e1.v.ss.obj, src)
-                free_expreg(finfo, e2)
-                e2.v.idx = e1.v.ss.obj
         else:
             return 1
         return 0
+
+    # ========================================================================
+    # be_code_keepvalue — Keep only the value of an expression
+    # ========================================================================
+
+    # /* Keep only the value of `e`, and release all registers from `base` up */
+    # /* a temporary value moves down to `base`, any other value does not need a register */
+    # void be_code_keepvalue(bfuncinfo *finfo, bexpdesc *e, int base)
+    # {
+    #     finfo->freereg = (bbyte)base;
+    #     if (e->type == ETREG) {
+    #         if (e->v.idx != base) {
+    #             code_move(finfo, base, e->v.idx);
+    #             e->v.idx = base;
+    #         }
+    #         be_code_allocregs(finfo, 1);
+    #     }
+    # }
+    def be_code_keepvalue(finfo, e, base):
+        """Keep only the value of e, and release all registers from base up."""
+        finfo.freereg = base
+        if e.type == ETREG:
+            if e.v.idx != base:
+                code_move(finfo, base, e.v.idx)
+                e.v.idx = base
+            be_code_allocregs(finfo, 1)
 
     # ========================================================================
     # be_code_nextreg — Get expdesc as a register at top
@@ -1608,15 +1637,51 @@ if BE_USE_SCRIPT_COMPILER:
 
     # static void package_suffix(bfuncinfo *finfo, bexpdesc *c, bexpdesc *k)
     # {
-    #     c->v.ss.obj = exp2anyreg(finfo, c);
-    #     int key = exp2anyreg(finfo, k);
+    #     int key;
+    #     if (hasjump(k) || k->type == ETINDEX || k->type == ETMEMBER) {
+    #         /* Materialize the key before the object in two cases:
+    #          * - The key still carries open short-circuit jumps. Loading the object
+    #          *   first would place that load between those jumps, where it is
+    #          *   skipped whenever the short circuit is taken.
+    #          * - The key is itself an index or member expression that is not
+    #          *   materialized yet, as in `a[b[i+1]]` or `a[o.(n)]`. Loading the
+    #          *   object first puts it in a register above the key's own object and
+    #          *   index, and suffix_destreg() then releases it together with them
+    #          *   although it is still in use; an assignment then leaves freereg
+    #          *   below the number of active locals.
+    #          * Materializing the object first is what 2785c08 changed in order to
+    #          * save a register in `self.a[128]`, so keep that order for every
+    #          * other key. */
+    #         key = exp2anyreg(finfo, k);
+    #         c->v.ss.obj = exp2anyreg(finfo, c);
+    #     } else {
+    #         c->v.ss.obj = exp2anyreg(finfo, c);
+    #         key = exp2anyreg(finfo, k);
+    #     }
     #     c->v.ss.tt = c->type;
     #     c->v.ss.idx = key;
     # }
     def package_suffix(finfo, c, k):
         """Package a suffix object from c with key k."""
-        c.v.ss.obj = exp2anyreg(finfo, c)
-        key = exp2anyreg(finfo, k)
+        if hasjump(k) or k.type == ETINDEX or k.type == ETMEMBER:
+            # Materialize the key before the object in two cases:
+            # - The key still carries open short-circuit jumps. Loading the object
+            #   first would place that load between those jumps, where it is
+            #   skipped whenever the short circuit is taken.
+            # - The key is itself an index or member expression that is not
+            #   materialized yet, as in `a[b[i+1]]` or `a[o.(n)]`. Loading the
+            #   object first puts it in a register above the key's own object and
+            #   index, and suffix_destreg() then releases it together with them
+            #   although it is still in use; an assignment then leaves freereg
+            #   below the number of active locals.
+            # Materializing the object first is what 2785c08 changed in order to
+            # save a register in `self.a[128]`, so keep that order for every
+            # other key.
+            key = exp2anyreg(finfo, k)
+            c.v.ss.obj = exp2anyreg(finfo, c)
+        else:
+            c.v.ss.obj = exp2anyreg(finfo, c)
+            key = exp2anyreg(finfo, k)
         c.v.ss.tt = c.type
         c.v.ss.idx = key
 
