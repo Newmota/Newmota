@@ -154,6 +154,7 @@ ETNGLOBAL = 14
 # #define BLOCK_EXCEPT    2
 BLOCK_LOOP   = 1
 BLOCK_EXCEPT = 2
+BLOCK_CAPTURE = 4
 
 
 # ============================================================================
@@ -1211,6 +1212,9 @@ def mark_upval(finfo, level):
     while binfo.nactlocals > level:
         binfo = binfo.prev
     binfo.hasupval = 1
+    while binfo:
+        binfo.type |= BLOCK_CAPTURE
+        binfo = binfo.prev
 
 
 # static int new_upval(bvm *vm, bfuncinfo *finfo, bstring *name, bexpdesc *var)
@@ -2007,13 +2011,14 @@ def for_leave(parser, jcatch):
     jbrk = finfo.binfo.breaklist
     init_exp(e, ETSTRING, 0)
     e.v.s = parser_newstr(parser, "stop_iteration")
+    captured = finfo.binfo.type & BLOCK_CAPTURE  # an exception skips the CLOSE of the block
     end_block(parser)
     if jbrk != NO_JUMP:
         be_code_exblk(finfo, 1)
         jbrk = be_code_jump(finfo)
-    jcatch_ref = [jcatch]
-    be_code_conjump(finfo, jcatch_ref, finfo.pc)
-    jcatch = jcatch_ref[0]
+    be_code_patchjump(finfo, jcatch)
+    if captured:
+        _lazy_be_code().be_code_closefrom(finfo, finfo.freereg)
     be_code_catch(finfo, be_code_nextreg(finfo, e), 1, 0, None)
     be_code_raise(finfo, None, None)
     jbrk_ref = [jbrk]
@@ -2044,10 +2049,14 @@ def break_block(parser):
     try_depth = 0
     binfo = parser.finfo.binfo
     scan_next_token(parser)  # skip 'break' or 'continue'
+    captured = False
     while binfo and not (binfo.type & BLOCK_LOOP):
+        captured |= binfo.hasupval
         if binfo.type & BLOCK_EXCEPT:
             try_depth += 1
         binfo = binfo.prev
+    if binfo and (captured or binfo.hasupval):  # the jump skips the CLOSE of the blocks
+        _lazy_be_code().be_code_closefrom(parser.finfo, binfo.nactlocals)
     if binfo and try_depth:
         be_code_exblk(parser.finfo, try_depth)
     return binfo
@@ -2435,20 +2444,28 @@ def except_block(parser, jmp_ref, jbrk_ref):
     vcnt = except_var_list(parser, base_ref[0])
     be_code_catch(finfo, base_ref[0], ecnt, vcnt, jmp_ref)
     stmtlist(parser)
-    be_code_conjump(finfo, jbrk_ref, be_code_jump(finfo))
     end_block(parser)
+    be_code_conjump(finfo, jbrk_ref, be_code_jump(finfo))
 
 
 # static void try_stmt(bparser *parser)
 def try_stmt(parser):
     """Parse a try/except statement."""
     scan_next_token(parser)  # skip 'try'
-    jcatch = be_code_exblk(parser.finfo, 0)
-    block(parser, BLOCK_EXCEPT)
+    finfo = parser.finfo
+    scope = bblockinfo()
+    jcatch = be_code_exblk(finfo, 0)
+    begin_block(finfo, scope, BLOCK_EXCEPT)
+    stmtlist(parser)
+    end_block(parser)
     be_code_exblk(parser.finfo, 1)
     jbrk = be_code_jump(parser.finfo)
     jcatch_ref = [jcatch]
     jbrk_ref = [jbrk]
+    if scope.type & BLOCK_CAPTURE:  # an exception skips the CLOSE of the block
+        be_code_patchjump(finfo, jcatch_ref[0])
+        jcatch_ref[0] = NO_JUMP
+        _lazy_be_code().be_code_closefrom(finfo, scope.nactlocals)
     except_block(parser, jcatch_ref, jbrk_ref)
     while next_type(parser) == KeyExcept:
         except_block(parser, jcatch_ref, jbrk_ref)

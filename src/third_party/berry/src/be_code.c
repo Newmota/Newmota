@@ -841,6 +841,12 @@ void be_code_closure(bfuncinfo *finfo, bexpdesc *e, int idx)
     }
 }
 
+/* Close the upvalues of all registers from `base` up */
+void be_code_closefrom(bfuncinfo *finfo, int base)
+{
+    codeABC(finfo, OP_CLOSE, base, 0, 0);
+}
+
 void be_code_close(bfuncinfo *finfo, int isret)
 {
     bblockinfo *binfo = finfo->binfo;

@@ -195,6 +195,8 @@ void end_varinfo(bparser *parser)
 
 #endif
 
+#define BLOCK_CAPTURE 4 /* this scope or a child owns a captured local */
+
 /* Initialize bblockinfo structure */
 static void begin_block(bfuncinfo *finfo, bblockinfo *binfo, int type)
 {
@@ -474,6 +476,9 @@ static void mark_upval(bfuncinfo *finfo, int level)
         binfo = binfo->prev;
     }
     binfo->hasupval = 1;
+    for (; binfo; binfo = binfo->prev) {
+        binfo->type |= BLOCK_CAPTURE;
+    }
 }
 
 static int new_upval(bvm *vm, bfuncinfo *finfo, bstring *name, bexpdesc *var)
@@ -1324,12 +1329,16 @@ static void for_leave(bparser *parser, int jcatch)
     int jbrk = finfo->binfo->breaklist;
     init_exp(&e, ETSTRING, 0);
     e.v.s = parser_newstr(parser, "stop_iteration");
+    int captured = finfo->binfo->type & BLOCK_CAPTURE; /* an exception skips the CLOSE of the block */
     end_block(parser); /* leave except & loop block */
     if (jbrk != NO_JUMP) { /* has `break` statement in iteration block */
         be_code_exblk(finfo, 1);
         jbrk = be_code_jump(finfo);
     }
-    be_code_conjump(finfo, &jcatch, finfo->pc);
+    be_code_patchjump(finfo, jcatch);
+    if (captured) {
+        be_code_closefrom(finfo, finfo->freereg);
+    }
     be_code_catch(finfo, be_code_nextreg(finfo, &e), 1, 0, NULL);
     be_code_raise(finfo, NULL, NULL);
     be_code_conjump(finfo, &jbrk, finfo->pc);
@@ -1368,13 +1377,18 @@ static bblockinfo* break_block(bparser *parser)
 {
     int try_depth = 0; /* count of exception catch blocks */
     bblockinfo *binfo = parser->finfo->binfo;
+    int captured = 0;
     /* BREAK | CONTINUE */
     scan_next_token(parser); /* skip 'break' or 'continue' */
     while (binfo && !(binfo->type & BLOCK_LOOP)) {
+        captured |= binfo->hasupval;
         if (binfo->type & BLOCK_EXCEPT) {
             ++try_depth; /* leave the exception catch block */
         }
         binfo = binfo->prev;
+    }
+    if (binfo && (captured || binfo->hasupval)) { /* the jump skips the CLOSE of the blocks */
+        be_code_closefrom(parser->finfo, binfo->nactlocals);
     }
     if (binfo && try_depth) { /* exception catch blocks that needs to leave */
         be_code_exblk(parser->finfo, try_depth);
@@ -1773,8 +1787,8 @@ static void except_block(bparser *parser, int *jmp, int *jbrk)
     vcnt = except_var_list(parser, base);
     be_code_catch(finfo, base, ecnt, vcnt, jmp);
     stmtlist(parser);
-    be_code_conjump(finfo, jbrk, be_code_jump(finfo));
     end_block(parser); /* leave catch block */
+    be_code_conjump(finfo, jbrk, be_code_jump(finfo));
 }
 
 static void try_stmt(bparser *parser)
@@ -1782,10 +1796,19 @@ static void try_stmt(bparser *parser)
     int jcatch, jbrk;
     /* 'try' block 'except' except_stmt block 'end' */
     scan_next_token(parser); /* skip 'try' */
-    jcatch = be_code_exblk(parser->finfo, 0);
-    block(parser, BLOCK_EXCEPT);
+    bfuncinfo *finfo = parser->finfo;
+    bblockinfo scope;
+    jcatch = be_code_exblk(finfo, 0);
+    begin_block(finfo, &scope, BLOCK_EXCEPT);
+    stmtlist(parser);
+    end_block(parser);
     be_code_exblk(parser->finfo, 1);
     jbrk = be_code_jump(parser->finfo);
+    if (scope.type & BLOCK_CAPTURE) { /* an exception skips the CLOSE of the block */
+        be_code_patchjump(finfo, jcatch);
+        jcatch = NO_JUMP;
+        be_code_closefrom(finfo, scope.nactlocals);
+    }
     except_block(parser, &jcatch, &jbrk);
     while (next_type(parser) == KeyExcept) {
         except_block(parser, &jcatch, &jbrk);

@@ -1556,6 +1556,10 @@ if BE_USE_SCRIPT_COMPILER:
     #         }
     #     }
     # }
+    def be_code_closefrom(finfo, base):
+        """Close the upvalues of all registers from `base` up."""
+        codeABC(finfo, OP_CLOSE, base, 0, 0)
+
     def be_code_close(finfo, isret):
         """Emit CLOSE instruction for upvalues."""
         binfo = finfo.binfo

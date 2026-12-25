@@ -1092,6 +1092,8 @@ def be_except_block_resume(vm, errorcode=None):
         if be_stack_count(vm.callstack) > frame.depth:
             old_top = vm.top
             cf = be_vector_at(vm.callstack, frame.depth)
+            from berry_port.be_func import be_upvals_close
+            be_upvals_close(vm, cf.func + 1)  # the registers of the abandoned frames get reused
             vm.top = cf.top
             vm.reg = cf.reg
             if frame.depth > 0:

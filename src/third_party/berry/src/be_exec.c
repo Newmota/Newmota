@@ -486,6 +486,7 @@ void be_except_block_resume(bvm *vm)
         if (be_stack_count(&vm->callstack) > frame->depth) {
             bvalue *top = vm->top;
             bcallframe *cf = be_vector_at(&vm->callstack, frame->depth);
+            be_upvals_close(vm, cf->func + 1); /* the registers of the abandoned frames get reused */
             vm->top = cf->top;
             vm->reg = cf->reg;
             vm->cf = frame->depth ? cf - 1 : NULL;

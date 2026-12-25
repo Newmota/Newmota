@@ -29,6 +29,7 @@ int be_code_getmethod(bfuncinfo *finfo, bexpdesc *e);
 void be_code_call(bfuncinfo *finfo, int base, int argc);
 int be_code_proto(bfuncinfo *finfo, bproto *proto);
 void be_code_closure(bfuncinfo *finfo, bexpdesc *e, int idx);
+void be_code_closefrom(bfuncinfo *finfo, int base);
 void be_code_close(bfuncinfo *finfo, int isret);
 void be_code_class(bfuncinfo *finfo, bexpdesc *dst, bclass *c);
 void be_code_ret(bfuncinfo *finfo, bexpdesc *e);
