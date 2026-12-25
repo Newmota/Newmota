@@ -69,5 +69,6 @@ timeout has steps of about 31 us on AmebaD and BK7258.
 | `timeout_error` | `ready_pin` did not reach its level |
 | `io_error` | The SDK reported an error, or the device is closed |
 
-Drivers: [`max31855.be`, `cc1101.be`](../../../../../../berry/drivers/spi/) and
+Drivers: [`max31855.be`, `max31865.be`, `mfrc522.be`, `mcp41u83_spi.be`, `sx127x.be`, `sx126x.be`,
+`cc1101.be`](../../../../../../berry/drivers/spi/) and
 [`max7219.be`](../../../../../../berry/drivers/segment_display/max7219.be).

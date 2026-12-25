@@ -5,7 +5,8 @@
 # Needs serial_driver.be first.
 #
 # A tag, a barcode or a finger is an event, not a value of the sensor module. event() publishes it
-# as Tasmota does and hands it to on_read, which a script may set:
+# as Tasmota does and hands it to on_read, which a script may set. A reader on SPI extends this class
+# too: its init() opens an spi device as `port` and sets `name`.
 #
 # reader.on_read = def (event) print(event["UID"]) end
 
@@ -30,8 +31,8 @@ class Serial_Reader : Serial_Driver
     if on_read != nil on_read(event) end
   end
 
-  # Publishes a map under Prefix<prefix>: 2 is stat, 3 is tele. FullTopic may hold every token but
-  # %id%. Without a connection the message is lost, as in Tasmota.
+  # Publishes a map or a text under Prefix<prefix>: 2 is stat, 3 is tele. FullTopic may hold every
+  # token but %id%. Without a connection the message is lost, as in Tasmota.
   def publish(prefix, last, message)
     import json
     import mqtt
@@ -45,6 +46,7 @@ class Serial_Reader : Serial_Driver
         topic = string.replace(topic, token, newmota.cmd(command, true)[command])
       end
     end
-    mqtt.publish(topic + (topic[-1] == "/" ? "" : "/") + last, json.dump(message))
+    mqtt.publish(topic + (topic[-1] == "/" ? "" : "/") + last,
+      type(message) == "string" ? message : json.dump(message))
   end
 end
