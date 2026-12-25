@@ -9,7 +9,7 @@ uses, not a demo: demos and benchmarks are in [`examples/`](../../examples/).
 | [`camera/`](camera/) | `ov2640.be` (DVP, JPEG), `gc2145.be` (DVP, YUV, for BK7258), `ov5647.be`, `imx219.be`, `ov02c10.be` (CSI); ISP tunings in `isp/` | `USE_WEBCAM` or `USE_CSI_WEBCAM`; see the [camera README](../../src/app/drivers/camera/README.md) |
 | [`i2c/`](i2c/) | `i2c_driver.be`: Tasmota's `I2C_Driver` base class, finds the chip's bus with `newmota.wire_scan`; `ads1115.be` (four analog inputs), on `i2c_driver.be` | `USE_I2C`; `USE_BERRY_SENSOR` and `USE_BERRY_DRIVERS` for the ADS1115 |
 | [`power/`](power/) | `axp202.be` (AXP202 power chip: LDO and DC-DC rails, charging, battery and VBUS readings), on `i2c_driver.be` | `USE_I2C`; a board class sets the rails in `/preinit.be` |
-| [`serial/`](serial/) | `serial_driver.be`: `Serial_Driver` base class, finds whole frames in the bytes a UART device sends; `pms5003.be` (PMS5003, PMS7003 and PMS3003 particle sensors), on `serial_driver.be` | `USE_SERIAL`; `USE_BERRY_SENSOR` and `USE_BERRY_DRIVERS` for the PMS5003 |
+| [`serial/`](serial/) | `serial_driver.be`: `Serial_Driver` base class, finds whole frames in the bytes a UART device sends; `pms5003.be` (PMS5003, PMS7003 and PMS3003 particle sensors), on `serial_driver.be`. On `serial_sensor.be` as well: `sds011.be`, `hpma115.be`, `vindriktning.be` (particles), `mhz19.be`, `senseair.be`, `cm1106.be`, `hc8.be` (CO2), `ld2410.be` (presence radar), `tfmini.be`, `dyp.be`, `hrxl.be` (distance), `rg15.be` (rain). On `serial_reader.be` as well: `rdm6300.be`, `pn532.be` (tags), `gm861.be` (barcodes), `as608.be` (fingerprints) | `USE_SERIAL`; `USE_BERRY_DRIVERS` with `USE_BERRY_SENSOR` for the sensors, with `USE_MQTT` for the readers |
 | [`spi/`](spi/) | `max31855.be` (thermocouple converter), `cc1101.be` (sub-GHz radio as receiver for `RFrecv`) | `USE_BERRY_SPI`; `USE_BERRY_SENSOR` and `USE_BERRY_DRIVERS` for the MAX31855; `USE_RC_SWITCH` for the CC1101; see the [spi module](../../src/app/services/berry/modules/spi/README.md) |
 | [`display/`](display/) | `display_text.be`: Tasmota's `DisplayText` command | `USE_DISPLAY`, `USE_DISPLAY_FONTS`, `USE_DISPLAY_DRAW`, `USE_BERRY_DRIVERS`; see the [display README](../../src/app/drivers/display/README.md) |
 | [`segment_display/`](segment_display/) | `segment_display.be` (shared), `tm1637.be`, `tm1640.be`, `tm1650.be`, `max7219.be`, `max7219_matrix.be` | Free GPIOs, I2C, or for the MAX7219 also an `spi` device; see the [display README](../../src/app/drivers/display/README.md) |
@@ -58,6 +58,12 @@ new one, with `ads1115.be`, `pms5003.be` and `max31855.be` as models:
 - One map in `self.values` holds all fields and goes to `set()` again and again. A value that could
   not be read is `nil`; a device that falls silent sets all of them to `nil`, since the module
   itself keeps a value for an hour.
+- A UART sensor extends `Serial_Sensor`, which keeps the values, drops them after `TIMEOUT` seconds of
+  silence and frees port and sensor; `sds011.be` and `hc8.be` are models.
+- What happens once, a tag, a code or a finger, is an event and not a value. `Serial_Reader` publishes
+  it as Tasmota does and calls `on_read`, which a script sets.
+- What changes a device for good, such as a calibration, is a method or a command and never runs at
+  the start. Commands a driver adds are removed in `deinit()`.
 - An answer is checked before use: a checksum, or a register that differs after a reset of the chip.
   `self.wire.read(addr, reg, size)` gives `nil` when the chip does not answer, while `read16()` and
   the other wide reads of `I2C_Driver` raise.

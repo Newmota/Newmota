@@ -45,6 +45,16 @@ class Serial_Driver
     buf.resize(buf.size() - at)
   end
 
+  # For frame_size() of a device that sends text: size of the line at buf[at] with its CR or LF.
+  # 300 bytes without a line end, more than any device sends, come as a frame without one.
+  def line_size(buf, at)
+    for i : at .. buf.size() - 1
+      if buf[i] == 0x0D || buf[i] == 0x0A return i - at + 1 end
+    end
+    var rest = buf.size() - at
+    return rest < 300 ? rest + 1 : rest
+  end
+
   # Sum of count bytes from buf[at] on, for checksums.
   def sum(buf, at, count)
     var total = 0
