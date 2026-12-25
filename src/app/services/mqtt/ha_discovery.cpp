@@ -15,7 +15,9 @@
  * Entities: relays (switch), shutters (cover), sensor readings (sensor) and the device status
  * (diagnostic sensors, a Restart button). State comes from the STATE and SENSOR topics Newmota
  * already publishes; commands go to the normal command topics. The ids published last are kept in
- * `/.newmota/ha_discovery.txt`, so an entity that disappears is removed even after a restart.
+ * `/.newmota/ha_discovery.txt`, so a relay or shutter that disappears is removed even after a
+ * restart. A sensor entity stays while its reading is missing: a sensor that did not answer, or a
+ * script that did not start, must not cost the user's names in Home Assistant.
  */
 
 #include "services/mqtt/ha_discovery.h"
@@ -46,6 +48,8 @@
 #include <array>
 #include <cstdio>
 #include <cstring>
+#include <memory>
+#include <new>
 
 namespace newmota::ha_discovery {
 namespace {
@@ -84,6 +88,10 @@ struct State final {
     std::uint32_t run_fingerprint{};
     std::size_t cursor{};
     std::uint32_t file_offset{};
+    std::size_t entities{}; ///< Size of the current set when the run started.
+    std::size_t matched{};  ///< Saved ids that are part of it.
+    std::size_t kept{};     ///< Saved sensor ids without a reading.
+    bool removed{};         ///< A saved id was removed.
 };
 
 State state{};
@@ -648,31 +656,6 @@ struct Identity final {
     return found;
 }
 
-/** @brief Writes the ids of the current entity set, or removes the list when it is empty. */
-void save(const PowerService& power, const bool on) {
-    if (!on) {
-        (void)filesystem::remove_if_exists(kFile);
-        return;
-    }
-    (void)filesystem::ensure_directory("/.newmota");
-    filesystem::FileWriter writer{};
-    if (filesystem::open_writer(kFile, writer) != filesystem::MutationResult::succeeded) {
-        AddLog(LogLevel::error, "HAD: cannot save the published entity list");
-        return;
-    }
-    Entity entity{};
-    bool okay = true;
-    for (std::size_t i = 0U; okay && i < kMaximumEntities && entity_at(power, i, entity); ++i) {
-        char line[kIdCapacity + 16];
-        const int size =
-            std::snprintf(line, sizeof(line), "%s/%s\n", entity.platform, entity.id.data());
-        okay = size > 0 && filesystem::write(writer, line, std::size_t(size)) ==
-                               filesystem::MutationResult::succeeded;
-    }
-    if (!filesystem::close(writer) || !okay)
-        AddLog(LogLevel::error, "HAD: saving the published entity list failed");
-}
-
 /** @brief Reports whether `platform/id` is part of the current set. */
 [[nodiscard]] bool current(const PowerService& power, const std::string_view saved) {
     Entity entity{};
@@ -684,6 +667,62 @@ void save(const PowerService& power, const bool on) {
             return true;
     }
     return false;
+}
+
+/** @brief Reports whether a saved id outside the current set stays: a sensor whose reading is
+ *  missing, while the list has room. */
+[[nodiscard]] bool keeps(const std::string_view saved, const std::size_t entities) {
+    constexpr std::string_view kSensorId = "sensor/s_";
+    return saved.substr(0U, kSensorId.size()) == kSensorId && entities < kMaximumEntities;
+}
+
+/** @brief Writes the ids of the current entity set and the kept ones, or removes the list. */
+void save(const PowerService& power, const bool on) {
+    if (!on) {
+        (void)filesystem::remove_if_exists(kFile);
+        return;
+    }
+    if (!state.removed && state.matched == state.entities)
+        return; // The list holds this set already.
+    constexpr std::size_t kListCapacity = kMaximumEntities * (kIdCapacity + 16U);
+    const std::unique_ptr<char[]> list{new (std::nothrow) char[kListCapacity]};
+    std::size_t list_size = 0U;
+    const auto read = list ? filesystem::read_file(kFile, list.get(), kListCapacity, list_size)
+                           : filesystem::ReadResult::failed;
+    if (read != filesystem::ReadResult::succeeded && read != filesystem::ReadResult::not_found) {
+        AddLog(LogLevel::error, "HAD: cannot read the published entity list");
+        return;
+    }
+    (void)filesystem::ensure_directory("/.newmota");
+    filesystem::FileWriter writer{};
+    if (filesystem::open_writer(kFile, writer) != filesystem::MutationResult::succeeded) {
+        AddLog(LogLevel::error, "HAD: cannot save the published entity list");
+        return;
+    }
+    Entity entity{};
+    bool okay = true;
+    std::size_t entities = 0U;
+    for (; okay && entities < kMaximumEntities && entity_at(power, entities, entity); ++entities) {
+        char line[kIdCapacity + 16];
+        const int size =
+            std::snprintf(line, sizeof(line), "%s/%s\n", entity.platform, entity.id.data());
+        okay = size > 0 && filesystem::write(writer, line, std::size_t(size)) ==
+                               filesystem::MutationResult::succeeded;
+    }
+    for (std::string_view rest{list.get(), list_size}; okay && !rest.empty();) {
+        const auto end = rest.find('\n');
+        if (end == std::string_view::npos)
+            break;
+        const auto saved = rest.substr(0U, end);
+        if (!current(power, saved) && keeps(saved, entities)) {
+            ++entities;
+            okay = filesystem::write(writer, rest.data(), end + 1U) ==
+                   filesystem::MutationResult::succeeded;
+        }
+        rest.remove_prefix(end + 1U);
+    }
+    if (!filesystem::close(writer) || !okay)
+        AddLog(LogLevel::error, "HAD: saving the published entity list failed");
 }
 
 void schedule(const std::uint32_t at) {
@@ -725,6 +764,10 @@ void poll(MqttService& mqtt, const Settings& settings, const PowerService& power
         state.run_fingerprint = fingerprint(mqtt, settings, power, model);
         state.cursor = 0U;
         state.file_offset = 0U;
+        state.entities = entity_count(power);
+        state.matched = 0U;
+        state.kept = 0U;
+        state.removed = false;
         state.stage = enabled(settings) ? Stage::publish : Stage::remove;
     }
 
@@ -759,8 +802,17 @@ void poll(MqttService& mqtt, const Settings& settings, const PowerService& power
         }
         const std::string_view saved{line.data()};
         const auto slash = saved.find('/');
-        if (slash == std::string_view::npos || (on && current(power, saved)))
+        if (slash == std::string_view::npos)
             return;
+        if (on && current(power, saved)) {
+            ++state.matched;
+            return;
+        }
+        if (on && keeps(saved, state.entities + state.kept)) {
+            ++state.kept;
+            return;
+        }
+        state.removed = true;
         // An empty retained config removes the entity from Home Assistant.
         if (!build_topic(topic, saved.substr(0U, slash), who.id.data(), saved.substr(slash + 1U)) ||
             !mqtt.queue_publish(topic.data(), {}, true))

@@ -3062,9 +3062,10 @@ function applySensorUpdate(data) {
     if (fields === null || typeof fields !== "object") continue;
     const readings = [];
     for (const [field, value] of Object.entries(fields)) {
-      // A reading in a unit of its own arrives as {v, u} and keeps no history.
+      // A reading in a unit of its own arrives as {v, u}, with h when it keeps a history.
       if (value !== null && typeof value === "object" && typeof value.v === "number") {
-        readings.push({sensor: name, label: field, value: value.v, unit: String(value.u), at});
+        readings.push({sensor: name, label: field, value: value.v, unit: String(value.u),
+          series: value.h ? sensorSeries(name, field) : undefined, at});
         continue;
       }
       // Time and MAC identify the packet; they are not measurements.

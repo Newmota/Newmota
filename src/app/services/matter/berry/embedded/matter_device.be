@@ -137,6 +137,7 @@ class Matter_Device
   var host
   var sessions, handshakes, fabrics
   var endpoints, im
+  var numbers, numbers_changed, next_number   # endpoint numbers by name; the next one without
   var discriminator, passcode, salt, w0, L
   var window, window_deadline
   var failsafe_deadline, pending, pending_root, pending_key, breadcrumb
@@ -201,6 +202,7 @@ class Matter_Device
       root.clusters.push(c(root))
     end
     self.endpoints = [root]
+    self.load_numbers()
     var bridge_class = matter.Bridge
     if type(bridge_class) == 'class'
       self.bridge = bridge_class(self)
@@ -228,11 +230,58 @@ class Matter_Device
     if size(self.endpoints) == 1
       self.add_relay(nil)
     end
+    self.save_numbers()
+  end
+
+  # Sensors come and go, and a controller knows an endpoint by its number only. So a sensor keeps
+  # its number, also while it is missing; the others take the free numbers in their order.
+  def load_numbers()
+    import json
+    var stored = matter.store_load("endpoints")
+    self.numbers = stored != nil ? json.load(stored.asstring()) : nil
+    if !isinstance(self.numbers, map)    self.numbers = {}    end
+    self.next_number = 1
+  end
+
+  def name_of_number(id)
+    for name : self.numbers.keys()
+      if self.numbers[name] == id   return name    end
+    end
+    return nil
+  end
+
+  def endpoint_number(name)
+    var id = name != nil ? self.numbers.find(name) : nil
+    if id != nil    return id   end
+    while self.name_of_number(self.next_number) != nil    self.next_number += 1   end
+    id = self.next_number
+    self.next_number += 1
+    if name != nil
+      self.numbers[name] = id
+      self.numbers_changed = true
+    end
+    return id
+  end
+
+  def save_numbers()
+    import json
+    var numbers = self.numbers
+    self.numbers = nil      # Only needed while the node is built
+    if !self.numbers_changed    return    end
+    var data = bytes().fromstring(json.dump(numbers))
+    if size(data) > 2048    # The limit of a stored record: names without an endpoint give way
+      var used = {}
+      for name : numbers.keys()
+        if self.find_endpoint(numbers[name]) != nil    used[name] = numbers[name]    end
+      end
+      data = bytes().fromstring(json.dump(used))
+    end
+    matter.store_save("endpoints", data)
   end
 
   # An endpoint with the clusters every device type needs
-  def add_endpoint(device_type, revision)
-    var e = matter.Endpoint(size(self.endpoints), [[device_type, revision]])
+  def add_endpoint(device_type, revision, name)
+    var e = matter.Endpoint(self.endpoint_number(name), [[device_type, revision]])
     e.clusters.push(matter.Descriptor(e))
     e.clusters.push(matter.Identify(e))
     self.endpoints.push(e)
@@ -341,25 +390,25 @@ class Matter_Device
   def add_sensors()
     var values = self.sensor_values()
     for v : values
-      self.measurements[v[0]] = self.add_sensor(v[1], v[2])
+      self.measurements[v[0]] = self.add_sensor(v[1], v[2], v[0])
     end
     return size(values) > 0
   end
 
   # Adds one sensor endpoint and returns its measurement cluster
-  def add_sensor(quantity, value)
+  def add_sensor(quantity, value, name)
     var e, m
     if quantity == 'Temperature'
-      e = self.add_endpoint(0x0302, 2)
+      e = self.add_endpoint(0x0302, 2, name)
       m = matter.Measurement(e, 0x0402, 4, -5000, 15000, true)
     elif quantity == 'Humidity'
-      e = self.add_endpoint(0x0307, 2)
+      e = self.add_endpoint(0x0307, 2, name)
       m = matter.Measurement(e, 0x0405, 3, 0, 10000, false)
     elif quantity == 'Pressure'
-      e = self.add_endpoint(0x0305, 2)
+      e = self.add_endpoint(0x0305, 2, name)
       m = matter.Measurement(e, 0x0403, 3, 500, 1500, true)
     else
-      e = self.add_endpoint(0x0106, 3)
+      e = self.add_endpoint(0x0106, 3, name)
       m = matter.Measurement(e, 0x0400, 3, 1, 0xFFFE, false)
     end
     e.clusters.push(m)

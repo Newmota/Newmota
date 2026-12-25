@@ -103,6 +103,9 @@
 #if USE_WEB
 #include "services/web/berry/widget_module.h"
 #endif
+#if USE_BERRY_SENSOR
+#include "services/berry/modules/sensor/sensor_module.h"
+#endif
 
 extern "C" {
 #include "be_vm.h"
@@ -415,6 +418,9 @@ BerryService::~BerryService() {
 #endif
 #if USE_WEB
         remove_widget_module(); // widget content belongs to the scripts of this VM
+#endif
+#if USE_BERRY_SENSOR
+        remove_sensor_module(); // so do the values they published
 #endif
         remove_newmota_module();
 #if USE_BERRY_EXTENSIONS

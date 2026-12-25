@@ -194,6 +194,10 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
     "USE_RX8130": ("Real-time clocks", "RX8130CE RTC (I2C 0x32)."),
     "USE_RX8030": ("Real-time clocks", "Upstream spelling of RX8130CE; selects USE_RX8130."),
     # Sensors
+    "USE_BERRY_SENSOR": (
+        "Sensors",
+        "Berry sensor module: values of a script in SENSOR, Home, discovery and Matter.",
+    ),
     "USE_BH1750": ("Sensors", "BH1750 illuminance sensor (I2C)."),
     "USE_VEML6070": ("Sensors", "VEML6070 UV light sensor (I2C)."),
     "USE_INA219": ("Sensors", "INA219 and ISL28022 voltage, current and power sensors (I2C)."),

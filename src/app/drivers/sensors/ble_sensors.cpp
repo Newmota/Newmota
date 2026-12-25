@@ -1569,7 +1569,7 @@ bool visit_device(
 
 // Constant lifecycle descriptor: no static constructor or linker discovery.
 extern const SensorDriverHooks ble_sensors_driver{
-    reset, initialize, poll, visit_readings, walk_count, visit_device};
+    reset, initialize, poll, visit_readings, walk_count, visit_device, true};
 
 #if USE_TIME
 void ble_sensors_attach_time(const TimeService* time) {

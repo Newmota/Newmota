@@ -313,7 +313,12 @@ class Matter_Bridge
   # Controllers expect the aggregator first, so it takes the first endpoint after the root
   def build_endpoints()
     if size(self.config) == 0   return    end
-    var aggregator = matter.Endpoint(size(self.device.endpoints), [[0x000E, 2]])
+    var holder = self.device.name_of_number(1)    # a sensor from before the bridge moves away
+    if holder != nil
+      self.device.numbers.remove(holder)
+      self.device.numbers_changed = true
+    end
+    var aggregator = matter.Endpoint(self.device.endpoint_number(), [[0x000E, 2]])
     aggregator.clusters.push(matter.Descriptor(aggregator))
     aggregator.clusters.push(matter.Identify(aggregator))
     aggregator.parts = []

@@ -54,6 +54,7 @@ LVGL_INPUTS = tuple(
 )
 CALLBACK_INPUT = ROOT / "src/third_party/berry_mapping/src"
 LVGL_MODULE = ROOT / "src/app/services/berry/modules/lvgl"
+SENSOR_MODULE = ROOT / "src/app/services/berry/modules/sensor"
 LVGL_CONFIG = ROOT / "src/third_party/lv_binding_berry/src/lv_binding_conf.h"
 REQUIRED_OUTPUTS = (
     "be_const_bytes.h",
@@ -106,6 +107,7 @@ def _input_files(context: BuildContext) -> tuple[Path, ...]:
         )
     )
     files.append(SOLIDIFY_DRIVER)
+    files.extend(sorted(SENSOR_MODULE.glob("*.cpp")))
     for sources in SOLIDIFIED_SOURCES.values():
         files.extend(sources)
     files.extend(ROOT / entry for entry in context.environment.solidify)
@@ -288,6 +290,7 @@ def generate_berry(context: BuildContext) -> None:
                 if context.features.enabled("USE_BLE") and not context.features.enabled("USE_LVGL")
                 else []
             ),
+            str(SENSOR_MODULE),
             "-c",
             str(BERRY_CONFIG),
             str(BERRY_NEWMOTA_CONFIG),

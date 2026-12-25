@@ -22,6 +22,7 @@
 
 namespace newmota {
 class CommandOutput;
+struct SensorReading;
 
 class SensorHistory {
   public:
@@ -62,4 +63,6 @@ class SensorHistory {
 
 /** @brief Returns the singleton history owner. */
 SensorHistory& sensor_history();
+/** @brief Tells whether readings of this kind are recorded at all. */
+[[nodiscard]] bool sensor_history_keeps(const SensorReading& reading);
 } // namespace newmota

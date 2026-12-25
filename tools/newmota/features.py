@@ -249,7 +249,7 @@ class SensorSpec:
     output_field: str
     output_fields: tuple[str, ...] = ()
     output_routes: str = "StatusSNS, MQTT SENSOR, GET /api/sensors, GET /api/sensors/readings"
-    remote: bool = False  # Measures elsewhere (radio); excluded from the global temperature.
+    remote: bool = False  # Measures elsewhere (radio, script); not for the global temperature.
 
 
 @dataclass(frozen=True)
@@ -1607,6 +1607,14 @@ OPTIONAL_FEATURES = {
             "Temperature,Humidity,DewPoint",
             output_fields=("Temperature", "Humidity", "DewPoint"),
         ),
+        profiles=STANDARD_PROFILES,
+    ),
+    # Berry's sensor module. Its sensors and BLE devices are left out of a full SENSOR message, so
+    # both follow the drivers that always keep their place.
+    "USE_BERRY_SENSOR": FeatureSpec(
+        ("app/services/berry/modules/sensor/sensor_module.cpp",),
+        sensor=SensorSpec(28, "berry_sensors_driver", "Berry", "set by scripts", remote=True),
+        dependencies=("USE_BERRY",),
         profiles=STANDARD_PROFILES,
     ),
     "USE_BLE_SENSORS": FeatureSpec(

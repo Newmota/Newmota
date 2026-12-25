@@ -67,6 +67,8 @@ firmware uploads until its asynchronous download finishes. Existing browser uplo
   `{"step":<seconds>,"values":[...]}`, oldest first with `null` for gaps; the panel fetches one
   series at a time, each at most once a minute, and draws it under the measurement's row;
   footer fields fetch no history. The `series` id is a hash of sensor name and field.
+  A reading whose unit the page cannot tell from the field name arrives as `{"v":<value>,"u":"<unit>"}`,
+  with `"h":1` when it has a history.
   `/api/widgets/updates/<since>` answers what changed in the Berry widgets after revision
   `since`: every widget in display order with its markup and data revisions, the data changed
   since then (`"more":true` when not all of it fits), the revision to ask from next and a

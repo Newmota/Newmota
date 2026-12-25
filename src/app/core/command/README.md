@@ -381,10 +381,11 @@ MQTT integration (and openHAB or Domoticz) then finds the device without further
 - Messages go out 2–5 seconds after each MQTT connect and again within about two seconds when
   something they depend on changes: `DeviceName`, the topics, `SetOption19`, the state texts,
   the relays or the set of sensor readings. They are paced through the MQTT queue.
-- The published entity ids are kept in `/.newmota/ha_discovery.txt`. An entity that is gone
-  (a sensor removed, fewer relays) gets an empty retained message, which removes it from Home
-  Assistant together with its user settings. `SetOption19 1` removes every entity this way;
-  `SetOption19 0`, the default, publishes them again.
+- The published entity ids are kept in `/.newmota/ha_discovery.txt`, written only when they change.
+  An entity that is gone (fewer relays) gets an empty retained message, which removes it from Home
+  Assistant together with its user settings. A sensor entity stays while its reading is missing,
+  because the sensor may come back; for one that is gone for good, use `SetOption19 1`, which
+  removes every entity, and then `SetOption19 0`, the default, which publishes the current ones.
 - `SetOption104` (no retain) also drops the retain flag of discovery messages, so Home Assistant
   then only sees them while it is running.
 

@@ -17,6 +17,7 @@
 #include "services/temperature/global_temperature.h"
 #endif
 #include "drivers/sensors/sensor_service.h"
+#include "drivers/sensors/sensor_history.h"
 #include "core/command/command.h"
 #include "core/message/message.h"
 #include "newmota/log.h"
@@ -62,8 +63,14 @@ void mark_dirty(const std::uint64_t bit) {
         dirty |= bit;
 }
 
+/** @brief The driver's devices are left out of a full message one by one. */
 [[nodiscard]] bool has_device_walk(const SensorDriverDescriptor& driver) {
-    return driver.remote && driver.hooks->device_count && driver.hooks->visit_device;
+    return driver.hooks->device_count && driver.hooks->visit_device;
+}
+
+/** @brief The driver's registry slots own the low dashboard bits. */
+[[nodiscard]] bool has_device_slots(const SensorDriverDescriptor& driver) {
+    return driver.hooks->dashboard_slots;
 }
 } // namespace
 
@@ -127,13 +134,17 @@ void SensorService::mark_device_dirty(const std::size_t slot) {
         mark_dirty(std::uint64_t{1} << slot);
 }
 
+void SensorService::sensor_removed() {
+    reset_viewers();
+}
+
 /** @brief Refreshes selected driver samples on the cooperative scheduler. */
 void SensorService::poll(std::uint32_t now) {
     for (std::size_t index = 0; index < drivers.size(); ++index) {
         const auto& driver = drivers[index];
         if (settings_.enabled(driver.id)) {
             driver.hooks->poll(now);
-            if (!has_device_walk(driver)) {
+            if (!has_device_slots(driver)) {
                 // A driver with no device slots uses one change bit, including remote stations.
                 struct Digest {
                     std::uint32_t hash{2166136261U};
@@ -480,6 +491,8 @@ bool write_field(void* opaque, const SensorReading& reading) {
            number(c.output, value, precision) &&
            (!own_unit || (c.output.write(",\"u\":") &&
                              c.output.json_string(reading_unit(reading, c.settings)) &&
+                             (!reading.own_unit_history || !sensor_history_keeps(reading) ||
+                                 c.output.write(",\"h\":1")) &&
                              c.output.write("}"))) &&
            (!reading.members || (c.output.write(",") && c.output.write(reading.members)));
 }
@@ -542,7 +555,7 @@ bool SensorService::write_fields(
     }
     if (omitted != omitted_logged) {
         if (omitted != 0)
-            AddLog(LogLevel::info, "SNS: %u devices left out, message limit %u", unsigned(omitted),
+            AddLog(LogLevel::info, "SNS: %u sensors left out, message limit %u", unsigned(omitted),
                 unsigned(CanonicalMessage::kPayloadCapacity));
         omitted_logged = omitted;
     }
@@ -583,7 +596,7 @@ bool SensorService::write_updates(std::size_t viewer, const bool everything, Com
             dirty &= ~bit;
             return true;
         };
-        if (has_device_walk(driver)) {
+        if (has_device_slots(driver)) {
             const auto count =
                 std::min<std::size_t>(driver.hooks->device_count(true), kLocalDriverBit);
             if (everything)

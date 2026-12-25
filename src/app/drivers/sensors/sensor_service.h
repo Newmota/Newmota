@@ -94,6 +94,8 @@ struct SensorReading {
     // The dashboard gets this reading's unit (empty for an index) instead of its unit table's
     // entry for the field name, which means something else (SGP4x TVOC, a VOC index).
     bool own_unit{};
+    // With own_unit: the dashboard still draws the 24-hour history of a quantity that keeps one.
+    bool own_unit_history{};
     // Preformatted JSON value that StatusSNS and MQTT SENSOR carry instead of the number; the
     // dashboard leaves this reading out. Lives for the call.
     const char* object{};
@@ -119,10 +121,13 @@ struct SensorDriverHooks {
     void (*poll)(std::uint32_t);
     // Emit each device's fields contiguously; names/fields live through the visitor call.
     bool (*visit_readings)(SensorReadingVisitor, void*);
-    // Optional, for a remote driver with many devices. With `every` false these walk the devices
-    // shown in StatusSNS and MQTT; with it true, every registry slot for the dashboard.
+    // Optional, for a driver whose devices are left out of StatusSNS and MQTT one by one when the
+    // message is full. With `every` false these walk the devices shown there; with it true, every
+    // registry slot for the dashboard.
     std::size_t (*device_count)(bool every){};
     bool (*visit_device)(std::size_t index, bool every, SensorReadingVisitor, void*){};
+    // The driver marks its registry slots with mark_device_dirty(); one driver at most.
+    bool dashboard_slots{};
 };
 
 struct SensorDriverDescriptor {
@@ -131,7 +136,7 @@ struct SensorDriverDescriptor {
     const char* output_field;
     const char* output_routes;
     const SensorDriverHooks* hooks;
-    bool remote; ///< Measures somewhere else (radio); never feeds the global temperature.
+    bool remote; ///< Measures somewhere else (radio, script); never feeds the global temperature.
 };
 
 class SensorService {
@@ -162,8 +167,8 @@ class SensorService {
         SensorReadingVisitor visitor, void* context, bool local_only = false) const;
 
     /** @brief Writes valid retained sensor fields without outer braces.
-     * @param reserved Bytes the caller still appends to the same bounded message. Remote devices
-     *        that would not fit are left out, the first of them ending the list.
+     * @param reserved Bytes the caller still appends to the same bounded message. Devices of
+     *        drivers with visit_device that would not fit are left out, the first ending the list.
      * @param temperature_unit Set when the fields end with TempUnit.
      */
     [[nodiscard]] bool write_fields(
@@ -174,6 +179,8 @@ class SensorService {
     [[nodiscard]] std::uint32_t change_revision() const;
     /** @brief Marks one remote device as changed for every dashboard viewer. */
     void mark_device_dirty(std::size_t slot);
+    /** @brief Makes every dashboard viewer fetch the whole sensor set, after a sensor is gone. */
+    void sensor_removed();
     /** @brief Writes the changed sensors of one viewer as StatusSNS members, without outer braces.
      * @param viewer Web session index; the mask stays with it between calls.
      * @param everything Marks every sensor first, for a page that draws all of them.

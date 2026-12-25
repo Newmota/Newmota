@@ -466,7 +466,7 @@ Besides those, readings carry battery and soil moisture in percent, conductivity
 weight in kg, impedance in ohm, signal strength in dBm, the age of the last observation in
 seconds, 0/1 states, voltage in V, current in A, power in W, energy in kWh, carbon dioxide in
 ppm, volatile organic compounds and particulates in µg/m³, distance in m, counts and the UV
-index. A driver measuring elsewhere, such as a radio sensor, is marked
+index. A driver measuring elsewhere, such as a radio sensor or a script, is marked
 `remote` in its feature metadata; its temperatures never feed the global temperature.
 
 ### Berry drivers and commands
@@ -595,6 +595,9 @@ end
 newmota.add_driver(Thermostat())
 ```
 
+The other way round, the [`sensor` module](services/berry/modules/sensor/README.md) adds the values
+of a script to that document, the Home page, Home Assistant and Matter.
+
 ### Berry extensions
 
 With `USE_BERRY_EXTENSIONS`, on in Standard and Extended builds, an extension is one file in the
@@ -652,7 +655,7 @@ Author contract. All scripts share one Berry VM, so a stop is only as clean as t
   needs `persist.("<id>_settings")`.
 - `unload()` removes everything the extension added: commands (`newmota.remove_cmd`), timers
   and crons by ID (`newmota.remove_timer`, `newmota.remove_cron`), so every timer and cron
-  needs an ID; widgets, MQTT subscriptions and BLE callbacks. It closes ports, sockets and files,
+  needs an ID; widgets, sensors (`remove()`), MQTT subscriptions and BLE callbacks. It closes ports, sockets and files,
   releases LED strips and undefines its other globals. It must not raise; an error is logged and
   the stop completes.
 - Newmota removes only the driver and the class global. What `unload()` leaves, or everything
@@ -732,7 +735,7 @@ measurement fields, output routes, and enabled state; for example, `SensorDriver
 `SensorDriver IAQ`, `SensorDriver SCD40`,
 `SensorDriver SEN5X`, `SensorDriver SGP4X`, `SensorDriver SEN6X`, `SensorDriver HIH`, `SensorDriver DHT12`,
 `SensorDriver VEML6070`, `SensorDriver INA219`, `SensorDriver LM75AD`, `SensorDriver DS18x20`,
-`SensorDriver DHT`, `SensorDriver COUNTER`, `SensorDriver ANALOG`, or `SensorDriver ENERGY`, which
+`SensorDriver DHT`, `SensorDriver COUNTER`, `SensorDriver ANALOG`, `SensorDriver Berry`, or `SensorDriver ENERGY`, which
 is the energy meter's Home card. Append `0` to disable a
 driver or `1` to enable and probe again. Changes are saved before they take effect.
 Disabled drivers clear current samples and perform no probing or polling, including after
@@ -741,7 +744,8 @@ also frees the [ADC](drivers/adc/README.md), for example for the ULP coprocessor
 To add a sensor, register its source, never-reused ID, display name, output fields and route
 surfaces in `tools/newmota/features.py`; the generator composes the service table from that
 metadata. Each driver supplies `reset`, `initialize`, `poll` and `visit_readings` hooks, so
-the shared service does not need a per-driver edit. A driver with events (a button, a motion edge)
+the shared service does not need a per-driver edit. A driver that also supplies `device_count` and
+`visit_device` has its devices left out one by one when the SENSOR message is full. A driver with events (a button, a motion edge)
 calls `sensor_service().publish_event()` with numeric readings and preformatted JSON members;
 the service formats the readings like StatusSNS and publishes `{"<device>":{...}}` on
 `tele/<topic>/SENSOR`. It returns false when MQTT cannot take the message, so the driver may

@@ -75,6 +75,12 @@ SensorHistory& sensor_history() {
     return history;
 }
 
+bool sensor_history_keeps(const SensorReading& reading) {
+    const auto quantity = static_cast<std::size_t>(reading.quantity);
+    return !reading.no_history && quantity < sizeof(kStep) / sizeof(kStep[0]) &&
+           kStep[quantity] != 0;
+}
+
 bool SensorHistory::initialize(bool exact) {
     if (values_ != nullptr)
         return slots_ != 24;
@@ -178,11 +184,10 @@ void SensorHistory::poll(std::uint32_t now) {
     last_sample_ = now;
     (void)sensor_service().visit_readings(
         [](void* context, const SensorReading& reading) {
-            const auto quantity = static_cast<std::uint8_t>(reading.quantity);
-            if (!reading.no_history && quantity < sizeof(kStep) / sizeof(kStep[0]) &&
-                kStep[quantity] != 0)
+            if (sensor_history_keeps(reading))
                 static_cast<SensorHistory*>(context)->record(
-                    sensor_series_key(reading.sensor, reading.field), quantity, reading.value);
+                    sensor_series_key(reading.sensor, reading.field),
+                    static_cast<std::uint8_t>(reading.quantity), reading.value);
             return true;
         },
         this);

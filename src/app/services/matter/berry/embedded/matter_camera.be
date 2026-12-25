@@ -37,7 +37,7 @@ class Matter_CameraStreams : Matter_Cluster
     except ..
       return
     end
-    var e = device.add_endpoint(0x0142, 1)
+    var e = device.add_endpoint(0x0142, 1, "camera")    # sensors found later follow it
     var streams = matter.CameraStreams(e)
     e.clusters.push(streams)
     e.clusters.push(matter.CameraPTZ(e, streams))
