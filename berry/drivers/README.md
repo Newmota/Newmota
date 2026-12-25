@@ -7,7 +7,7 @@ uses, not a demo: demos and benchmarks are in [`examples/`](../../examples/).
 |---|---|---|
 | [`audio/`](audio/) | `es8311.be` (DAC and microphone ADC, amplifier enable pin), `es7210.be` (four-microphone ADC), `es8388.be` (stereo codec), `es8156.be` (stereo DAC), `es7243e.be` (stereo microphone ADC), `pcm5122.be` (stereo DAC, soft-mute pin), `tas58xx.be` (TAS5805M and TAS5825M Class-D amplifiers, power-down pin) | `USE_I2C`, `USE_I2S`; `USE_BERRY_GPIO` for the ES8311, PCM5122 and TAS58xx; see the [audio README](../../src/app/drivers/audio/README.md) |
 | [`camera/`](camera/) | `ov2640.be` (DVP, JPEG), `gc2145.be` (DVP, YUV, for BK7258), `ov5647.be`, `imx219.be`, `ov02c10.be` (CSI); ISP tunings in `isp/` | `USE_WEBCAM` or `USE_CSI_WEBCAM`; see the [camera README](../../src/app/drivers/camera/README.md) |
-| [`i2c/`](i2c/) | `i2c_driver.be`: Tasmota's `I2C_Driver` base class, finds the chip's bus with `newmota.wire_scan`; `ads1115.be` (four analog inputs), on `i2c_driver.be`. On `i2c_sensor.be` as well: `hdc1080.be`, `hdc2010.be`, `am2320.be`, `hyt.be`, `ens210.be`, `mcp9808.be` (climate), `spl06.be` (SPL06-007 and HP303B), `qmp6988.be`, `ms5837.be` (pressure), `tsl2561.be`, `tsl2591.be`, `veml7700.be`, `max44009.be`, `veml6075.be`, `si1145.be` (light and UV), `ina226.be`, `ina3221.be`, `max17043.be` (voltage, current, battery), `ap33772s.be` (USB PD sink), `pmsa003i.be` (and HM330X), `sps30.be` (particulates), `stcc4.be`, `t67xx.be`, `ens16x.be` (CO2, air quality), `mlx90614.be` (infrared thermometer), `gdk101.be` (gamma radiation), `chirp.be`, `seesaw.be` (soil moisture, encoder), `hmc5883l.be` (and QMC5883L), `mpu6050.be` (and MPU6886, MPU9250), `vl53lxx.be` (VL53L0X and VL53L1X distance). On `i2c_event.be` too: `mpr121.be` (touch), `apds9960.be`, `paj7620.be` (gestures) | `USE_I2C`; `USE_BERRY_SENSOR` and `USE_BERRY_DRIVERS` for all but `i2c_driver.be` |
+| [`i2c/`](i2c/) | `i2c_driver.be`: Tasmota's `I2C_Driver` base class, finds the chip's bus with `newmota.wire_scan`; `ads1115.be` (four analog inputs), on `i2c_driver.be`. On `i2c_sensor.be` as well: `hdc1080.be`, `hdc2010.be`, `am2320.be`, `hyt.be`, `ens210.be`, `mcp9808.be` (climate), `spl06.be` (SPL06-007 and HP303B), `qmp6988.be`, `ms5837.be` (pressure), `tsl2561.be`, `tsl2591.be`, `veml7700.be`, `max44009.be`, `veml6075.be`, `si1145.be` (light and UV), `ina226.be`, `ina3221.be`, `max17043.be` (voltage, current, battery), `ap33772s.be` (USB PD sink), `pmsa003i.be` (and HM330X), `sps30.be` (particulates), `stcc4.be`, `t67xx.be`, `ens16x.be` (CO2, air quality), `mlx90614.be` (infrared thermometer), `gdk101.be` (gamma radiation), `chirp.be`, `seesaw.be` (soil moisture, encoder), `hmc5883l.be` (and QMC5883L), `mpu6050.be` (and MPU6886, MPU9250), `vl53lxx.be` (VL53L0X and VL53L1X distance). On `i2c_event.be` too: `mpr121.be` (touch), `apds9960.be`, `paj7620.be` (gestures). On `i2c_command.be`: `pca9685.be` (16 PWM channels, servos), `pca9632.be` (4 PWM channels for LEDs), `ds3502.be` (potentiometer), `fm24cxx.be` (FRAM) | `USE_I2C`; `USE_BERRY_SENSOR` and `USE_BERRY_DRIVERS` for the sensors, `USE_BERRY_DRIVERS` for the PCA9685 and PCA9632 |
 | [`power/`](power/) | `axp202.be` (AXP202 power chip: LDO and DC-DC rails, charging, battery and VBUS readings), on `i2c_driver.be` | `USE_I2C`; a board class sets the rails in `/preinit.be` |
 | [`serial/`](serial/) | `serial_driver.be`: `Serial_Driver` base class, finds whole frames in the bytes a UART device sends; `pms5003.be` (PMS5003, PMS7003 and PMS3003 particle sensors), on `serial_driver.be`. On `serial_sensor.be` as well: `sds011.be`, `hpma115.be`, `vindriktning.be` (particles), `mhz19.be`, `senseair.be`, `cm1106.be`, `hc8.be` (CO2), `ld24xx.be` (presence radars LD2401, LD2402, LD2410, LD2411, LD2412 and LD2420, vehicle radar LD2451), `tfmini.be`, `dyp.be`, `hrxl.be` (distance), `rg15.be` (rain). On `serial_reader.be` as well: `rdm6300.be`, `pn532.be` (tags), `gm861.be` (barcodes), `as608.be` (fingerprints) | `USE_SERIAL`; `USE_BERRY_DRIVERS` with `USE_BERRY_SENSOR` for the sensors, with `USE_MQTT` for the readers |
 | [`spi/`](spi/) | `max31855.be` (thermocouple converter), `cc1101.be` (sub-GHz radio as receiver for `RFrecv`) | `USE_BERRY_SPI`; `USE_BERRY_SENSOR` and `USE_BERRY_DRIVERS` for the MAX31855; `USE_RC_SWITCH` for the CC1101; see the [spi module](../../src/app/services/berry/modules/spi/README.md) |
@@ -81,3 +81,19 @@ new one, with `ads1115.be`, `pms5003.be` and `max31855.be` as models:
 - A tick method returns nothing, because `true` keeps the event from the drivers after it.
 - The header names the source of the protocol, every constant without one, and whether the driver
   ran on hardware.
+
+### Output drivers
+
+A chip with outputs or a memory extends `I2C_Command` and answers Tasmota's commands for it. It has no
+readings, so it registers no sensor. The rules above apply; in addition:
+
+- The start leaves the outputs of a running chip as they are and writes only what is not yet as it has
+  to be. A chip that was reset gets its settings back, but its outputs stay off; `on_reset` lets a
+  script decide.
+- A command answers `Failed` when a write did not reach the chip.
+- `deinit()` leaves the outputs alone. `I2C_Command` removes the commands with the last chip and numbers
+  several chips; no driver needs its own `deinit()`.
+- When the VM ends, Berry also calls `deinit()` for the part of each base class alone, where the
+  statics of the subclass are missing. An error there ends in `abort()`. This matters only for host
+  tests: on a device the VM is not ended while drivers are loaded.
+- The header says what the outputs do at power-on, start, restart, `deinit()` and a power loss of the chip.
