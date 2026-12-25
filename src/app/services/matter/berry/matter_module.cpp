@@ -435,6 +435,30 @@ int SensorRevision(bvm* const vm) {
     be_return(vm);
 }
 
+/** @brief matter.own_unit(sensor, field) is true when a script gave the reading a unit of its own.
+ */
+int OwnUnit(bvm* const vm) {
+    bool own = false;
+#if USE_BERRY_SENSOR
+    struct Wanted {
+        const char* sensor;
+        const char* field;
+    } wanted{be_tostring(vm, 1), be_tostring(vm, 2)};
+
+    // The visitor stops, and returns false, at the reading.
+    own = !sensor_service().visit_readings(
+        [](void* const context, const SensorReading& reading) {
+            const auto& wanted = *static_cast<const Wanted*>(context);
+            return reading.quantity != SensorQuantity::other || !reading.own_unit ||
+                   std::strcmp(reading.sensor, wanted.sensor) != 0 ||
+                   std::strcmp(reading.field, wanted.field) != 0;
+        },
+        &wanted);
+#endif
+    be_pushbool(vm, own);
+    be_return(vm);
+}
+
 int SessionsDirty(bvm* vm) {
     be_pushint(vm, static_cast<bint>(matter::stack_take_dirty_fabrics()));
     be_return(vm);
@@ -901,6 +925,7 @@ be_native_module_attr_table(matter){
     be_native_module_function("session_import", newmota::SessionImport),
     be_native_module_function("output_revision", newmota::OutputRevision),
     be_native_module_function("sensor_revision", newmota::SensorRevision),
+    be_native_module_function("own_unit", newmota::OwnUnit),
 #if USE_MATTER_ENERGY
     be_native_module_function("energy", newmota::Energy),
 #endif

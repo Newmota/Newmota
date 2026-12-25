@@ -45,13 +45,16 @@ class SensorHistory {
         std::uint32_t last_bucket; // Bucket of the latest sample, to retire unused series.
         std::int32_t sum;          // Current bucket: sum (values) or maximum (presence).
         std::uint16_t count;
-        std::uint8_t quantity;
-        bool used;
+        std::uint16_t quantity : 6;
+        std::uint16_t scale : 3; // For a unit of its own: a step is 10^scale milli-units.
+        std::uint16_t used : 1;
     };
 
-    [[nodiscard]] Series* find(std::uint32_t key, std::uint8_t quantity);
+    [[nodiscard]] static std::int32_t step(const Series& series);
+    [[nodiscard]] Series* find(const SensorReading& reading);
     void close_bucket(std::uint32_t bucket);
-    void record(std::uint32_t key, std::uint8_t quantity, std::int32_t value);
+    void coarsen(Series& series);
+    void record(const SensorReading& reading);
 
     Series series_[kSeries]{};
     std::int16_t* values_{}; // kSeries rows of slots_ values; INT16_MIN marks no data.

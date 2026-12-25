@@ -669,13 +669,14 @@ bool SensorService::write_readings(CommandOutput& output) const {
     return output.write("]}");
 }
 
-bool SensorService::write_value(
-    CommandOutput& output, SensorQuantity quantity, std::int32_t value) const {
+bool SensorService::write_value(CommandOutput& output, SensorQuantity quantity, std::int32_t value,
+    const std::uint8_t decimals) const {
     if (quantity == SensorQuantity::dew_point)
         return false;
     std::int64_t projected = 0;
     unsigned precision = 0;
-    const SensorReading reading{"", "", quantity, value};
+    SensorReading reading{"", "", quantity, value};
+    reading.decimals = decimals;
     return project_reading(reading, presentation_, 0, 0, false, false, projected, precision) &&
            number(output, projected, precision);
 }

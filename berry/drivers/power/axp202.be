@@ -28,9 +28,14 @@ class AXP202 : I2C_Driver
     super(self).init("AXP202", addr != nil ? addr : 0x35)
   end
 
+  # raw times factor; nil, as every reading below, when the chip does not answer.
+  static def scaled(raw, factor)
+    return raw != nil ? raw * factor : nil
+  end
+
   # True when a battery is connected.
   def battery_present()
-    return (self.read8(0x01) & 0x20) != 0
+    return self.read_bit(0x01, 5)
   end
 
   # Register 0x00: input power status.
@@ -45,37 +50,40 @@ class AXP202 : I2C_Driver
 
   # Chip temperature in °C.
   def get_temp()
-    return self.read12(0x5E) * 0.1 - 144.7
+    var raw = self.read12(0x5E)
+    return raw != nil ? raw * 0.1 - 144.7 : nil
   end
 
   # Battery power in mW.
   def get_bat_power()
-    return self.read24(0x70) * 0.0011
+    return self.scaled(self.read24(0x70), 0.0011)
   end
 
   # Battery voltage in V.
   def get_bat_voltage()
-    return self.read12(0x78) * 0.0011
+    return self.scaled(self.read12(0x78), 0.0011)
   end
   # Battery current in mA, positive while charging.
   def get_bat_current()
-    return (self.read12(0x7A) - self.read13(0x7C)) * 0.5
+    var charge = self.read12(0x7A)
+    var discharge = self.read13(0x7C)
+    return charge != nil && discharge != nil ? (charge - discharge) * 0.5 : nil
   end
   # Battery charge current in mA.
   def get_bat_charge_current()
-    return self.read12(0x7A) * 0.5
+    return self.scaled(self.read12(0x7A), 0.5)
   end
   # IPSOUT (system supply) voltage in V.
   def get_aps_voltage()
-    return self.read12(0x7E) * 0.0014
+    return self.scaled(self.read12(0x7E), 0.0014)
   end
   # VBUS voltage in V.
   def get_vbus_voltage()
-    return self.read12(0x5A) * 0.0017
+    return self.scaled(self.read12(0x5A), 0.0017)
   end
   # VBUS current in mA.
   def get_vbus_current()
-    return self.read12(0x5C) * 0.375
+    return self.scaled(self.read12(0x5C), 0.375)
   end
 
   # Sets an LDO output in mV: LDO2 1800..3300 in 100 mV steps, LDO3 700..3500 in 25 mV steps,

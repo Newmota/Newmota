@@ -10,6 +10,9 @@
 # (newmota.wire_scan); `wire` stays nil when none does. name may be a function that gets the
 # instance and returns the model name, or nil when the device is not the expected one. A third
 # argument, Tasmota's I2CDriver index, is accepted and ignored: Newmota has no such switch.
+#
+# Every read returns nil when the chip does not answer; Tasmota's reads of 12 bits and more, read_bit()
+# and write_bit() raise then.
 
 #@ solidify:I2C_Driver
 #@ requires:USE_I2C
@@ -45,15 +48,13 @@ class I2C_Driver
     return self.write16(reg, ((val & 0xFF) << 8) | ((val & 0xFF00) >> 8))
   end
 
-  # Sets (state true) or clears one bit 0..7 of a register.
+  # Sets (state true) or clears one bit 0..7 of a register; writes nothing when it cannot be read.
   def write_bit(reg, bit, state)
     if bit < 0 || bit > 7 return end
     var mask = 1 << bit
-    if state
-      self.write8(reg, self.read8(reg) | mask)
-    else
-      self.write8(reg, self.read8(reg) & (0xFF - mask))
-    end
+    var value = self.read8(reg)
+    if value == nil return end
+    self.write8(reg, state ? value | mask : value & (0xFF - mask))
   end
 
   # Reads an 8-bit register.
@@ -63,42 +64,39 @@ class I2C_Driver
   # Reads 12 bits: reg holds the high 8, the next register the low 4; its upper bits must read 0.
   def read12(reg)
     var buf = self.wire.read_bytes(self.addr, reg, 2)
-    return (buf[0] << 4) + buf[1]
+    return buf != nil ? (buf[0] << 4) + buf[1] : nil
   end
   # Reads 13 bits: reg holds the high 8, the next register the low 5; its upper bits must read 0.
   def read13(reg)
     var buf = self.wire.read_bytes(self.addr, reg, 2)
-    return (buf[0] << 5) + buf[1]
+    return buf != nil ? (buf[0] << 5) + buf[1] : nil
   end
   # Reads 14 bits: reg holds the high 8, the next register the low 6; its upper bits must read 0.
   def read14(reg)
     var buf = self.wire.read_bytes(self.addr, reg, 2)
-    return (buf[0] << 6) + buf[1]
+    return buf != nil ? (buf[0] << 6) + buf[1] : nil
   end
   # Reads 16 bits, high byte first.
   def read16(reg)
-    var buf = self.wire.read_bytes(self.addr, reg, 2)
-    return (buf[0] << 8) + buf[1]
+    return self.wire.read(self.addr, reg, 2)
   end
   # Reads 16 bits, low byte first.
   def read16LE(reg)
-    var buf = self.wire.read_bytes(self.addr, reg, 2)
-    return (buf[1] << 8) + buf[0]
+    return self.wire.read(self.addr, reg, -2)
   end
   # Reads 24 bits, high byte first.
   def read24(reg)
-    var buf = self.wire.read_bytes(self.addr, reg, 3)
-    return (buf[0] << 16) + (buf[1] << 8) + buf[2]
+    return self.wire.read(self.addr, reg, 3)
   end
   # Reads 32 bits, high byte first.
   def read32(reg)
-    var buf = self.wire.read_bytes(self.addr, reg, 4)
-    return (buf[0] << 24) + (buf[1] << 16) + (buf[2] << 8) + buf[3]
+    return self.wire.read(self.addr, reg, 4)
   end
 
   # Reads one bit 0..7 of a register.
   def read_bit(reg, bit)
     if bit < 0 || bit > 7 return end
-    return bool(self.read8(reg) & (1 << bit))
+    var value = self.read8(reg)
+    return value != nil ? bool(value & (1 << bit)) : nil
   end
 end

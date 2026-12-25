@@ -42,16 +42,20 @@ using newmota::SensorReadingVisitor;
 constexpr std::size_t kMaximumSensors = 8;
 constexpr std::size_t kMaximumFields = 32;
 constexpr std::int32_t kExpiry = 60 * 60 * 1000; ///< As for BLE sensors.
+constexpr const char* kAddUsage = "sensor.add(name, {field: quantity or [unit, decimals]})";
+constexpr const char* kNameLimit = "sensor names and units have at most 31 bytes";
 
 struct Field {
     char name[newmota::kSensorNameCapacity];
     std::int32_t value; ///< Milli-units.
     std::uint32_t at;
     SensorQuantity quantity;
-    bool valid;
+    std::uint8_t valid : 1;
+    std::uint8_t decimals : 2; ///< For an own unit.
+    std::uint16_t unit;        ///< Position of an own unit's text in the sensor's block, or 0.
 };
 
-/** @brief One sensor; its fields follow it in the same block. */
+/** @brief One sensor; its fields and then the texts of own units follow it in the same block. */
 struct Sensor {
     Sensor* next;
     bint id;
@@ -74,8 +78,7 @@ void reset() {
             sensor->fields()[i].valid = false;
 }
 
-void initialize(std::uint32_t, const newmota::Hardware*) {
-}
+void initialize(std::uint32_t, const newmota::Hardware*) {}
 
 void poll(const std::uint32_t now) {
     // Signed, because a script may have set a value after the caller took `now`.
@@ -91,6 +94,10 @@ bool visit_sensor(Sensor& sensor, const SensorReadingVisitor visitor, void* cons
         if (!field.valid)
             continue;
         SensorReading reading{sensor.name, field.name, field.quantity, field.value};
+        if (field.unit != 0) {
+            reading.unit = reinterpret_cast<const char*>(&sensor) + field.unit;
+            reading.decimals = field.decimals;
+        }
         // The script chooses the field names, so the page cannot know their units.
         reading.own_unit = true;
         reading.own_unit_history = true;
@@ -162,6 +169,38 @@ Sensor** owner(bvm* const vm) {
     return link;
 }
 
+/** @brief What a field measures: a quantity, or `other` with its own unit and decimals. */
+struct Description {
+    SensorQuantity quantity;
+    std::uint8_t decimals;
+    const char* unit; ///< Text of the script's string, or nullptr.
+};
+
+/** @brief Reads the quantity or `[unit, decimals]` at -1; raises when it is neither. */
+Description description(bvm* const vm) {
+    if (be_isint(vm, -1) && be_toint(vm, -1) >= 0 &&
+        be_toint(vm, -1) <= static_cast<bint>(SensorQuantity::other))
+        return {static_cast<SensorQuantity>(be_toint(vm, -1)), 0, nullptr};
+    if (!be_islistinstance(vm, -1))
+        be_raise(vm, "type_error", kAddUsage);
+    be_getmember(vm, -1, ".p");
+    const int list = be_absindex(vm, -1);
+    be_pushint(vm, 0);
+    be_getindex(vm, list);
+    be_pushint(vm, 1);
+    be_getindex(vm, list);
+    if (!be_isstring(vm, -3) || !be_isint(vm, -1))
+        be_raise(vm, "type_error", kAddUsage);
+    if (be_toint(vm, -1) < 0 || be_toint(vm, -1) > 3)
+        be_raise(vm, "value_error", "a sensor value has 0 to 3 decimals");
+    if (be_strlen(vm, -3) >= static_cast<int>(newmota::kSensorNameCapacity))
+        be_raise(vm, "value_error", kNameLimit);
+    const Description result{
+        SensorQuantity::other, static_cast<std::uint8_t>(be_toint(vm, -1)), be_tostring(vm, -3)};
+    be_pop(vm, 5);
+    return result;
+}
+
 /** @brief Stores the number at -1 in milli-units; nil, NaN and infinity make the field invalid. */
 void store(bvm* const vm, Field& field, const std::uint32_t now) {
     field.valid = !be_isnil(vm, -1);
@@ -216,22 +255,25 @@ int Remove(bvm* const vm) {
 
 namespace {
 
-/** @brief `add(name, {field: quantity, ...})`: returns the handle of a new sensor. */
+/** @brief `add(name, {field: quantity or [unit, decimals], ...})`: returns the handle of a new
+ *  sensor. */
 int Add(bvm* const vm) {
     if (be_top(vm) != 2 || !be_isstring(vm, 1) || !be_ismapinstance(vm, 2))
-        be_raise(vm, "type_error", "sensor.add(name, {field: quantity})");
+        be_raise(vm, "type_error", kAddUsage);
     // Everything that can raise comes first, so that no block is lost.
     std::size_t count = 0;
+    std::size_t texts = 0;
     each_entry(vm, 2, [&] {
-        if (!be_isstring(vm, -2) || !be_isint(vm, -1) || be_toint(vm, -1) < 0 ||
-            be_toint(vm, -1) > static_cast<bint>(SensorQuantity::other))
-            be_raise(vm, "type_error", "sensor.add(name, {field: quantity})");
+        if (!be_isstring(vm, -2))
+            be_raise(vm, "type_error", kAddUsage);
         if (be_strlen(vm, -2) >= static_cast<int>(sizeof(Field::name)))
-            be_raise(vm, "value_error", "sensor names have at most 31 bytes");
+            be_raise(vm, "value_error", kNameLimit);
+        if (const char* const unit = description(vm).unit)
+            texts += std::strlen(unit) + 1;
         ++count;
     });
     if (be_strlen(vm, 1) >= static_cast<int>(sizeof(Sensor::name)))
-        be_raise(vm, "value_error", "sensor names have at most 31 bytes");
+        be_raise(vm, "value_error", kNameLimit);
     const char* const name = be_tostring(vm, 1);
     if (name_used(name))
         be_raise(vm, "value_error", "a sensor with this name exists");
@@ -247,8 +289,8 @@ int Add(bvm* const vm) {
     be_setmember(vm, -2, ".p");
     be_pop(vm, 1);
 
-    auto* const sensor =
-        static_cast<Sensor*>(std::malloc(sizeof(Sensor) + count * sizeof(Field)));
+    std::size_t text = sizeof(Sensor) + count * sizeof(Field);
+    auto* const sensor = static_cast<Sensor*>(std::malloc(text + texts));
     if (sensor == nullptr)
         be_raise(vm, "memory_error", "sensor allocation failed");
     *sensor = {nullptr, ++last_id, 0, {}};
@@ -257,7 +299,14 @@ int Add(bvm* const vm) {
         auto& field = sensor->fields()[sensor->count++];
         field = {};
         std::strcpy(field.name, be_tostring(vm, -2));
-        field.quantity = static_cast<SensorQuantity>(be_toint(vm, -1));
+        const auto what = description(vm);
+        field.quantity = what.quantity;
+        if (what.unit != nullptr) {
+            field.decimals = what.decimals;
+            field.unit = static_cast<std::uint16_t>(text);
+            std::strcpy(reinterpret_cast<char*>(sensor) + text, what.unit);
+            text += std::strlen(what.unit) + 1;
+        }
     });
     *end = sensor;
     be_return(vm);

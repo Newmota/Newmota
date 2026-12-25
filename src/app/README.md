@@ -478,8 +478,10 @@ up the method name on every driver, in registration order, as Tasmota does: a cl
 any member that holds a function, also one assigned after `add_driver()`. It calls the function
 as `f(obj, cmd, idx, payload, raw)` with `raw` nil; `cmd` and `payload` are empty strings except
 for `audio` and the payloads of `rf_received` and `ir_received`. Berry ignores unused arguments. Adding a driver twice does nothing. The global `Driver` class is
-Tasmota's: an instance with one variable per hook, so `d = Driver()`, `d.every_second = def
-(self) ... end` and `newmota.add_driver(d)` work in any order.
+Tasmota's without `web_sensor` and `json_append`, which
+[`sensor.add()`](services/berry/modules/sensor/README.md) replaces: an instance with one variable
+per hook, so `d = Driver()`, `d.every_second = def (self) ... end` and `newmota.add_driver(d)` work
+in any order.
 
 | Method | When | `idx` |
 | --- | --- | --- |

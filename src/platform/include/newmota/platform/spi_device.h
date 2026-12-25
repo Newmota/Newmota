@@ -9,7 +9,8 @@
   (at your option) any later version.
 */
 /** @file spi_device.h
- * @brief A device with its own chip select on an SPI bus that displays, SD cards and Ethernet share.
+ * @brief A device with its own chip select on an SPI bus that displays, SD cards and Ethernet
+ * share.
  *
  * ESP-IDF attaches the device to the host of `esp-idf/spi_host.h`; the other families use
  * `spi_controller.h`. The caller owns the chip select pin: it claims it, drives it high before the
@@ -30,11 +31,11 @@ struct Config final {
     std::uint8_t bus{};
     int clock{-1}, mosi{-1}, miso{-1}; ///< SDK pins, or -1.
     PinId cs{};
-    std::uint32_t hz{};   ///< Upper clock; the nearest rate that does not exceed it is used.
-    std::uint8_t mode{};  ///< SPI mode 0 to 3.
+    std::uint32_t hz{};  ///< Upper clock; the nearest rate that does not exceed it is used.
+    std::uint8_t mode{}; ///< SPI mode 0 to 3.
     bool lsb_first{};
-    PinId ready{};        ///< Input to wait for after CS goes low; invalid for none.
-    bool ready_high{};    ///< Level that means ready.
+    PinId ready{};     ///< Input to wait for after CS goes low; invalid for none.
+    bool ready_high{}; ///< Level that means ready.
     std::uint32_t ready_timeout_us{};
 };
 

@@ -2,8 +2,9 @@
 # Source pin: cced3d1d9396c1d0b3eeb77d86c1fdcb9cca9748.
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Solidified as the global Driver class: an instance whose hook variables a script fills in,
-# before or after newmota.add_driver(). Tasmota's variables are kept, including the web ones
-# Newmota does not call, so assigning them still works; Newmota's other hooks are added.
+# before or after newmota.add_driver(). Tasmota's variables are kept, including the web_add_* ones
+# Newmota does not call, so assigning them still works, but without web_sensor and json_append:
+# sensor.add() publishes values. Newmota's other hooks are added.
 
 #@ solidify:Driver
 
@@ -17,8 +18,6 @@ class Driver
   var web_add_config_button
   var web_add_console_button
   var save_before_restart
-  var web_sensor
-  var json_append
   var after_teleperiod
   var button_pressed
   var display

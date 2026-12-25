@@ -92,10 +92,11 @@ The node is built from the hardware at each start, in the order lights, relays, 
   reset until the next restart, and its epoch time with valid time, kept in the Matter store.
   Tasmota has no energy totals in Matter. Meters with more channels are left out until hardware
   decides how they map onto endpoints.
-- Each temperature, humidity, pressure and illuminance value in `Status 10` becomes a sensor, read
-  when a sensor reports a new value, at most every 2 seconds. A sensor that appears after the start
-  waits for the next restart. A sensor keeps its endpoint number by name in the Matter store, also
-  while it is missing, so a controller never finds another sensor under a known number.
+- Each temperature, humidity, pressure and illuminance value in `Status 10` becomes a sensor, unless
+  a script gave it its own unit, read when a sensor reports a new value, at most every 2 seconds. A
+  sensor that appears after the start waits for the next restart. A sensor keeps its endpoint number
+  by name in the Matter store, also while it is missing, so a controller never finds another sensor
+  under a known number.
 - A board with none of these gets one virtual on/off output, to test commissioning.
 
 Relays and lights changed outside Matter reach controllers on the next 250 ms tick. The tick compares

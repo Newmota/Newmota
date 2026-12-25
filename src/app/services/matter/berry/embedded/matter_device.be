@@ -367,7 +367,8 @@ class Matter_Device
     return scaled < 1 ? 1 : scaled
   end
 
-  # Reads every sensor with a known quantity into scaled Matter values
+  # Reads every sensor with a known quantity into scaled Matter values, except a script's fields in
+  # a unit of their own
   def sensor_values()
     import newmota
     var answer = newmota.cmd("Status 10")
@@ -379,7 +380,7 @@ class Matter_Device
       if !isinstance(fields, map)   continue    end
       for quantity : ['Temperature', 'Humidity', 'Pressure', 'Illuminance']
         var v = fields.find(quantity)
-        if v == nil   continue    end
+        if v == nil || matter.own_unit(name, quantity)   continue    end
         values.push([name + "#" + quantity, quantity, self.scale(quantity, v, status)])
       end
     end

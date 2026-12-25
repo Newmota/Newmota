@@ -94,7 +94,8 @@ struct SensorReading {
     // The dashboard gets this reading's unit (empty for an index) instead of its unit table's
     // entry for the field name, which means something else (SGP4x TVOC, a VOC index).
     bool own_unit{};
-    // With own_unit: the dashboard still draws the 24-hour history of a quantity that keeps one.
+    // With own_unit: the dashboard still draws the 24-hour history of a quantity that keeps one;
+    // SensorQuantity::other then keeps one too.
     bool own_unit_history{};
     // Preformatted JSON value that StatusSNS and MQTT SENSOR carry instead of the number; the
     // dashboard leaves this reading out. Lives for the call.
@@ -195,10 +196,11 @@ class SensorService {
 
     /** @brief Writes one value with the units, offsets and precision of StatusSNS.
      * @param value Signed milli-units in the quantity's canonical unit.
+     * @param decimals For SensorQuantity::other and the UV index, as in SensorReading.
      * @return False for a derived quantity (dew point) or when the output is full.
      */
-    [[nodiscard]] bool write_value(
-        CommandOutput& output, SensorQuantity quantity, std::int32_t value) const;
+    [[nodiscard]] bool write_value(CommandOutput& output, SensorQuantity quantity,
+        std::int32_t value, std::uint8_t decimals = 0) const;
 
     /** @brief Installs the copying sink for unsolicited sensor messages; nullptr disables them.
      * @param context Caller-owned state, retained until replaced.

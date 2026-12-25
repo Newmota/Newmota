@@ -151,8 +151,8 @@ Options read_options(bvm* const vm) {
 
 /** @brief Returns the SDK pin of an SPI function on a bus, or -1. */
 int bus_pin(const std::uint16_t base, const bint bus) {
-    const auto pin = hardware->assigned_pin(
-        gpio_ids::encode(base, static_cast<std::uint16_t>(bus)));
+    const auto pin =
+        hardware->assigned_pin(gpio_ids::encode(base, static_cast<std::uint16_t>(bus)));
     return pin.valid() ? pin.value() : -1;
 }
 

@@ -52,7 +52,8 @@ new one, with `ads1115.be`, `pms5003.be` and `max31855.be` as models:
 
 - The constructor takes the wiring first, then the sensor's name, then settings of the device. The
   name defaults to Tasmota's, and a second device of the kind needs another one.
-- Sensor and field names are Tasmota's. A field without a fitting quantity is a `COUNT`.
+- Sensor and field names are Tasmota's. A field without a fitting quantity names its unit and
+  decimals, as in `["mV", 1]`, or is a `COUNT`.
 - Nothing waits: a tick method fetches the last result and starts the next measurement. An I2C chip
   that is missing at the start gets no sensor.
 - One map in `self.values` holds all fields and goes to `set()` again and again. A value that could
@@ -70,8 +71,8 @@ new one, with `ads1115.be`, `pms5003.be` and `max31855.be` as models:
 - What changes a device for good, such as a calibration, is a method or a command and never runs at
   the start. Commands a driver adds are removed in `deinit()`.
 - An answer is checked before use: a checksum, or a register that differs after a reset of the chip.
-  `self.wire.read(addr, reg, size)` gives `nil` when the chip does not answer, while `read16()` and
-  the other wide reads of `I2C_Driver` raise.
+  `self.wire.read(addr, reg, size)` and the reads of `I2C_Driver`, such as `read16()`, give `nil` when
+  the chip does not answer.
 - A model with other constants is a small subclass that overrides the static ones (`Pms3003`).
 - A tick method returns nothing, because `true` keeps the event from the drivers after it.
 - The header names the source of the protocol, every constant without one, and whether the driver

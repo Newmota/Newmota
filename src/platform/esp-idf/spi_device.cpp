@@ -164,8 +164,8 @@ Result open(const Config& config, Device*& device) {
     opened->config = config;
     opened->buffer = static_cast<std::uint8_t*>(heap_caps_aligned_alloc(
         kBufferAlignment, kBufferBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
-    auto result = opened->buffer != nullptr ? acquire_host(config, opened->lease)
-                                            : Result::no_memory;
+    auto result =
+        opened->buffer != nullptr ? acquire_host(config, opened->lease) : Result::no_memory;
     if (result == Result::success)
         result = attach(*opened, rate);
     if (result != Result::success)
