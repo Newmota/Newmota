@@ -19,11 +19,8 @@
 #include "newmota/platform/spi_device_frame.h"
 #include "spi_host.h"
 
-#include "esp_clk_tree.h"
 #include "esp_heap_caps.h"
-#include "hal/spi_ll.h"
 #include "soc/soc_caps.h"
-#include "soc/spi_reg.h"
 
 #include <algorithm>
 #include <array>
@@ -47,35 +44,6 @@ constexpr std::size_t kBufferAlignment = 64U; // The largest internal cache line
 
 /** @brief At most one lease per host that stays until restart, see @ref attach. */
 std::array<spi_host::Lease, SOC_SPI_PERIPH_NUM> kept_leases{};
-
-/** @brief Returns the clock that enters the controller, which ESP-IDF keeps at 80 MHz or below. */
-[[nodiscard]] std::uint32_t input_hz() {
-    constexpr std::uint32_t kLimit = 80000000U;
-    std::uint32_t source{};
-    (void)esp_clk_tree_src_get_freq_hz(static_cast<soc_module_clk_t>(SPI_CLK_SRC_DEFAULT),
-        ESP_CLK_TREE_SRC_FREQ_PRECISION_CACHED, &source);
-#if (defined(SPI_LL_SUPPORT_CLK_SRC_PRE_DIV) && SPI_LL_SUPPORT_CLK_SRC_PRE_DIV) ||                 \
-    defined(SPI_LL_SRC_PRE_DIV_MAX)
-    // The driver's smallest divider before the controller, always even.
-    source /= std::max<std::uint32_t>((source / kLimit + 1U) & ~1U, 2U);
-#endif
-    return std::min(source, kLimit);
-}
-
-/**
- * @brief Returns a rate that the controller has and that does not exceed @p hz, or 0.
- *
- * The driver takes the nearest rate, which may be a faster one. It also gets rates wrong on the
- * C5 and C61 that need more than the smallest divider before the controller, so this uses only the
- * two dividers inside it: 1 to 64, and one of the width of SPI_CLKDIV_PRE.
- */
-[[nodiscard]] std::uint32_t ceiling_rate(const std::uint32_t hz) {
-    const auto input = input_hz();
-    const auto wanted = (input - 1U) / hz + 1U;
-    const auto first = (wanted - 1U) / 64U + 1U;
-    const auto second = (wanted - 1U) / first + 1U;
-    return first > SPI_CLKDIV_PRE + 1U ? 0U : input / (first * second);
-}
 
 /**
  * @brief Adds the device to the bus.
@@ -155,7 +123,7 @@ bool miso_readable() {
 
 Result open(const Config& config, Device*& device) {
     device = nullptr;
-    const auto rate = ceiling_rate(config.hz);
+    const auto rate = spi_host::ceiling_rate(config.hz);
     if (rate == 0U)
         return Result::unsupported_rate;
     auto* opened = new (std::nothrow) Device{};

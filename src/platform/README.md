@@ -248,7 +248,8 @@ SP 800-90A allows 2^48 requests per seed. Without a seed both calls fail. Other 
 `esp-idf/spi_host.cpp` alone initializes and frees the GPSPI controllers. Display SPI and
 SPI Ethernet controllers take shared leases: with identical clock, MOSI and MISO pins they
 attach their own devices and CS lines to one bus, initialized for 4096-byte transfers
-whichever user starts first. Different pins on a leased host are rejected. The display
+whichever user starts first. Different pins on a leased host are rejected. Ethernet and Berry
+devices take their clock from `ceiling_rate()`, which never exceeds the request. The display
 reserves the bus while its GPIO CS is low, so Ethernet transactions from the driver task
 cannot interleave with a display command. QSPI panels and the SPI-encoded LED strip
 (chips without RMT) lease their host exclusively. Bus sharing has no hardware

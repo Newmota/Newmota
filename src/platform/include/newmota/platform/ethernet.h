@@ -60,6 +60,8 @@ struct Config final {
     /** @brief SPI controllers: bus 0 or 1 and its wires. */
     std::uint8_t spi_bus{};
     PinId spi_clk{}, spi_miso{}, spi_mosi{};
+    /** @brief SPI controllers: highest clock in MHz, 0 for 20 MHz. */
+    std::uint8_t spi_mhz{};
 };
 
 /** @brief Static addressing in network byte order; a zero address keeps DHCP. */

@@ -49,10 +49,20 @@ RMII needs the chip's own MAC: ESP32, P4 and S31. `EthClockMode` selects the cla
 reference clock (0 GPIO0 in, 1 GPIO0 out, 2 GPIO16 out, 3 GPIO17 inverted out); the P4 and
 S31 take their board default.
 
+`EthSpiFreq` sets the highest SPI clock in MHz; 0 is the default of 20 MHz. The controller runs at the
+nearest rate it has that is not faster, usually 80 MHz divided by a whole number, so 30 gives
+26.7 MHz and everything from 40 up gives 40 MHz. The start log names the rate in whole MHz. The
+controller's datasheet names its limit. On the classic ESP32, pins routed through the GPIO matrix can be read at
+26.7 MHz at most. A faster clock is logged as an error there and Ethernet stays off until the value
+is lowered. Clock, MISO and MOSI on GPIO 14, 12 and 13 for bus 1 or 18, 19 and 23 for bus 2 bypass the
+matrix and have no such limit. On a shared bus each device keeps its own clock. None of this has been
+tested on hardware.
+
 | Command | Action |
 | --- | --- |
 | `Ethernet [0\|1]` | Turns the interface on or off and restarts |
 | `EthType [0..9]`, `EthAddress [-1..31]`, `EthClockMode [0..3]` | PHY settings; `EthAddress -1` probes. Changes restart |
+| `EthSpiFreq [0..63]` | Highest clock of an SPI controller in MHz, 0 = 20 MHz; no effect on RMII. Changes restart; any other value only shows the current one, as in Tasmota |
 | `EthIPAddress`, `EthGateway`, `EthSubnetmask`, `EthDNSServer<1\|2> [a.b.c.d]` | Static IPv4, applied at once; `EthIPAddress 0.0.0.0` returns to DHCP. Configured DNS servers also replace those of a DHCP lease |
 
 The interface counts as online only while its link is up and it has an address.

@@ -80,4 +80,13 @@ class Lease final {
  */
 [[nodiscard]] Result release(Lease& lease);
 
+/**
+ * @brief Returns a rate that the controller has and that does not exceed @p hz, or 0.
+ *
+ * The driver takes the nearest rate, which may be a faster one. It also gets rates wrong on the
+ * C5 and C61 that need more than the smallest divider before the controller, so this uses only the
+ * two dividers inside it: 1 to 64, and one of the width of SPI_CLKDIV_PRE.
+ */
+[[nodiscard]] std::uint32_t ceiling_rate(std::uint32_t hz);
+
 } // namespace newmota::platform::spi_host

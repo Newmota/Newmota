@@ -27,16 +27,19 @@ namespace newmota::ethernet {
 namespace {
 namespace eth = platform::ethernet;
 
-/** @brief On/off, EthType, EthAddress, EthClockMode, then five IPv4 values. */
+/** @brief On/off, EthType, EthAddress, EthClockMode, EthSpiFreq, then five IPv4 values. */
 constexpr std::size_t kIpv4Count = 5;
-constexpr std::size_t kPayloadSize = 4 + kIpv4Count * 4;
+constexpr std::size_t kIpv4Offset = 5;
+constexpr std::size_t kPayloadSize = kIpv4Offset + kIpv4Count * 4;
 static_assert(kPayloadSize <= kDriverSettingsMaximumPayload);
+constexpr std::uint8_t kMaximumSpiMhz = 63; // Tasmota's ETH_SPI_FREQ_MAX
 
 struct Stored final {
     bool enabled{true}; // Tasmota's flag4.network_ethernet default
     std::uint8_t type{};
     std::int8_t address{};
     std::uint8_t clock_mode{};
+    std::uint8_t spi_mhz{};                       // 0 = default
     std::array<std::uint32_t, kIpv4Count> ipv4{}; // network order; address, gateway,
                                                   // netmask, DNS 1, DNS 2
 };
@@ -44,11 +47,11 @@ struct Stored final {
 bool valid_payload(const std::uint8_t* payload) {
     const auto address = static_cast<std::int8_t>(payload[2]);
     return payload[0] <= 1U && payload[1] < eth::kPhyCount && address >= -1 && address <= 31 &&
-           payload[3] <= 3U;
+           payload[3] <= 3U && payload[4] <= kMaximumSpiMhz;
 }
 
 constexpr DriverSettingsSpec kSpec{{"/.newmota/ethernet.a", "/.newmota/ethernet.b"},
-    {'N', 'M', 'E', 'T'}, 1, kPayloadSize, valid_payload};
+    {'N', 'M', 'E', 'T'}, 2, kPayloadSize, valid_payload};
 
 std::array<std::uint8_t, kPayloadSize> encode(const Stored& value) {
     std::array<std::uint8_t, kPayloadSize> payload{};
@@ -56,7 +59,8 @@ std::array<std::uint8_t, kPayloadSize> encode(const Stored& value) {
     payload[1] = value.type;
     payload[2] = static_cast<std::uint8_t>(value.address);
     payload[3] = value.clock_mode;
-    std::memcpy(payload.data() + 4, value.ipv4.data(), kIpv4Count * 4);
+    payload[4] = value.spi_mhz;
+    std::memcpy(payload.data() + kIpv4Offset, value.ipv4.data(), kIpv4Count * 4);
     return payload;
 }
 
@@ -66,7 +70,8 @@ Stored decode(const std::uint8_t* payload) {
     value.type = payload[1];
     value.address = static_cast<std::int8_t>(payload[2]);
     value.clock_mode = payload[3];
-    std::memcpy(value.ipv4.data(), payload + 4, kIpv4Count * 4);
+    value.spi_mhz = payload[4];
+    std::memcpy(value.ipv4.data(), payload + kIpv4Offset, kIpv4Count * 4);
     return value;
 }
 
@@ -167,6 +172,7 @@ void initialize(
     config.phy = static_cast<eth::Phy>(stored.type);
     config.address = stored.address;
     config.clock_mode = stored.clock_mode;
+    config.spi_mhz = stored.spi_mhz;
     // The MDC instance names the SPI bus: ETH MDC1 on SPI1, ETH MDC2 on SPI2.
     for (std::uint8_t instance = 1; instance <= 2U && !config.mdc.valid(); ++instance) {
         config.mdc = assigned(hardware, generated::gpio::kGpioEthPhyMdcBase, instance);
@@ -196,7 +202,8 @@ void initialize(
     X(Ethernet)                                                                                    \
     X(EthAddress)                                                                                  \
     X(EthType)                                                                                     \
-    X(EthClockMode)
+    X(EthClockMode)                                                                                \
+    X(EthSpiFreq)
 
 NEWMOTA_LISTED_COMMAND_TABLE(EthernetCommand, kEthernetCommands, NEWMOTA_ETHERNET_COMMANDS);
 
@@ -216,6 +223,7 @@ CommandStatus command(const CommandRequest& request, CommandOutput& output) {
     case Command::EthAddress:
     case Command::EthType:
     case Command::EthClockMode:
+    case Command::EthSpiFreq:
         break;
     case Command::count_:
         return CommandStatus::unknown;
@@ -223,15 +231,21 @@ CommandStatus command(const CommandRequest& request, CommandOutput& output) {
     const bool enable = command == Command::Ethernet;
     const bool address = command == Command::EthAddress;
     const bool type = command == Command::EthType;
+    const bool spi_freq = command == Command::EthSpiFreq;
     if (!request.is_query()) {
         std::int32_t value{};
         const std::int32_t minimum = address ? -1 : 0;
-        const std::int32_t maximum = enable ? 1 : address ? 31 : type ? eth::kPhyCount - 1 : 3;
+        const std::int32_t maximum = enable     ? 1
+                                     : address  ? 31
+                                     : type     ? eth::kPhyCount - 1
+                                     : spi_freq ? kMaximumSpiMhz
+                                                : 3;
         if (enable && (support::ascii_iequals(request.payload, "on") ||
                           support::ascii_iequals(request.payload, "off"))) {
             value = support::ascii_iequals(request.payload, "on") ? 1 : 0;
         } else if (!support::parse_signed_decimal(request.payload, minimum, maximum, value)) {
-            return CommandStatus::invalid;
+            // Tasmota answers any other EthSpiFreq value with the current one.
+            return spi_freq ? number(request, output, stored.spi_mhz) : CommandStatus::invalid;
         }
         if (enable)
             stored.enabled = value != 0;
@@ -239,6 +253,8 @@ CommandStatus command(const CommandRequest& request, CommandOutput& output) {
             stored.address = static_cast<std::int8_t>(value);
         else if (type)
             stored.type = static_cast<std::uint8_t>(value);
+        else if (spi_freq)
+            stored.spi_mhz = static_cast<std::uint8_t>(value);
         else
             stored.clock_mode = static_cast<std::uint8_t>(value);
         if (!save(true))
@@ -249,9 +265,10 @@ CommandStatus command(const CommandRequest& request, CommandOutput& output) {
                    ? CommandStatus::handled
                    : CommandStatus::failed;
     return number(request, output,
-        address ? stored.address
-        : type  ? stored.type
-                : static_cast<int>(stored.clock_mode));
+        address    ? stored.address
+        : type     ? stored.type
+        : spi_freq ? stored.spi_mhz
+                   : static_cast<int>(stored.clock_mode));
 }
 
 bool connected() {

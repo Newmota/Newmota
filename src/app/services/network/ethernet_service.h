@@ -12,8 +12,8 @@
  * @brief Ported from Tasmota's xdrv_82_esp32_ethernet.ino.
  *
  * The template's ETH MDC, MDIO and power pins, and for SPI controllers the SPI bus whose
- * MDC instance is used, select the hardware. Ethernet, EthType, EthAddress and EthClockMode
- * restart the device as in Tasmota; EthIPAddress, EthGateway, EthSubnetmask and
+ * MDC instance is used, select the hardware. Ethernet, EthType, EthAddress, EthClockMode
+ * and EthSpiFreq restart the device as in Tasmota; EthIPAddress, EthGateway, EthSubnetmask and
  * EthDNSServer1/2 apply at once. The settings live in `/.newmota/ethernet.a`/`.b`.
  */
 #pragma once

@@ -28,6 +28,9 @@
 #include "esp_mac.h"
 #include "esp_netif.h"
 #include "sdkconfig.h"
+#if CONFIG_IDF_TARGET_ESP32
+#include "esp_private/spi_common_internal.h"
+#endif
 
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
 #define NEWMOTA_ETH_REGISTRY_DRIVERS 1
@@ -52,8 +55,8 @@
 
 namespace newmota::platform::ethernet {
 namespace {
-constexpr int kSpiClockHz = 20 * 1000 * 1000; // Arduino's ETH_PHY_SPI_FREQ_MHZ
-constexpr std::uint32_t kPollMs = 10;         // SPI controllers without an interrupt pin
+constexpr std::uint32_t kDefaultSpiMhz = 20; // Arduino's ETH_PHY_SPI_FREQ_MHZ
+constexpr std::uint32_t kPollMs = 10;        // SPI controllers without an interrupt pin
 
 esp_eth_handle_t handle{};
 esp_netif_t* netif{};
@@ -177,6 +180,11 @@ esp_eth_phy_t* new_phy(const Config& config, eth_phy_config_t& phy) {
 
 /** @brief Starts the SPI bus and creates the controller's MAC; the PHY sits on the chip. */
 esp_eth_mac_t* new_spi_mac(const Config& config, const eth_mac_config_t& mac) {
+    constexpr std::uint32_t kMhz = 1000000U;
+    const auto rate =
+        spi_host::ceiling_rate((config.spi_mhz != 0U ? config.spi_mhz : kDefaultSpiMhz) * kMhz);
+    AddLog(LogLevel::info, "ETH: Ethernet using SPI (bus%u) at %uMHz",
+        unsigned(config.spi_bus) + 1U, unsigned(rate / kMhz));
 #if SOC_SPI_PERIPH_NUM > 2
     const auto host = config.spi_bus == 1U ? SPI3_HOST : SPI2_HOST;
 #else
@@ -194,6 +202,17 @@ esp_eth_mac_t* new_spi_mac(const Config& config, const eth_mac_config_t& mac) {
     if (!spi_lease.valid() &&
         spi_host::acquire(host, bus, spi_host::Use::shared, spi_lease) != spi_host::Result::success)
         return nullptr;
+#if CONFIG_IDF_TARGET_ESP32
+    // This chip reads MISO late when the pins go through the GPIO matrix. ESP-IDF refuses a rate
+    // above the limit but keeps a slot of the bus occupied, and freeing the bus would then abort.
+    const bool matrix = (spi_bus_get_attr(host)->flags & SPICOMMON_BUSFLAG_IOMUX_PINS) == 0U;
+    const auto limit = static_cast<std::uint32_t>(spi_get_freq_limit(matrix, 0));
+    if (rate > limit) {
+        AddLog(LogLevel::error, "ETH: SPI clock too fast, these pins allow %uMHz",
+            unsigned(limit / kMhz));
+        return nullptr;
+    }
+#endif
     const int interrupt = gpio(config.mdio);
     if (interrupt >= 0) {
         const auto isr = gpio_install_isr_service(0);
@@ -203,7 +222,7 @@ esp_eth_mac_t* new_spi_mac(const Config& config, const eth_mac_config_t& mac) {
     static spi_device_interface_config_t device{};
     device = {};
     device.mode = 0;
-    device.clock_speed_hz = kSpiClockHz;
+    device.clock_speed_hz = static_cast<int>(rate);
     device.queue_size = 20;
     device.spics_io_num = gpio(config.mdc);
     const std::uint32_t poll = interrupt < 0 ? kPollMs : 0U;
@@ -295,7 +314,6 @@ Result start(const Config& config, const Ipv4& ipv4, const std::string_view host
     phy_config.reset_gpio_num = gpio(config.power);
     esp_eth_mac_t* mac{};
     if (uses_spi(config.phy)) {
-        AddLog(LogLevel::info, "ETH: Ethernet using SPI (bus%u)", unsigned(config.spi_bus) + 1U);
         mac = new_spi_mac(config, mac_config);
     } else {
 #if CONFIG_ETH_USE_ESP32_EMAC
