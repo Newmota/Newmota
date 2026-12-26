@@ -288,9 +288,9 @@ struct GpioDocument final {
     return candidate.set_user_template_name(module_table_name(table_index));
 }
 
-/** @brief Removes one pin and duplicate function before appending an override. */
-[[nodiscard]] bool set_override(
-    HardwareConfiguration& candidate, const PinId pin, const std::uint16_t function) {
+/** @brief Replaces the override of one pin; move_function clears other pins with the function. */
+[[nodiscard]] bool set_override(HardwareConfiguration& candidate, const PinId pin,
+    const std::uint16_t function, const bool move_function) {
     std::array<std::uint16_t, kMaximumTemplateSlots> assignments{};
     const auto* const topology = find_pin(pin);
     if (topology == nullptr || (topology->flags & generated::hardware::kPinAvailable) == 0U ||
@@ -305,7 +305,7 @@ struct GpioDocument final {
     for (std::size_t index = 0; index < candidate.override_count; ++index) {
         const auto& existing = candidate.overrides[index];
         if (existing.pin.value() == pin.value() ||
-            (function != 0U && existing.function == function)) {
+            (move_function && function != 0U && existing.function == function)) {
             continue;
         }
         candidate.overrides[retained++] = existing;
@@ -493,7 +493,8 @@ struct GpioDocument final {
             assignments[topology.template_slot] != generated::gpio::kTemplateUserValue) {
             continue;
         }
-        if (!set_override(candidate, PinId{topology.id}, document.values[value_index++])) {
+        // As in Tasmota, only the single form moves a function. The commit refuses real conflicts.
+        if (!set_override(candidate, PinId{topology.id}, document.values[value_index++], false)) {
             return CommandStatus::invalid;
         }
     }
@@ -525,7 +526,7 @@ struct GpioDocument final {
             auto* const candidate = settings.begin_hardware_configuration(transaction);
             if (candidate == nullptr)
                 return CommandStatus::failed;
-            if (!set_override(*candidate, pin, static_cast<std::uint16_t>(function))) {
+            if (!set_override(*candidate, pin, static_cast<std::uint16_t>(function), true)) {
                 return CommandStatus::invalid;
             }
             const auto result = settings.commit_hardware_configuration(transaction);

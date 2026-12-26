@@ -142,7 +142,7 @@ firmware uploads until its asynchronous download finishes. Existing browser uplo
   base, effective]`. Saving uses the validated `Module`, `GPIO {"GPIO":[...]}`, `Template`,
   and optional `Restart 1` commands; changes apply after restart. Functions a pin cannot
   support are not offered, reserved pins cannot be assigned, and duplicate functions block
-  saving.
+  saving, except `Output Hi`, `Output Low` and Option A values, which may repeat as in Tasmota.
 - Configuration → Timer lists all 16 Tasmota timers with the global `Timers` switch and edits
   one timer at a time: active, mode (time of day, sunrise or sunset with a ± offset up to
   11:59), random window, weekdays, repeat, output, and action (off, on, toggle, Berry
