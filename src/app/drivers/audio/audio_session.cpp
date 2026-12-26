@@ -496,7 +496,8 @@ void feed_step(void* context) {
         p.output_bytes.store(p.output_bytes.load(std::memory_order_relaxed) +
                                  static_cast<std::uint32_t>(written.count),
             std::memory_order_relaxed);
-        if (written.count < amount)
+        // Not on a short write: the ESP32 mono cache takes at most 256 bytes per call.
+        if (!written.count)
             break;
     }
     if (!done || !p.ring.empty())
