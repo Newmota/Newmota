@@ -22,6 +22,7 @@
 #include "support/text.h"
 #include "support/tls_fingerprint.h"
 #include <algorithm>
+#include <cstdio>
 
 namespace newmota::commands {
 namespace {
@@ -553,10 +554,26 @@ CommandStatus configure(const CommandRequest& request, CommandOutput& output) {
                ? CommandStatus::handled
                : CommandStatus::failed;
 }
-#if USE_AUDIO_SAM && USE_TIME
+
+/** @brief What I2SSay and I2STime speak with. */
+constexpr auto kSpeechCodec = USE_AUDIO_SANOTTS ? audio::Codec::sanotts : audio::Codec::sam;
+#if (USE_AUDIO_SAM || USE_AUDIO_SANOTTS) && USE_TIME
 /** @brief Longest phrase is about 45 characters; the location buffer holds 320. */
 constexpr std::size_t kSayTimeBytes = 64;
 
+#if USE_AUDIO_SANOTTS
+/** @brief Writes "The time is 3:45 PM." */
+void say_time_text(std::uint8_t hour, std::uint8_t minute, std::array<char, kSayTimeBytes>& text) {
+    const unsigned civil_hour = hour % 12U ? hour % 12U : 12U;
+    const char* const half = hour >= 12U ? "PM" : "AM";
+    if (!minute)
+        std::snprintf(text.data(), text.size(), "The time is %u o'clock %s.", civil_hour, half);
+    else // eSpeak reads the zero of "3:05" as "zero".
+        std::snprintf(text.data(), text.size(),
+            minute < 10U ? "The time is %u oh %u %s." : "The time is %u:%u %s.", civil_hour,
+            unsigned{minute}, half);
+}
+#else
 /** @brief Appends `word` and a space; the buffer is sized for the longest phrase. */
 void append_word(std::array<char, kSayTimeBytes>& text, std::size_t& used, std::string_view word) {
     if (used + word.size() + 1U >= text.size())
@@ -594,6 +611,7 @@ std::size_t say_time_text(
     return used ? used - 1U : 0U;
 }
 #endif
+#endif
 } // namespace
 
 void apply_audio_settings(const AudioSettings& stored) {
@@ -610,7 +628,7 @@ void apply_audio_settings(const AudioSettings& stored) {
 #else
 #define NEWMOTA_AUDIO_FINGERPRINT_COMMANDS(X)
 #endif
-#if USE_AUDIO_SAM && USE_TIME
+#if (USE_AUDIO_SAM || USE_AUDIO_SANOTTS) && USE_TIME
 #define NEWMOTA_AUDIO_SAY_TIME_COMMANDS(X) X(I2STime)
 #else
 #define NEWMOTA_AUDIO_SAY_TIME_COMMANDS(X)
@@ -757,8 +775,8 @@ CommandStatus dispatch_audio(const CommandRequest& request, CommandOutput& outpu
     config.sink = record ? audio::Sink::file : audio::Sink::output;
     config.loop = loop;
     if (say) {
-        // SAM renders the text before returning, so this command blocks for that time.
-        config.codec = audio::Codec::sam;
+        // SAM renders the text before returning, so with it this command blocks for that time.
+        config.codec = kSpeechCodec;
         return response(output, name, audio::start_command(config), "Started");
     }
     TasmotaCodecIndex selected_codec{};
@@ -779,7 +797,7 @@ CommandStatus dispatch_audio(const CommandRequest& request, CommandOutput& outpu
 
 CommandStatus dispatch_audio_say_time(
     const CommandRequest& request, const TimeService& time, CommandOutput& output) {
-#if USE_AUDIO_SAM && USE_TIME
+#if (USE_AUDIO_SAM || USE_AUDIO_SANOTTS) && USE_TIME
     if (find_command<AudioCommand>(kAudioCommands, request.name) != AudioCommand::I2STime)
         return CommandStatus::unknown;
     const auto snapshot = time.snapshot(platform::monotonic_milliseconds());
@@ -795,7 +813,7 @@ CommandStatus dispatch_audio_say_time(
     std::copy(text.begin(), text.end(), config.location.begin());
     config.source = audio::Source::text;
     config.sink = audio::Sink::output;
-    config.codec = audio::Codec::sam;
+    config.codec = kSpeechCodec;
     config.loop = false;
     return response(output, "I2STime", audio::start_command(config), "Started");
 #else

@@ -8,6 +8,8 @@ from newmota.host import copy_if_changed, copy_tree
 from newmota.model import ROOT, BuildContext
 
 AUDIO_ROOT = ROOT / "src/third_party/tasmota_audio"
+ESPEAK_ROOT = ROOT / "src/third_party/espeak_ng"
+SANOTTS_ROOT = ROOT / "src/third_party/sanotts"
 
 
 def codec_sources(values: dict[str, bool]) -> tuple[str, ...]:
@@ -31,6 +33,11 @@ def codec_sources(values: dict[str, bool]) -> tuple[str, ...]:
     if values.get("USE_AUDIO_SAM", False):
         sources.extend(sorted((AUDIO_ROOT / "sam").glob("*.c")))
         sources.append(ROOT / "src/app/drivers/audio/audio_sam.cpp")
+    if values.get("USE_AUDIO_SANOTTS", False):
+        sources.extend(sorted((ESPEAK_ROOT / "src").glob("*.[cS]")))
+        # nano_voice.c includes snt_tiny.c.
+        sources.extend(p for p in sorted(SANOTTS_ROOT.glob("*.[cS]")) if p.name != "snt_tiny.c")
+        sources.append(ROOT / "src/app/drivers/audio/audio_sanotts.cpp")
     return tuple(str(p.relative_to(ROOT / "src")) for p in sources)
 
 
@@ -51,6 +58,10 @@ def codec_settings(source: Path) -> tuple[tuple[str, ...], tuple[Path, ...]]:
         includes = (AUDIO_ROOT / "compat/shine", *includes)
     if "/tasmota_audio/sam/" in relative or source.name == "audio_sam.cpp":
         includes = (*includes, AUDIO_ROOT / "sam")
+    if source.is_relative_to(ESPEAK_ROOT):
+        includes = tuple(ESPEAK_ROOT / p for p in ("src", "include", "include/compat", "data"))
+    elif source.is_relative_to(SANOTTS_ROOT) or source.name == "audio_sanotts.cpp":
+        includes = (SANOTTS_ROOT, SANOTTS_ROOT / "kristin_nano", ESPEAK_ROOT / "src")
     defines: tuple[str, ...] = ()
     if "/libhelix-aac/" in relative:
         defines = ("ARDUINO=1",)
@@ -64,7 +75,10 @@ def cmake_codec_settings(sources: tuple[str, ...]) -> list[str]:
 
     lines: list[str] = []
     for relative in sources:
-        if "/tasmota_audio/" not in relative and "/drivers/audio/audio_" not in relative:
+        if not any(
+            part in relative
+            for part in ("/tasmota_audio/", "/drivers/audio/audio_", "/espeak_ng/", "/sanotts/")
+        ):
             continue
         source = ROOT / relative
         defines, includes = codec_settings(source)
@@ -80,6 +94,20 @@ def cmake_codec_settings(sources: tuple[str, ...]) -> list[str]:
             lines.append(
                 f"set_property(SOURCE {quoted} APPEND PROPERTY COMPILE_OPTIONS -fno-strict-aliasing)"
             )
+        if source.suffix == ".S":
+            # GCC does not pass include directories to the assembler, whose .incbin needs them.
+            lines.append(f"set_property(SOURCE {quoted} APPEND PROPERTY COMPILE_OPTIONS")
+            lines.extend(f'  "-Wa,-I${{NEWMOTA_ROOT}}/{p.relative_to(ROOT)}"' for p in includes)
+            lines.append(")")
+        if "/espeak_ng/" in relative and source.suffix == ".c":
+            # eSpeak NG expects a signed char, else some letters are spelled out. Its buffer sizes
+            # rely on limits the compiler cannot see, and the rest is coding style.
+            lines.append(
+                f"set_property(SOURCE {quoted} APPEND PROPERTY COMPILE_OPTIONS -fsigned-char"
+                " -Wno-format-overflow -Wno-implicit-fallthrough -Wno-unused-but-set-variable)"
+            )
+        if "/sanotts/" in relative and source.suffix == ".c":
+            lines.append(f"set_property(SOURCE {quoted} APPEND PROPERTY COMPILE_OPTIONS -O2)")
         if "/libopus/" in relative:
             # GCC 11+ diagnoses SILK's pointer into the first row of a two-row
             # coefficient array as a smaller object. Keep the carried core and

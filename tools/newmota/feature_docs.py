@@ -254,6 +254,7 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
     "USE_AUDIO_AAC": ("Audio", "AAC decoder."),
     "USE_AUDIO_OPUS": ("Audio", "Opus decoder."),
     "USE_AUDIO_SAM": ("Audio", "SAM speech synthesis."),
+    "USE_AUDIO_SANOTTS": ("Audio", "Neural English speech with sanoTTS and eSpeak NG."),
     "USE_BERRY_AUDIO": (
         "Audio",
         "Berry audio module: sessions, level meter, spectrum analyser, tone generator.",

@@ -82,12 +82,13 @@ constexpr std::array<std::pair<const char*, audio::Sink>, 4> kSinks{{
     {"network", audio::Sink::network},
     {"custom", audio::Sink::custom},
 }};
-constexpr std::array<std::pair<const char*, audio::Codec>, 6> kCodecs{{
+constexpr std::array<std::pair<const char*, audio::Codec>, 7> kCodecs{{
     {"none", audio::Codec::none},
     {"mp3", audio::Codec::mp3},
     {"aac", audio::Codec::aac},
     {"opus", audio::Codec::opus},
     {"sam", audio::Codec::sam},
+    {"sanotts", audio::Codec::sanotts},
     {"tone", audio::Codec::tone},
 }};
 } // namespace config_values

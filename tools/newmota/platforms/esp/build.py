@@ -873,6 +873,18 @@ ESP_DSP_ESP32_SOURCES = (
 )
 
 
+# sanoTTS' dot products and complex FFT. The S3's dot product falls back to the ESP32's.
+ESP_DSP_SANOTTS_SOURCES = (
+    "dotprod/float/dsps_dotprod_f32_ansi.c",
+    "dotprod/float/dsps_dotprod_f32_ae32.S",
+    "dotprod/float/dsps_dotprod_f32_aes3.S",
+    "dotprod/float/dsps_dotprod_f32_arp4.S",
+    "fft/float/dsps_fft2r_fc32_ae32_.S",
+    "fft/float/dsps_fft2r_fc32_aes3_.S",
+    "fft/float/dsps_fft2r_fc32_arp4.S",
+)
+
+
 # The registry Ethernet drivers that ESP-IDF 6.x no longer carries in esp_eth.
 ETH_DRIVER_SOURCES = (
     "ip101/src/esp_eth_phy_ip101.c",
@@ -929,13 +941,17 @@ def native_requirements(
         sdk_requirements.extend(("esp_driver_spi", "esp_hw_support", "esp_lcd", "esp_mm"))
     if values.get("USE_DEEPSLEEP", False) or values.get("USE_BERRY_ULP", False):
         sources.append("platform/esp-idf/deep_sleep.cpp")
+    # Each target's esp-dsp assembly file builds empty on the others.
+    names: tuple[str, ...] = ()
     if values.get("USE_ESP_DSP", False):
-        # esp-dsp's float radix-2 FFT; each target's assembly file builds empty on the others.
+        # esp-dsp's float radix-2 FFT.
         sources.append("platform/esp-idf/fft.cpp")
         names = ESP_DSP_SOURCES
         if environment.sdk_target == "esp32":
             names += ESP_DSP_ESP32_SOURCES
-        sources.extend(f"third_party/esp_dsp/modules/{source}" for source in names)
+    if values.get("USE_AUDIO_SANOTTS", False):
+        names += ESP_DSP_SANOTTS_SOURCES
+    sources.extend(f"third_party/esp_dsp/modules/{source}" for source in dict.fromkeys(names))
     if values.get("USE_BERRY_IMAGE", False):
         # JPEGDEC's colour conversion for the S3 and P4; builds empty on the other chips.
         sources.append("third_party/jpegdec/port/jpegdec_simd.S")

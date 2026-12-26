@@ -25,7 +25,7 @@ inline constexpr std::size_t kAudioLocationBytes = 320;
 inline constexpr std::size_t kMaximumEndpointProviders = 4;
 enum class Source : std::uint8_t { microphone, file, network, custom, text };
 enum class Sink : std::uint8_t { output, file, network, custom };
-enum class Codec : std::uint8_t { none, mp3, aac, opus, sam, tone };
+enum class Codec : std::uint8_t { none, mp3, aac, opus, sam, sanotts, tone };
 enum class Result : std::uint8_t {
     success,
     invalid_argument,
@@ -57,7 +57,7 @@ struct Handle {
 
 /** @brief Complete session intent. File/network paths contain encoded audio.
  * `none` is reserved for native live processing, not an uncompressed file format.
- * `text` and `sam` pair: the location is the text and SAM speaks it to the output.
+ * `text` and `sam` or `sanotts` pair: the location is the text, spoken to the output.
  * `text` and `tone` pair too: the generator plays until finished and ignores the location.
  * A codec changes output's sample rate and slot count to match decoded audio.
  */

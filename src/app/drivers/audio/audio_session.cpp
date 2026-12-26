@@ -273,9 +273,9 @@ Io read(Session& s, std::uint8_t* bytes, std::size_t capacity) {
         auto r = i2s::read(s.input, bytes, capacity);
         return {hardware(r.result), r.count, false};
     }
-    // The tone generator runs until finish() sets eof; SAM has rendered everything already.
+    // SAM has rendered everything already; the others run until they finish or finish() sets eof.
     if (s.config.source == Source::text)
-        return {Result::success, 0, s.config.codec != Codec::tone};
+        return {Result::success, 0, s.config.codec == Codec::sam};
     if (s.config.source == Source::file) {
         std::size_t size{};
         if (filesystem::read(s.work->reader, bytes, capacity, size) !=
@@ -847,7 +847,8 @@ Result start(const Config& config, Handle& handle) {
         (config.sink == Sink::output || config.sink == Sink::custom);
     if ((config.loop && config.source != Source::file) ||
         (config.source == Source::text) !=
-            (config.codec == Codec::sam || config.codec == Codec::tone) ||
+            (config.codec == Codec::sam || config.codec == Codec::sanotts ||
+                config.codec == Codec::tone) ||
         config.location.back() != '\0' || (config.codec == Codec::none && !raw_live) ||
         (config.codec != Codec::none && !encoding && !decoding) ||
         (config.source == Source::file && config.sink == Sink::file) ||

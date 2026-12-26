@@ -28,6 +28,7 @@ Carried codec origins, versions, tuning, and compatibility patches are recorded 
 | `USE_AUDIO_AAC` | ADTS AAC, including SBR | Unavailable |
 | `USE_AUDIO_OPUS` | Opus through carried fixed-point 1.3.1 | Opus through carried fixed-point 1.3.1 |
 | `USE_AUDIO_SAM` | Text-to-speech through carried SAM (`I2SSay`) | Unavailable |
+| `USE_AUDIO_SANOTTS` | Neural English text-to-speech (`I2SSay`); ESP with PSRAM, off by default | Unavailable |
 
 `USE_BERRY_AUDIO` (needs `USE_BERRY`) is the Berry `audio` module: `audio.Session`, the level
 meter and histogram (`audio.level`), the third-octave spectrum analyzer (`audio.spectrum`, 20-40
@@ -193,6 +194,14 @@ exposed; there is no phonetic or sing mode. `I2STime` spells the time as words f
 instead of using Tasmota's recorded Talkie vocabulary, so it carries no extra data but
 sounds like SAM. SAM is abandonware without an open-source
 license; see the [audio dependency note](../../../third_party/tasmota_audio/README.md).
+
+With `USE_AUDIO_SANOTTS`, `I2SSay` and `I2STime` speak with the English voice `kristin-nano` of
+[sanoTTS](../../../third_party/sanotts/README.md) at 24 kHz instead; in Berry the codec is `sanotts`.
+[eSpeak NG](../../../third_party/espeak_ng/README.md) turns the text into phonemes first. Two worker
+tasks, one per core on a dual-core chip, run the networks and the synthesizer while the application loop
+runs on, so the command returns at once. The working memory is in PSRAM and, like the 24 KB of task
+stacks, is freed when the text ends or stops; `NoMemory` means it did not fit. The classic ESP32 needs
+240 MHz and 80 MHz flash and PSRAM for it.
 
 ## Tone generator
 
@@ -399,8 +408,8 @@ I2S pins through the GPIO configuration before using the command defaults.
 | `I2SWrN URL` | Starts HTTP/HTTPS/ICY network playback (or a station's M3U/PLS list) on Wi-Fi builds; replies `{"I2SWr":{"Url":"…","Codec":"MP3"}}` |
 | `I2SFingerprint1` / `2` `<hex>` | Shows or sets an HTTPS stream key pin, as `MqttFingerprint1/2`; builds with TLS |
 | `I2SWr` | Stops the command session |
-| `I2SSay text` | Speaks up to 254 characters with SAM (mono, 22.05 kHz) |
-| `I2STime` | Speaks the local 12-hour time ("the time is three forty five p m") with SAM; fails with `Time not set` while the clock is invalid |
+| `I2SSay text` | Speaks up to 254 characters with SAM (mono, 22.05 kHz) or sanoTTS (mono, 24 kHz) |
+| `I2STime` | Speaks the local 12-hour time ("the time is three forty five p m") like `I2SSay`; fails with `Time not set` while the clock is invalid |
 | `I2SStop` | Stops the command session (Tasmota name) |
 | `I2SGain` / `I2SGain 0..100` | Reads or sets decoded playback volume |
 | `I2SPause` | Pauses file playback and powers output off; bare `I2SPlay`/`I2SLoop` resumes |

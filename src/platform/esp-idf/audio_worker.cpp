@@ -58,8 +58,11 @@ bool start(Worker& worker, Step step, void* context, std::size_t stack_bytes,
         native->period = 1;
     // An inference shares its priority with the main task, so a single core serves both in turn.
     const bool capture = role == Role::capture;
-    if (xTaskCreate(run, capture ? "audio-capture" : "inference", stack_bytes, native,
-            tskIDLE_PRIORITY + (capture ? 2 : 1), nullptr) != pdPASS) {
+    const BaseType_t core = role == Role::inference_core0   ? 0
+                            : role == Role::inference_core1 ? portNUM_PROCESSORS - 1
+                                                            : tskNO_AFFINITY;
+    if (xTaskCreatePinnedToCore(run, capture ? "audio-capture" : "inference", stack_bytes, native,
+            tskIDLE_PRIORITY + (capture ? 2 : 1), nullptr, core) != pdPASS) {
         delete native;
         return false;
     }

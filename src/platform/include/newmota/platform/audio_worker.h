@@ -23,7 +23,8 @@ struct Worker {
     void* native{};
 };
 
-enum class Role : std::uint8_t { capture, inference };
+/** @brief The numbered roles pin an inference to that core of a dual-core ESP. */
+enum class Role : std::uint8_t { capture, inference, inference_core0, inference_core1 };
 
 using Step = void (*)(void*);
 /** @brief Starts periodic capture/codec work. The callback must return promptly.

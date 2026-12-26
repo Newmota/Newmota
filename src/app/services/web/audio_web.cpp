@@ -78,6 +78,8 @@ const char* codec_name(const audio::Codec codec) {
         return "opus";
     case audio::Codec::sam:
         return "sam";
+    case audio::Codec::sanotts:
+        return "sanotts";
     case audio::Codec::tone:
         return "tone";
     }

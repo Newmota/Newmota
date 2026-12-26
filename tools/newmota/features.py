@@ -1051,6 +1051,8 @@ OPTIONAL_FEATURES = {
         platforms=("esp", "beken", "amebad", "pico"),
         profiles=AV_PROFILES,
     ),
+    # English speech with sanoTTS' kristin-nano voice and eSpeak NG; needs PSRAM.
+    "USE_AUDIO_SANOTTS": FeatureSpec((), dependencies=("USE_I2S",), platforms=("esp",)),
     # Berry audio module with its level meter, spectrum analyser and tone generator.
     "USE_BERRY_AUDIO": FeatureSpec(
         (

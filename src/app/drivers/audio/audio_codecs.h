@@ -21,6 +21,8 @@ Result open_codec(const Config&, bool encode, Stage&);
 namespace detail {
 /** @brief Renders `config.location` with carried SAM when opened; decode-only. */
 Result open_sam(const Config&, bool encode, Stage&);
+/** @brief Speaks `config.location` in English with a neural voice; decode-only. */
+Result open_sanotts(const Config&, bool encode, Stage&);
 /** @brief Opens the square-wave generator; decode-only, one at a time. */
 Result open_tone(const Config&, bool encode, Stage&);
 /** @brief Opens carried fixed-point Opus with bounded Ogg/WebM framing. */

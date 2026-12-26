@@ -380,6 +380,10 @@ Result open_codec(const Config& config, bool encode, Stage& stage) {
     case Codec::sam:
         return detail::open_sam(config, encode, stage);
 #endif
+#if USE_AUDIO_SANOTTS
+    case Codec::sanotts:
+        return detail::open_sanotts(config, encode, stage);
+#endif
 #if USE_BERRY_AUDIO
     case Codec::tone:
         return detail::open_tone(config, encode, stage);

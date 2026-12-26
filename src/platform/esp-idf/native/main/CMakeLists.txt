@@ -107,11 +107,12 @@ if(NEWMOTA_USE_BERRY_IMAGE)
   )
 endif()
 
-# esp-dsp's FFT for the spectrum analyzer and TFL on the ESP32, S3 and P4. Its Kconfig is not
+# esp-dsp for the spectrum analyzer and TFL on the ESP32, S3 and P4, and for sanoTTS. Its Kconfig is not
 # vendored, so the option that enables the P4 kernel and the optimized dispatch is set here.
-if(NEWMOTA_USE_ESP_DSP)
+if(NEWMOTA_USE_ESP_DSP OR NEWMOTA_USE_AUDIO_SANOTTS)
   target_include_directories(${COMPONENT_LIB} PRIVATE
     "${NEWMOTA_ROOT}/src/third_party/esp_dsp/modules/common/include"
+    "${NEWMOTA_ROOT}/src/third_party/esp_dsp/modules/dotprod/include"
     "${NEWMOTA_ROOT}/src/third_party/esp_dsp/modules/fft/include"
   )
   target_compile_definitions(${COMPONENT_LIB} PRIVATE CONFIG_DSP_OPTIMIZED=1)
