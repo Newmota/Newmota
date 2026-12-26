@@ -662,7 +662,6 @@ struct GpioDocument final {
     candidate.user_template = assignments;
     candidate.user_template_size =
         static_cast<std::uint8_t>(generated::hardware::kTemplateSlotCount);
-    candidate.user_template_base = candidate.module;
     return candidate.set_user_template_name("Merged");
 }
 
