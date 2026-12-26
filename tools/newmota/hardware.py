@@ -711,7 +711,9 @@ def check_template(environment: Environment, selected: dict[str, bool]) -> list[
             raise CatalogError(
                 f"{label} template GPIO[{slot}] uses the same pin as GPIO[{used_pads[physical]}]"
             )
-        if role in used_functions:
+        # As in Tasmota, any number of pins may have a fixed level, and a repeated Option A sets the
+        # same flag.
+        if role in used_functions and function.canonical not in {"fixed-output", "energy-option"}:
             raise CatalogError(
                 f"{label} template GPIO[{slot}] repeats the function of GPIO[{used_functions[role]}]"
             )
