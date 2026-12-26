@@ -121,7 +121,6 @@ enum class ResolutionIssueCode : std::uint8_t {
     duplicate_pad,
     invalid_override_pin,
     duplicate_override,
-    override_not_user,
 };
 
 enum class ResolutionPolicy : std::uint8_t {

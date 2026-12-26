@@ -337,9 +337,11 @@ function gpioControl(cell,value,caps,user,changed){
  kind.addEventListener("change",()=>{fill(1);changed(read())});index.addEventListener("change",()=>changed(read()));
  cell.append(kind,index);return {disable:off=>{kind.disabled=index.disabled=off}}}
 const gpioLabel=p=>"GPIO"+p[0]+(p[2]&2?" ⚠":"")+(p[2]&1?"":" · reserved");
-// Output Hi, Output Low and Option A (value >> 5) may repeat, as in Tasmota.
-function gpioDup(rows){const seen=new Map();for(const r of rows){const v=r.value();if(v>1&&![120,121,194].includes(v>>5))seen.set(v,(seen.get(v)||0)+1)}
- let dup=false;for(const r of rows){const d=seen.get(r.value())>1;r.tr.classList.toggle("dup",d);r.tr.title=d?"A function is assigned to more than one pin.":r.tr.dataset.caution||"";dup||=d}return dup}
+// Pins with the same key conflict, as in the firmware: same role and instance, or the same value
+// for a function without a role. Key 0 may repeat: role 0 and functions this firmware lacks.
+const gpioKey=v=>{const [first,,,,role]=gpioDesc(v)||[,,,,0];return role===undefined?v:role&&first-v-32*role};
+function gpioDup(rows){const keys=rows.map(r=>gpioKey(r.value()));
+ let dup=false;for(const [i,r] of rows.entries()){const k=keys[i],d=k!==0&&keys.indexOf(k)!==keys.lastIndexOf(k);r.tr.classList.toggle("dup",d);r.tr.title=d?"A function is assigned to more than one pin.":r.tr.dataset.caution||"";dup||=d}return dup}
 function gpioRow(body,pin){const tr=document.createElement("tr"),label=document.createElement("td"),cell=document.createElement("td");label.textContent=gpioLabel(pin);if(pin[2]&2)tr.dataset.caution="Caution: strapping or otherwise sensitive pin";tr.append(label,cell);body.append(tr);return [tr,cell]}
 function moduleOptions(select,zero){select.replaceChildren(new Option(zero,"0"));for(const [n,name] of gpioCat.Modules)select.add(new Option(n+" · "+name,String(n)))}
 async function loadGpio(editor){

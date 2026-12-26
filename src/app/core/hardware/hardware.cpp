@@ -302,11 +302,10 @@ ResolutionResult HardwareResolver::resolve(
             continue;
         }
         overridden[slot] = true;
-        if (assignments[slot] != generated::gpio::kTemplateUserValue) {
-            add_issue(override.pin, override.function, ResolutionIssueCode::override_not_user);
-            continue;
+        // As in Tasmota, a stored value waits while the template gives the pin its own function.
+        if (assignments[slot] == generated::gpio::kTemplateUserValue) {
+            assignments[slot] = override.function;
         }
-        assignments[slot] = override.function;
     }
 
     for (std::size_t slot = 0; slot < generated::hardware::kTemplateSlotCount; ++slot) {

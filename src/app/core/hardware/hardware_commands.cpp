@@ -288,7 +288,7 @@ struct GpioDocument final {
     return candidate.set_user_template_name(module_table_name(table_index));
 }
 
-/** @brief Replaces the override of one pin; move_function clears other pins with the function. */
+/** @brief Replaces the override of one pin; move_function clears it on the other User pins. */
 [[nodiscard]] bool set_override(HardwareConfiguration& candidate, const PinId pin,
     const std::uint16_t function, const bool move_function) {
     std::array<std::uint16_t, kMaximumTemplateSlots> assignments{};
@@ -304,8 +304,13 @@ struct GpioDocument final {
     std::uint8_t retained = 0;
     for (std::size_t index = 0; index < candidate.override_count; ++index) {
         const auto& existing = candidate.overrides[index];
+        // As in Tasmota, only a value on a User pin moves; one on a fixed pin keeps waiting.
+        const auto* const other = find_pin(existing.pin);
+        const bool user = other != nullptr &&
+                          other->template_slot != generated::hardware::kNoTemplateSlot &&
+                          assignments[other->template_slot] == generated::gpio::kTemplateUserValue;
         if (existing.pin.value() == pin.value() ||
-            (move_function && function != 0U && existing.function == function)) {
+            (move_function && user && function != 0U && existing.function == function)) {
             continue;
         }
         candidate.overrides[retained++] = existing;
@@ -658,10 +663,35 @@ struct GpioDocument final {
     candidate.user_template_size =
         static_cast<std::uint8_t>(generated::hardware::kTemplateSlotCount);
     candidate.user_template_base = candidate.module;
-    if (candidate.module == 0U) {
-        candidate.override_count = 0U;
-    }
     return candidate.set_user_template_name("Merged");
+}
+
+/**
+ * @brief Drops stored GPIO values that repeat a function under the edited user Template.
+ *
+ * Such a value must not get a valid template refused. Not inlined, so its resolver workspace is
+ * off the stack again before the commit resolves the candidate itself.
+ */
+[[gnu::noinline]] void drop_repeated_overrides(
+    const HardwareConfiguration& previous, HardwareConfiguration& candidate) {
+    Hardware hardware{};
+    // First the values whose pin just became User again, so that one in use wins over them.
+    for (const bool returning : {true, false}) {
+        if (!HardwareResolver::resolve(candidate, ResolutionPolicy::tolerant, hardware)
+                .accepted()) {
+            return;
+        }
+        for (std::size_t index = 0; index < hardware.binding_count(); ++index) {
+            const auto& binding = *hardware.binding(index);
+            const auto slot = find_pin(binding.pin)->template_slot;
+            if (binding.state == BindingState::duplicate_function &&
+                candidate.user_template[slot] == generated::gpio::kTemplateUserValue &&
+                (!returning ||
+                    previous.user_template[slot] != generated::gpio::kTemplateUserValue)) {
+                (void)set_override(candidate, binding.pin, 0U, false);
+            }
+        }
+    }
 }
 
 /** @brief Handles Template query, copy, merge, and partial JSON forms. */
@@ -696,6 +726,7 @@ struct GpioDocument final {
         } else if (!copy_module_template(static_cast<std::uint8_t>(selection), candidate)) {
             return CommandStatus::invalid;
         }
+        drop_repeated_overrides(settings.hardware_configuration(), candidate);
         const auto status = update_status(settings.commit_hardware_configuration(transaction));
         if (status != CommandStatus::handled) {
             return status;
@@ -722,7 +753,15 @@ bool write_gpio_catalog(CommandOutput& output) {
                 static_cast<unsigned int>(descriptor.first),
                 static_cast<unsigned int>(descriptor.instances),
                 static_cast<unsigned int>(descriptor.requirements)) ||
-            !output.json_string(function_base_name(index)) || !output.write("]")) {
+            !output.json_string(function_base_name(index))) {
+            return false;
+        }
+        const auto role = static_cast<PinRole>(descriptor.role);
+        const bool repeatable = role == PinRole::fixed_output || role == PinRole::energy_option;
+        if ((role != PinRole::none &&
+                !output.format(
+                    ",%u", repeatable ? 0U : static_cast<unsigned int>(descriptor.role))) ||
+            !output.write("]")) {
             return false;
         }
         first = false;

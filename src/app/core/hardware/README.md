@@ -20,7 +20,10 @@ peripherals are provided by their drivers.
 
 The selected module, user template, and pin overrides are stored in the settings slots
 `/.newmota/settings.a` and `/.newmota/settings.b`. A change is validated before it is written; an invalid change
-leaves the running and stored configuration unchanged. Stored assignments for another
+leaves the running and stored configuration unchanged. A `GPIO<n>` value applies while the
+selected template marks the pin `User`. If a new template gives the pin its own function or
+`None`, the value stays stored and returns when the pin is `User` again. If its function is then
+already used on another pin, `Template` removes the stored value. Stored assignments for another
 architecture or an unknown function remain visible and are used again by firmware that
 supports them.
 

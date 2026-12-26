@@ -30,8 +30,10 @@ namespace commands {
 /**
  * @brief Writes the static editor catalog: architecture, implemented functions, and modules.
  *
- * `Functions` rows are `[first, instances, requirements, name]`; `Modules` rows are
- * `[number, name]`. None (0) and User (1) are implicit.
+ * `Functions` rows are `[first, instances, requirements, name, role]`; `Modules` rows are
+ * `[number, name]`. None (0) and User (1) are implicit. Two pins conflict if role and instance
+ * are the same. Without a role the values must differ; role 0 may repeat. The role is left out
+ * instead of sent as "none", because the largest catalogs nearly fill the web response.
  */
 [[nodiscard]] bool write_gpio_catalog(CommandOutput& output);
 

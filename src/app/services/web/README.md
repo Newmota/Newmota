@@ -137,12 +137,14 @@ firmware uploads until its asynchronous download finishes. Existing browser uplo
   marks `User`; Template edits the user template itself (name, base, flag, one function per
   slot, `User`, or none), shows its JSON for copy and paste, and can activate it as Module 0.
   `GET /api/gpio/catalog` returns the architecture, implemented functions
-  (`[first, instances, requirements, name]`), and modules; `GET /api/gpio` returns the
-  selected module, the user template, and every pin as `[pin, slot, flags, capabilities,
-  base, effective]`. Saving uses the validated `Module`, `GPIO {"GPIO":[...]}`, `Template`,
+  (`[first, instances, requirements, name, role]`; the role is left out if the function has
+  none, and is 0 if it may repeat), and modules; `GET /api/gpio` returns the selected module,
+  the user template, and every pin as `[pin, slot, flags, capabilities, base, effective]`.
+  Saving uses the validated `Module`, `GPIO {"GPIO":[...]}`, `Template`,
   and optional `Restart 1` commands; changes apply after restart. Functions a pin cannot
-  support are not offered, reserved pins cannot be assigned, and duplicate functions block
-  saving, except `Output Hi`, `Output Low` and Option A values, which may repeat as in Tasmota.
+  support are not offered, reserved pins cannot be assigned, and duplicate functions, such as
+  `Relay1` with `Relay_i1`, block saving, except `Output Hi`, `Output Low` and Option A values,
+  which may repeat as in Tasmota.
 - Configuration → Timer lists all 16 Tasmota timers with the global `Timers` switch and edits
   one timer at a time: active, mode (time of day, sunrise or sunset with a ± offset up to
   11:59), random window, weekdays, repeat, output, and action (off, on, toggle, Berry

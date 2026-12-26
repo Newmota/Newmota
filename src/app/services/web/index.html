@@ -2422,21 +2422,21 @@ function gpioPinLabel(pin) {
   const caution = (pin[2] & GPIO_CAUTION) !== 0;
   return "GPIO" + pin[0] + (caution ? " ⚠" : "") + ((pin[2] & GPIO_AVAILABLE) ? "" : " · " + NEWMOTA_I18N.gpioReserved);
 }
-// Output Hi, Output Low and Option A (value >> 5) may repeat, as in Tasmota.
-const GPIO_REPEATABLE = [120, 121, 194];
+// Pins with the same key conflict, as in the firmware: same role and instance, or the same value
+// for a function without a role. Key 0 may repeat: role 0 and functions this firmware lacks.
+function gpioKey(value) {
+  const [first, , , , role] = gpioDescriptor(value) || [, , , , 0];
+  return role === undefined ? value : role && first - value - 32 * role;
+}
 function gpioMarkDuplicates(rows) {
-  const seen = new Map();
-  for (const row of rows) {
-    const value = row.value();
-    if (value > GPIO_USER && !GPIO_REPEATABLE.includes(value >> 5)) seen.set(value, (seen.get(value) || 0) + 1);
-  }
+  const keys = rows.map(row => gpioKey(row.value()));
   let duplicate = false;
-  for (const row of rows) {
-    const dup = seen.get(row.value()) > 1;
+  rows.forEach((row, index) => {
+    const key = keys[index], dup = key !== 0 && keys.indexOf(key) !== keys.lastIndexOf(key);
     row.tr.classList.toggle("gpio-dup", dup);
     row.tr.title = dup ? NEWMOTA_I18N.gpioDuplicate : row.tr.dataset.caution || "";
     duplicate ||= dup;
-  }
+  });
   return duplicate;
 }
 /* Fetches the persisted state and re-renders the named editor plus any editor without a draft. */
