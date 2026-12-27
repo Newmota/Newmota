@@ -178,7 +178,8 @@ Every BK7258 has PSRAM in its package, so Newmota always uses it. The build spli
   fits in the Compact profile, but not in Standard.
 - **Audio:** the chip's own DAC and two microphone inputs, and external I2S; see the
   [limits](#optional-i2s-audio). Audio is off in the Standard profile. Extended contains it with all
-  codecs, next to displays and touch, and nearly fills the application and OTA regions.
+  codecs, next to displays and touch, and nearly fills the application and OTA regions of the default
+  layout. The [large layout](../../config/README.md#partition-layouts) has more room.
 - **SD card:** SPI or SDIO, in the Standard profile; see the [limits](#sd-cards-in-spi-mode).
 - **Flash:** the CP image carries out every access and refuses regions that its partition table
   does not mark as writable.

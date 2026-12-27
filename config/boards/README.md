@@ -38,7 +38,8 @@ SDKs that select a vendor board or project use `sdk_board`:
 Every device must have at least 2 MiB flash. Partition allocation is not board data;
 the build selects a target-specific
 `config/partitions/<platform>/<size>-<sdk_target>.<native-format>` before the generic
-`<size>.<native-format>` map for that flash capacity. On-chip capabilities belong to the
+`<size>.<native-format>` map for that flash capacity. `flash_layout` picks a
+[named map](../README.md#partition-layouts) instead. On-chip capabilities belong to the
 SDK/chip layer. A board may override a capability only for verified board-level companion
 hardware; Pico W and Pico 2 W record their CYW43439 Wi-Fi and Bluetooth radio at board level.
 Product GPIO templates remain application data rather than board build recipes.

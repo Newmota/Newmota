@@ -42,8 +42,8 @@ Beken layouts always name the chip, because the map depends on the chip and its 
 `beken/2m-bk7231n.toml`, `beken/2m-bk7238.toml`, `beken/2m-bk7252.toml` and
 `beken/2m-bk7252n.toml` are the Beken SDK maps. The 4 MiB BK7231N, BK7252 and BK7252N maps reuse
 the BDK's 2 MiB table, which their SDK configuration compiles in, and leave the upper 2 MiB
-unused. A board whose modules
-ship with a vendor bootloader names that map with `flash_layout`, which selects
+unused. A board that needs another map, for example because its modules
+ship with a vendor bootloader, names it with `flash_layout`, which selects
 `<size>-<sdk_target>-<flash_layout>.<ext>`; CB2S, CB3S and CBU use `"tuya"`, so
 `beken/2m-bk7231n-tuya.toml`. WB2S uses the BK7231T Tuya map at
 `beken/2m-bk7231t-tuya.toml`. A planned Beken chip without its own layout has none until it is
@@ -55,8 +55,22 @@ example, which are larger than those of its default project, and puts LittleFS i
 table leaves unused. The build turns the file into the SDK's `auto_partitions.csv`, and the SDK
 appends the table to the bootloader, which reads the offsets from there.
 
+`beken/8m-bk7258-large.toml`, selected by `"flash_layout": "large"` in the board
+`generic-t5-e1-8m-large`, trades file space for a larger application. It is not tested on hardware yet.
+
+| Region | `8m-bk7258` | `8m-bk7258-large` |
+| --- | --- | --- |
+| CP image | 1216 KiB | 1024 KiB |
+| Application image | 1536 KiB | 2048 KiB |
+| Update, compressed | 1700 KiB | 2176 KiB |
+| LittleFS | 3416 KiB | 2600 KiB |
+
+Code takes 34 bytes of flash for every 32 bytes of an image.
+
 An OTA update is accepted only by a device with the same partition layout. Moving a device to
-a different layout requires flashing its factory package.
+a different layout requires flashing its factory package, which erases Wi-Fi settings and files. On
+BK7258 never use `make update` for this: it writes to the update region of the selected environment,
+where a device with the other layout keeps files or firmware.
 
 ## Where to set configuration
 

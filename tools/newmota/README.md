@@ -129,7 +129,9 @@ never exceeds 115200; a lower `BAUD` is honored there too.
 - **Beken BK7258:** `flash` writes the bootloader, both firmware images, and a fresh LittleFS;
   `update` writes only the OTA region, and the bootloader installs the image on the next start.
   Both keep the SDK settings, RF calibration, and MAC regions, and refuse another chip or flash
-  size. There is no RF calibration check, because the record's format is not confirmed.
+  size. There is no RF calibration check, because the record's format is not confirmed. `update` does
+  not check the device's flash layout: change between `generic-t5-e1-8m` and
+  `generic-t5-e1-8m-large` only with `flash`.
 - **Bouffalo:** operations use the pinned `blflashcommand` Python package, so Apple Silicon
   needs no Rosetta. Writes are verified by the loader's SHA-256 check. `flash` passes both
   partition-table copies with variants whose final `lfs` entry reaches each larger flash

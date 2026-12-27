@@ -32,7 +32,7 @@ Available features depend on platform and flash size.
 | SDK | Environments |
 | --- | --- |
 | ESP-IDF | `esp32`, `esp32-solo1`, `esp32s2`, `esp32s3-*`, `esp32s31`, `esp32c2`, `esp32c3`, `esp32c5`, `esp32c6`, `esp32c61`, `esp32h2`, `esp32p4*` |
-| Beken | `cb2s-2m`, `cb3s`, `wb2s`, `xh-cb3s`, `generic-bk7231n-qfn32-tuya` (Tuya BK7231N modules), `generic-bk7252-2m`, `generic-bk7252-4m`, `generic-bk7252n-2m`, `generic-bk7252n-4m` (Beken SDK bootloader), `generic-t5-e1-8m` (BK7258; see below) |
+| Beken | `cb2s-2m`, `cb3s`, `wb2s`, `xh-cb3s`, `generic-bk7231n-qfn32-tuya` (Tuya BK7231N modules), `generic-bk7252-2m`, `generic-bk7252-4m`, `generic-bk7252n-2m`, `generic-bk7252n-4m` (Beken SDK bootloader), `generic-t5-e1-8m`, `generic-t5-e1-8m-large` (BK7258; see below) |
 | Bouffalo | `bl602-2m`, `bl602-4m`, `bl616dk` (also BL618 modules), `bl618dgdk` |
 | AmebaD | `bw16-2m`, `bw16-4m` |
 | Pico SDK | `pico-w`, `pico2-w` |
@@ -41,7 +41,9 @@ BK7258 is a Beken chip that uses the Armino SDK instead of the BDK. Newmota runs
 the web interface, MQTT, TLS, updates over the network and
 [displays, audio and SD cards](src/platform/README.md#bk7258-peripherals), and optionally a
 [camera](src/app/drivers/camera/README.md#dvp-on-the-bk7258). It has been tested on one board, a
-NiceMCU T5-E1. Bluetooth and Matter build, but are off in the environment and not tested on hardware yet.
+NiceMCU T5-E1. Bluetooth and Matter build, but are off in the environments and not tested on hardware yet.
+`generic-t5-e1-8m-large` is the Extended profile with a [larger application area](config/README.md#partition-layouts),
+also not tested on hardware yet.
 
 `make list` shows all environments.
 

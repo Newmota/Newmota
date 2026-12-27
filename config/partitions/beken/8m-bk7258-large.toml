@@ -1,0 +1,27 @@
+schema = 1
+flash_bytes = 0x800000
+erase_size = 0x1000
+
+# Regions as [offset, size] in physical flash, for boards with `"flash_layout": "large"`: more room for
+# the application and its updates than in 8m-bk7258.toml, which explains the rules for this chip, and
+# less for `filesystem`.
+#
+# application holds an image of 2 MiB. `cp` is smaller than in the SDK's own tables: the CP image comes
+# from the SDK and barely changes with Newmota's features. Bootloader, CP image and linker scripts take
+# every offset from the generated partition table.
+[partitions]
+bootloader = [0x000000, 0x011000]
+cp = [0x011000, 0x110000]
+application = [0x121000, 0x220000]
+ota = [0x341000, 0x220000]
+user-config = [0x561000, 0x00F000]
+filesystem = [0x570000, 0x28A000]
+easyflash = [0x7FA000, 0x002000]
+easyflash-ap = [0x7FC000, 0x002000]
+rf = [0x7FE000, 0x001000]
+net = [0x7FF000, 0x001000]
+
+# The SDK packer's OTA container: one RBL image with both code images.
+[ota]
+key = "0123456789ABCDEF0123456789ABCDEF"
+iv = "0123456789ABCDEF"

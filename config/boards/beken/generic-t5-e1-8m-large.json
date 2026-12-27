@@ -1,0 +1,11 @@
+{
+  "chip": "bk7258",
+  "flash": {
+    "size_kb": 8192
+  },
+  "psram": {
+    "size_kb": 8192
+  },
+  "flash_layout": "large",
+  "profile_default": "Extended"
+}

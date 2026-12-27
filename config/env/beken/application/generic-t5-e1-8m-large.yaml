@@ -1,0 +1,12 @@
+# Extended 8 MiB environment for any Tuya T5-E1 module (BK7258) with the large flash layout: more room
+# for the application, less for files. The template names the pins.
+# tools/newmota/features.py lists what the platform layer lacks.
+name: generic-t5-e1-8m-large
+board: generic-t5-e1-8m-large
+role: application
+profile: Extended
+language: en_GB
+# Built, but not tested on hardware yet.
+features:
+  USE_MATTER: false
+  USE_BLE: false

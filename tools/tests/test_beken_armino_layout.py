@@ -93,6 +93,28 @@ class ArminoLayoutTest(unittest.TestCase):
         self.assertEqual(filesystem.offset, self.layout.region("user-config").end)
         self.assertEqual(filesystem.end, self.layout.region("easyflash").offset)
 
+    def test_large_layout_moves_only_the_code_ota_and_file_regions(self) -> None:
+        with tempfile.TemporaryDirectory(dir=ROOT / "build" / "host") as temporary:
+            large = resolve_layout(
+                resolve_environment("generic-t5-e1-8m-large"),
+                load_sdk_version("armino"),
+                ROOT / temporary,
+            )
+        end = 0
+        for region in large.regions:
+            with self.subTest(region=region.name):
+                self.assertEqual(region.offset, end)
+                if region.image_budget is not None:
+                    # The SDK asks for code regions in steps of 68 KiB.
+                    self.assertEqual((region.offset % 0x11000, region.size % 0x11000), (0, 0))
+            end = region.end
+        self.assertEqual(end, 8 << 20)
+        for name in ("bootloader", "easyflash", "easyflash-ap", "rf", "net"):
+            self.assertEqual(large.region(name), self.layout.region(name))
+        self.assertEqual(large.region("application").image_budget, 2 << 20)
+        # An update for one layout must not install on the other.
+        self.assertNotEqual(large.identity, self.layout.identity)
+
     def test_ram_split_keeps_sram_and_the_cp_heap(self) -> None:
         def regions(path: Path) -> dict[str, tuple[str, int]]:
             rows = (line.split(",") for line in path.read_text(encoding="utf-8").splitlines())
