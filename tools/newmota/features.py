@@ -311,6 +311,8 @@ CMSIS_DSP_SOURCES = (
     "TransformFunctions/arm_cfft_f32.c",
     "TransformFunctions/arm_cfft_radix8_f32.c",
 )
+# sanoTTS on the BK7258 also takes the dot product.
+CMSIS_DSP_SANOTTS_SOURCES = ("BasicMathFunctions/arm_dot_prod_f32.c", *CMSIS_DSP_SOURCES)
 # Families whose display, SD card and Berry SPI share platform/<family>/spi_controller.cpp. BK7258's
 # Armino SDK has one as well, the BDK of the other Beken chips has none.
 SPI_CONTROLLER_PLATFORMS = ("pico", "amebad", "bouffalo")
@@ -1051,8 +1053,9 @@ OPTIONAL_FEATURES = {
         platforms=("esp", "beken", "amebad", "pico"),
         profiles=AV_PROFILES,
     ),
-    # English speech with sanoTTS' kristin-nano voice and eSpeak NG; needs PSRAM.
-    "USE_AUDIO_SANOTTS": FeatureSpec((), dependencies=("USE_I2S",), platforms=("esp",)),
+    # English speech with sanoTTS' kristin-nano voice and eSpeak NG; needs PSRAM. Of the Beken chips
+    # only the BK7258 has USE_I2S.
+    "USE_AUDIO_SANOTTS": FeatureSpec((), dependencies=("USE_I2S",), platforms=("esp", "beken")),
     # Berry audio module with its level meter, spectrum analyser and tone generator.
     "USE_BERRY_AUDIO": FeatureSpec(
         (

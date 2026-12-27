@@ -23,7 +23,8 @@ struct Worker {
     void* native{};
 };
 
-/** @brief The numbered roles pin an inference to that core of a dual-core ESP. */
+/** @brief The numbered roles pin an inference to that core of a dual-core ESP. The BK7258 leaves
+ * the core to the scheduler and requests its highest CPU clock for them. */
 enum class Role : std::uint8_t { capture, inference, inference_core0, inference_core1 };
 
 using Step = void (*)(void*);

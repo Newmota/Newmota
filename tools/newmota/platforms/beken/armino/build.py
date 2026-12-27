@@ -16,6 +16,7 @@ from typing import Any
 
 from newmota.berry import generate_berry
 from newmota.config import BUILD_CONFIG_DIR, SDK_LOG_LEVEL_VALUES
+from newmota.features import CMSIS_DSP_SANOTTS_SOURCES
 from newmota.host import (
     SdkVersion,
     SdkVersionError,
@@ -450,6 +451,10 @@ def native_requirements(
         values.get(name, False) for name in ("USE_MQTT", "USE_OTA_PULL", "USE_BERRY_WEBCLIENT")
     ) or (audio and values.get("USE_WIFI", False)):
         sources.append("platform/lwip/tcp_stream.cpp")
+    if values.get("USE_AUDIO_SANOTTS", False):
+        sources.extend(
+            f"third_party/cmsis_dsp/Source/{source}" for source in CMSIS_DSP_SANOTTS_SOURCES
+        )
     ble = values.get("USE_BLE", False)
     if ble:
         sources.append("platform/beken/armino/ble.cpp")

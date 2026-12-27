@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from newmota.host import copy_if_changed, copy_tree
@@ -98,6 +99,16 @@ def cmake_codec_settings(sources: tuple[str, ...]) -> list[str]:
             # GCC does not pass include directories to the assembler, whose .incbin needs them.
             lines.append(f"set_property(SOURCE {quoted} APPEND PROPERTY COMPILE_OPTIONS")
             lines.extend(f'  "-Wa,-I${{NEWMOTA_ROOT}}/{p.relative_to(ROOT)}"' for p in includes)
+            lines.append(")")
+            # The compiler's dependency file does not list what .incbin reads.
+            data = re.findall(r'\.incbin "([^"]+)"', source.read_text(encoding="utf-8"))
+            lines.append(f"set_property(SOURCE {quoted} APPEND PROPERTY OBJECT_DEPENDS")
+            lines.extend(
+                f'  "${{NEWMOTA_ROOT}}/{(p / name).relative_to(ROOT)}"'
+                for name in data
+                for p in includes
+                if (p / name).is_file()
+            )
             lines.append(")")
         if "/espeak_ng/" in relative and source.suffix == ".c":
             # eSpeak NG expects a signed char, else some letters are spelled out. Its buffer sizes

@@ -13,8 +13,12 @@
  *
  * The task has no core of its own: rtos_create_thread() pins nothing (SDK
  * ap/components/bk_rtos/freertos/v10/rtos_pub_smp.c), so the scheduler runs it on the AP core that
- * is free. Capture ranks one above Newmota's task (entry.cpp), so it also gets a core when both are
- * busy.
+ * is free; its context switch keeps the FPU registers of each task. Capture ranks one above
+ * Newmota's task (entry.cpp), so it also gets a core when both are busy.
+ *
+ * The numbered roles are not pinned here either. They must keep up with playback, so the first one
+ * to start requests 480 MHz for both cores and the last one to stop withdraws the request, as the
+ * SDK's AAC decoder does it.
  */
 #include "newmota/platform/audio_worker.h"
 
@@ -23,6 +27,7 @@
 
 extern "C" {
 #include <FreeRTOS.h>
+#include <modules/pm.h>
 #include <os/os.h>
 #include <task.h>
 }
@@ -30,10 +35,14 @@ extern "C" {
 namespace newmota::platform::audio_worker {
 namespace {
 
+// Workers with a numbered role; start() and stop() run in Newmota's task.
+unsigned fast_workers{};
+
 struct Native {
     Step step{};
     void* context{};
     TickType_t period{};
+    bool fast{};
     std::atomic<bool> stopping{false}, exited{false};
     std::atomic<std::uint32_t> stack_free{0};
 };
@@ -76,6 +85,9 @@ bool start(Worker& worker, Step step, void* context, std::size_t stack_bytes,
         delete native;
         return false;
     }
+    native->fast = role == Role::inference_core0 || role == Role::inference_core1;
+    if (native->fast && fast_workers++ == 0)
+        (void)bk_pm_module_vote_cpu_freq(PM_DEV_ID_AUDIO, PM_CPU_FRQ_480M);
     worker.native = native;
     return true;
 }
@@ -87,6 +99,8 @@ void stop(Worker& worker) {
     native->stopping.store(true, std::memory_order_release);
     while (!native->exited.load(std::memory_order_acquire))
         vTaskDelay(1);
+    if (native->fast && --fast_workers == 0)
+        (void)bk_pm_module_vote_cpu_freq(PM_DEV_ID_AUDIO, PM_CPU_FRQ_DEFAULT);
     delete native;
     worker = {};
 }

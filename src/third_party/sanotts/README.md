@@ -18,15 +18,18 @@ domain recordings from LibriVox. `nano_voice.c` includes `snt_tiny.c` for its pe
 
 The weights are converted to float once per text: 439 KB in PSRAM, as they do not fit in flash in that
 form. The networks and the synthesizer may run in two tasks, with a ring of 32 control frames between
-them. The dot products and the FFT come from [esp-dsp](../esp_dsp/README.md).
+them. The dot products and the FFT come from [esp-dsp](../esp_dsp/README.md), on the BK7258 from
+[CMSIS-DSP](../cmsis_dsp/README.md). The BK7258 does not cache PSRAM, so there the networks copy each
+block of rows and weights to a 5 KB buffer on the stack first.
 
 ## Patches to `snt_tiny.c`
 
 Marked `Newmota` in the source. They only make it faster:
 
-- The complex FFT is esp-dsp's kernel, with a C loop for chips without one. It works in a 4 KB buffer on
-  the stack: the assembly lacks the workaround that writes to PSRAM need on ESP32 before revision 3.
-  `snt_tiny_rfft()` and `snt_tiny_irfft()` take its twiddle table, which the arena holds.
+- The complex FFT is esp-dsp's kernel, with a C loop for ESP chips without one, or CMSIS-DSP's on the
+  BK7258. It works in a 4 KB buffer on the stack: the assembly lacks the workaround that writes to PSRAM
+  need on ESP32 before revision 3, and the BK7258 does not cache PSRAM. `snt_tiny_rfft()` and
+  `snt_tiny_irfft()` take esp-dsp's twiddle table, which the arena holds; CMSIS-DSP has its own.
 - `fast_math.h` and a table-based sine and cosine replace the C library in the loops.
 - Harmonics that are faded out are skipped.
 - The sums of squared windows are computed once per sentence, the band positions in float.

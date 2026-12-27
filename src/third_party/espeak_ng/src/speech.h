@@ -20,7 +20,11 @@
 #ifndef ESPEAK_NG_SPEECH_H
 #define ESPEAK_NG_SPEECH_H
 
+#if __has_include(<endian.h>)     // Newmota: plain newlib only has machine/endian.h
 #include <endian.h>               // for BYTE_ORDER, BIG_ENDIAN
+#else
+#include <machine/endian.h>
+#endif
 #include <espeak-ng/espeak_ng.h>
 
 #if defined(__has_feature)

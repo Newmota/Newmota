@@ -13,10 +13,14 @@ its data from files and keeps large arrays in static RAM. Carry these patches ov
 - `synthdata.c` and `dictionary.c` use `phontab`, `phonindex` and `en_dict` in flash
   (`espeak_data.S`). File access, sound synthesis, SSML, phoneme tracing and voice files are removed.
 - `NewTranslator` and `DeleteTranslator` use places in the state block.
+- `speech.h` includes `machine/endian.h` where the C library has no `endian.h`, as on the BK7258.
+- The unused `Read4Bytes()` is removed.
 - `ctype.c` is from the bundled `ucd-tools`; `ucd_mini.c` replaces its Unicode tables with the
   ranges English text needs.
 
-Newmota's own files are `config.h`, `espeak_state.h`, `espeak_text.*` and `espeak_data.S`.
+Newmota's own files are `config.h`, `espeak_state.h`, `espeak_text.*` and `espeak_data.S`. On the BK7258
+`config.h` also replaces three `ctype.h` functions, because newlib's read outside their table for
+non-ASCII text, and drops eSpeak NG's messages, which would link the C library's file functions.
 
 ## Data
 

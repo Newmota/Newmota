@@ -36,7 +36,13 @@
 #include <math.h>
 #include <string.h>
 
+#ifdef ESP_PLATFORM
 #include "dsps_fft2r.h" /* Newmota: esp-dsp's FFT kernels */
+#define FFT_TWIDDLES 512
+#else
+#include "arm_const_structs.h" /* Newmota: CMSIS-DSP's FFT, which has its own twiddles */
+#define FFT_TWIDDLES 0
+#endif
 #include "fast_math.h"  /* Newmota */
 
 #define HDR_BYTES 64u
@@ -338,7 +344,7 @@ static int plan(const snt_tiny_model *m, int n_ids, int chunk, layout *L) {
     rc |= carve(&off, m->minphase ? MP_BINS : 0u, 4, &L->hpos);
     rc |= carve(&off, nfft / 2u + 1u, 4, &L->npos);
     rc |= carve(&off, (uint64_t)chunk, 4, &L->chunk);
-    rc |= carve(&off, 512, 4, &L->tw);
+    rc |= carve(&off, FFT_TWIDDLES, 4, &L->tw);
     rc |= carve(&off, SNT_TINY_HOP, 4, &L->norm);
     L->total = off;
     return rc ? SNT_TINY_E_ARENA : SNT_TINY_OK;
@@ -374,13 +380,14 @@ static void tw1024(unsigned m, float *c, float *s) {
  * kernels read them; those of a shorter FFT are the first ones. */
 static void fft_twiddles(float *tw) {
     unsigned i, j;
-    for (i = 0; i < 256; i++) {
+    for (i = 0; i < FFT_TWIDDLES / 2; i++) {
         unsigned r = 0;
         for (j = 0; j < 8; j++) r |= ((i >> j) & 1u) << (7 - j);
         tw1024(2 * r, tw + 2 * i, tw + 2 * i + 1);
     }
 }
 
+#ifdef ESP_PLATFORM
 /* Newmota: forward FFT, unnormalized, output in bit-reversed order. */
 static void fft_kernel(float *z, unsigned M, const float *tw) {
 #if dsps_fft2r_fc32_aes3_enabled
@@ -407,21 +414,25 @@ static void fft_kernel(float *z, unsigned M, const float *tw) {
     }
 #endif
 }
+#endif
 
 /* In-place complex FFT of M <= 512 interleaved points. Forward uses
  * e^{-2 pi i k n / M}, unnormalized; inverse e^{+...} with 1/M, which is the
  * forward one with real and imaginary parts swapped.
  * Newmota: the kernel works on the stack, in internal RAM: esp-dsp's assembly
- * lacks the workaround that writes to PSRAM need on ESP32 before revision 3. */
+ * lacks the workaround that writes to PSRAM need on ESP32 before revision 3, and
+ * the BK7258 does not cache PSRAM. */
 static void cfft(float *z, unsigned M, int inverse, const float *tw) {
     _Alignas(16) float work[2 * 512];
     const unsigned re = inverse ? 1u : 0u, im = 1u - re;
     const float scale = inverse ? 1.0f / (float)M : 1.0f;
-    unsigned i, j = 0;
+    unsigned i;
     for (i = 0; i < M; i++) {
         work[2 * i] = z[2 * i + re];
         work[2 * i + 1] = z[2 * i + im];
     }
+#ifdef ESP_PLATFORM
+    unsigned j = 0;
     fft_kernel(work, M, tw);
     for (i = 0; i < M; i++) { /* j is i with its bits reversed */
         unsigned bit = M >> 1;
@@ -430,6 +441,14 @@ static void cfft(float *z, unsigned M, int inverse, const float *tw) {
         for (; j & bit; bit >>= 1) j ^= bit;
         j ^= bit;
     }
+#else
+    (void)tw;
+    arm_cfft_f32(M == 512 ? &arm_cfft_sR_f32_len512 : &arm_cfft_sR_f32_len256, work, 0, 1); /* natural order */
+    for (i = 0; i < M; i++) {
+        z[2 * i + re] = work[2 * i] * scale;
+        z[2 * i + im] = work[2 * i + 1] * scale;
+    }
+#endif
 }
 
 int snt_tiny_rfft(float *x, int n, const float *tw) {

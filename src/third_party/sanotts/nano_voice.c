@@ -12,9 +12,14 @@
 #include <stdatomic.h>
 #include <stdbool.h>
 
-#include "dsps_dotprod.h"
 #include "nano_q8_meta.h"
 #include "nano_voice.h"
+
+#ifdef ESP_PLATFORM
+#include "dsps_dotprod.h"
+#else
+#include "dsp/basic_math_functions.h"
+#endif
 
 enum {
     DUR = NANO_DUR_HIDDEN,
@@ -196,6 +201,7 @@ static float *row(const level *rows, int index) {
 // before its own. Rows outside [0, total) are the edge row (the decoder) or zeros (the front).
 static void dense(const layer *l, const level *from, int taps, int left, int total, bool edge, level *to,
                   int end) {
+#ifdef ESP_PLATFORM
     const float *weights = l->weights;
     const int width = from->width;
     for (int o = 0; o < to->width; o++) {
@@ -217,6 +223,31 @@ static void dense(const layer *l, const level *from, int taps, int left, int tot
         }
         weights += taps * width;
     }
+#else
+    // The BK7258 does not cache PSRAM, so CHUNK rows and the weights of each output are copied to the stack, in
+    // internal RAM. The copied rows are in sequence: one dot product covers all taps.
+    const int width = from->width, size = taps * width;
+    float rows[(CHUNK + 2) * MELS], weights[3 * MELS];  // The widest layer has MELS inputs and three taps.
+    for (int t = to->end; t < end; t += CHUNK) {
+        const int count = end - t < CHUNK ? end - t : CHUNK;
+        for (int i = 0; i < count + taps - 1; i++) {
+            const int r = t - left + i;
+            if (edge || (r >= 0 && r < total)) {
+                memcpy(rows + i * width, row(from, r < 0 ? 0 : r >= total ? total - 1 : r), (size_t)width * sizeof(float));
+            } else {
+                memset(rows + i * width, 0, (size_t)width * sizeof(float));
+            }
+        }
+        for (int o = 0; o < to->width; o++) {
+            memcpy(weights, l->weights + o * size, (size_t)size * sizeof(float));
+            for (int i = 0; i < count; i++) {
+                float sum;
+                arm_dot_prod_f32(rows + i * width, weights, (uint32_t)size, &sum);
+                row(to, t + i)[o] = l->bias[o] + sum;
+            }
+        }
+    }
+#endif
 }
 
 // to = from + scale * c1(silu(c0(from))), c0 up to y_end and c1 up to end.

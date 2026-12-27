@@ -41,6 +41,13 @@ if(NEWMOTA_USE_LVGL)
   )
 endif()
 
+if(NEWMOTA_USE_AUDIO_SANOTTS)
+  list(APPEND newmota_includes
+    "${NEWMOTA_ROOT}/src/third_party/cmsis_dsp/Include"
+    "${NEWMOTA_ROOT}/src/third_party/cmsis_dsp/PrivateInclude"
+  )
+endif()
+
 set(newmota_requirements lwip_intf_v2_1)
 if(NEWMOTA_USE_BLE)
   list(APPEND newmota_requirements bk_bluetooth)
@@ -104,6 +111,10 @@ foreach(source IN LISTS NEWMOTA_SOURCES)
   elseif(source MATCHES "^${NEWMOTA_ROOT}/src/third_party/tasmota_audio/shine/")
     # The SDK compiles with -Wall -Werror.
     set_property(SOURCE "${source}" APPEND PROPERTY COMPILE_OPTIONS -Wno-sign-compare)
+  elseif(source MATCHES "^${NEWMOTA_ROOT}/src/third_party/cmsis_dsp/")
+    # Arm's own build unrolls the loops too.
+    set_property(SOURCE "${source}" APPEND PROPERTY COMPILE_OPTIONS -O2)
+    set_property(SOURCE "${source}" APPEND PROPERTY COMPILE_DEFINITIONS ARM_MATH_LOOPUNROLL)
   endif()
 endforeach()
 

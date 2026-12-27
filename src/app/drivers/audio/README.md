@@ -28,7 +28,7 @@ Carried codec origins, versions, tuning, and compatibility patches are recorded 
 | `USE_AUDIO_AAC` | ADTS AAC, including SBR | Unavailable |
 | `USE_AUDIO_OPUS` | Opus through carried fixed-point 1.3.1 | Opus through carried fixed-point 1.3.1 |
 | `USE_AUDIO_SAM` | Text-to-speech through carried SAM (`I2SSay`) | Unavailable |
-| `USE_AUDIO_SANOTTS` | Neural English text-to-speech (`I2SSay`); ESP with PSRAM, off by default | Unavailable |
+| `USE_AUDIO_SANOTTS` | Neural English text-to-speech (`I2SSay`); ESP with PSRAM and BK7258, off by default | Unavailable |
 
 `USE_BERRY_AUDIO` (needs `USE_BERRY`) is the Berry `audio` module: `audio.Session`, the level
 meter and histogram (`audio.level`), the third-octave spectrum analyzer (`audio.spectrum`, 20-40
@@ -198,10 +198,12 @@ license; see the [audio dependency note](../../../third_party/tasmota_audio/READ
 With `USE_AUDIO_SANOTTS`, `I2SSay` and `I2STime` speak with the English voice `kristin-nano` of
 [sanoTTS](../../../third_party/sanotts/README.md) at 24 kHz instead; in Berry the codec is `sanotts`.
 [eSpeak NG](../../../third_party/espeak_ng/README.md) turns the text into phonemes first. Two worker
-tasks, one per core on a dual-core chip, run the networks and the synthesizer while the application loop
+tasks, one per core on a dual-core ESP, run the networks and the synthesizer while the application loop
 runs on, so the command returns at once. The working memory is in PSRAM and, like the 24 KB of task
 stacks, is freed when the text ends or stops; `NoMemory` means it did not fit. The classic ESP32 needs
-240 MHz and 80 MHz flash and PSRAM for it.
+240 MHz and 80 MHz flash and PSRAM for it. On the BK7258 it is compile-tested only: whether it speaks in
+real time is not measured. The workers request a CPU clock of 480 MHz while they run, and the feature
+takes about 440 KB of flash; with display, touch and MP3 as well the image does not fit.
 
 ## Tone generator
 
