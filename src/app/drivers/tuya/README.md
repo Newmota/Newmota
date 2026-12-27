@@ -209,6 +209,9 @@ With `SetOption66 1` every frame from the MCU is published as `TuyaReceived` on
 `tele/<topic>/RESULT` (`TUYARECEIVED` with `SetOption4 1`); `SetOption137 1` leaves out
 heartbeats, Wi-Fi state, time and upgrade frames. Without it the text goes to the debug log.
 
+A Wi-Fi reset from the MCU runs `WifiConfig 2`, which opens the setup access point, unless
+`SetOption1 1` is set.
+
 The MCU's Wi-Fi LED shows 1 with the configuration access point, 3 while a restart is pending,
 4 while MQTT is connected, and 2 otherwise, as in Tasmota.
 

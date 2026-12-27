@@ -84,6 +84,8 @@ constexpr std::uint16_t kSwitchTextSize =
     Settings::kSwitchTextCount * Settings::kSwitchTextCapacity;
 constexpr std::uint16_t kTuyaTag = 31;
 constexpr std::uint16_t kTuyaSize = Settings::kTuyaFunctionCount * 2 + 11;
+constexpr std::uint16_t kWifiConfigTag = 32;
+constexpr std::uint16_t kWifiConfigSize = 1;
 constexpr std::uint16_t kTimersSize = TimerSettings::kRecordSize;
 constexpr std::uint16_t kTimeTag = 3;
 constexpr std::uint16_t kTimeSize = 18;
@@ -153,7 +155,8 @@ constexpr std::size_t kEncodedSize =
     kLightSize + 4 + kMqttExtensionSize + 4 + kTimersSize + 4 + kEnergyOutputSize + 4 +
     kGlobalTemperatureSize + 4 + kStateTextSize + 4 + kNtpServersSize + 4 + kSleepSize + 4 +
     kWifiPowerSize + 4 + kButtonDebounceSize + 4 + kButtonMqttSize + 4 + kRgbwwTableSize + 4 +
-    kLedCurrentSize + 4 + kSwitchSize + 4 + kSwitchMqttSize + 4 + kSwitchTextSize + 4 + kTuyaSize;
+    kLedCurrentSize + 4 + kSwitchSize + 4 + kSwitchMqttSize + 4 + kSwitchTextSize + 4 + kTuyaSize +
+    4 + kWifiConfigSize;
 constexpr std::size_t kEncodedSizeWithoutWifi =
     kEncodedSize - 4 - kWifiSize - 4 - kWifiPreferenceSize;
 constexpr std::size_t kMaximumSettingsFileSize = 4096;
@@ -191,6 +194,7 @@ void initialize_default_data(Settings::Data& data) {
     // Records written before Sleep existed get Tasmota's default.
     data.sleep = Settings::kDefaultSleep;
     data.wifi_power = Settings::kWifiPowerChipDefault;
+    data.wifi_config = WifiConfigMode::retry;
     data.button_debounce = Settings::kDefaultButtonDebounce;
     data.switch_debounce = Settings::kDefaultButtonDebounce;
     data.switch_modes.fill(0U);
@@ -828,6 +832,10 @@ class SensorSettingsReader final : public RecordSlotReader {
     write_u16(output.data() + position + 2, kWifiPowerSize);
     position += 4;
     output[position++] = data.wifi_power;
+    write_u16(output.data() + position, kWifiConfigTag);
+    write_u16(output.data() + position + 2, kWifiConfigSize);
+    position += 4;
+    output[position++] = static_cast<std::uint8_t>(data.wifi_config);
     write_u16(output.data() + position, kButtonDebounceTag);
     write_u16(output.data() + position + 2, kButtonDebounceSize);
     position += 4;
@@ -1229,6 +1237,7 @@ void canonicalize_hardware(HardwareConfiguration& configuration) {
     bool found_global_temperature = false;
     bool found_sleep = false;
     bool found_wifi_power = false;
+    bool found_wifi_config = false;
     bool found_button_debounce = false;
     bool found_button_mqtt = false;
     bool found_rgbww_table = false;
@@ -1740,6 +1749,14 @@ void canonicalize_hardware(HardwareConfiguration& configuration) {
                 return false;
             found_wifi_power = true;
             decoded.wifi_power = input[position++];
+            continue;
+        }
+        if (tag == kWifiConfigTag) {
+            if (found_wifi_config || length != kWifiConfigSize ||
+                !Settings::valid_wifi_config(input[position]))
+                return false;
+            found_wifi_config = true;
+            decoded.wifi_config = static_cast<WifiConfigMode>(input[position++]);
             continue;
         }
         if (tag == kButtonDebounceTag) {
@@ -3124,6 +3141,20 @@ SettingsUpdateResult Settings::set_wifi_power(const std::uint8_t tenths_dbm) {
         return SettingsUpdateResult::failed;
     auto& candidate = transaction.candidate();
     candidate.wifi_power = tenths_dbm;
+    if (!save(transaction))
+        return SettingsUpdateResult::failed;
+    data_ = candidate;
+    return SettingsUpdateResult::saved;
+}
+
+SettingsUpdateResult Settings::set_wifi_config(const WifiConfigMode mode) {
+    if (data_.wifi_config == mode)
+        return SettingsUpdateResult::unchanged;
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return SettingsUpdateResult::failed;
+    auto& candidate = transaction.candidate();
+    candidate.wifi_config = mode;
     if (!save(transaction))
         return SettingsUpdateResult::failed;
     data_ = candidate;

@@ -33,6 +33,7 @@ bool connecting = false;
 bool initialized = false;
 bool station_role_started = false;
 bool auth_failed = false;
+bool network_not_found = false;
 AccessPointState ap_state = AccessPointState::disabled;
 bool scan_active{};
 bool scan_uses_ap{};
@@ -163,6 +164,7 @@ NetworkResult connect_wifi(
     copy_field(config.wifi_ssid, ssid);
     copy_field(config.wifi_key, password);
     auth_failed = false;
+    network_not_found = false;
     if (bk_wlan_start_sta(&config) != kNoErr) {
         connecting = false;
         return NetworkResult::failed;
@@ -297,6 +299,16 @@ bool wifi_auth_failed() {
     return auth_failed;
 }
 
+/** @brief Reports a missing network that wifi_state() has seen since the last connect. */
+bool wifi_network_not_found() {
+    return network_not_found;
+}
+
+/** @brief The next connect_wifi() joins again without a radio restart. */
+NetworkResult restart_wifi_radio() {
+    return NetworkResult::unavailable;
+}
+
 /** @brief Reports whether the Beken DHCP client has installed an address. */
 WifiState wifi_state() {
     if (!initialized)
@@ -306,6 +318,8 @@ WifiState wifi_state() {
         return WifiState::connected;
     }
     const auto station_status = mhdr_get_station_status();
+    if (station_status == RW_EVT_STA_NO_AP_FOUND)
+        network_not_found = true;
     if (station_status != RW_EVT_STA_CONNECTING && station_status < RW_EVT_STA_CONNECTED) {
         connecting = false;
     }

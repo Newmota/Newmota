@@ -45,6 +45,7 @@ std::array<char, 65> access_point_password{};
 std::atomic<WifiState> state{WifiState::disabled};
 std::atomic<AccessPointState> ap_state{AccessPointState::disabled};
 std::atomic<bool> auth_failed{};
+std::atomic<bool> network_not_found{};
 std::atomic<bool> scan_active{};
 std::atomic<bool> scan_done{};
 std::atomic<bool> scan_start_done{};
@@ -184,6 +185,8 @@ void connect_task(void*) {
         if (error == RTW_WRONG_PASSWORD || error == RTW_4WAY_HANDSHAKE_TIMEOUT ||
             error == RTW_AUTH_FAIL)
             auth_failed.store(true);
+        else if (error == RTW_NONE_NETWORK)
+            network_not_found.store(true);
         state.store(WifiState::idle);
     }
     vTaskDelete(nullptr);
@@ -244,6 +247,7 @@ NetworkResult connect_wifi(
     copy_field(station_ssid, ssid);
     copy_field(station_password, password);
     auth_failed.store(false);
+    network_not_found.store(false);
     state.store(WifiState::connecting);
     if (xTaskCreate(connect_task, "wifi-connect", kConnectTaskStackDepth, nullptr,
             tskIDLE_PRIORITY + 1, nullptr) != pdPASS) {
@@ -339,6 +343,15 @@ WifiState wifi_state() {
 /** @brief Reports a credential refusal of the last connect. */
 bool wifi_auth_failed() {
     return auth_failed.load();
+}
+
+bool wifi_network_not_found() {
+    return network_not_found.load();
+}
+
+/** @brief The next connect_wifi() joins again without a radio restart. */
+NetworkResult restart_wifi_radio() {
+    return NetworkResult::unavailable;
 }
 
 /** @brief Returns AmebaD station and SoftAP lifecycle independently. */

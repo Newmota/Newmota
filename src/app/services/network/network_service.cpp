@@ -14,6 +14,7 @@
 #include "core/system/restart.h"
 #include "newmota/log.h"
 #include "newmota/platform/network.h"
+#include "newmota/platform/platform.h"
 #include "newmota_features.h"
 #include "services/settings/settings.h"
 #if USE_BERRY_UDP || USE_BERRY_TCP
@@ -28,8 +29,11 @@ namespace newmota {
 namespace {
 
 constexpr std::uint32_t kConnectTimeoutMilliseconds = 20'000;
+/** @brief Tasmota's WIFI_MAX_RETRY_RESTART: attempts without an answer before a restart. */
+constexpr std::uint8_t kMaximumTimeouts = 100;
 constexpr std::uint32_t kWifiTestIdleRestartMilliseconds = 180'000;
-constexpr std::uint32_t kOnboardingHandoffMilliseconds = 500;
+/** @brief Lets a reply reach the client before its connection goes down. */
+constexpr std::uint32_t kReplyHandoffMilliseconds = 500;
 constexpr std::uint32_t kApRetryMilliseconds = 1'000;
 constexpr std::uint32_t kWifiScanCacheMilliseconds = 60'000;
 constexpr std::uint32_t kWifiScanTimeoutMilliseconds = 30'000;
@@ -77,6 +81,9 @@ void NetworkService::initialize(const std::uint32_t now) {
     station_access_point_supported_ = capabilities.station_access_point;
     wifi_test_timeout_ms_ = capabilities.credential_test_timeout_ms;
     command_test_timeout_ms_ = capabilities.command_test_timeout_ms;
+    // As in Tasmota, 0..15 s from the device ID keep many devices from joining in step.
+    connect_timeout_ms_ =
+        std::max(kConnectTimeoutMilliseconds + (device_id_ & 0xFU) * 1'000U, wifi_test_timeout_ms_);
     slot_ = settings_.preferred_wifi_slot();
     attempted_slots_ = 0U;
     attempted_ = false;
@@ -104,13 +111,7 @@ void NetworkService::initialize(const std::uint32_t now) {
     ap_restarting_ = false;
     ap_retry_deadline_ = now;
     ap_ready_deadline_ = now + kConnectTimeoutMilliseconds;
-    if (settings_.ssid(slot_).empty()) {
-        const auto alternate = static_cast<std::uint8_t>(slot_ == 0U ? 1U : 0U);
-        if (!settings_.ssid(alternate).empty()) {
-            slot_ = alternate;
-        }
-    }
-    if (settings_.ssid(0).empty() && settings_.ssid(1).empty()) {
+    if (!select_saved_slot()) {
         AddLog(LogLevel::info, "WIF: no SSID configured; starting SoftAP");
         start_access_point(AccessPointPurpose::onboarding, now);
         return;
@@ -229,6 +230,7 @@ void NetworkService::poll_link(const std::uint32_t now) {
             }
         }
     }
+    run_requests(now);
     // Let the HTTP 202 response reach the browser before a non-concurrent
     // adapter leaves its setup AP to test the submitted station credentials.
     if (active_test_owner_ == CredentialTestOwner::onboarding && !station_access_point_supported_ &&
@@ -238,14 +240,14 @@ void NetworkService::poll_link(const std::uint32_t now) {
             ap_state == platform::AccessPointState::initializing) {
             const auto stopped = platform::stop_access_point();
             if (stopped != platform::NetworkResult::success) {
-                fail_provisioning(ProvisioningFailure::ap_unavailable);
+                fail_provisioning(ProvisioningFailure::ap_unavailable, now);
                 return;
             }
         }
         // Only web onboarding defers its join; it scans every channel like a normal connect.
         const auto result = join(candidate_ssid_.data(), candidate_password_.data());
         if (result != platform::NetworkResult::success) {
-            fail_provisioning(ProvisioningFailure::connect_failed);
+            fail_provisioning(ProvisioningFailure::connect_failed, now);
             return;
         }
         candidate_connect_started_ = true;
@@ -261,21 +263,15 @@ void NetworkService::poll_link(const std::uint32_t now) {
         state == platform::WifiState::connected && has_address(platform::network_info());
     if (active_test_owner_ != CredentialTestOwner::none) {
         connected_ = station_ready;
-    } else if (wifi_test_state_ == ProvisioningState::succeeded) {
-        if (connected_ && !station_ready) {
-            AddLog(LogLevel::info, "WIF: tested station connection lost");
-        }
-        connected_ = station_ready;
+    } else if (access_point_purpose_ != AccessPointPurpose::none ||
+               active_config_ != WifiConfigMode::retry) {
+        // No rounds run, but a tested network or one from before WifiConfig may stay connected.
+        connected_ = station_ready && !candidate_connect_started_;
     }
     const bool test_may_displace_ap =
         active_test_owner_ != CredentialTestOwner::none && !station_access_point_supported_;
     if (access_point_purpose_ != AccessPointPurpose::none &&
-        (!scan_native_pending_ || station_access_point_supported_) && !test_may_displace_ap &&
-        !(station_ready && !candidate_connect_started_ &&
-            active_test_owner_ == CredentialTestOwner::none &&
-            provisioning_state_ == ProvisioningState::idle &&
-            wifi_test_state_ != ProvisioningState::succeeded &&
-            access_point_purpose_ == AccessPointPurpose::recovery)) {
+        (!scan_native_pending_ || station_access_point_supported_) && !test_may_displace_ap) {
         if (ethernet_hides_access_point())
             hide_access_point(now);
         else
@@ -284,7 +280,7 @@ void NetworkService::poll_link(const std::uint32_t now) {
     if (active_test_owner_ != CredentialTestOwner::none) {
         if (active_test_owner_ == CredentialTestOwner::onboarding &&
             station_access_point_supported_ && !observed_ap_ready) {
-            fail_provisioning(ProvisioningFailure::ap_unavailable);
+            fail_provisioning(ProvisioningFailure::ap_unavailable, now);
             return;
         }
         if (candidate_connect_started_ && state == platform::WifiState::connected &&
@@ -300,78 +296,182 @@ void NetworkService::poll_link(const std::uint32_t now) {
                        station_access_point_supported_) {
                 failure = ProvisioningFailure::ap_timeout;
             }
-            fail_provisioning(failure);
+            fail_provisioning(failure, now);
         }
         return;
     }
-    const bool failed_command_test_needs_ap =
-        wifi_test_state_ == ProvisioningState::failed && candidate_connect_started_;
-    const bool tested_station_lost =
-        wifi_test_state_ == ProvisioningState::succeeded && !station_ready;
-    if (access_point_purpose_ == AccessPointPurpose::none &&
-        (failed_command_test_needs_ap || tested_station_lost) &&
-        (!scan_native_pending_ || station_access_point_supported_)) {
-        // A command test can run without the setup AP. If it fails, or its
-        // temporary connection later disappears, restore a reachable AP
-        // without accepting a stale candidate connection as configured Wi-Fi.
-        start_access_point(AccessPointPurpose::recovery, now);
-    }
-    if (wifi_test_state_ == ProvisioningState::succeeded) {
+    if (provisioning_state_ == ProvisioningState::succeeded)
         return;
+    if (active_config_ != WifiConfigMode::retry) {
+        if (!wired()) {
+            if (deadline_reached(now, config_deadline_))
+                schedule_restart("WifiConfig time is up", now);
+            return;
+        }
+        active_config_ = WifiConfigMode::retry;
+        access_point_purpose_ = AccessPointPurpose::none;
+        begin_round(now);
     }
-    if (provisioning_state_ == ProvisioningState::succeeded) {
+    if (access_point_purpose_ == AccessPointPurpose::onboarding)
         return;
-    }
-    // A native connect attempt may report a late success after its timeout.
-    // Never let that stale candidate tear down the recovery AP or become the
-    // active station without passing through the provisioning transaction.
-    if (candidate_connect_started_) {
-        return;
-    }
-    if (access_point_purpose_ == AccessPointPurpose::onboarding) {
-        return;
-    }
-    if (station_ready) {
+    if (snapshot.access_point == platform::AccessPointState::active ||
+        snapshot.access_point == platform::AccessPointState::initializing)
+        stop_access_point(now);
+    // After a failed test the station may still join the rejected network; the next connect
+    // replaces it.
+    if (station_ready && !candidate_connect_started_) {
+        timeouts_ = 0U;
+        radio_restart_due_ = false;
         if (!connected_) {
             connected_ = true;
             AddLog(LogLevel::info, "WIF: connected using SSID%u", static_cast<unsigned>(slot_ + 1));
-        }
-        if (access_point_purpose_ != AccessPointPurpose::none &&
-            deadline_reached(now, ap_retry_deadline_)) {
-            ap_retry_deadline_ = now + kApRetryMilliseconds;
-            const auto stopped = platform::stop_access_point();
-            const auto observed = platform::wifi_snapshot().access_point;
-            if (stopped == platform::NetworkResult::success &&
-                observed != platform::AccessPointState::active &&
-                observed != platform::AccessPointState::initializing) {
-                access_point_ = false;
-                access_point_ready_ = false;
-                access_point_purpose_ = AccessPointPurpose::none;
-                ap_restarting_ = false;
-                AddLog(LogLevel::info, "WIF: SoftAP stopped after station join");
-            }
         }
         return;
     }
     if (connected_) {
         connected_ = false;
-        attempted_ = false;
-        attempted_slots_ = 0U;
-        attempt_deadline_ = now;
+        begin_round(now);
         AddLog(LogLevel::info, "WIF: connection lost");
     }
-    if (access_point_purpose_ != AccessPointPurpose::none ||
-        snapshot.access_point == platform::AccessPointState::initializing || access_point_) {
+    if (snapshot.access_point == platform::AccessPointState::initializing || access_point_ ||
+        state == platform::WifiState::initializing || !deadline_reached(now, attempt_deadline_) ||
+        (restart_ != nullptr && restart_->pending())) {
         return;
     }
-    if (state == platform::WifiState::initializing || !deadline_reached(now, attempt_deadline_)) {
+    if (attempted_)
+        finish_attempt(now);
+    else
+        connect(now);
+}
+
+void NetworkService::run_requests(const std::uint32_t now) {
+    if (scan_native_pending_ || active_test_owner_ != CredentialTestOwner::none)
+        return;
+    if (requested_config_ != WifiConfigMode::retry &&
+        deadline_reached(now, config_request_deadline_)) {
+        const auto mode = requested_config_;
+        requested_config_ = WifiConfigMode::retry;
+        start_wifi_config(mode, now);
+    }
+#if defined(ESP_PLATFORM) && !defined(NEWMOTA_IMAGE_SAFEBOOT)
+    if (cpu_frequency_mhz_ != 0U && deadline_reached(now, cpu_frequency_deadline_)) {
+        const auto mhz = cpu_frequency_mhz_;
+        cpu_frequency_mhz_ = 0U;
+        const bool was_connected = connected_;
+        // The station joins again in a new round, so an interrupted attempt counts as none.
+        if (platform::set_cpu_frequency(mhz)) {
+            begin_round(now);
+            rejoin_due_ = rejoin_due_ || was_connected;
+        }
+    }
+    if (rejoin_due_) {
+        // No rounds run beside a setup, so the interrupted connection gets one join of its own.
+        const bool setup = active_config_ != WifiConfigMode::retry ||
+                           access_point_purpose_ != AccessPointPurpose::none;
+        rejoin_due_ = setup && platform::rejoin_wifi() == platform::NetworkResult::busy;
+    }
+#endif
+}
+
+#if defined(ESP_PLATFORM) && !defined(NEWMOTA_IMAGE_SAFEBOOT)
+void NetworkService::request_cpu_frequency(const std::uint32_t mhz, const std::uint32_t now) {
+    if (!enabled_) {
+        (void)platform::set_cpu_frequency(mhz);
         return;
     }
-    if (attempted_ && !select_next_slot()) {
+    cpu_frequency_mhz_ = static_cast<std::uint16_t>(mhz);
+    cpu_frequency_deadline_ = now + kReplyHandoffMilliseconds;
+}
+#endif
+
+void NetworkService::request_wifi_config(const WifiConfigMode mode, const std::uint32_t now) {
+    if (active_config_ != WifiConfigMode::retry ||
+        (access_point_ && access_point_purpose_ == AccessPointPurpose::onboarding)) {
+        schedule_restart("WifiConfig ends the active setup", now);
+        return;
+    }
+    requested_config_ = mode == WifiConfigMode::manager || mode == WifiConfigMode::serial
+                            ? mode
+                            : WifiConfigMode::retry;
+    config_request_deadline_ = now + kReplyHandoffMilliseconds;
+}
+
+void NetworkService::schedule_restart(const char* const reason, const std::uint32_t now) {
+    if (restart_ != nullptr &&
+        restart_->schedule(RestartTarget::current, now) == RestartRequestResult::scheduled)
+        AddLog(LogLevel::info, "WIF: restarting: %s", reason);
+}
+
+void NetworkService::start_wifi_config(const WifiConfigMode mode, const std::uint32_t now) {
+    if (mode == WifiConfigMode::retry || mode == WifiConfigMode::wait || wired() ||
+        active_config_ != WifiConfigMode::retry)
+        return;
+    if (mode == WifiConfigMode::restart) {
+        schedule_restart("no saved network connected", now);
+        return;
+    }
+    active_config_ = mode;
+    config_deadline_ = now + kWifiConfigMilliseconds;
+    AddLog(LogLevel::info, "WIF: WifiConfig %u active for 3 minutes", static_cast<unsigned>(mode));
+    if (mode != WifiConfigMode::serial)
         start_access_point(AccessPointPurpose::recovery, now);
+}
+
+void NetworkService::begin_round(const std::uint32_t now) {
+    attempted_ = false;
+    attempted_slots_ = 0U;
+    attempt_deadline_ = now;
+}
+
+void NetworkService::finish_attempt(const std::uint32_t now) {
+#if defined(NEWMOTA_IMAGE_SAFEBOOT)
+    // Safeboot exists for a repair, so it always opens its access point.
+    constexpr auto mode = WifiConfigMode::manager;
+#else
+    const auto mode = settings_.wifi_config();
+#endif
+    attempted_ = false;
+    if (!wired()) {
+        radio_restart_due_ = true;
+        // A missing network is no fault of this device, so it does not lead to a restart.
+        if (!platform::wifi_network_not_found() && ++timeouts_ >= kMaximumTimeouts) {
+            timeouts_ = 0U;
+            schedule_restart("too many Wi-Fi timeouts", now);
+            return;
+        }
+    }
+    if (mode != WifiConfigMode::wait && select_next_slot()) {
+        connect(now);
         return;
     }
-    connect(now);
+    begin_round(now);
+    start_wifi_config(mode, now);
+}
+
+void NetworkService::stop_access_point(const std::uint32_t now) {
+    if (!deadline_reached(now, ap_retry_deadline_))
+        return;
+    ap_retry_deadline_ = now + kApRetryMilliseconds;
+    ap_restarting_ = false;
+    if (platform::stop_access_point() != platform::NetworkResult::success)
+        return;
+    access_point_ = false;
+    access_point_ready_ = false;
+    AddLog(LogLevel::info, "WIF: SoftAP stopped");
+}
+
+bool NetworkService::wired() {
+#if USE_ETHERNET
+    return ethernet::connected();
+#else
+    return false;
+#endif
+}
+
+bool NetworkService::select_saved_slot() {
+    if (settings_.ssid(slot_).empty())
+        slot_ = slot_ == 0U ? 1U : 0U;
+    return !settings_.ssid(slot_).empty();
 }
 
 platform::NetworkResult NetworkService::join(const std::string_view ssid,
@@ -390,15 +490,25 @@ void NetworkService::connect(const std::uint32_t now) {
         attempt_deadline_ = now + 250U;
         return;
     }
+    if (!select_saved_slot()) {
+        AddLog(LogLevel::info, "WIF: no SSID configured; starting SoftAP");
+        start_access_point(AccessPointPurpose::onboarding, now);
+        return;
+    }
+    if (radio_restart_due_) {
+        radio_restart_due_ = false;
+        (void)platform::restart_wifi_radio();
+    }
     const auto result = join(settings_.ssid(slot_), settings_.password(slot_));
     if (result == platform::NetworkResult::busy) {
         attempt_deadline_ = now + 250;
         return;
     }
     attempted_ = true;
+    candidate_connect_started_ = false;
     attempted_slots_ =
         static_cast<std::uint8_t>(attempted_slots_ | static_cast<std::uint8_t>(1U << slot_));
-    attempt_deadline_ = now + kConnectTimeoutMilliseconds;
+    attempt_deadline_ = now + connect_timeout_ms_;
     if (result == platform::NetworkResult::success) {
         AddLog(LogLevel::info, "WIF: connecting to SSID%u", static_cast<unsigned>(slot_ + 1));
     } else {
@@ -438,12 +548,12 @@ bool NetworkService::commit_wifi_credentials(
         settings_.set_wifi_configuration(0U, ssid, password, settings_.web_password(), true);
     if (result != SettingsUpdateResult::saved && result != SettingsUpdateResult::unchanged)
         return false;
-    // The tested connection is now the configured one, and nobody restarts to end onboarding here.
-    // The next poll treats it as a station that joined, which stops the AP.
+    // The tested connection is now the configured one, and nobody restarts to end the setup here.
+    // The next poll stops the AP.
     wifi_test_state_ = ProvisioningState::idle;
     slot_ = 0U;
-    if (access_point_purpose_ == AccessPointPurpose::onboarding)
-        access_point_purpose_ = AccessPointPurpose::recovery;
+    active_config_ = WifiConfigMode::retry;
+    access_point_purpose_ = AccessPointPurpose::none;
     return true;
 }
 
@@ -620,6 +730,7 @@ platform::NetworkResult NetworkService::begin_provisioning_test(const std::strin
                                                     : platform::WifiJoin::strongest);
     if (result == platform::NetworkResult::success) {
         active_test_owner_ = owner;
+        rejoin_due_ = false; // The test replaces the interrupted connection.
         if (owner == CredentialTestOwner::command) {
             wifi_test_state_ = ProvisioningState::testing;
             wifi_test_failure_ = ProvisioningFailure::none;
@@ -629,7 +740,7 @@ platform::NetworkResult NetworkService::begin_provisioning_test(const std::strin
         }
         candidate_connect_started_ = !defer_connect;
         provisioning_deadline_ = defer_connect
-                                     ? now + kOnboardingHandoffMilliseconds
+                                     ? now + kReplyHandoffMilliseconds
                                      : now + (update_web_password ? kConnectTimeoutMilliseconds
                                                  : command        ? command_test_timeout_ms_
                                                                   : wifi_test_timeout_ms_);
@@ -738,13 +849,9 @@ void NetworkService::maintain_access_point(const std::uint32_t now) {
 }
 
 bool NetworkService::ethernet_hides_access_point() const {
-#if USE_ETHERNET
     // Tasmota opens no AP while Ethernet has an address. A browser test runs over the AP, so
     // it keeps the AP until it ends.
-    return ethernet::connected() && active_test_owner_ != CredentialTestOwner::onboarding;
-#else
-    return false;
-#endif
+    return wired() && active_test_owner_ != CredentialTestOwner::onboarding;
 }
 
 /** @brief Stops the AP but keeps its purpose, so it returns when Ethernet drops. */
@@ -766,8 +873,8 @@ void NetworkService::hide_access_point(const std::uint32_t now) {
     access_point_ready_ = access_point_ && has_address(platform::access_point_info());
 }
 
-/** @brief Records a failed candidate and lets AP recovery resume. */
-void NetworkService::fail_provisioning(const ProvisioningFailure failure) {
+/** @brief Records a failed candidate; the saved networks or the setup AP follow. */
+void NetworkService::fail_provisioning(const ProvisioningFailure failure, const std::uint32_t now) {
     const auto owner = active_test_owner_;
     active_test_owner_ = CredentialTestOwner::none;
     if (owner == CredentialTestOwner::command) {
@@ -784,6 +891,10 @@ void NetworkService::fail_provisioning(const ProvisioningFailure failure) {
     candidate_select_ = false;
     candidate_restart_ = false;
     candidate_update_web_password_ = false;
+    connected_ = false;
+    begin_round(now);
+    // The next connect clears platform::wifi_auth_failed(), so its reader gets a moment.
+    attempt_deadline_ = now + kApRetryMilliseconds;
     AddLog(LogLevel::error, "WIF: temporary station credentials failed");
 }
 
@@ -799,7 +910,7 @@ void NetworkService::finish_provisioning(const std::uint32_t now) {
         const auto result = settings_.set_wifi_configuration(candidate_slot_,
             candidate_ssid_.data(), candidate_password_.data(), web_password, candidate_select_);
         if (result != SettingsUpdateResult::saved && result != SettingsUpdateResult::unchanged) {
-            fail_provisioning(ProvisioningFailure::connect_failed);
+            fail_provisioning(ProvisioningFailure::connect_failed, now);
             return;
         }
     }

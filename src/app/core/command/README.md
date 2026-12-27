@@ -157,6 +157,36 @@ The SDK supports levels between 2 and 20 dBm and rounds a request down to the ne
 real output can be below the reported value. Beken, Bouffalo, AmebaD and Pico builds have no
 `WifiPower` command and keep their SDK's power.
 
+## CpuFrequency
+
+`CpuFrequency` follows Tasmota on ESP-IDF builds and replies with the clock in MHz, like
+`{"CpuFrequency":160}`; `Status 2` reports the running clock in the same field. A change is not
+saved: a restart returns to the clock of the build. Safeboot and the other platforms have
+no such command.
+
+| Payload | Effect |
+| --- | --- |
+| `80`, `160`, `240` | Sets the CPU clock if the chip offers it |
+| none or any other | Reports the clock |
+
+ESP32, S2, S3, C5 and S31 offer all three, C3, C6 and C61 `80` and `160`, C2 only `80`. P4 and H2
+offer none of them, so there the command only reports. The build default of C2 (120 MHz) and S31
+(320 MHz) only comes back with a restart.
+
+A change stops the chip's Wi-Fi and starts it again, because on ESP32 a change to or from 240 MHz
+restarts the PLL and can leave a running radio without a link. The change therefore follows half a
+second after the reply, which already names the new clock, and waits for a running scan or
+`WifiTest`. The station then joins again, and a setup access point comes back. Wi-Fi that is not
+running stays off. On ESP32 the PLL restart can also disturb sound, Bluetooth and serial data for a
+moment.
+
+## WifiConfig
+
+`WifiConfig [0|2|4|5|6|7]` selects what follows when no saved network connects, and replies like
+`{"WifiConfig":{"4":"Retry"}}`. The names are `Restart`, `WifiManager`, `Retry`, `Wait`, `Serial`
+and `ManagerRst`. `1` and `3` are stored as `2`; any other value only reports the setting.
+`Status 5` carries the number. See [Network](../../services/network/README.md#saved-networks-and-wificonfig).
+
 ## Status LEDs
 
 Discrete LEDs (`Led1`–`Led4`, normal or inverted) and the optional `LedLink` follow Tasmota's

@@ -31,6 +31,7 @@ namespace {
 
 bool initialized = false;
 bool auth_failed = false;
+bool network_not_found = false;
 std::atomic<AccessPointState> ap_state{AccessPointState::disabled};
 bool scan_active{};
 using ScanResults = std::array<WifiScanRecord, kMaximumWifiScanResults>;
@@ -151,6 +152,7 @@ NetworkResult connect_wifi(
     copy_field(ssid_buffer, ssid);
     copy_field(password_buffer, password);
     auth_failed = false;
+    network_not_found = false;
     const auto authentication = password.empty() ? CYW43_AUTH_OPEN : CYW43_AUTH_WPA2_AES_PSK;
     return cyw43_arch_wifi_connect_async(
                ssid_buffer.data(), password_buffer.data(), authentication) == 0
@@ -245,6 +247,9 @@ WifiState wifi_state() {
         // Kept, because the status does not outlive the link going down.
         auth_failed = true;
         return WifiState::idle;
+    case CYW43_LINK_NONET:
+        network_not_found = true;
+        return WifiState::idle;
     default:
         return WifiState::idle;
     }
@@ -252,6 +257,15 @@ WifiState wifi_state() {
 
 bool wifi_auth_failed() {
     return auth_failed;
+}
+
+bool wifi_network_not_found() {
+    return network_not_found;
+}
+
+/** @brief The next connect_wifi() joins again without a radio restart. */
+NetworkResult restart_wifi_radio() {
+    return NetworkResult::unavailable;
 }
 
 /** @brief Returns both CYW43 interface states without conflating AP and STA. */

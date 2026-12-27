@@ -23,10 +23,13 @@
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
 #include "esp_private/esp_clk.h"
+#include "esp_private/esp_clk_utils.h"
+#include "esp_private/esp_timer_private.h"
 #include "esp_app_desc.h"
 #include "image_descriptor.h"
 #if USE_WIFI && CONFIG_SOC_WIFI_SUPPORTED
 #include "esp_phy_init.h"
+#include "network_internal.h"
 #include "nvs_flash.h"
 #endif
 #if defined(CONFIG_SPIRAM) && CONFIG_SPIRAM
@@ -37,6 +40,9 @@
 #include "esp_rom_sys.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "hal/efuse_hal.h"
+#include "soc/rtc.h"
+#include "soc/soc_caps.h"
 
 #include <array>
 #include <cstdlib>
@@ -60,6 +66,10 @@
 
 #ifndef NEWMOTA_UPDATE_FLASH_BYTES
 #error "NEWMOTA_UPDATE_FLASH_BYTES is required"
+#endif
+
+#if CONFIG_FREERTOS_SYSTICK_USES_CCOUNT
+extern "C" void _xt_tick_divisor_init(void);
 #endif
 
 namespace newmota::platform {
@@ -215,6 +225,56 @@ HardwareInfo hardware_info() {
     hardware.flash_mode = "OPI";
 #endif
     return hardware;
+}
+
+bool cpu_frequency_available(const std::uint32_t mhz) {
+#if CONFIG_IDF_TARGET_ESP32
+    if (mhz > efuse_hal_get_rated_freq_mhz()) // Some ESP32 are rated for 160 MHz only.
+        return false;
+#endif
+    rtc_cpu_freq_config_t config{};
+    return rtc_clk_cpu_freq_mhz_to_config(mhz, &config);
+}
+
+/** @brief Switches the clock with the steps of ESP-IDF's do_switch() in pm_impl.c, which is only
+ * reachable with CONFIG_PM_ENABLE. */
+bool set_cpu_frequency(const std::uint32_t mhz) {
+    rtc_cpu_freq_config_t current{};
+    rtc_cpu_freq_config_t next{};
+    rtc_clk_cpu_freq_get_config(&current);
+    if (mhz == current.freq_mhz || !cpu_frequency_available(mhz) ||
+        !rtc_clk_cpu_freq_mhz_to_config(mhz, &next))
+        return false;
+#if USE_WIFI && CONFIG_SOC_WIFI_SUPPORTED
+    // On ESP32 the PLL restart of a 240 MHz switch can leave a running radio without a link.
+    const bool radio_stopped = stop_wifi_radio();
+#endif
+    static portMUX_TYPE switch_lock = portMUX_INITIALIZER_UNLOCKED;
+    portENTER_CRITICAL(&switch_lock);
+    esp_clk_utils_mspi_speed_mode_sync_before_cpu_freq_switching(
+        next.source_freq_mhz, next.freq_mhz);
+    esp_timer_private_lock();
+#if SOC_CLK_ROOT_CLK_SWITCH_PROTECT
+    rtc_clk_root_clk_switch_protect(&next, &current, true);
+#endif
+    rtc_clk_cpu_freq_set_config_fast(&next);
+#if SOC_CLK_ROOT_CLK_SWITCH_PROTECT
+    rtc_clk_root_clk_switch_protect(&next, &current, false);
+#endif
+    esp_timer_private_unlock();
+    esp_clk_utils_mspi_speed_mode_sync_after_cpu_freq_switching(
+        next.source_freq_mhz, next.freq_mhz);
+#if CONFIG_FREERTOS_SYSTICK_USES_CCOUNT
+    _xt_tick_divisor_init(); // ESP32 and S2 count CPU cycles for the FreeRTOS tick.
+#endif
+    portEXIT_CRITICAL(&switch_lock);
+#if USE_WIFI && CONFIG_SOC_WIFI_SUPPORTED
+    if (radio_stopped)
+        (void)start_wifi_radio();
+    return radio_stopped;
+#else
+    return false;
+#endif
 }
 
 /** @brief Collects available ESP-IDF program, flash, heap, stack, and PSRAM data. */

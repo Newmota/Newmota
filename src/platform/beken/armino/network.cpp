@@ -59,6 +59,7 @@ constexpr std::uint32_t kScanLimitMilliseconds = 45'000U;
 bool initialized{};
 bool connecting{};
 bool auth_failed{};
+bool network_not_found{};
 bool power_save{true}; // The mode Newmota asked for last.
 bool scan_active{};
 std::uint32_t scan_started{};
@@ -201,6 +202,7 @@ NetworkResult connect_wifi(
     // The CP reports no disconnection for a station that gets a new configuration.
     sta_ip_down();
     auth_failed = false;
+    network_not_found = false;
     if (bk_wifi_sta_set_config(&config) != BK_OK || bk_wifi_sta_start() != BK_OK) {
         connecting = false;
         return NetworkResult::failed;
@@ -286,6 +288,9 @@ WifiState wifi_state() {
     if (reason == WIFI_REASON_WRONG_PASSWORD || reason == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT) {
         auth_failed = true;
     }
+    if (reason == WIFI_REASON_NO_AP_FOUND) {
+        network_not_found = true;
+    }
     if (state == WIFI_LINKSTATE_STA_DISCONNECTED || state == WIFI_LINKSTATE_STA_CONNECT_FAILED) {
         connecting = false;
     }
@@ -295,6 +300,16 @@ WifiState wifi_state() {
 /** @brief Reports a credential refusal that wifi_state() has seen since the last connect. */
 bool wifi_auth_failed() {
     return auth_failed;
+}
+
+/** @brief Reports a missing network that wifi_state() has seen since the last connect. */
+bool wifi_network_not_found() {
+    return network_not_found;
+}
+
+/** @brief The next connect_wifi() joins again without a radio restart. */
+NetworkResult restart_wifi_radio() {
+    return NetworkResult::unavailable;
 }
 
 WifiSnapshot wifi_snapshot() {

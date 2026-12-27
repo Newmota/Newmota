@@ -38,6 +38,11 @@ namespace newmota {
 
 static_assert(BasicIoDriver::kMaximumRelays == kMaximumPowerOutputs);
 
+#ifndef NEWMOTA_IMAGE_SAFEBOOT
+/** @brief Counting ends one above seven, the most presses with a meaning. */
+constexpr std::uint8_t kMaximumPressCount = 8;
+#endif
+
 /** @brief Initializes safe pins and applies Tasmota-compatible startup state. */
 BasicIoInitializationResult PowerService::initialize(const Hardware& hardware,
     const std::uint32_t now, const PowerSettings& settings, const bool* const power_index,
@@ -680,7 +685,7 @@ void PowerService::handle_button_edge(const ButtonEdge& edge) {
         return;
     }
     auto& count = button_press_counts_[index];
-    if (count < 6U) {
+    if (count < kMaximumPressCount) {
         ++count;
     }
     AddLog(
@@ -691,9 +696,10 @@ void PowerService::handle_button_edge(const ButtonEdge& edge) {
 /** @brief Routes single presses and Button1 multi-presses through logical Power endpoints. */
 void PowerService::execute_button_sequence(
     const std::uint8_t instance, const std::uint8_t press_count) {
-    if (press_count == 0U || press_count >= 6U) {
+    if (press_count == 6U)
+        start_wifi_setup();
+    if (press_count == 0U || press_count >= 6U)
         return;
-    }
     auto mapped_count = press_count;
     const bool single = press_count == (button_policy_.swap_single_double ? 2U : 1U);
     bool on = false;

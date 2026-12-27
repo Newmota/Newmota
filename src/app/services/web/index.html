@@ -853,6 +853,16 @@
   </form>
 </div>
 
+<div class="login-screen" id="manager-screen" hidden>
+  <div class="login-card">
+    <h1>Newmota</h1>
+    <p>{{i18n.web.manager_intro}}</p>
+    <button class="btn btn-primary" id="manager-restart" type="button">{{i18n.web.restart}}</button>
+    <button class="btn btn-danger" id="manager-reset" type="button">{{i18n.web.manager_reset}}</button>
+    <p id="manager-message" role="status" aria-live="polite" style="margin:12px 0 0;"></p>
+  </div>
+</div>
+
 <div class="app" id="app" hidden>
 
   <input type="checkbox" id="nav-toggle" class="visually-hidden-input">
@@ -1403,6 +1413,8 @@ const NEWMOTA_I18N = Object.freeze({
   setupIntroDrops: {{i18n.js.setup_intro_drops}},
   setupRecovery: {{i18n.js.setup_recovery}},
   setupIntro: {{i18n.js.setup_intro}},
+  managerResetConfirm: {{i18n.js.manager_reset_confirm}},
+  managerRestarting: {{i18n.js.manager_restarting}},
   setupMayDrop: {{i18n.js.setup_may_drop}},
   scanRunning: {{i18n.js.scan_running}},
   scanning: {{i18n.js.scanning}},
@@ -3916,6 +3928,11 @@ async function resume() {
   } else {
     csrf = "";
   }
+  eb("manager-screen").hidden = info.mode !== "reset";
+  if (info.mode === "reset") {
+    eb("app").hidden = eb("login-screen").hidden = eb("onboarding-screen").hidden = true;
+    return;
+  }
   if (info.mode === "onboarding" || info.mode === "recovery") {
     if (info.auth_required && !csrf) {
       showLogin(info.mode === "recovery" ? NEWMOTA_I18N.signInRecovery : "");
@@ -3952,6 +3969,18 @@ async function resume() {
 /*#endif*/
   pollConsoleOutput();
 }
+async function managerAction(path) {
+  try {
+    await api(path, "");
+    eb("manager-message").textContent = NEWMOTA_I18N.managerRestarting;
+  } catch (error) {
+    eb("manager-message").textContent = error.message;
+  }
+}
+eb("manager-restart").addEventListener("click", () => managerAction("/api/manager/restart"));
+eb("manager-reset").addEventListener("click", () => {
+  if (confirm(NEWMOTA_I18N.managerResetConfirm)) managerAction("/api/manager/reset");
+});
 eb("onboarding-form").addEventListener("submit", async event => {
   event.preventDefault();
   if (busy) return;

@@ -166,6 +166,8 @@ inline constexpr std::uint32_t device_id_from_mac(const std::uint8_t* const mac)
  * Defined only where Matter runs, which is its only caller.
  */
 [[nodiscard]] bool wifi_auth_failed();
+/** @brief Reports whether the last connect found no network with its SSID. */
+[[nodiscard]] bool wifi_network_not_found();
 /** @brief Returns the stable lower-24-bit station MAC identity. */
 [[nodiscard]] std::uint32_t device_id();
 /** @brief Initializes the native Wi-Fi stack and its station/AP capability. */
@@ -195,6 +197,16 @@ enum class WifiJoin : std::uint8_t {
 /** @brief Starts one asynchronous station connection attempt. */
 [[nodiscard]] NetworkResult connect_wifi(
     std::string_view ssid, std::string_view password, WifiJoin join = WifiJoin::strongest);
+/** @brief Joins the network of the last connect_wifi() again; only the ESP-IDF adapter provides it.
+ *  @return busy until a radio restart is complete. */
+[[nodiscard]] NetworkResult rejoin_wifi();
+/**
+ * @brief Stops and starts the radio before another attempt, while no scan or test runs.
+ *
+ * connect_wifi() answers busy until the radio is back.
+ * @return unavailable where the backend only joins again.
+ */
+NetworkResult restart_wifi_radio();
 /** @brief Starts one asynchronous scan of visible access points. */
 [[nodiscard]] NetworkResult wifi_scan_start();
 /**

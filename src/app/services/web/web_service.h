@@ -103,6 +103,8 @@ class WebService final {
         std::uint32_t last_activity{};
     };
 
+    /** @brief Tells the network service about accepted page use, which extends a WifiConfig. */
+    void note_page_use(const platform::WebExchange& exchange, std::uint32_t now) const;
     /** @brief Finds an unexpired session cookie; expired slots are released. */
     Session* session(std::string_view cookie, std::uint32_t now);
     /** @brief Clears all sessions whenever the provisioned credential changes. */

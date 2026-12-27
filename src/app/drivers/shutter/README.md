@@ -78,7 +78,9 @@ With `ShutterInvert 1` all shown positions are inverted. As in Tasmota, a number
 difference or `-` for none, and may end in `/<tilt>`. An MQTT field of `1` also sends the position
 to the group topic. `up`, `down`, `updown` and `toggle` fill in all four actions; fields after them replace
 those from 2 presses on. Other text in an action counts as 0. Button `0` frees all buttons of the
-shutter. A release stops a moving shutter. While a button is assigned,
+shutter. A release stops a moving shutter. Five to seven presses of both buttons
+together, or of the only button of a shutter, run [`WifiConfig 2`](../../services/network/README.md#saved-networks-and-wificonfig)
+unless `SetOption1 1` is set. While a button is assigned,
 `SetOption73` stays on, as in Tasmota.
 
 `Power` on a shutter relay, from a switch or any other source, becomes a move: on starts in that

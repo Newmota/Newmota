@@ -14,6 +14,7 @@
 #include "newmota/platform/network.h"
 #include "newmota_features.h"
 #include "services/network/network_identity.h"
+#include "services/settings/settings.h"
 #if USE_ETHERNET
 #include "services/network/ethernet_service.h"
 #endif
@@ -26,14 +27,13 @@
 
 namespace newmota {
 
-class Settings;
 class RestartController;
 
 /** @brief Why the application-owned SoftAP is currently running. */
 enum class AccessPointPurpose : std::uint8_t {
     none,
-    onboarding,
-    recovery,
+    onboarding, ///< No network is saved.
+    recovery,   ///< WifiConfig 2 or 7 runs.
 };
 
 /** @brief State of the shared temporary station-credential test. */
@@ -138,11 +138,40 @@ class NetworkService final {
                access_point_purpose_ == AccessPointPurpose::onboarding;
     }
 
-    /** @brief Reports whether the AP is a recovery surface after STA failure. */
+    /** @brief Reports whether the AP is the setup surface of WifiConfig 2 or 7. */
     [[nodiscard]] bool recovery() const {
         return access_point_ready_ && !ap_restarting_ &&
                access_point_purpose_ == AccessPointPurpose::recovery;
     }
+
+    /**
+     * @brief Reports whether the page only restarts or resets the device, as WifiConfig 7.
+     *
+     * Its actions need no password, so they end as soon as a network can reach the device.
+     */
+    [[nodiscard]] bool reset_only() const {
+        return recovery() && active_config_ == WifiConfigMode::manager_reset && !online();
+    }
+
+    /**
+     * @brief Applies a WifiConfig command after a short delay, so its reply gets out first.
+     *
+     * As in Tasmota, manager and serial start at once, the other modes wait for a failed round,
+     * and any command restarts a device that is already in one of them.
+     */
+    void request_wifi_config(WifiConfigMode mode, std::uint32_t now);
+
+    /** @brief Restarts the time limit of an active WifiConfig mode when the web page is used. */
+    void note_web_activity(std::uint32_t now) { config_deadline_ = now + kWifiConfigMilliseconds; }
+
+#if defined(ESP_PLATFORM) && !defined(NEWMOTA_IMAGE_SAFEBOOT)
+    /**
+     * @brief Changes the CPU clock after a short delay, because the change stops the radio.
+     *
+     * The delay lets the command's reply out. A scan or credential test ends first.
+     */
+    void request_cpu_frequency(std::uint32_t mhz, std::uint32_t now);
+#endif
 
     /** @brief Reports whether this adapter can test STA credentials beside AP. */
     [[nodiscard]] bool provisioning_supported() const {
@@ -209,8 +238,27 @@ class NetworkService final {
         std::string_view password, std::string_view web_password, std::uint32_t now);
 
   private:
+    /** @brief Tasmota's WIFI_CONFIG_SEC: how long a WifiConfig mode waits before the restart. */
+    static constexpr std::uint32_t kWifiConfigMilliseconds = 180'000;
+
     /** @brief Advances failover and AP policy; poll() wraps it to observe link changes. */
     void poll_link(std::uint32_t now);
+    /** @brief Starts what a command asked for once its reply had time to leave. */
+    void run_requests(std::uint32_t now);
+    /** @brief Restarts the device; @p reason is logged once. */
+    void schedule_restart(const char* reason, std::uint32_t now);
+    /** @brief Enters a WifiConfig mode; retry and wait have nothing to enter. */
+    void start_wifi_config(WifiConfigMode mode, std::uint32_t now);
+    /** @brief Begins a round over the saved networks with the current slot. */
+    void begin_round(std::uint32_t now);
+    /** @brief Ends an attempt without a connection and picks what follows. */
+    void finish_attempt(std::uint32_t now);
+    /** @brief Stops an AP that no purpose needs any more. */
+    void stop_access_point(std::uint32_t now);
+    /** @brief Whether Ethernet has an address, which leaves Wi-Fi with plain retries. */
+    [[nodiscard]] static bool wired();
+    /** @brief Moves to a slot with a saved SSID; false if there is none. */
+    [[nodiscard]] bool select_saved_slot();
     /** @brief Starts the next configured SSID slot. */
     void connect(std::uint32_t now);
     /** @brief Selects the next non-empty SSID slot. */
@@ -223,8 +271,8 @@ class NetworkService final {
     [[nodiscard]] bool ethernet_hides_access_point() const;
     /** @brief Stops the AP while ethernet_hides_access_point() holds. */
     void hide_access_point(std::uint32_t now);
-    /** @brief Marks candidate failure and resumes AP recovery. */
-    void fail_provisioning(ProvisioningFailure failure = ProvisioningFailure::connect_failed);
+    /** @brief Marks candidate failure and returns to the saved networks. */
+    void fail_provisioning(ProvisioningFailure failure, std::uint32_t now);
     /** @brief Commits a validated candidate and schedules the delayed restart. */
     void finish_provisioning(std::uint32_t now);
     /** @brief Starts one candidate exchange and snapshots its persistence policy. */
@@ -241,6 +289,19 @@ class NetworkService final {
     std::uint32_t provisioning_deadline_{};
     std::uint32_t ap_retry_deadline_{};
     std::uint32_t ap_ready_deadline_{};
+    std::uint32_t connect_timeout_ms_{};
+    std::uint32_t config_deadline_{};
+    std::uint32_t config_request_deadline_{};
+#if defined(ESP_PLATFORM) && !defined(NEWMOTA_IMAGE_SAFEBOOT)
+    std::uint32_t cpu_frequency_deadline_{};
+    std::uint16_t cpu_frequency_mhz_{}; ///< Requested clock; 0 without a request.
+#endif
+    // retry stands for no active and no requested mode.
+    WifiConfigMode active_config_{WifiConfigMode::retry};
+    WifiConfigMode requested_config_{WifiConfigMode::retry};
+    std::uint8_t timeouts_{}; ///< Attempts in a row that a present network did not answer.
+    bool radio_restart_due_{};
+    bool rejoin_due_{}; ///< A clock change interrupted the connection beside a setup.
     bool ap_restarting_{};
     std::uint8_t slot_{};
     std::uint8_t attempted_slots_{};

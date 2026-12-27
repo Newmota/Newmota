@@ -286,6 +286,16 @@ int main() {
                reset.global_temperature_source() == 0U,
         "a reset restores the state texts and GlobalTemp2 like Tasmota", failures);
 
+    expect(reset.wifi_config() == WifiConfigMode::retry &&
+               reset.set_wifi_config(WifiConfigMode::manager_reset) == SettingsUpdateResult::saved,
+        "WifiConfig defaults to retry and commits", failures);
+    Settings wifi_config;
+    expect(wifi_config.load() == SettingsLoadResult::loaded &&
+               wifi_config.wifi_config() == WifiConfigMode::manager_reset &&
+               wifi_config.reset_to_defaults(true, false) == SettingsUpdateResult::saved &&
+               wifi_config.wifi_config() == WifiConfigMode::retry,
+        "WifiConfig survives a reload and a reset restores its default", failures);
+
     clear_state();
     Settings unknown_source;
     (void)unknown_source.load();

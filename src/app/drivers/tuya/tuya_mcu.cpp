@@ -1166,9 +1166,10 @@ void process_normal_power_packet() {
         break;
     case kCmdWifiReset:
     case kCmdWifiSelect:
-        // Acknowledge at once, as Tasmota. Newmota has no WifiConfig, so nothing else happens.
+        // The MCU expects its answer before the Wi-Fi setup starts.
         send_command(cmd);
-        AddLog(LogLevel::info, "TYA: MCU asked for a Wi-Fi reset; not supported");
+        AddLog(LogLevel::info, "TYA: MCU asked for a Wi-Fi reset");
+        driver->power->start_wifi_setup();
         break;
     case kCmdWifiState:
         AddLog(LogLevel::debug, "TYA: RX WiFi LED set ACK");

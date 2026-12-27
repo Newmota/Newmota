@@ -43,6 +43,17 @@ namespace {
     return false;
 }
 
+/** @brief Whether a shutter has only one button. */
+[[nodiscard]] bool only_button(const std::uint8_t shutter) {
+    std::uint8_t count = 0U;
+    for (std::uint8_t i = 1U; i <= state.stored_buttons; ++i) {
+        const auto* const button = assigned(i);
+        if (button != nullptr && button->shutter == shutter)
+            ++count;
+    }
+    return count == 1U;
+}
+
 /** @brief Forgets the presses of all buttons of one shutter. */
 void clear_presses(const std::uint8_t shutter) {
     std::uint32_t mask = 0U;
@@ -123,8 +134,17 @@ bool button_pressed(const std::uint8_t instance, std::uint8_t& count, const bool
         return true; // The release will stop it.
     if (held)
         count = both ? 0U : 4U;
-    if (count > 4U)
-        return false;
+    if (count > 4U) {
+        // Tasmota's xdrv_27_shutter.ino opens the Wi-Fi setup after five to seven presses of both
+        // buttons together or of the only one.
+        if (count > 7U || (!both && !only_button(button->shutter)))
+            return false;
+        state.power->start_wifi_setup();
+        shutter.both_buttons = false;
+        count = 0U;
+        clear_presses(button->shutter);
+        return true;
+    }
     state.button_shutter = static_cast<std::uint8_t>(button->shutter + 1U);
     state.button_number = both ? 0U : instance;
     state.button_count = count;

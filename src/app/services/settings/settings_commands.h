@@ -15,6 +15,7 @@
 
 namespace newmota {
 
+class NetworkService;
 class Settings;
 class PowerService;
 class RestartController;
@@ -26,7 +27,8 @@ namespace commands {
  * @return The handler status, or unknown when the request is unrelated.
  */
 [[nodiscard]] CommandStatus dispatch_settings(const CommandRequest& request, Settings& settings,
-    RestartController& restart, PowerService& power, CommandOutput& output);
+    RestartController& restart, PowerService& power, CommandOutput& output,
+    NetworkService* network = nullptr);
 
 } // namespace commands
 } // namespace newmota

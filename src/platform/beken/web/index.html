@@ -39,6 +39,10 @@
 <h1>Wi-Fi setup</h1><p id="setupIntro" class="muted">Connect this device to Wi-Fi.</p>
 <form id="setupForm"><label for="setupNetworks">Nearby Wi-Fi networks</label><select id="setupNetworks"><option value="">Scan to list networks</option></select><button id="setupScan" type="button">Scan Wi-Fi</button><label for="setupSsid">Wi-Fi SSID</label><input id="setupSsid" type="text" maxlength="32" required><label for="setupPassword">Wi-Fi password</label><input id="setupPassword" type="password" maxlength="64" autocomplete="new-password"><label for="setupWebPassword">Web password (optional)</label><input id="setupWebPassword" type="password" maxlength="64" autocomplete="new-password"><p class="muted">Leave empty to keep browser access open. Otherwise use 8–64 bytes.</p><button id="setupApply" class="primary">Test and apply</button></form><p id="setupStatus" role="status" aria-live="polite"></p>
 </section>
+<section id="manager" class="screen" hidden>
+<h1>Newmota</h1><p class="muted">The saved Wi-Fi networks are unavailable. Restart the device, or reset its configuration.</p>
+<div class="actions"><button id="managerRestart" class="primary" type="button">Restart</button><button id="managerReset" type="button">Reset configuration</button></div><p id="managerStatus" role="status" aria-live="polite"></p>
+</section>
 <main id="app" hidden>
 <aside class="sidebar" id="sidebar"><div><div class="device-name" id="deviceName">Newmota</div><div class="device-sub" id="deviceSub">Beken · Connecting…</div></div><nav aria-label="Main navigation"><button type="button" data-page="home" aria-current="page">Home</button><button type="button" data-page="configuration">Configuration</button><button type="button" data-page="information">Information</button><!--#if USE_BEKEN_UPDATE_WEB--><button type="button" data-page="firmware">Firmware update</button><!--#endif--><!--#if USE_WEB_CONSOLE--><button type="button" data-page="console">Console</button><!--#endif--><!--#if USE_WEB_FILESYSTEM--><button type="button" data-page="tools">Tools</button><!--#endif--></nav><div class="sidebar-foot"><p>IP <span id="netIp">—</span></p><p>Uptime <span id="netUptime">—</span></p><span>Newmota · Beken</span></div></aside>
 <div class="content"><header class="topbar"><button id="menu" type="button" aria-label="Open menu" aria-expanded="false">☰</button><span id="status" role="status" aria-live="polite"></span><label for="theme" class="muted">Theme</label><select id="theme" aria-label="Theme"><option value="dark">Dark mint</option><option value="slate">Tasmota dark</option><option value="warm">Warm amber</option><option value="light">Light</option></select><button id="logout" type="button">Sign out</button></header><div class="workspace"><h1 id="pageTitle">Home</h1>
@@ -239,6 +243,8 @@ async function connect(){
  try{
   const {data:boot}=await request("/api/bootstrap");bootstrap=boot;deviceRestarted(boot.boot);
   if(boot.auth_required){const {data:session}=await request("/api/session");csrf=session.csrf||""}else csrf="";
+  byId("manager").hidden=boot.mode!=="reset";
+  if(boot.mode==="reset"){byId("login").hidden=byId("app").hidden=byId("onboarding").hidden=true;return}
   if(boot.mode==="onboarding"||boot.mode==="recovery"){
    byId("login").hidden=true;byId("app").hidden=true;byId("onboarding").hidden=false;
    const apStaysOnline=boot.station_access_point!==false;
@@ -1171,6 +1177,12 @@ if(typeof window!=="undefined")window.addEventListener("beforeunload",event=>{if
 document.addEventListener("click",event=>{if(event.target.type==="radio"&&(fsBusy||!fsLeave())){event.preventDefault();event.stopPropagation()}},true);
 byId("fsUp").addEventListener("click",()=>{if(filesystemPath!=="/"){const i=filesystemPath.lastIndexOf("/");openFilesystemDirectory(i<=0?"/":filesystemPath.slice(0,i))}});
 /*#endif*/
+async function managerAction(path){
+ try{await request(path,"POST","","text/plain");byId("managerStatus").textContent="Restarting…"}
+ catch(error){byId("managerStatus").textContent=error.message}
+}
+byId("managerRestart").addEventListener("click",()=>managerAction("/api/manager/restart"));
+byId("managerReset").addEventListener("click",()=>{if(confirm("Reset all settings, including Wi-Fi, to their defaults and restart?"))managerAction("/api/manager/reset")});
 byId("loginForm").addEventListener("submit",async event=>{
  event.preventDefault();
  try{

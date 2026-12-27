@@ -1010,10 +1010,24 @@ bool WebService::poll(const std::uint32_t now, const bool network_ready) {
     }
     if (auto* exchange = platform::web_request()) {
         handle(*exchange, now);
+        note_page_use(*exchange, now);
         platform::web_complete();
         return true;
     }
     return false;
+}
+
+/**
+ * @brief Extends an active WifiConfig mode for accepted page loads, actions and uploads. An open
+ * page reads the device by itself with GET requests and the console poll, so these do not count.
+ */
+void WebService::note_page_use(
+    const platform::WebExchange& exchange, const std::uint32_t now) const {
+    const std::string_view path{exchange.request.path.data()};
+    const bool post = exchange.request.method == platform::WebMethod::post;
+    if (network_ != nullptr && exchange.response.status < 400U &&
+        (path == "/" || (post && path != "/api/console/poll")))
+        network_->note_web_activity(now);
 }
 
 /** @brief Implements the small same-origin API; commands never execute on the SDK task. */
@@ -1062,8 +1076,9 @@ void WebService::handle(platform::WebExchange& exchange, const std::uint32_t now
     }
 
     const bool onboarding = network_ != nullptr && network_->onboarding();
-    const bool recovery = network_ != nullptr && network_->recovery();
-    const bool auth_required = credential_size_ != 0U && !onboarding;
+    const bool reset_only = network_ != nullptr && network_->reset_only();
+    const bool recovery = network_ != nullptr && network_->recovery() && !reset_only;
+    const bool auth_required = credential_size_ != 0U && !onboarding && !reset_only;
     CommandOutput output{append, &response};
 
     if (!post && path == "/api/bootstrap") {
@@ -1073,7 +1088,10 @@ void WebService::handle(platform::WebExchange& exchange, const std::uint32_t now
             network.address[0] != '\0' && !support::ascii_iequals(network.address, "0.0.0.0")
                 ? network
                 : access_point;
-        const char* mode = onboarding ? "onboarding" : recovery ? "recovery" : "station";
+        const char* mode = onboarding   ? "onboarding"
+                           : reset_only ? "reset"
+                           : recovery   ? "recovery"
+                                        : "station";
         (void)output.write("{\"mode\":");
         (void)output.json_string(mode);
         (void)output.write(",\"auth_required\":");
@@ -1087,6 +1105,20 @@ void WebService::handle(platform::WebExchange& exchange, const std::uint32_t now
         (void)output.write(
             network_ != nullptr && network_->provisioning_supported() ? "true" : "false");
         (void)output.format(",\"boot\":%lu}", static_cast<unsigned long>(web_boot_id()));
+        return;
+    }
+
+    if (reset_only) {
+        // The page of WifiConfig 7 asks for no password, so it offers these two actions alone.
+        const bool reset = path == "/api/manager/reset";
+        if (!post || (!reset && path != "/api/manager/restart")) {
+            error(response, 403, "Only restart and reset are available");
+            return;
+        }
+        const auto result =
+            commands_.execute(reset ? "Reset 1" : "Restart 1", CommandSource::web_console, output);
+        if (result.status != CommandStatus::handled || result.output_failed)
+            error(response, 500, "Failed, or a restart is already pending");
         return;
     }
 

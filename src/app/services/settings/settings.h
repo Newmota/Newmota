@@ -51,6 +51,16 @@ namespace newmota {
 struct SensorPresentation;
 #endif
 
+/** @brief Tasmota's WifiConfig: what follows a round in which no saved network connected. */
+enum class WifiConfigMode : std::uint8_t {
+    restart = 0,       ///< Restart the device.
+    manager = 2,       ///< Open the setup access point, then restart.
+    retry = 4,         ///< Start the next round.
+    wait = 5,          ///< As retry, but stay on the current SSID.
+    serial = 6,        ///< Wait for the serial console, then restart.
+    manager_reset = 7, ///< As manager, but the page only restarts or resets the device.
+};
+
 enum class SettingsLoadResult : std::uint8_t {
     loaded,
     recovered,
@@ -209,6 +219,7 @@ class Settings final {
         std::uint8_t global_temperature_source{}; /**< Retained GlobalTemp2 field ordinal0..250. */
         std::uint8_t sleep{kDefaultSleep};        /**< Sleep: loop pass target and Wi-Fi saving. */
         std::uint8_t wifi_power{kWifiPowerChipDefault};        /**< WifiPower in tenths of a dBm. */
+        WifiConfigMode wifi_config{WifiConfigMode::retry};     /**< WifiConfig. */
         std::uint16_t button_debounce{kDefaultButtonDebounce}; /**< Filter flags and handler ms. */
         std::uint16_t switch_debounce{kDefaultButtonDebounce}; /**< SwitchDebounce, same rules. */
         std::array<std::uint8_t, kSwitchCount> switch_modes{}; /**< SwitchMode1..32, Tasmota 0. */
@@ -484,6 +495,17 @@ class Settings final {
 
     /** @brief Persists WifiPower; the caller applies the chip's limit. */
     [[nodiscard]] SettingsUpdateResult set_wifi_power(std::uint8_t tenths_dbm);
+
+    /** @brief Whether a WifiConfig number names a mode; 1 and 3 are Tasmota's retired ones. */
+    [[nodiscard]] static constexpr bool valid_wifi_config(const std::uint8_t value) {
+        return value <= 7U && value != 1U && value != 3U;
+    }
+
+    /** @brief Returns the saved WifiConfig mode. */
+    [[nodiscard]] WifiConfigMode wifi_config() const { return data_.wifi_config; }
+
+    /** @brief Persists the WifiConfig mode. */
+    [[nodiscard]] SettingsUpdateResult set_wifi_config(WifiConfigMode mode);
 
     /** @brief Returns the saved global temperature field ordinal, including excluded features. */
     [[nodiscard]] std::uint8_t global_temperature_source() const {

@@ -1213,13 +1213,18 @@ CommandStatus CommandProcessor::dispatch(const CommandRequest& request, CommandO
         return tuya_status;
 #endif
     const auto settings_status =
+#if USE_WIFI
+        commands::dispatch_settings(request, settings_, restart_, power_, output, network_);
+#else
         commands::dispatch_settings(request, settings_, restart_, power_, output);
+#endif
     if (settings_status != CommandStatus::unknown) {
         return settings_status;
     }
 #if USE_WIFI
     if (network_ != nullptr) {
-        const auto wifi_status = commands::dispatch_wifi_commands(request, *network_, output);
+        const auto wifi_status =
+            commands::dispatch_wifi_commands(request, settings_, *network_, output);
         if (wifi_status != CommandStatus::unknown) {
             return wifi_status;
         }

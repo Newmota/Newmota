@@ -37,6 +37,10 @@ namespace {
 std::atomic<WifiState> state{WifiState::disabled};
 std::atomic<bool> driver_running{};
 std::atomic<bool> auth_failed{};
+std::atomic<bool> network_not_found{};
+/** @brief Set while the radio stops and starts again; the station start event ends it. */
+std::atomic<bool> radio_restarting{};
+std::int8_t radio_tx_power{}; ///< Kept over a radio restart, in quarter dBm; 0 when unknown.
 std::atomic<AccessPointState> ap_state{AccessPointState::disabled};
 std::atomic<bool> scan_active{};
 std::atomic<bool> scan_done{};
@@ -48,6 +52,11 @@ std::size_t scan_result_count{};
 esp_netif_t* station = nullptr;
 esp_netif_t* access_point = nullptr;
 std::array<char, 64> configured_hostname{};
+
+/** @brief The station state; the radio counts as initializing until its restart is complete. */
+WifiState station_state() {
+    return radio_restarting.load() ? WifiState::initializing : state.load();
+}
 
 /** @brief Maps ESP-IDF authentication modes to portable scan values. */
 WifiEncryption encryption(const wifi_auth_mode_t mode) {
@@ -80,6 +89,7 @@ void wifi_event(void*, const esp_event_base_t base, const std::int32_t id, void*
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
         driver_running.store(true);
         state.store(WifiState::idle);
+        radio_restarting.store(false);
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_STOP) {
         driver_running.store(false);
         state.store(WifiState::disabled);
@@ -96,6 +106,9 @@ void wifi_event(void*, const esp_event_base_t base, const std::int32_t id, void*
         case WIFI_REASON_HANDSHAKE_TIMEOUT:
             auth_failed.store(true);
             break;
+        case WIFI_REASON_NO_AP_FOUND:
+            network_not_found.store(true);
+            break;
         default:
             break;
         }
@@ -111,6 +124,14 @@ void wifi_event(void*, const esp_event_base_t base, const std::int32_t id, void*
     }
 }
 
+/** @brief Selects both bands on 5 GHz chips, as Tasmota's Arduino core does. */
+void apply_band_mode() {
+#if CONFIG_SOC_WIFI_SUPPORT_5G
+    // On failure the SDK's own band mode stays.
+    (void)esp_wifi_set_band_mode(WIFI_BAND_MODE_AUTO);
+#endif
+}
+
 /** @brief Copies a bounded string into one ESP-IDF byte field. */
 template <std::size_t N>
 void copy_field(std::uint8_t (&destination)[N], const std::string_view source) {
@@ -122,6 +143,39 @@ void copy_field(std::uint8_t (&destination)[N], const std::string_view source) {
 }
 
 } // namespace
+
+bool stop_wifi_radio() {
+    if (!driver_running.load() && !radio_restarting.load())
+        return false;
+    if (esp_wifi_get_max_tx_power(&radio_tx_power) != ESP_OK)
+        radio_tx_power = 0;
+    radio_restarting.store(true);
+    if (esp_wifi_stop() == ESP_OK)
+        return true;
+    radio_restarting.store(false);
+    return false;
+}
+
+NetworkResult start_wifi_radio() {
+    radio_restarting.store(true);
+    if (esp_wifi_start() != ESP_OK) {
+        radio_restarting.store(false);
+        return NetworkResult::failed;
+    }
+    apply_band_mode();
+    if (radio_tx_power != 0)
+        (void)esp_wifi_set_max_tx_power(radio_tx_power);
+    return NetworkResult::success;
+}
+
+/** @brief Restarts the radio without removing the driver, so both netifs stay valid. */
+NetworkResult restart_wifi_radio() {
+    if (station == nullptr)
+        return NetworkResult::unavailable;
+    if (!stop_wifi_radio() && driver_running.load())
+        return NetworkResult::failed;
+    return start_wifi_radio();
+}
 
 /** @brief Initializes ESP-IDF networking and the AP-capable Wi-Fi radio. */
 NetworkResult initialize_wifi() {
@@ -169,10 +223,7 @@ NetworkResult initialize_wifi() {
         ap_state.store(AccessPointState::disabled);
         return NetworkResult::failed;
     }
-#if CONFIG_SOC_WIFI_SUPPORT_5G
-    // Tasmota's Arduino core selects both bands; on failure the SDK's own band mode stays.
-    (void)esp_wifi_set_band_mode(WIFI_BAND_MODE_AUTO);
-#endif
+    apply_band_mode();
     ap_state.store(AccessPointState::idle);
     return NetworkResult::success;
 }
@@ -225,7 +276,7 @@ NetworkResult connect_wifi(
     if (ssid.empty() || ssid.size() > kMaximumWifiSsidLength || password.size() > 64) {
         return NetworkResult::failed;
     }
-    if (state.load() == WifiState::initializing) {
+    if (station_state() == WifiState::initializing) {
         return NetworkResult::busy;
     }
     wifi_config_t config{};
@@ -239,7 +290,16 @@ NetworkResult connect_wifi(
     if (esp_wifi_set_config(WIFI_IF_STA, &config) != ESP_OK) {
         return NetworkResult::failed;
     }
+    return rejoin_wifi();
+}
+
+/** @brief Connects with the credentials the driver holds; they survive a radio restart. */
+NetworkResult rejoin_wifi() {
+    if (station_state() == WifiState::initializing) {
+        return NetworkResult::busy;
+    }
     auth_failed.store(false);
+    network_not_found.store(false);
     state.store(WifiState::connecting);
     if (esp_wifi_connect() != ESP_OK) {
         state.store(WifiState::idle);
@@ -252,12 +312,16 @@ bool wifi_auth_failed() {
     return auth_failed.load();
 }
 
+bool wifi_network_not_found() {
+    return network_not_found.load();
+}
+
 /** @brief Starts a non-blocking ESP-IDF access-point scan. */
 NetworkResult wifi_scan_start() {
-    const auto station_state = state.load();
-    if (station_state == WifiState::disabled)
+    const auto current = station_state();
+    if (current == WifiState::disabled)
         return NetworkResult::unavailable;
-    if (station_state == WifiState::connecting)
+    if (current == WifiState::connecting || radio_restarting.load())
         return NetworkResult::busy;
     bool expected = false;
     if (!scan_active.compare_exchange_strong(expected, true)) {
@@ -366,7 +430,7 @@ NetworkResult wifi_scan_cancel() {
 
 /** @brief Returns the latest state reported by ESP-IDF events. */
 WifiState wifi_state() {
-    return state.load();
+    return station_state();
 }
 
 bool wifi_driver_running() {
@@ -375,10 +439,10 @@ bool wifi_driver_running() {
 
 /** @brief Returns both interface states without collapsing AP into station. */
 WifiSnapshot wifi_snapshot() {
-    const auto station_state = state.load();
+    const auto current = station_state();
     const auto access_point_state = ap_state.load();
     WifiMode mode = WifiMode::off;
-    const bool station_enabled = station_state != WifiState::disabled;
+    const bool station_enabled = current != WifiState::disabled;
     const bool access_point_enabled = access_point_state == AccessPointState::initializing ||
                                       access_point_state == AccessPointState::active;
     if (station_enabled && access_point_enabled) {
@@ -388,7 +452,7 @@ WifiSnapshot wifi_snapshot() {
     } else if (station_enabled) {
         mode = WifiMode::station;
     }
-    return {mode, station_state, access_point_state};
+    return {mode, current, access_point_state};
 }
 
 /** @brief Returns the station MAC identity used by default names. */
@@ -423,7 +487,7 @@ NetworkResult start_access_point(const std::string_view ssid, const std::string_
         password.size() > 64 || (!password.empty() && password.size() < 8)) {
         return NetworkResult::failed;
     }
-    if (state.load() == WifiState::initializing || state.load() == WifiState::disabled) {
+    if (station_state() == WifiState::initializing || station_state() == WifiState::disabled) {
         return NetworkResult::busy;
     }
     wifi_config_t config{};

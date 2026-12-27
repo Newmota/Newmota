@@ -355,6 +355,15 @@ class PowerService final {
         button_event_context_ = context;
     }
 
+    /** @brief Binds what six presses of a button start, Tasmota's WifiConfig 2. */
+    void set_wifi_setup_handler(void (*handler)()) { wifi_setup_handler_ = handler; }
+
+    /** @brief Runs the bound Wi-Fi setup. */
+    void start_wifi_setup() const {
+        if (wifi_setup_handler_ != nullptr)
+            wifi_setup_handler_();
+    }
+
 #if USE_BERRY_DRIVERS
     /** @brief Observes each debounced press and release after the startup guard.
      * The handler receives the instance, the new level and the multi-press count before this
@@ -505,6 +514,7 @@ class PowerService final {
     std::uint32_t button_hold_sent_{};
     bool (*button_event_handler_)(void*, const ButtonEvent&){};
     void* button_event_context_{};
+    void (*wifi_setup_handler_)(){};
 #if USE_BERRY_DRIVERS
     void (*button_level_handler_)(void*, std::uint8_t, bool, std::uint8_t){};
     void* button_level_context_{};

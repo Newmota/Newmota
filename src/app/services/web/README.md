@@ -262,7 +262,9 @@ When no station credentials exist, Wi-Fi starts the open access point using the 
 Newmota/MAC-derived hostname as its SSID. The shared identity resolver bounds that name to a
 31-byte payload so the platform's 32-byte Wi-Fi SSID buffer retains its NUL terminator, matching
 Tasmota's fixed hostname formatting. If a configured station
-cannot connect, the same AP is used for recovery. The onboarding form can test candidate
+cannot connect, [`WifiConfig`](../network/README.md#saved-networks-and-wificonfig) decides whether
+the same AP opens for recovery. With `WifiConfig 7` the page has only two buttons, which restart the
+device or reset its configuration without a password; every other endpoint answers 403. The onboarding form can test candidate
 credentials while keeping the AP available; credentials are committed only after association
 and DHCP succeed. The setup page is `http://192.168.4.1`, or `https://192.168.4.1` when
 `USE_WEB_HTTPS` is enabled. Captive-portal DNS

@@ -35,6 +35,9 @@
 #include "services/settings/settings.h"
 #include "newmota/platform/platform.h"
 #include "services/power/power_service.h"
+#if USE_WIFI
+#include "services/network/network_service.h"
+#endif
 #if USE_WIFI_POWER
 #include "services/network/wifi_tx_power.h"
 #endif
@@ -121,6 +124,11 @@ namespace newmota::commands {
 #else
 #define NEWMOTA_WIFI_POWER_SETTINGS(X)
 #endif
+#if defined(ESP_PLATFORM) && !defined(NEWMOTA_IMAGE_SAFEBOOT)
+#define NEWMOTA_CPU_FREQUENCY_SETTINGS(X) X(CpuFrequency)
+#else
+#define NEWMOTA_CPU_FREQUENCY_SETTINGS(X)
+#endif
 #define NEWMOTA_SETTINGS_COMMANDS(X)                                                               \
     NEWMOTA_SENSOR_SETTINGS(X)                                                                     \
     NEWMOTA_MQTT_SETTINGS(X)                                                                       \
@@ -144,7 +152,8 @@ namespace newmota::commands {
     NEWMOTA_BUTTON_SETTINGS(X)                                                                     \
     NEWMOTA_SWITCH_SETTINGS(X)                                                                     \
     NEWMOTA_SLEEP_SETTINGS(X)                                                                      \
-    NEWMOTA_WIFI_POWER_SETTINGS(X)
+    NEWMOTA_WIFI_POWER_SETTINGS(X)                                                                 \
+    NEWMOTA_CPU_FREQUENCY_SETTINGS(X)
 
 NEWMOTA_LISTED_COMMAND_TABLE(SettingsCommand, kSettingsCommands, NEWMOTA_SETTINGS_COMMANDS);
 
@@ -1441,6 +1450,32 @@ CommandStatus wifi_power_command(
 }
 #endif
 
+#if defined(ESP_PLATFORM) && !defined(NEWMOTA_IMAGE_SAFEBOOT)
+/**
+ * @brief Handles Tasmota's CpuFrequency command; like there, the clock is not saved.
+ *
+ * With Wi-Fi the change follows the reply, which already names the new clock.
+ */
+CommandStatus cpu_frequency_command(const CommandRequest& request,
+    [[maybe_unused]] NetworkService* const network, CommandOutput& output) {
+    std::uint32_t mhz = 0U;
+    if (support::parse_unsigned_decimal(request.payload, 240U, mhz) &&
+        (mhz == 80U || mhz == 160U || mhz == 240U) && platform::cpu_frequency_available(mhz)) {
+#if USE_WIFI
+        if (network != nullptr)
+            network->request_cpu_frequency(mhz, platform::monotonic_milliseconds());
+        else
+#endif
+            (void)platform::set_cpu_frequency(mhz);
+    } else {
+        mhz = platform::hardware_info().cpu_frequency_mhz;
+    }
+    return output.format("{\"CpuFrequency\":%lu}", static_cast<unsigned long>(mhz))
+               ? CommandStatus::handled
+               : CommandStatus::failed;
+}
+#endif
+
 /** @brief Handles the persisted Tasmota-compatible DeviceName command. */
 CommandStatus device_name_command(
     const CommandRequest& request, Settings& settings, CommandOutput& output) {
@@ -1483,7 +1518,8 @@ CommandStatus ota_url_command(
  * @brief Dispatches settings and Wi-Fi credential commands.
  */
 CommandStatus dispatch_settings(const CommandRequest& request, Settings& settings,
-    RestartController& restart, PowerService& power, CommandOutput& output) {
+    RestartController& restart, PowerService& power, CommandOutput& output,
+    [[maybe_unused]] NetworkService* const network) {
 #if USE_ENERGY_PRECISION
     const auto precision = energy::dispatch_precision(request, settings, output);
     if (precision != CommandStatus::unknown)
@@ -1575,6 +1611,10 @@ CommandStatus dispatch_settings(const CommandRequest& request, Settings& setting
 #if USE_WIFI_POWER
     case Command::WifiPower:
         return wifi_power_command(request, settings, output);
+#endif
+#if defined(ESP_PLATFORM) && !defined(NEWMOTA_IMAGE_SAFEBOOT)
+    case Command::CpuFrequency:
+        return cpu_frequency_command(request, network, output);
 #endif
     case Command::count_:
         return CommandStatus::unknown;

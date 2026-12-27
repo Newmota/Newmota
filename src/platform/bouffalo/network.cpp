@@ -78,6 +78,7 @@ std::array<char, 65> access_point_password{};
 std::atomic<WifiState> state{WifiState::disabled};
 std::atomic<AccessPointState> ap_state{AccessPointState::disabled};
 std::atomic<bool> auth_failed{};
+std::atomic<bool> network_not_found{};
 std::atomic<bool> scan_active{};
 std::atomic<bool> scan_done{};
 #if defined(NEWMOTA_IMAGE_SAFEBOOT)
@@ -243,6 +244,8 @@ void wifi_event(async_input_event_t event, void*) {
         // The value is the firmware's WLAN_FW status of the ended connection.
         if (credential_refusal(event->value))
             auth_failed.store(true);
+        else if (event->value == WLAN_FW_SCAN_NO_BSSID_AND_CHANNEL)
+            network_not_found.store(true);
         state.store(WifiState::idle);
         break;
     case CODE_WIFI_ON_MGMR_DONE:
@@ -333,6 +336,7 @@ NetworkResult connect_wifi(
     copy_field(station_ssid, ssid);
     copy_field(station_password, password);
     auth_failed.store(false);
+    network_not_found.store(false);
 #if defined(BL602)
     auto* interface = static_cast<wifi_interface_t*>(wifi_mgmr_sta_enable());
     if (interface == nullptr)
@@ -435,6 +439,15 @@ WifiState wifi_state() {
 /** @brief Reports a credential refusal since the last connect. */
 bool wifi_auth_failed() {
     return auth_failed.load();
+}
+
+bool wifi_network_not_found() {
+    return network_not_found.load();
+}
+
+/** @brief The next connect_wifi() joins again without a radio restart. */
+NetworkResult restart_wifi_radio() {
+    return NetworkResult::unavailable;
 }
 
 /** @brief Returns BL602 station/AP manager state independently. */

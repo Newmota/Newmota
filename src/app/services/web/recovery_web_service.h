@@ -31,8 +31,11 @@ class RecoveryWebService final {
     /** @brief Binds persisted credentials and the native recovery writer. */
     RecoveryWebService(Settings& settings, UpdateWebService& updates);
 
-    /** @brief Starts the recovery listener and processes one bounded exchange. */
-    void poll(std::uint32_t now, bool network_ready);
+    /**
+     * @brief Starts the recovery listener and processes one bounded exchange.
+     * @return true if it accepted a page load or a request with data, not a background query.
+     */
+    [[nodiscard]] bool poll(std::uint32_t now, bool network_ready);
 
   private:
     struct Session final {

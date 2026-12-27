@@ -19,6 +19,7 @@
 namespace newmota {
 
 class NetworkService;
+class Settings;
 
 namespace commands {
 
@@ -32,9 +33,9 @@ namespace commands {
 [[nodiscard]] CommandStatus dispatch_network_queries(
     const CommandRequest& request, CommandOutput& output);
 
-/** @brief Dispatches Tasmota-compatible WiFiScan and WifiTest commands. */
-[[nodiscard]] CommandStatus dispatch_wifi_commands(
-    const CommandRequest& request, NetworkService& network, CommandOutput& output);
+/** @brief Dispatches Tasmota-compatible WiFiScan, WifiTest and WifiConfig commands. */
+[[nodiscard]] CommandStatus dispatch_wifi_commands(const CommandRequest& request,
+    Settings& settings, NetworkService& network, CommandOutput& output);
 
 /** @brief Serializes one asynchronous Tasmota-shaped scan announcement. */
 [[nodiscard]] bool serialize_wifi_scan_announcement(std::size_t network_number,

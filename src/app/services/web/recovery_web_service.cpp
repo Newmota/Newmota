@@ -196,7 +196,7 @@ RecoveryWebService::Session* RecoveryWebService::session(
 }
 
 /** @brief Starts the recovery listener and handles one ready exchange. */
-void RecoveryWebService::poll(const std::uint32_t now, const bool network_ready) {
+bool RecoveryWebService::poll(const std::uint32_t now, const bool network_ready) {
     refresh_credential();
     if (!started_ && network_ready && (!attempted_start_ || now - last_start_ >= 5000U)) {
         started_ = platform::web_start();
@@ -211,9 +211,15 @@ void RecoveryWebService::poll(const std::uint32_t now, const bool network_ready)
         }
     }
     if (auto* exchange = platform::web_request()) {
+        const auto& request = exchange->request;
         handle(*exchange, now);
+        const bool used =
+            exchange->response.status < 400U && (request.method == platform::WebMethod::post ||
+                                                    std::string_view{request.path.data()} == "/");
         platform::web_complete();
+        return used;
     }
+    return false;
 }
 
 /** @brief Validates and dispatches one recovery-only browser request. */

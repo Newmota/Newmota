@@ -25,6 +25,7 @@ Unless otherwise stated, boolean defaults are `0`.
 | Slot | Default | Effect |
 | --- | --- | --- |
 | 0 | 1 | Save and restore Power and Light state. Turning this off clears the saved Power state. |
+| 1 | 0 | Keep six button presses, five to seven shutter button presses and the Wi-Fi reset of a Tuya MCU from starting [`WifiConfig 2`](src/app/services/network/README.md#saved-networks-and-wificonfig). |
 | 3 | 0 | Enable MQTT. |
 | 4 | 0 | Use the command-specific MQTT response topic instead of `RESULT`. |
 | 8 | 0 | Select temperature units: `0` Celsius, `1` Fahrenheit. |

@@ -327,6 +327,18 @@ BootCounter boot_counter;
 PowerService power;
 
 #ifndef NEWMOTA_IMAGE_SAFEBOOT
+#if USE_WIFI
+/** @brief Runs WifiConfig 2 for a button or the Tuya MCU unless SetOption1 blocks it. */
+void StartWifiSetup() {
+    std::uint8_t restricted = 0U;
+    (void)settings.option(1U, restricted);
+    if (restricted != 0U)
+        return;
+    AddLog(LogLevel::info, "WIF: WifiConfig 2 requested on the device");
+    (void)settings.set_wifi_config(WifiConfigMode::manager);
+    network.request_wifi_config(WifiConfigMode::manager, platform::monotonic_milliseconds());
+}
+#endif
 #if USE_SWITCHES
 /** @brief Returns the policy the switch handler and switch reports read from settings. */
 SwitchPolicy CurrentSwitchPolicy() {
@@ -1340,6 +1352,9 @@ void InitializeHardware() {
         &settings.mqtt_settings().power_index, save_state != 0U, platform::reset_was_power_on());
 #ifndef NEWMOTA_IMAGE_SAFEBOOT
     power.set_button_event_handler(RouteButtonEvent, nullptr);
+#if USE_WIFI
+    power.set_wifi_setup_handler(StartWifiSetup);
+#endif
 #endif
 #if USE_BERRY_DRIVERS
     // Tasmota packs button_pressed as count<<24 | level<<16 | last level<<8 | zero-based index,
@@ -2377,7 +2392,8 @@ void EnterSafebootOnBootLoop() {
         update_web.poll(now);
 #endif
 #if USE_RECOVERY_WEB
-        recovery_web.poll(now, network.available());
+        if (recovery_web.poll(now, network.available()))
+            network.note_web_activity(now);
 #endif
 #if USE_OTA_PULL
         url_update.poll(now, network.available());

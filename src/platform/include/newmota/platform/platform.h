@@ -186,6 +186,16 @@ struct DeleteLarge {
  * Reads the flash chip, so it serves on-demand status rather than frequent snapshots.
  */
 [[nodiscard]] HardwareInfo hardware_info();
+/** @brief Whether the chip offers this CPU clock; only the ESP-IDF adapter provides it. */
+[[nodiscard]] bool cpu_frequency_available(std::uint32_t mhz);
+/**
+ * @brief Changes the CPU clock until the next restart; only the ESP-IDF adapter provides it.
+ *
+ * A clock the chip does not offer changes nothing. The chip's own radio stops during a change and
+ * starts again, which ends the station connection and restarts a SoftAP.
+ * @return true if the radio was restarted.
+ */
+bool set_cpu_frequency(std::uint32_t mhz);
 /** @brief Returns a wrapping monotonic millisecond counter. */
 [[nodiscard]] std::uint32_t monotonic_milliseconds();
 /**

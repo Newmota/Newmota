@@ -14,6 +14,8 @@
 #include "newmota/platform/network.h"
 #include "newmota/platform/platform.h"
 #include "services/network/network_service.h"
+#include "services/settings/settings.h"
+#include "support/number.h"
 #include "support/text.h"
 
 #include <array>
@@ -272,16 +274,57 @@ bool serialize_wifi_scan_announcement(const std::size_t network_number,
 
 #define NEWMOTA_WIFI_COMMANDS(X)                                                                   \
     X(WiFiScan)                                                                                    \
-    X(WifiTest)
+    X(WifiTest)                                                                                    \
+    X(WifiConfig)
 
 NEWMOTA_LISTED_COMMAND_TABLE(WifiCommand, kWifiCommands, NEWMOTA_WIFI_COMMANDS);
 
-/** @brief Dispatches Tasmota WiFiScan and indexed WifiTest commands. */
-CommandStatus dispatch_wifi_commands(
-    const CommandRequest& request, NetworkService& network, CommandOutput& output) {
+/** @brief Names a WifiConfig mode as Tasmota's kWifiConfig. */
+[[nodiscard]] const char* wifi_config_name(const WifiConfigMode mode) {
+    switch (mode) {
+    case WifiConfigMode::restart:
+        return "Restart";
+    case WifiConfigMode::manager:
+        return "WifiManager";
+    case WifiConfigMode::retry:
+        return "Retry";
+    case WifiConfigMode::wait:
+        return "Wait";
+    case WifiConfigMode::serial:
+        return "Serial";
+    case WifiConfigMode::manager_reset:
+        return "ManagerRst";
+    }
+    return "";
+}
+
+/** @brief Handles WifiConfig; as in Tasmota, a value outside 0..7 only reports the mode. */
+[[nodiscard]] CommandStatus wifi_config_command(const CommandRequest& request, Settings& settings,
+    NetworkService& network, CommandOutput& output) {
+    std::uint32_t value = 0U;
+    if (support::parse_unsigned_decimal(request.payload, 7U, value)) {
+        if (value == 1U || value == 3U)
+            value = 2U; // Tasmota's retired SmartConfig and WPS open the manager.
+        const auto mode = static_cast<WifiConfigMode>(value);
+        if (settings.set_wifi_config(mode) == SettingsUpdateResult::failed)
+            return CommandStatus::failed;
+        network.request_wifi_config(mode, platform::monotonic_milliseconds());
+    }
+    const auto mode = settings.wifi_config();
+    return output.format("{\"WifiConfig\":{\"%u\":\"%s\"}}", static_cast<unsigned>(mode),
+               wifi_config_name(mode))
+               ? CommandStatus::handled
+               : CommandStatus::failed;
+}
+
+/** @brief Dispatches Tasmota's WiFiScan, indexed WifiTest and WifiConfig commands. */
+CommandStatus dispatch_wifi_commands(const CommandRequest& request, Settings& settings,
+    NetworkService& network, CommandOutput& output) {
     const auto command = find_command<WifiCommand>(kWifiCommands, request.name);
     if (command == WifiCommand::count_)
         return CommandStatus::unknown;
+    if (command == WifiCommand::WifiConfig)
+        return wifi_config_command(request, settings, network, output);
     const bool scan = command == WifiCommand::WiFiScan;
 
     if (scan) {

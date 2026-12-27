@@ -543,6 +543,7 @@ enum class MemoryUnit : std::uint8_t {
            write_ethernet_fields(output) &&
 #endif
            (band == nullptr || output.format(",\"Band\":\"%s\"", band)) &&
+           output.format(",\"WifiConfig\":%u", static_cast<unsigned int>(settings.wifi_config())) &&
 #if USE_WIFI_POWER
            output.format(",\"WifiPower\":%u.%u", tx_power / 10U, tx_power % 10U) &&
 #endif

@@ -4,6 +4,38 @@
 SoftAP. `online()` is true while the station or Ethernet has an address; MQTT, NTP, wget,
 Ping and the web server follow it, and the STATE `Wifi` block follows the station only.
 
+## Saved networks and WifiConfig
+
+With a saved network the station tries it again and again until it connects. A round tries both
+SSID slots, and each attempt lasts 20 to 35 s: 20 s plus 0 to 15 s from the device ID, so that many
+devices do not join in step. The ESP32-C5 takes at least 30 s, because a join on 5 GHz is slow. A
+round that found nothing is followed by what `WifiConfig` says:
+
+| `WifiConfig` | After a failed round |
+| --- | --- |
+| `0` | Restarts |
+| `2` | Opens the setup access point for 3 minutes, then restarts. `1` and `3` are stored as `2` |
+| `4` | Starts the next round; the default |
+| `5` | Starts the next round and stays with the current SSID slot |
+| `6` | Waits 3 minutes for commands on the serial console, then restarts |
+| `7` | As `2`, but the page only restarts or resets the device and asks for no password |
+
+The value is saved. `2` and `6` also start half a second after the command, which leaves time for
+its reply; a working station connection stays up beside them where the chip can do both. Any
+`WifiConfig` value sent while one of these modes or the first setup is active restarts the device.
+Loading the page, its actions and uploads start the 3 minutes again; the background queries of an
+open page do not.
+
+- Without a saved network the setup access point opens at once and has no time limit.
+- Six presses of a button, or of a shutter's buttons, and the Wi-Fi reset of a Tuya MCU run
+  `WifiConfig 2`, unless `SetOption1 1` is set.
+- After 100 attempts in a row that ended in a timeout the device restarts. An attempt that found no
+  network with the SSID does not count, so a switched-off router causes no restart.
+- ESP-IDF stops and starts the radio before each attempt that follows a failed one. The driver stays
+  installed. The other platforms join again.
+- While Ethernet has an address there is only the retry: no radio restart, access point or restart.
+- Safeboot always behaves as with `WifiConfig 2`.
+
 ## ESP-Hosted on the ESP32-P4
 
 The P4 has no radio. With `USE_ESP_HOSTED`, which the `wifi-hosted` chip capability turns

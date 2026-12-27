@@ -282,8 +282,8 @@ with `SetOption4 1`), independently of ButtonTopic, unless `SetOption19 1` suppr
 as in Tasmota. HOLD uses StateText4. Publications are
 transient; congestion can drop them, and queued Actions are discarded on disconnect or
 reconfiguration. An unreachable old broker may retain records requiring manual cleanup.
-Rules execution, SO1/SO40 hold modifiers, extended-hold SO13 disabling, reset and six-press
-Wi-Fi setup remain unsupported.
+Rules execution, SO1/SO40 hold modifiers, extended-hold SO13 disabling and reset remain
+unsupported. Six presses run `WifiConfig 2`, unless `SetOption1 1` is set.
 
 Optional `USE_SWITCHES` (on for applications) reads `Switch`, `Switch_n` and `Switch_pd`
 GPIOs (Tasmota `GPIO_SWT1`, `_NP`, `_PD`, 32 instances) through the same 10 ms filter as
