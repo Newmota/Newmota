@@ -168,6 +168,7 @@ PinId pin_id(const bint value) {
  * variants are those of the IRQ function: 3 Pro 1PM, 4 Pro 2PM, 5 Pro 4PM.
  */
 bool energy_meter_on_spi() {
+#if USE_ADE7953_PRO1PM || USE_ADE7953_PRO2PM || USE_ADE7953_PRO4PM
     for (std::size_t index = 0; index < hardware->active_count(); ++index) {
         const auto function = hardware->function_binding(index)->function;
         if (function >> gpio_ids::kEncodingShift != gpio_ids::kGpioAde7953IrqBase)
@@ -189,6 +190,7 @@ bool energy_meter_on_spi() {
             break;
         }
     }
+#endif
     return false;
 }
 
