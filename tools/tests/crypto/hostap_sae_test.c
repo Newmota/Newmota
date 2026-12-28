@@ -20,6 +20,7 @@
  */
 #include "utils/includes.h"
 #include "utils/common.h"
+#include "utils/const_time.h"
 #include "crypto/crypto.h"
 #include "common/sae.h"
 #include "utils/wpabuf.h"
@@ -69,6 +70,11 @@ int os_get_time(struct os_time* t) {
     t->sec = 0;
     t->usec = 0;
     return 0;
+}
+
+/* As in the SDK's port/os_xtensa.c, which the host cannot build. */
+int os_memcmp_const_impl(const void* a, const void* b, size_t len) {
+    return const_time_memcmp(a, b, len);
 }
 
 u32 wpa_akm_to_suite(int akm) {

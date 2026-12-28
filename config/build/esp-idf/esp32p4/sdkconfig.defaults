@@ -1,2 +1,5 @@
 # ESP32-P4 target identity.
 CONFIG_IDF_TARGET="esp32p4"
+# Optional: shared register save and restore code, smaller but slightly slower.
+# Measured saving in an app with Matter and camera: 61,424 bytes.
+# CONFIG_COMPILER_SAVE_RESTORE_LIBCALLS=y

@@ -418,8 +418,9 @@ camera::Result build(const Mode& mode, const Session session, const std::string_
     csi.v_res = mode.height;
     csi.data_lane_num = mode.lanes;
     csi.lane_bit_rate_mbps = mode.lane_mbps;
-    csi.input_data_color_type = detail::silicon::csi_input(mode.format);
-    csi.output_data_color_type = detail::silicon::csi_output(yuv420);
+    // The controller reads the ISP's output, not the sensor's RAW; IDF 5.5.6 and later check it.
+    csi.input_data_color_type = detail::silicon::csi_output(yuv420);
+    csi.output_data_color_type = csi.input_data_color_type;
     csi.queue_items = 1;
     auto error = esp_cam_new_csi_ctlr(&csi, &pipe.csi);
     if (error != ESP_OK)

@@ -1,2 +1,5 @@
 # ESP32-C3 target identity.
 CONFIG_IDF_TARGET="esp32c3"
+# Optional: shared register save and restore code, smaller but slightly slower.
+# Measured app saving: 53,264 bytes.
+# CONFIG_COMPILER_SAVE_RESTORE_LIBCALLS=y

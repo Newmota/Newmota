@@ -1,2 +1,5 @@
 # ESP32-C2-specific defaults are currently supplied by the board layer.
 CONFIG_IDF_TARGET="esp32c2"
+# Optional: shared register save and restore code, smaller but slightly slower.
+# Measured app saving: 53,072 bytes (4 MB board), 24,352 bytes (2 MB board).
+# CONFIG_COMPILER_SAVE_RESTORE_LIBCALLS=y

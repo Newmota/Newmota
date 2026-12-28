@@ -66,4 +66,10 @@ idf_build_set_property(NEWMOTA_UPDATE_FLASH_BYTES "${NEWMOTA_UPDATE_FLASH_BYTES}
 idf_build_set_property(NEWMOTA_FEATURE_DIR "${NEWMOTA_FEATURE_DIR}")
 idf_build_set_property(NEWMOTA_HARDWARE_DIR "${NEWMOTA_HARDWARE_DIR}")
 idf_build_set_property(NEWMOTA_BERRY_GENERATED_DIR "${NEWMOTA_BERRY_GENERATED_DIR}")
+# Optional for the Xtensa chips: size before branch target alignment, in the compiler and
+# the linker. The saving is not measured. The RISC-V tools do not know these options.
+# if(NEWMOTA_ESP_SDK_TARGET MATCHES "^esp32(s2|s3)?$")
+#   idf_build_set_property(COMPILE_OPTIONS "-mno-target-align" APPEND)
+#   idf_build_set_property(LINK_OPTIONS "-Wl,--size-opt" APPEND)
+# endif()
 project(newmota)

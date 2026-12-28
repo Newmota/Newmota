@@ -393,7 +393,7 @@ def _build_environment(sdk: SdkVersion) -> tuple[dict[str, str], Path]:
     environment["ESP_PYTHON"] = setup_python()
     environment["IDF_CCACHE_ENABLE"] = "1" if find_ccache() else "0"
     if sdk.key == "esp-idf":
-        # IDF 5.5.5's soc/lldesc.c uses NULL without including <stddef.h>.
+        # IDF 5.5.7's soc/lldesc.c uses NULL without including <stddef.h>.
         # Keep the pinned SDK immutable and apply the header fix to application
         # and bootloader C compilation until that track contains the include.
         extra_cflags = environment.get("EXTRA_CFLAGS", "")
@@ -483,6 +483,8 @@ APPLICATION_IRAM_SETTINGS = {
     "CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH": "y",
     "CONFIG_RINGBUF_PLACE_FUNCTIONS_INTO_FLASH": "y",
 }
+# The ESP32 chips with an Xtensa core; all others are RISC-V.
+XTENSA_TARGETS = frozenset({"esp32", "esp32s2", "esp32s3"})
 # Native Wi-Fi in application images keeps its TX and RX paths in flash, as on Tasmota.
 # On the C3 this frees 19.9 KB of IRAM (8.4 KB TX, 11.5 KB RX) at some Wi-Fi throughput.
 APPLICATION_WIFI_IRAM_SETTINGS = {
@@ -494,6 +496,12 @@ APPLICATION_WIFI_IRAM_SETTINGS = {
 APPLICATION_WIFI_BUFFER_SETTINGS = {
     "CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM": "8",
 }
+
+
+def _safeboot_without_psram(environment: Environment) -> bool:
+    """Leave PSRAM and its cache workaround out of the ESP32 Safeboot; this saves about 33 KB."""
+
+    return environment.chip == "esp32" and environment.role == "safeboot"
 
 
 class EspIdfAdapter(PlatformAdapter):
@@ -577,7 +585,9 @@ class EspIdfAdapter(PlatformAdapter):
                 settings["CONFIG_SPI_FLASH_HPM_AUTO"] = "y"
 
         psram = board.get("psram")
-        if psram is not None:
+        if _safeboot_without_psram(environment):
+            settings["CONFIG_SPIRAM"] = "n"
+        elif psram is not None:
             if not isinstance(psram, Mapping):
                 raise BuildError(f"{source}: psram must be an object")
             psram_mode = psram.get("mode")
@@ -673,6 +683,7 @@ class EspIdfAdapter(PlatformAdapter):
             self.sdkconfig.unlink()
         elif (
             self.context.environment.board_data.get("psram") is not None
+            and not _safeboot_without_psram(self.context.environment)
             and self.sdkconfig.is_file()
             and "CONFIG_SPIRAM=y"
             not in self.sdkconfig.read_text(encoding="utf-8", errors="replace")
@@ -998,6 +1009,9 @@ def native_requirements(
     native_settings: dict[str, str] = {"CONFIG_ESP_MAIN_TASK_STACK_SIZE": str(stack)}
     if environment.role != "safeboot":
         native_settings.update(APPLICATION_IRAM_SETTINGS)
+    elif environment.sdk_target not in XTENSA_TARGETS:
+        # Shared register save and restore code: 14 to 17 KB smaller on the C2 and C3.
+        native_settings["CONFIG_COMPILER_SAVE_RESTORE_LIBCALLS"] = "y"
     if any(
         values.get(name, False)
         for name in ("USE_CRYPTO_HW_SHA1", "USE_CRYPTO_HW_SHA256", "USE_CRYPTO_HW_SHA512")

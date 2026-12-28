@@ -2,3 +2,6 @@
 CONFIG_IDF_TARGET="esp32s31"
 # IDF 6.1 selects bring-up mode for S31; its bootloader bypasses invalid image SHA-256 hashes.
 CONFIG_ESPTOOLPY_NO_STUB=n
+# Optional: shared register save and restore code, smaller but slightly slower.
+# Not measured; probably no effect, as this chip has its own instructions for it.
+# CONFIG_COMPILER_SAVE_RESTORE_LIBCALLS=y

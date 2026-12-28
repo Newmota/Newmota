@@ -1,2 +1,5 @@
 # ESP32-C6 target identity.
 CONFIG_IDF_TARGET="esp32c6"
+# Optional: shared register save and restore code, smaller but slightly slower.
+# Not measured on this chip.
+# CONFIG_COMPILER_SAVE_RESTORE_LIBCALLS=y
