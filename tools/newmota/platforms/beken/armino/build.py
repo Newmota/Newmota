@@ -241,7 +241,7 @@ class ArminoAdapter(PlatformAdapter):
         stock = self.context.sdk.source / "projects" / "app"
         for relative in ("CMakeLists.txt", "pj_config.mk"):
             copy_if_changed(stock / relative, self.project / relative)
-        for relative in ("cp/CMakeLists.txt", "cp/cp_main.c"):
+        for relative in ("cp/CMakeLists.txt", "cp/cp_main.c", "cp/secure_random.c"):
             copy_if_changed(NATIVE_SOURCE / relative, self.project / relative)
         copy_if_changed(NATIVE_SOURCE / "CMakeLists.txt", self.project / "ap" / "CMakeLists.txt")
         write_if_changed(self.project / "ap" / "newmota.cmake", self._component_settings())

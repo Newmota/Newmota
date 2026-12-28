@@ -202,9 +202,10 @@ arrives, at most two seconds.
   trying a network that it could not join; a lost connection is Newmota's to restore.
 - The router sees the SDK's fixed DHCP name, because no request to the CP image changes it.
   `Hostname` applies only to Newmota's own reports.
-- WPA2 and WPA3 run in the CP image's supplicant, which does not use Newmota's BearSSL. Its random
-  numbers, including the WPA3 secrets, come from the C library's `rand()` with a 31-bit seed. Until
-  the SDK is patched, WPA3 is therefore weaker than on the other platforms.
+- WPA2 and WPA3 run in the CP image's supplicant, which does not use Newmota's BearSSL. In the SDK its
+  random numbers, including the WPA3 secrets, come from the C library's `rand()` with a 31-bit seed.
+  `beken/armino/cp/secure_random.c` replaces them with a hash over the chip's two hardware generators
+  that the CP image can read. Not tested on hardware yet.
 - Two devices can join the setup access point at the same time.
 - An update in RBL format holds both images. Newmota writes it to the `ota` region, checks it and
   restarts; the bootloader then installs it. Newmota puts a tag for the chip and flash map into the
@@ -224,7 +225,9 @@ library to the AP image; `beken/armino/ble.cpp` drives it. Not tested on hardwar
   issues every command and runs the client and server jobs. The host's own task calls back, possibly on
   the other core: callbacks copy their data under a mutex, and the main loop polls for it.
 - The host makes its pairing keys from the C library's `rand()`. The linker sends these calls to the
-  hardware random number generator; `math.rand()` in Berry keeps the C library's generator.
+  hardware random number generator; `math.rand()` in Berry keeps the C library's generator. The
+  controller's P-256 key and the random values that start link encryption come from
+  `cp/secure_random.c`.
 - The host would answer some pairing requests and use stored keys by itself. Feature flags, set at every
   start, and the linker, which sends the host's internal messages through `ble.cpp`, make it use the
   script's PIN and bonds, as on ESP.
