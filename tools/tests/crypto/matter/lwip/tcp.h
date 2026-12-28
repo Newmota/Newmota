@@ -33,9 +33,11 @@ struct ip6_addr {
     std::uint32_t addr[4];
     std::uint8_t zone;
 };
+
 struct ip_addr_t {
     ip6_addr v6;
 };
+
 struct pbuf {
     pbuf* next;
     void* payload;
@@ -49,6 +51,7 @@ using tcp_poll_fn = err_t (*)(void*, tcp_pcb*);
 using tcp_err_fn = void (*)(void*, err_t);
 using tcp_accept_fn = err_t (*)(void*, tcp_pcb*, err_t);
 using tcp_connected_fn = err_t (*)(void*, tcp_pcb*, err_t);
+
 struct tcp_pcb {
     ip_addr_t remote_ip;
     u16_t remote_port;

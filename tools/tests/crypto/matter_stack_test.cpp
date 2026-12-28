@@ -42,6 +42,7 @@ struct Sent {
     newmota::platform::UdpPeer peer;
     std::vector<std::uint8_t> data;
 };
+
 std::vector<Sent> udp_sent;
 std::vector<newmota::platform::UdpDatagram*> udp_received;
 
@@ -57,48 +58,63 @@ void check(const bool condition, const char* const what) {
 u32_t sys_now() {
     return clock_ms;
 }
+
 void pbuf_free(pbuf*) {}
+
 tcp_pcb* tcp_new_ip_type(int) {
     pcbs.push_back(std::make_unique<tcp_pcb>());
     pcbs.back()->room = 5760;
     return pcbs.back().get();
 }
+
 err_t tcp_bind(tcp_pcb*, const ip_addr_t*, u16_t) {
     return ERR_OK;
 }
+
 tcp_pcb* tcp_listen_with_backlog(tcp_pcb* const pcb, int) {
     return pcb;
 }
+
 void tcp_accept(tcp_pcb*, const tcp_accept_fn function) {
     accept_function = function;
 }
+
 void tcp_arg(tcp_pcb* const pcb, void* const argument) {
     pcb->argument = argument;
 }
+
 void tcp_recv(tcp_pcb* const pcb, const tcp_recv_fn function) {
     pcb->recv = function;
 }
+
 void tcp_sent(tcp_pcb* const pcb, const tcp_sent_fn function) {
     pcb->sent = function;
 }
+
 void tcp_poll(tcp_pcb* const pcb, const tcp_poll_fn function, u8_t) {
     pcb->poll = function;
 }
+
 void tcp_err(tcp_pcb* const pcb, const tcp_err_fn function) {
     pcb->error = function;
 }
+
 void tcp_recved(tcp_pcb*, u16_t) {}
+
 void tcp_abort(tcp_pcb* const pcb) {
     pcb->aborted = true;
 }
+
 err_t tcp_close(tcp_pcb* const pcb) {
     pcb->aborted = true;
     return ERR_OK;
 }
+
 err_t tcp_connect(tcp_pcb* const pcb, const ip_addr_t*, u16_t, const tcp_connected_fn function) {
     pcb->connected = function;
     return ERR_OK;
 }
+
 err_t tcp_write(tcp_pcb* const pcb, const void*, const u16_t size, u8_t) {
     if (write_fails)
         return ERR_MEM;
@@ -106,9 +122,11 @@ err_t tcp_write(tcp_pcb* const pcb, const void*, const u16_t size, u8_t) {
     pcb->written += size;
     return ERR_OK;
 }
+
 err_t tcp_output(tcp_pcb*) {
     return ERR_OK;
 }
+
 err_t tcpip_callback_with_block(void (*const function)(void*), void* const argument, u8_t) {
     function(argument);
     return ERR_OK;
@@ -123,10 +141,13 @@ CryptoRandomResult crypto_random(void* const destination, const std::size_t size
         static_cast<std::uint8_t*>(destination)[index] = static_cast<std::uint8_t>(std::rand());
     return CryptoRandomResult::success;
 }
+
 void matter_udp_poll() {}
+
 bool matter_udp_ready() {
     return true;
 }
+
 UdpDatagram* matter_udp_receive() {
     if (udp_received.empty())
         return nullptr;
@@ -134,17 +155,21 @@ UdpDatagram* matter_udp_receive() {
     udp_received.erase(udp_received.begin());
     return datagram;
 }
+
 void matter_udp_release(UdpDatagram* const datagram) {
     std::free(datagram);
 }
+
 bool matter_udp_send(const UdpPeer& peer, const void* const data, const std::size_t size) {
     const auto* const bytes = static_cast<const std::uint8_t*>(data);
     udp_sent.push_back({peer, {bytes, bytes + size}});
     return true;
 }
+
 bool matter_mdns_send(const UdpPeer*, const void*, std::size_t) {
     return true;
 }
+
 std::size_t matter_ipv6_addresses(
     std::array<std::array<std::uint8_t, 16>, kMatterAddressCount>&, std::uint32_t&) {
     return 0;
@@ -204,15 +229,15 @@ std::vector<std::uint8_t> hello(const std::uint8_t node) {
 }
 
 std::vector<std::uint8_t> framed(const std::vector<std::uint8_t>& message) {
-    std::vector<std::uint8_t> data{
-        static_cast<std::uint8_t>(message.size()), static_cast<std::uint8_t>(message.size() >> 8U), 0, 0};
+    std::vector<std::uint8_t> data{static_cast<std::uint8_t>(message.size()),
+        static_cast<std::uint8_t>(message.size() >> 8U), 0, 0};
     data.insert(data.end(), message.begin(), message.end());
     return data;
 }
 
 void deliver_udp(const std::vector<std::uint8_t>& data, const std::uint8_t host) {
-    auto* const datagram = new (std::malloc(sizeof(platform::UdpDatagram) + data.size()))
-        platform::UdpDatagram{};
+    auto* const datagram =
+        new (std::malloc(sizeof(platform::UdpDatagram) + data.size())) platform::UdpDatagram{};
     datagram->peer.address[15] = host;
     datagram->peer.port = 5540;
     datagram->size = static_cast<std::uint16_t>(data.size());
@@ -243,7 +268,8 @@ int session(const int from, const std::uint8_t local, const std::uint8_t peer) {
     return stack_session_new(from, keys);
 }
 
-bool send(const int context, const std::uint16_t exchange, const std::size_t size, const bool reliable) {
+bool send(
+    const int context, const std::uint16_t exchange, const std::size_t size, const bool reliable) {
     const std::vector<std::uint8_t> payload(size);
     return stack_send(
         context, exchange, true, 1, 5, payload.data(), payload.size(), reliable, clock_ms);
@@ -285,7 +311,8 @@ void test_session() {
 
     const std::size_t large = stack_max_message(context);
     peer->room = 0;
-    check(send(context, 2, large, true) && send(context, 3, large, true), "two large messages wait");
+    check(
+        send(context, 2, large, true) && send(context, 3, large, true), "two large messages wait");
     check(!send(context, 4, large, true), "a third is refused");
     for (int count = 0; count < 12; ++count)
         take_output(peer);
@@ -368,6 +395,7 @@ void test_address() {
     deliver_udp(message, 7);
     check(next_context() == -1 && reply_goes_to() == 6U, "a repeated one does not");
 }
+
 /** @brief Send counters and the replay window of a session across restarts (2, 13). */
 void test_restart() {
     deliver_udp(hello(6), 6);
