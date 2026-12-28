@@ -12,8 +12,10 @@ the vendor SDKs are not compiled or linked.
 | `ff16p2.diff` | `5cd39f1fc299f0f1dec9fa1ce544dc0bc048b2f6eb3b8161476ed20f9cf1e290` |
 
 The archive's `source/` files are kept with LF line endings; the patches apply to them
-unchanged. The sample `diskio.c` is omitted: Newmota's disk glue is
-`src/app/core/storage/sd_volume.cpp`.
+unchanged. One local change in `ff.c` closes CVE-2026-6685, as Espressif's commit
+`362fd7380e` does: before `f_read` and `f_write` copy the cached sector, they also check
+that it is not below the range just transferred. The sample `diskio.c` is omitted:
+Newmota's disk glue is `src/app/core/storage/sd_volume.cpp`.
 
 `ffconf.h` differs from the archive in these options:
 
