@@ -18,9 +18,9 @@
  * ecc_gen_new_secret_key() and ble_aes_rand(), which make its P-256 key and the values that start
  * link encryption. All of them are called in tasks.
  *
- * Each 32 bytes are the SHA-256 of new words from two generators. The AP image uses the TRNG as well
- * and can switch it off during a read, so its words can repeat. Only the CP image uses the one in the
- * OTP block, but its driver reports no health errors. Neither has been measured by Newmota.
+ * Each 32 bytes are the SHA-256 of new words from two generators. The AP image uses the TRNG as
+ * well and can switch it off during a read, so its words can repeat. Only the CP image uses the one
+ * in the OTP block, but its driver reports no health errors. Neither has been measured by Newmota.
  *
  * The BLE controller's other calls of rand() stay, because it makes some of them in interrupts. The
  * HCI command LE Rand and resolvable private addresses are among them; Newmota uses neither.
@@ -112,8 +112,7 @@ static bool fill_random(uint8_t* const buffer, const size_t size) {
 /** @brief Restarts the chip: the BLE functions cannot report a failure to their caller. */
 static void __attribute__((noreturn)) fail(void) {
     BK_ASSERT(false);
-    while (1) {
-    }
+    while (1) {}
 }
 
 int __wrap_os_get_random(unsigned char* buffer, size_t size) {

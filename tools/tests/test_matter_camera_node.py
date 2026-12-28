@@ -1,67 +1,16 @@
 """The clusters of a Matter camera node, run on the host.
 
-The real Berry classes, from the Interaction Model down, run in the Berry Python port. Only the
-native matter module and crypto are stand-ins. Values and expected answers follow connectedhomeip's
-TC_TIMESYNC_2_4 to 2_13, TC_TLSCERT and TC_TLSCLIENT tests. The camera data are the BK7258's.
+Values and expected answers follow connectedhomeip's TC_TIMESYNC_2_4 to 2_13, TC_TLSCERT and
+TC_TLSCLIENT tests. The camera data are the BK7258's.
 """
 
 from __future__ import annotations
 
-import subprocess
-import sys
-import tempfile
 import unittest
-from pathlib import Path
 
-from newmota.model import ROOT
+import matter_host
 
-BERRY_ROOT = ROOT / "src/third_party/berry"
-EMBEDDED = ROOT / "src/app/services/matter/berry/embedded"
 CLASSES = ("base38", "tlv", "im", "model", "device", "client", "time", "tls", "node", "camera")
-
-# Keys and digests only have to differ and to be the same each time.
-CRYPTO = """
-var crypto = module("crypto")
-var counter = 0
-def mix(b, salt)
-  var out = bytes(-32)
-  for i : 0 .. 31 out[i] = salt + i end
-  var i = 0
-  while i < size(b)
-    out[i % 32] = (out[i % 32] * 31 + b[i] + i) & 0xFF
-    i += i < 96 ? 1 : size(b) / 512 + 1
-  end
-  return out
-end
-crypto.random = def (n)
-  counter += 1
-  var out = bytes(-n)
-  for i : 0 .. n - 1 out[i] = (counter * 7 + i * 13) & 0xFF end
-  return out
-end
-class SHA256
-  var b
-  def init() self.b = bytes() end
-  def update(v) self.b .. v return self end
-  def out() return mix(self.b, 1) end
-end
-class EC_P256
-  def public_key(k) return bytes("04") + mix(k, 2) + mix(k, 3) end
-  def ecdsa_sign_sha256(k, d) return mix(k + d, 4) + mix(k + d, 5) end
-  def ecdsa_sign_sha256_asn1(k, d) return bytes("3044") + mix(k + d, 4) + mix(k + d, 5) end
-end
-crypto.SHA256 = SHA256
-crypto.EC_P256 = EC_P256
-return crypto
-"""
-
-NEWMOTA = """
-var newmota = module("newmota")
-newmota.cmd = def (c) return c == "Status 5" ? {'StatusNET': {'Mac': "02:00:00:00:00:01"}} : nil end
-newmota.now = 1000
-newmota.millis = def () return newmota.now end
-return newmota
-"""
 
 # The BK7258 with a GC2145 at 640x480
 CAM = """
@@ -83,142 +32,10 @@ return cam
 """
 
 RUNNER = """
-import global
-import string
-import sys
-sys.path().push(_argv[1])
-import crypto
-import newmota
-
-global.log = def (m, l) end
-
-# The native module: a TLV reader, a store, a clock and a session of either transport
-def value(b, at, width, signed)
-  if width == 8 return b[at .. at + 7] end
-  return signed ? b.geti(at, width) : b.get(at, width)
-end
-def element(b, at)              # Gives [tag, value, next], with the end marker as tag -1
-  var kind = b[at] & 0x1F
-  var tag = nil
-  at += 1
-  if b[at - 1] & 0xE0 tag = b[at] at += 1 end
-  if kind < 8
-    var width = 1 << (kind & 3)
-    return [tag, value(b, at, width, kind < 4), at + width]
-  elif kind < 10 return [tag, kind == 9, at]
-  elif kind >= 0x0C && kind < 0x14
-    var width = 1 << (kind & 3)
-    var n = b.get(at, width)
-    var data = n > 0 ? b[at + width .. at + width + n - 1] : bytes()
-    return [tag, kind < 0x10 ? data.asstring() : data, at + width + n]
-  elif kind == 0x14 return [tag, nil, at]
-  elif kind == 0x18 return [-1, nil, at]
-  end
-  var list_ = kind == 0x16
-  var out = list_ ? [] : {}
-  while true
-    var e = element(b, at)
-    at = e[2]
-    if e[0] == -1 return [tag, out, at] end
-    if list_ out.push(e[1]) else out[e[0]] = e[1] end
-  end
-end
-def epoch(seconds)              # Matter seconds as an epoch-us
-  var out = bytes(-8)
-  var carry = 0
-  for i : 0 .. 7
-    var v = (i < 4 ? ((seconds >> (i * 8)) & 0xFF) * 1000000 : 0) + carry
-    out[i] = v & 0xFF
-    carry = v >> 8
-  end
-  return out
-end
-def seconds_of(us)              # The inverse, for whole seconds
-  var out = 0
-  for i : 0 .. 30
-    var next = out | (1 << (30 - i))
-    if epoch(next).reverse().tohex() <= us.copy().reverse().tohex() out = next end
-  end
-  return out
-end
-
-var files = {}
-var clock = nil, source = 0
-var hold = nil                  # [known, seconds, daylight] under Matter
-var own = [3600, 7200]
-var ntp = nil
-var transport = 2
-var sent = []
-var fail_saves = 0
-var matter = module("matter")
-matter.tlv = def (b) return element(b, 0)[1] end
-matter.now = def () return newmota.now end
-matter.systime = def () return bytes(-8) end
-matter.store_load = def (n) return files.find(n) end
-matter.store_save = def (n, b)
-  if fail_saves == 1 fail_saves = 0 return false end
-  if fail_saves > 1 fail_saves -= 1 end
-  files[n] = b.copy()
-  return true
-end
-matter.store_remove = def (n) if files.contains(n) files.remove(n) end return true end
-matter.transport = def (ctx) return transport end
-matter.max_message = def (ctx) return transport == 2 ? 32000 : 1232 end
-matter.send = def (ctx, exchange, initiator, protocol, opcode, b, reliable)
-  sent.push([opcode, b.copy(), exchange])
-  return true
-end
-matter.session_export = def (ctx) return nil end
-matter.time = def () return [clock != nil ? epoch(clock) : nil, clock != nil ? source : 0] end
-matter.time_set = def (us)
-  if source == 1 || source == 2 || source == 4 return false end
-  clock = seconds_of(us)
-  source = 5
-  return true
-end
-matter.time_shift = def (us, s) return epoch(seconds_of(us) + s) end
-matter.zone = def () return [hold != nil, own[0], hold != nil && hold[0] ? hold[1] : own[1]] end
-matter.zone_hold = def (s, daylight) hold = [s != nil, s, daylight] end
-matter.zone_release = def () hold = nil end
-matter.ntp_server = def (s)
-  if s == "RandomString" return false end
-  ntp = s
-  return true
-end
-# A certificate here is its marker, its public key and filling
-matter.x509_key = def (der) return size(der) > 65 && der[0] == 0x30 ? der[1 .. 65] : nil end
-matter.build_passcode = def () return 20202021 end
-matter.build_discriminator = def () return 3840 end
-matter.tcp_supported = def () return true end
-matter.wifi_connected = def () return true end
-matter.ble_supported = def () return false end
-matter.output_revision = def () return 0 end
-matter.sensor_revision = def () return 0 end
-matter.sessions_dirty = def () return 0 end
-for name : ["mdns_host", "mdns_clear", "mdns_add", "mdns_commit", "ble_stop", "fabric_remove"]
-  matter.(name) = def () end
-end
-for name : ["Bridge", "WindowCovering", "ElectricalPower"] matter.(name) = nil end
-global.matter = matter
-for name : string.split(_argv[2], ",")
-  var f = open(_argv[3] + "/matter_" + name + ".be")
-  compile(f.read())()
-  f.close()
-end
-for name : ["Base38", "Tlv", "Report", "Subscription", "IM", "Cluster", "Descriptor", "AccessControl",
-            "BasicInformation", "GeneralCommissioning", "NetworkCommissioning",
-            "GeneralDiagnostics", "AdminCommissioning", "OperationalCredentials", "GroupKeys",
-            "Identify", "Groups", "OnOff", "VirtualOutput", "Fabric", "Session", "Endpoint",
-            "Device", "Client", "NodeClient", "PowerSource", "TimeSync", "TlsCertificates", "TlsClient",
-            "CameraPTZ", "WebRTCProvider"]
-  matter.(name) = global.("Matter_" + name)
-end
 class Cameras
-  static def add_to(device) device.add_endpoint(0x0142, 1) end
+  static def add_to(device) device.add_endpoint(0x0142, 1, "camera") end
 end
 matter.CameraStreams = Cameras
-files["identity"] = matter.Tlv().st(nil).uint(1, 3840).uint(2, 20202021).bin(3, bytes(-16))
-  .bin(4, bytes(-32)).bin(5, bytes(-65)).close().b
 
 def fabric(index)
   var f = matter.Fabric()
@@ -226,7 +43,7 @@ def fabric(index)
   f.rcac = bytes("1518") f.noc = bytes("1518") f.ipk = bytes(-16) f.vendor = 0xFFF1
   f.key = bytes(-32) f.label = "" f.fabric_id = bytes(-8) f.node_id = bytes(-8)
   f.compressed = bytes(-8)
-  f.acl = [{1: 5, 2: 2, 3: nil, 4: nil}]
+  f.acl = [{1: 5, 2: 2, 3: [bytes("0" + str(index) + "00000000000000")], 4: nil}]
   return f
 end
 for i : 1 .. 2 files["fabric" + str(i)] = fabric(i).encode() end
@@ -243,26 +60,7 @@ def start()
 end
 start()
 
-var failures = 0
 var secret                      # The private key of the first client certificate
-def same(a, b)                  # Berry compares maps by identity
-  if isinstance(a, map) && isinstance(b, map)
-    if size(a) != size(b) return false end
-    for k : a.keys() if !b.contains(k) || !same(a[k], b[k]) return false end end
-    return true
-  elif isinstance(a, list) && isinstance(b, list)
-    if size(a) != size(b) return false end
-    for i : 0 .. size(a) - 1 if !same(a[i], b[i]) return false end end
-    return true
-  end
-  return a == b
-end
-def check(name, got, want)
-  if same(got, want) return end
-  failures += 1
-  print("FAILED " + name + ": got " + str(got) + ", want " + str(want))
-end
-def T() return matter.Tlv().st(1) end
 var target = 0                  # The endpoint of invoke() and read()
 # Invokes as fabric ctx + 1. Gives a status, ["cluster", status] or the
 # response fields with the response command under "command".
@@ -355,7 +153,7 @@ def test_root()
   for id : [0x2F, 0x38, 0x801, 0x802] check("server " + str(id), servers.find(id) != nil, true) end
   check("device types", read(0x1D, 0), [{0: 0x16, 1: node.endpoints[0].device_types[0][1]}, {0: 0x11, 1: 1}])
   check("power source", [read(0x2F, 0), read(0x2F, 1), read(0x2F, 2), read(0x2F, 5), read(0x2F, 0x1F)],
-    [1, 0, "DC supply", 1, [0, 1]])
+    [1, 0, "DC supply", 1, [0, 2]])
   check("wired", [read(0x2F, 0xFFFC), read(0x2F, 0xFFFD)], [1, 3])
   check("clients", read(0x1D, 2), [0x38])
   check("features", [read(0x38, 0xFFFC), read(0x801, 0xFFFC), read(0x802, 0xFFFC)], [0x0B, 0, 0])
@@ -584,15 +382,26 @@ def test_lifetime()
   var f = fabric(1)
   node.fabrics.push(f)
   node.pending = f
-  node.sessions[0] = matter.Session(0, bytes(-16), f)
+  var controller = def ()
+    node.sessions[0] = matter.Session(0, bytes(-16), f)
+    node.sessions[0].peer_node = bytes("0100000000000000")
+  end
+  controller()
   invoke(0x801, 0, T().bin(0, root(1, 100)).null(1))
-  node.sessions[1] = matter.Session(1, bytes(-16), nil)
+  var commissioner = def ()
+    node.sessions[1] = matter.Session(1, bytes(-16), nil)
+    node.sessions[1].pase = true
+  end
+  commissioner()
   check("trusted over PASE", invoke(0x38, 1, T().st(0).u64(0, bytes(-8)).uint(1, 0).close(), 1), 0)
   check("while pending", [files.contains("tls1"), read(0x38, 3)[0]], [true, 1])
   node.failsafe_expired()
+  check("sessions ended", [node.sessions.contains(0), node.sessions.contains(1)], [false, false])
+  commissioner()
   check("after the fail-safe", [files.contains("tls1"), read(0x38, 3, 1)], [false, nil])
   check("PASE without a fabric", invoke(0x38, 1, T().null(0), 1), 0x7E)
   node.fabrics.push(f)
+  controller()
   invoke(0x801, 0, T().bin(0, root(1, 100)).null(1))
   start()
   check("after a restart", files.contains("tls1"), false)
@@ -673,6 +482,7 @@ def test_camera()
   node.fabrics.push(f)
   node.pending = f
   node.sessions[0] = matter.Session(0, bytes(-16), f)
+  node.sessions[0].peer_node = bytes("0100000000000000")
   invoke(0x553, 2, offer)
   check("session of a pending fabric", [size(provider.sessions), cam.media != 0], [1, true])
   node.failsafe_expired()
@@ -680,7 +490,6 @@ def test_camera()
 end
 test_camera()
 
-print("failures", failures)
 """
 
 
@@ -688,29 +497,7 @@ class MatterCameraNodeTest(unittest.TestCase):
     maxDiff = None
 
     def test_clusters(self):
-        with tempfile.TemporaryDirectory() as name:
-            helpers = Path(name)
-            (helpers / "crypto.be").write_text(CRYPTO)
-            (helpers / "newmota.be").write_text(NEWMOTA)
-            (helpers / "cam.be").write_text(CAM)
-            (helpers / "runner.be").write_text(RUNNER)
-            result = subprocess.run(
-                [
-                    sys.executable,
-                    "-m",
-                    "berry_port",
-                    "-s",
-                    "-g",
-                    str(helpers / "runner.be"),
-                    str(helpers),
-                    ",".join(CLASSES),
-                    str(EMBEDDED),
-                ],
-                cwd=BERRY_ROOT,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
+        result = matter_host.run(CLASSES, RUNNER, cam=CAM)
         self.assertEqual(result.stdout, "failures 0\n", result.stderr)
 
 

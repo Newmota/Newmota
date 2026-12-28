@@ -310,15 +310,9 @@ class Matter_Bridge
     if !isinstance(self.config, map)    self.config = {}    end
   end
 
-  # Controllers expect the aggregator first, so it takes the first endpoint after the root
   def build_endpoints()
     if size(self.config) == 0   return    end
-    var holder = self.device.name_of_number(1)    # a sensor from before the bridge moves away
-    if holder != nil
-      self.device.numbers.remove(holder)
-      self.device.numbers_changed = true
-    end
-    var aggregator = matter.Endpoint(self.device.endpoint_number(), [[0x000E, 2]])
+    var aggregator = matter.Endpoint(self.device.AGGREGATOR, [[0x000E, 2]])
     aggregator.clusters.push(matter.Descriptor(aggregator))
     aggregator.clusters.push(matter.Identify(aggregator))
     aggregator.parts = []
@@ -338,21 +332,24 @@ class Matter_Bridge
     end
   end
 
+  # The name of the endpoint comes from the topic and what it is there, not from its place in a list
   def add_device(remote, d)
     var kind = d.find('type')
     var relay = d.find('relay', 1)
+    var name = "@" + remote.topic + "/"
     if kind == 'relay'
-      var e = self.device.add_endpoint(0x010A, 3)
+      var e = self.device.add_endpoint(0x010A, 3, name + "relay" + str(relay))
       e.clusters.push(matter.Groups(e))
       e.clusters.push(matter.OnOff(e, matter.RemoteOutput(remote, relay)))
       return e
     elif kind == 'light0' || kind == 'light1' || kind == 'light2' || kind == 'light3'
-      return self.device.add_light(matter.RemoteLamp(remote, relay, kind))
+      return self.device.add_light(matter.RemoteLamp(remote, relay, kind), name + "light" + str(relay))
     elif kind == 'shutter'
       var covering = matter.WindowCovering    # nil without USE_MATTER_SHUTTER
-      return type(covering) == 'class' ? covering.add(self.device, matter.RemoteShutter(remote, d)) : nil
+      if type(covering) != 'class'    return nil    end
+      return covering.add(self.device, matter.RemoteShutter(remote, d), name + "shutter" + str(d.find('shutter', 1)))
     elif d.contains('filter')
-      var m = self.device.add_sensor(kind, nil)
+      var m = self.device.add_sensor(kind, nil, name + d['filter'])
       remote.sensors[d['filter']] = m
       return m.endpoint
     end

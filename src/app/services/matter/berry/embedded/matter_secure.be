@@ -16,7 +16,7 @@ class Matter_Handshake
   static var TBE3_NONCE = "NCASE_Sigma3N"
 
   var device
-  var ctx, exchange
+  var ctx, exchange, deadline
   var peer_session, local_session
   var msg1, msg2
   var cA, Ke
@@ -25,6 +25,11 @@ class Matter_Handshake
   def init(device, ctx)
     self.device = device
     self.ctx = ctx
+    self.deadline = matter.now() + matter.Device.HANDSHAKE_SECONDS * 1000
+  end
+
+  # The device has ended it; the peer notices by itself
+  def lost()
   end
 
   # Dispatches one Secure Channel message of this handshake
@@ -46,12 +51,13 @@ class Matter_Handshake
     return matter.send(self.ctx, self.exchange, false, 0, opcode, payload, true)
   end
 
-  # StatusReport on the handshake exchange: general code 0 success, 1 failure
+  # StatusReport on the handshake exchange: general code 0 success, 1 failure. Between the codes is
+  # the protocol, with its vendor.
   def status(general, code)
     var r = bytes()
     r.add(general, 2)
     r.add(0, 4)
-    r.add(code, 4)
+    r.add(code, 2)
     return self.send(0x40, r)
   end
 
@@ -78,7 +84,8 @@ class Matter_Handshake
   def pbkdf_request(v, payload)
     import crypto
     var window = self.device.window
-    if window == nil || v.find(3, 0) != 0
+    # One commissioner at a time: the next one waits until the fail-safe of the first has ended
+    if window == nil || self.device.commissioning() || v.find(3, 0) != 0
       return self.status(1, 2)
     end
     self.msg1 = payload
@@ -133,9 +140,10 @@ class Matter_Handshake
     var keys = crypto.HKDF_SHA256().derive(self.Ke, bytes(), bytes().fromstring(self.SE_INFO), 48)
     self.status(0, 0)
     var none = bytes("0000000000000000")
-    self.device.add_session(self.ctx, self.local_session, self.peer_session, keys[0..15], keys[16..31],
-      keys[32..47], none, none, nil)
-    self.device.drop_handshake(self.ctx)
+    var session = self.device.add_session(self.ctx, self.local_session, self.peer_session, keys[0..15],
+      keys[16..31], keys[32..47], none, none, nil)
+    if session != nil   self.device.start_commissioning(session)    end
+    self.device.drop_handshake(self)
   end
 
   # Finds the fabric a destination identifier was computed for
@@ -233,7 +241,7 @@ class Matter_Handshake
       return self.status(1, 2)
     end
     var dn = noc[6]
-    if !self.device.chain_accepted(tbe[1], tbe.find(2), f.rcac)
+    if !self.device.chain_valid(tbe[1], tbe.find(2), f.rcac)
       return self.status(1, 2)
     end
     if matter.Fabric.id64(dn.find(21)) != f.fabric_id
@@ -256,6 +264,6 @@ class Matter_Handshake
     if session != nil   session.cats = matter.cert_cats(tbe[1])   end
     log("MTR: CASE session established on fabric " + str(f.index), 2)
     self.device.save_sessions(f)
-    self.device.drop_handshake(self.ctx)
+    self.device.drop_handshake(self)
   end
 end

@@ -41,7 +41,11 @@ void stack_poll(std::uint32_t now);
  * @return true with a message, or with protocol kDeliveryFailed when reliable delivery gave up.
  */
 [[nodiscard]] bool stack_next(std::uint32_t now, Inbound& message);
-/** @brief Sends on a context, piggybacking a pending acknowledgement on the same exchange. */
+/**
+ * @brief Sends on a context, piggybacking a pending acknowledgement on the same exchange.
+ * @return false when it cannot go out now, for lack of a retransmission slot, memory or room in
+ * the peer's connection, or at all.
+ */
 [[nodiscard]] bool stack_send(int context, std::uint16_t exchange, bool initiator,
     std::uint16_t protocol, std::uint8_t opcode, const std::uint8_t* payload, std::size_t size,
     bool reliable, std::uint32_t now);
@@ -75,11 +79,13 @@ struct SessionParameters {
 inline constexpr std::size_t kSessionRecordSize = 84;
 
 /**
- * @brief Writes a session as a record that survives a restart, and reserves its send counters.
+ * @brief Writes a session as a record that survives a restart, with a new limit for its send
+ * counters. Once the record is in flash, stack_session_saved() puts the limit into force.
  * @return kSessionRecordSize, or 0 for no session or one that cannot outlive its transport.
  */
 std::size_t stack_session_export(int context, std::uint8_t* output);
-/** @brief Restores an exported session; its counters resume above the reserved range. */
+void stack_session_saved(int context);
+/** @brief Restores an exported session, which sends only after its next record is saved. */
 [[nodiscard]] int stack_session_import(
     const std::uint8_t* record, std::size_t size, std::uint32_t now);
 /** @brief Takes the bit set of fabrics whose stored counter range runs short. */
@@ -88,7 +94,10 @@ std::size_t stack_session_export(int context, std::uint8_t* output);
 [[nodiscard]] const DnsRecords& stack_addresses();
 /** @brief Reports whether the sockets and an address are up, so sends can leave the device. */
 [[nodiscard]] bool stack_network_ready();
-/** @brief Forgets one session and its queued reliable messages. */
+/**
+ * @brief Forgets one session or handshake and its queued reliable messages. A connection that
+ * stack_connect() opened for the handshake closes.
+ */
 void stack_session_remove(int context);
 /** @brief Forgets every session of a fabric. */
 void stack_fabric_remove(std::uint8_t fabric);

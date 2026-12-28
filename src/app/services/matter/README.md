@@ -94,10 +94,14 @@ The node is built from the hardware at each start, in the order lights, relays, 
   decides how they map onto endpoints.
 - Each temperature, humidity, pressure and illuminance value in `Status 10` becomes a sensor, unless
   a script gave it its own unit, read when a sensor reports a new value, at most every 2 seconds. A
-  sensor that appears after the start waits for the next restart. A sensor keeps its endpoint number
-  by name in the Matter store, also while it is missing, so a controller never finds another sensor
-  under a known number.
+  sensor that appears after the start waits for the next restart.
 - A board with none of these gets one virtual on/off output, to test commissioning.
+
+A controller knows an endpoint by its number only. So each endpoint keeps its number by name in the Matter
+store, also while it is missing, and no number is given a second time: `relay2`, a sensor's name, or for a
+bridged device its topic with the output. Adding or removing a remote or an output moves no other one. A
+changed topic makes new endpoints. Number 1 is the bridge's aggregator, also in builds without a bridge;
+everything else starts at 2.
 
 Relays and lights changed outside Matter reach controllers on the next 250 ms tick. The tick compares
 the change counter of the power owner and runs no command while it stands still. Bridged devices
@@ -139,7 +143,7 @@ uncertified.
 
 | Command | Effect |
 | --- | --- |
-| `MtrInfo` | Fabrics, endpoints with device types, enforcement, window and, while it is open, the codes |
+| `MtrInfo` | Fabrics, endpoints with device types, window and, while it is open, the codes |
 | `MtrJoin` | `1` opens a commissioning window, `0` closes it, no argument queries |
 | `MtrReset 1` | Removes every fabric, which forgets all controllers, and opens a window |
 
@@ -153,6 +157,11 @@ Not yet tested against a controller. `USE_MATTER_TCP` (ESP-IDF and BK7258) adds 
 length, up to 32000 bytes, because Berry `bytes` stop at 32 KiB. TCP carries no MRP. A session
 established over TCP ends when its connection closes and is not stored. DNS-SD then announces
 `T=6`, TCP client and server.
+
+There are four connections. One without a session closes after 60 seconds, and one that does not get
+through after 10 seconds. With a session it stays open however long it is idle; keepalive probes find a
+peer that has vanished. Each holds at most two messages of the largest size to send, and a command or
+report beyond that waits or fails.
 
 The same feature lets the device send commands to a controller. A command that needs TCP uses a
 TCP session of that node. If there is none, the device opens a TCP connection to the address and
@@ -243,21 +252,30 @@ consumer in Matter is Push AV Stream Transport, which Newmota does not have.
 
 ## Access control
 
-Each fabric keeps its own access control list, and CASE certificates are checked against the fabric's
-root. Both only log for now: `MTR: NOC chain validation failed` and `MTR: ACL would deny`. They do not
-refuse anyone yet, so **any holder of a fabric's IPK can still become administrator**. Once real
-controllers commission and operate without those lines, turn enforcement on. It survives restarts:
+Every read, write, command and event is checked against the access control list of the fabric, with the
+privileges of the Matter data model. `AddNOC` gives the first administrator the only entry. There is no
+switch to turn the checks off. A refused write or command logs `MTR: Access denied`.
 
-```berry
-Br _matter.set_enforce_access(true)
-```
+- Certificates of a controller must lead to the root of its fabric: the signatures, that an intermediate
+  certificate is an authority, and the fabric id. A failure logs `MTR: NOC chain validation failed` and
+  ends the handshake. Validity periods are not checked, because the device may not know the time.
+  `connectedhomeip` does the same by default.
+- A new list takes effect after its last message and only when it was saved. Until then, and after any
+  error, the old list applies.
+- A commissioner on a PASE session is administrator without an entry. The session ends with the
+  commissioning: when it completes, when the fail-safe ends or expires, and when the window is closed by
+  hand. Only one commissioner can be connected at a time.
+- Who armed the fail-safe owns it, for 15 minutes at most; other controllers get `BusyWithOtherAdmin`.
+  `AddNOC` hands it to the new fabric. A fabric that is already there answers `FabricConflict`. When the
+  fail-safe undoes an `UpdateNOC`, all sessions of that fabric end.
 
 ## Structure
 
 Bytes from the network before authentication, and anything done per packet, are native and bounded:
 
 - `matter_wire`: frame, exchange and TLV decoding, covered by `make test-host`.
-- `matter_stack`: sessions, replay windows, AES-CCM, retransmission and acknowledgements.
+- `matter_stack`: sessions, replay windows, AES-CCM, retransmission and acknowledgements. `make test-crypto` runs it with
+  `platform/lwip/matter_tcp` against a peer that fails.
 - `matter_dns_sd`: the DNS-SD responder.
 - `matter_btp` and `matter_ble`: BLE commissioning, with BTP's rules covered by `make test-host`.
 - `matter_cert`: rebuilds the signed part of a certificate, checked against an X.509 encoder.
@@ -266,15 +284,26 @@ Bytes from the network before authentication, and anything done per packet, are 
 - `platform/lwip/matter_udp`: IPv6 sockets and the DNS-SD multicast group.
 
 Everything above is solidified Berry in `berry/embedded/`. It never sees raw frames, and it parses
-TLV only through the bounded `matter.tlv()`. In the result, structures and lists are maps by tag,
+TLV only through the bounded `matter.tlv()`: 128 items before authentication and 600 after it, enough for
+every path that fits a datagram. In the result, structures and lists are maps by tag,
 arrays are lists, and 8-byte integers stay little-endian `bytes` because Berry has no 64-bit integer.
 
 Fabrics, the device identity, CASE sessions with their subscriptions, and what a controller provisions
 for TLS, with the private keys, are stored in `/.newmota/matter/`, unencrypted. The web file manager
 does not open that directory. A controller therefore carries on after a restart without a new
-handshake, and each resumed subscription gets a full report as soon as the network is up. Sessions keep
-a reserved range of send counters and resume above it, so a restart cannot reuse a nonce. Saving happens
-when a session or subscription changes and when that range runs short.
+handshake, and each resumed subscription gets a full report as soon as the network is up. Saving
+happens once per fabric at the start, when a session or subscription changes, and about every 2000
+messages.
+
+Up to 15 subscriptions run at a time, enough for three on each of five fabrics, and four reports. A
+subscription beyond that is refused with `ResourceExhausted`. A report that finds no room is sent as
+soon as there is some, and changes meanwhile go into the next one. A subscription ends when its client does not acknowledge or answer a report within 30 seconds; others of that client stay. A
+handshake may take 30 seconds, whoever began it. `make test-host` covers this.
+
+A send counter must never repeat under the same key. So each record holds a limit for it, the session
+sends nothing from that limit on until a higher one is saved, and a restored session starts at the
+limit. When saving fails, the old limit stays. A controller's messages from after the last save can be
+replayed once after a restart; older ones are refused.
 
 ## Solidified Berry
 

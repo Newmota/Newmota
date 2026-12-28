@@ -14,7 +14,8 @@
  *
  * The raw API runs on the lwIP core. The application claims a slot for an outgoing connection
  * and hands sends over as copies; complete messages come back through a single-producer queue,
- * as on the UDP side. A peer that breaks the framing or floods the queue loses its connection.
+ * as on the UDP side. A peer that breaks the framing or floods the queue loses its connection, and
+ * so does one that holds a slot without a session.
  */
 #include "newmota/platform/matter_tcp.h"
 
@@ -49,6 +50,14 @@ constexpr std::size_t kConnections = 4;
 constexpr std::size_t kQueueSlots = 8;
 constexpr std::size_t kMaxQueuedBytes = 2U * kMatterTcpMaxMessage;
 constexpr std::size_t kLengthPrefix = 4;
+constexpr std::size_t kMaxOutputBytes = 2U * (kLengthPrefix + kMatterTcpMaxMessage);
+constexpr std::uint8_t kPollInterval = 2; // In lwIP's slow timer ticks of at most 500 ms.
+constexpr std::uint32_t kConnectMilliseconds = 10000;
+constexpr std::uint32_t kUnusedMilliseconds = 60000; // Without a session.
+#if LWIP_TCP_KEEPALIVE
+constexpr std::uint32_t kKeepAliveMilliseconds = 25000; // As in connectedhomeip.
+constexpr std::uint32_t kKeepAliveProbes = 5;
+#endif
 
 enum Phase : std::uint8_t { kFree, kOpening, kOpen };
 
@@ -63,8 +72,11 @@ struct OutBuffer {
 struct Connection {
     std::atomic<std::uint8_t> phase{kFree};
     std::atomic<std::uint8_t> generation{};
+    std::atomic<bool> kept{};          // A session needs it; the next poll takes note.
+    std::atomic<std::size_t> output{}; // Bytes handed over and not yet with lwIP.
     // Owned by the lwIP core.
     tcp_pcb* pcb{};
+    std::uint32_t kept_at{};
     UdpPeer peer{};
     std::uint8_t header[kLengthPrefix]{};
     std::size_t header_size{};
@@ -130,12 +142,17 @@ std::atomic<std::size_t> queued_bytes{0};
     return nullptr;
 }
 
+void free_output(Connection& connection, OutBuffer* const buffer) {
+    connection.output.fetch_sub(buffer->size);
+    std::free(buffer);
+}
+
 /** @brief Frees what a connection holds on the core; the pcb is already gone or closed. */
 void release(Connection& connection) {
     connection.pcb = nullptr;
     while (OutBuffer* const buffer = connection.out) {
         connection.out = buffer->next;
-        std::free(buffer);
+        free_output(connection, buffer);
     }
     std::free(connection.message);
     connection.message = nullptr;
@@ -171,7 +188,7 @@ void flush(Connection& connection) {
         if (buffer->sent < buffer->size)
             break;
         connection.out = buffer->next;
-        std::free(buffer);
+        free_output(connection, buffer);
     }
     (void)tcp_output(pcb);
 }
@@ -199,9 +216,9 @@ void flush(Connection& connection) {
             if (connection.header_size < kLengthPrefix)
                 continue;
             connection.header_size = 0;
-            const std::uint32_t length = connection.header[0] | (connection.header[1] << 8U) |
-                                         (connection.header[2] << 16U) |
-                                         (static_cast<std::uint32_t>(connection.header[3]) << 24U);
+            std::uint32_t length = 0;
+            for (std::size_t index = kLengthPrefix; index-- != 0U;)
+                length = (length << 8U) | connection.header[index];
             if (length == 0U || length > kMatterTcpMaxMessage)
                 return false;
             auto* const message =
@@ -268,6 +285,24 @@ err_t sent(void* const argument, tcp_pcb*, u16_t) {
     return ERR_OK;
 }
 
+/** @brief Drops a connection that waits too long, and tries again what lwIP had no memory for. */
+err_t polled(void* const argument, tcp_pcb*) {
+    auto* const connection = static_cast<Connection*>(argument);
+    if (connection == nullptr)
+        return ERR_OK;
+    const std::uint32_t now = sys_now();
+    if (connection->kept.exchange(false))
+        connection->kept_at = now;
+    const std::uint32_t patience =
+        connection->phase.load() == kOpening ? kConnectMilliseconds : kUnusedMilliseconds;
+    if (now - connection->kept_at >= patience) {
+        abort_connection(*connection);
+        return ERR_ABRT;
+    }
+    flush(*connection);
+    return ERR_OK;
+}
+
 /** @brief lwIP has already freed the pcb. */
 void failed(void* const argument, err_t) {
     if (auto* const connection = static_cast<Connection*>(argument))
@@ -276,10 +311,19 @@ void failed(void* const argument, err_t) {
 
 void attach(Connection& connection, tcp_pcb* const pcb) {
     connection.pcb = pcb;
+    connection.kept_at = sys_now();
     tcp_arg(pcb, &connection);
     tcp_recv(pcb, received);
     tcp_sent(pcb, sent);
     tcp_err(pcb, failed);
+    tcp_poll(pcb, polled, kPollInterval);
+#if LWIP_TCP_KEEPALIVE
+    // An idle session may stay for long; only a peer that vanished gives its slot back.
+    ip_set_option(pcb, SOF_KEEPALIVE);
+    pcb->keep_idle = kKeepAliveMilliseconds;
+    pcb->keep_intvl = kKeepAliveMilliseconds;
+    pcb->keep_cnt = kKeepAliveProbes;
+#endif
     tcp_nagle_disable(pcb);
 }
 
@@ -344,6 +388,7 @@ err_t connected(void* const argument, tcp_pcb*, const err_t error) {
         return ERR_ABRT;
     }
     connection->phase.store(kOpen);
+    connection->kept_at = sys_now();
     flush(*connection);
     return ERR_OK;
 }
@@ -386,7 +431,7 @@ void send_on_core(void* const argument) {
     auto* const job = static_cast<SendJob*>(argument);
     Connection& connection = *job->connection;
     if (connection.phase.load() == kFree || connection.generation.load() != job->generation) {
-        std::free(job->buffer);
+        free_output(connection, job->buffer);
     } else {
         OutBuffer** tail = &connection.out;
         while (*tail != nullptr)
@@ -395,6 +440,12 @@ void send_on_core(void* const argument) {
         flush(connection);
     }
     delete job;
+}
+
+void disconnect_on_core(void* const argument) {
+    if (Connection* const connection =
+            find(static_cast<int>(reinterpret_cast<std::intptr_t>(argument))))
+        abort_connection(*connection);
 }
 } // namespace
 
@@ -426,7 +477,8 @@ UdpDatagram* matter_tcp_receive(int& connection) {
 
 bool matter_tcp_send(const int handle, const void* const data, const std::size_t size) {
     Connection* const connection = find(handle);
-    if (connection == nullptr || size == 0U || size > kMatterTcpMaxMessage)
+    if (connection == nullptr || size == 0U || size > kMatterTcpMaxMessage ||
+        connection->output.load() + kLengthPrefix + size > kMaxOutputBytes)
         return false;
     auto* const buffer =
         static_cast<OutBuffer*>(std::malloc(sizeof(OutBuffer) + kLengthPrefix + size));
@@ -442,8 +494,9 @@ bool matter_tcp_send(const int handle, const void* const data, const std::size_t
         buffer->data[index] = static_cast<std::uint8_t>(size >> (index * 8U));
     std::memcpy(buffer->data + kLengthPrefix, data, size);
     *job = {connection, connection->generation.load(), buffer};
+    connection->output.fetch_add(buffer->size);
     if (!on_core(send_on_core, job)) {
-        std::free(buffer);
+        free_output(*connection, buffer);
         delete job;
         return false;
     }
@@ -466,6 +519,15 @@ int matter_tcp_connect(const UdpPeer& peer) {
 
 bool matter_tcp_alive(const int handle) {
     return find(handle) != nullptr;
+}
+
+void matter_tcp_keep(const int handle) {
+    if (Connection* const connection = find(handle))
+        connection->kept.store(true);
+}
+
+void matter_tcp_disconnect(const int handle) {
+    (void)on_core(disconnect_on_core, reinterpret_cast<void*>(static_cast<std::intptr_t>(handle)));
 }
 
 } // namespace newmota::platform

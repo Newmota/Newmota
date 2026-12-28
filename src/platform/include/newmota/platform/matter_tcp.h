@@ -29,11 +29,18 @@ void matter_tcp_close();
  * @param connection Receives the handle of the connection it arrived on.
  */
 [[nodiscard]] UdpDatagram* matter_tcp_receive(int& connection);
-/** @brief Queues one message, which gets its length prefix, for a connection without waiting. */
+/**
+ * @brief Queues one message, which gets its length prefix, for a connection without waiting.
+ * @return false also when the peer has not taken what waits already.
+ */
 [[nodiscard]] bool matter_tcp_send(int connection, const void* data, std::size_t size);
 /** @brief Starts a connection to a peer. @return Its handle, negative without a free slot. */
 [[nodiscard]] int matter_tcp_connect(const UdpPeer& peer);
 /** @brief Reports whether a handle still names a connection that is opening or open. */
 [[nodiscard]] bool matter_tcp_alive(int connection);
+/** @brief Tells that a session uses a connection. Without this, it closes within a minute. */
+void matter_tcp_keep(int connection);
+/** @brief Drops a connection. */
+void matter_tcp_disconnect(int connection);
 
 } // namespace newmota::platform

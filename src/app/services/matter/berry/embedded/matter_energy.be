@@ -42,7 +42,7 @@ class Matter_ElectricalPower : Matter_Cluster
     var reading = matter.energy()
     if reading == nil   return    end
     if e == nil
-      e = device.add_endpoint(0x0510, 1)
+      e = device.add_endpoint(0x0510, 1, "energy")
     else
       e.device_types.push([0x0510, 1])
     end

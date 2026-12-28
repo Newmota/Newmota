@@ -289,27 +289,42 @@ class Matter_AccessControl : Matter_Cluster
     return true
   end
 
-  # Stored per fabric. Apple removes the fabric if its write is rejected, so only bounds refuse it.
+  # Tests what the access checks rely on, and returns a status. Apple removes the fabric if its write is
+  # refused, so nothing else is.
+  def check_entry(e)
+    if !isinstance(e, map)    return 0x87   end
+    var privilege = e.find(1), mode = e.find(2)
+    if type(privilege) != 'int' || privilege < 1 || privilege > 5 || (mode != 2 && mode != 3)   return 0x87   end
+    var subjects = e.find(3), targets = e.find(4)
+    if (subjects != nil && size(subjects) > self.MAX_SUBJECTS) || (targets != nil && size(targets) > self.MAX_TARGETS)
+      return 0x89
+    end
+    if targets != nil
+      for t : targets                   # one that names nothing would match everything
+        if t.find(0) == nil && t.find(1) == nil && t.find(2) == nil   return 0x87   end
+      end
+    end
+    return 0
+  end
+
+  # Collects the list in the session, over several messages if need be. The old list decides about
+  # access until the Interaction Model puts the complete one into force.
   def write(device, session, attr, value)
     if attr != 0    return super(self).write(device, session, attr, value)    end
-    var fabric = session.fabric
-    if fabric == nil    return 0x7E   end
-    var appending = session.write_path != nil && session.write_path.contains(5)
-    var entries = appending ? [value] : (isinstance(value, list) ? value : [])
-    var result = appending ? fabric.acl.copy() : []
-    for e : entries
-      if !isinstance(e, map)    return 0x87   end
-      var subjects = e.find(3)
-      var targets = e.find(4)
-      if (subjects != nil && size(subjects) > self.MAX_SUBJECTS) || (targets != nil && size(targets) > self.MAX_TARGETS)
-        return 0x89
-      end
-      result.push(e)
+    if session.fabric == nil    return 0x7E   end
+    var entries = [value]
+    if !session.write_path.contains(5)
+      session.new_acl = []
+      entries = isinstance(value, list) ? value : [nil]
+    elif session.new_acl == nil
+      session.new_acl = session.fabric.acl.copy()
     end
-    if size(result) > self.MAX_ENTRIES    return 0x89   end
-    fabric.acl = result
-    device.save_fabric(fabric)
-    return 0
+    for e : entries
+      if type(session.new_acl) == 'int'   break   end   # an earlier item was refused
+      var status = size(session.new_acl) < self.MAX_ENTRIES ? self.check_entry(e) : 0x89
+      if status == 0    session.new_acl.push(e)   else session.new_acl = status   end
+    end
+    return type(session.new_acl) == 'int' ? session.new_acl : 0
   end
 end
 
@@ -371,7 +386,7 @@ class Matter_GeneralCommissioning : Matter_Cluster
     elif attr == 1
       w.st(t)
       w.uint(0, 60)
-      w.uint(1, 900)
+      w.uint(1, device.MAX_FAILSAFE_SECONDS)
       w.close()
     elif attr == 2    w.uint(t, 2)
     elif attr == 3    w.uint(t, 2)
@@ -400,21 +415,17 @@ class Matter_GeneralCommissioning : Matter_Cluster
 
   def invoke(device, session, command, fields, exchange)
     if command == 0
-      device.arm_failsafe(fields.find(0, 0), session)
-      device.breadcrumb = fields.find(1, 0)
-      return self.answer(1, 0)
+      var seconds = fields.find(0, 0)
+      var code = device.arm_failsafe(seconds, session)
+      if code == 0 && seconds > 0   device.breadcrumb = fields.find(1, 0)   end
+      return self.answer(1, code)
     elif command == 2
       device.breadcrumb = fields.find(2, 0)
       return self.answer(3, 0)
     elif command == 4
-      # Completed only over a CASE session of the fabric being added or updated
-      if session.fabric != nil && device.updating(session.fabric)
-        return device.complete_update() ? self.answer(5, 0) : 0x01
-      end
-      if session.fabric == nil || session.fabric != device.pending
-        return self.answer(5, 2)
-      end
-      return device.complete_fabric() ? self.answer(5, 0) : 0x01
+      if device.failsafe_deadline == nil    return self.answer(5, 3)    end     # NoFailSafe
+      if session.pase || !device.failsafe_held(session)   return self.answer(5, 2)    end   # InvalidAuthentication
+      return device.complete() ? self.answer(5, 0) : 0x01
     end
     return 0x81
   end
@@ -484,7 +495,7 @@ class Matter_NetworkCommissioning : Matter_Cluster
 
   def invoke(device, session, command, fields, exchange)
     if self.ACCEPTED.find(command) == nil    return 0x81   end
-    if device.failsafe_deadline == nil && command != 0
+    if command != 0 && !device.failsafe_held(session)
       return 0xCA                     # FAILSAFE_REQUIRED
     end
     if command == 0
@@ -687,7 +698,7 @@ class Matter_AdminCommissioning : Matter_Cluster
       device.open_basic_window(fields.find(0, 900))
       return 0
     elif command == 2
-      device.close_window()
+      device.revoke_window()
       return 0
     end
     return 0x81
@@ -804,9 +815,9 @@ class Matter_OperationalCredentials : Matter_Cluster
     elif command == 4                   # CSRRequest
       var nonce = fields.find(0)
       if nonce == nil || size(nonce) != 32   return 0x87   end
-      if device.failsafe_deadline == nil    return 0xCA   end
+      if !device.failsafe_held(session)   return 0xCA   end
       var for_update = fields.find(1, false)
-      if for_update && session.fabric == nil    return 0x85   end
+      if for_update && session.pase   return 0x85   end
       if device.noc_invoked()   return 0x87   end
       device.pending_for_update = for_update
       device.pending_key = crypto.random(32)
@@ -820,14 +831,12 @@ class Matter_OperationalCredentials : Matter_Cluster
       w.close()
       return [5, w]
     elif command == 0x0B                # AddTrustedRootCertificate
+      if !device.failsafe_held(session)   return 0xCA   end
+      if device.noc_invoked() || device.pending_root != nil   return 0x87   end
       device.pending_root = fields.find(0)
       return 0
-    elif command == 6                   # AddNOC
-      if device.failsafe_deadline == nil    return 0xCA   end
-      var result = device.add_fabric(session, fields)
-      return self.noc_answer(result[0], result[1])
-    elif command == 7                   # UpdateNOC
-      var result = device.update_fabric(session, fields)
+    elif command == 6 || command == 7   # AddNOC, UpdateNOC
+      var result = command == 6 ? device.add_fabric(session, fields) : device.update_fabric(session, fields)
       return isinstance(result, list) ? self.noc_answer(result[0], result[1]) : result
     elif command == 9                   # UpdateFabricLabel
       if session.fabric == nil    return 0x7E    end

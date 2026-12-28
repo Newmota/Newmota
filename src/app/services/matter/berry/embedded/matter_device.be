@@ -101,6 +101,9 @@ end
 
 class Matter_Session
   var ctx, challenge, fabric, filtered, peer_node, cats, write_path
+  var pase                # a commissioner before it has a fabric of its own, always administrator
+  var new_acl             # the Access Control list this session is writing, or why it was refused
+  var acl_exchange
 
   def init(ctx, challenge, fabric)
     self.ctx = ctx
@@ -127,8 +130,12 @@ class Matter_Device
   static var VENDOR_ID = 0xFFF1
   static var PRODUCT_ID = 0x8000
   static var MAX_FABRICS = 5
+  static var AGGREGATOR = 1               # its endpoint, as in Tasmota, where Google Home needs it
   static var PBKDF_ITERATIONS = 1000
   static var WINDOW_SECONDS = 900
+  static var MAX_FAILSAFE_SECONDS = 900   # from the first arming on, however often it is extended
+  static var HANDSHAKE_SECONDS = 30       # connectedhomeip's limit for the slowest step
+  static var MAX_RECORD = 4096            # what every build can store under one name
   static var EVENT_RANGE = 1000
   static var MAX_EVENTS = 8
   static var INVALID_PASSCODES = [0, 11111111, 22222222, 33333333, 44444444, 55555555, 66666666,
@@ -137,19 +144,20 @@ class Matter_Device
   var host
   var sessions, handshakes, fabrics
   var endpoints, im
-  var numbers, numbers_changed, next_number   # endpoint numbers by name; the next one without
+  var numbers, numbers_changed          # endpoint numbers by name, while the node is built
   var discriminator, passcode, salt, w0, L
   var window, window_deadline
-  var failsafe_deadline, pending, pending_root, pending_key, breadcrumb
+  var failsafe_deadline, failsafe_limit
+  var failsafe_owner      # the fabric that armed it, nil for PASE; AddNOC hands it to the new one
+  var pending, pending_root, pending_key, breadcrumb
   var pending_for_update, update_backup
-  var removals
+  var removals            # fabrics and session contexts that go once their last answer is out
   var next_poll, next_sensors, measurements
   var seen_outputs, seen_sensors, follow_due
   var events, next_event, event_limit
   var wifi_ssid, wifi_password, wifi_tested
   var bridge
   var client              # commands to controllers, with USE_MATTER_TCP
-  var enforce_access
   var boot_count, reset_armed
   var moving
 
@@ -171,7 +179,6 @@ class Matter_Device
     self.moving = []
     self.measurements = {}
     self.events = []
-    self.enforce_access = matter.store_load("enforce") != nil
     self.boot_count = self.read_boot_count()
     self.im = matter.IM(self)
     var client_class = matter.Client
@@ -233,30 +240,22 @@ class Matter_Device
     self.save_numbers()
   end
 
-  # Sensors come and go, and a controller knows an endpoint by its number only. So a sensor keeps
-  # its number, also while it is missing; the others take the free numbers in their order.
+  # A controller knows an endpoint by its number only. So each name keeps its number, also while its
+  # endpoint is missing, and no number is given a second time. "last" holds the highest one given.
   def load_numbers()
     import json
-    var stored = matter.store_load("endpoints")
+    var stored = matter.store_load("numbers")
     self.numbers = stored != nil ? json.load(stored.asstring()) : nil
-    if !isinstance(self.numbers, map)    self.numbers = {}    end
-    self.next_number = 1
-  end
-
-  def name_of_number(id)
-    for name : self.numbers.keys()
-      if self.numbers[name] == id   return name    end
-    end
-    return nil
+    if !isinstance(self.numbers, map)    self.numbers = {'last': self.AGGREGATOR}    end
   end
 
   def endpoint_number(name)
-    var id = name != nil ? self.numbers.find(name) : nil
-    if id != nil    return id   end
-    while self.name_of_number(self.next_number) != nil    self.next_number += 1   end
-    id = self.next_number
-    self.next_number += 1
-    if name != nil
+    # A bridge configuration may name an output twice
+    while self.find_endpoint(self.numbers.find(name)) != nil    name += "'"   end
+    var id = self.numbers.find(name)
+    if id == nil
+      id = self.numbers['last'] + 1
+      self.numbers['last'] = id
       self.numbers[name] = id
       self.numbers_changed = true
     end
@@ -269,14 +268,14 @@ class Matter_Device
     self.numbers = nil      # Only needed while the node is built
     if !self.numbers_changed    return    end
     var data = bytes().fromstring(json.dump(numbers))
-    if size(data) > 2048    # The limit of a stored record: names without an endpoint give way
-      var used = {}
+    if size(data) > self.MAX_RECORD     # names without an endpoint give way
+      var used = {'last': numbers['last']}
       for name : numbers.keys()
         if self.find_endpoint(numbers[name]) != nil    used[name] = numbers[name]    end
       end
       data = bytes().fromstring(json.dump(used))
     end
-    matter.store_save("endpoints", data)
+    if !matter.store_save("numbers", data)    log("MTR: Saving the endpoint numbers failed", 1)   end
   end
 
   # An endpoint with the clusters every device type needs
@@ -290,23 +289,23 @@ class Matter_Device
 
   # On/Off plug-in unit on a relay, or a virtual output when relay is nil
   def add_relay(relay)
-    var e = self.add_endpoint(0x010A, 3)
+    var e = self.add_endpoint(0x010A, 3, relay != nil ? "relay" + str(relay) : "virtual")
     e.clusters.push(matter.Groups(e))
     e.clusters.push(matter.OnOff(e, relay != nil ? matter.RelayOutput(relay) : matter.VirtualOutput()))
     return e
   end
 
   # A dimmable, colour temperature or extended colour light, from what the lamp reports
-  def add_light(lamp)
+  def add_light(lamp, name)
     var s = lamp.get()
     var channels = size(s.find('channels', []))
     var has_color = s.find('rgb') != nil
     var has_ct = s.find('ct') != nil
     var e
-    if has_color          e = self.add_endpoint(0x010D, 4)
-    elif has_ct           e = self.add_endpoint(0x010C, 4)
-    elif channels >= 1    e = self.add_endpoint(0x0101, 3)
-    else                  e = self.add_endpoint(0x0100, 3)
+    if has_color          e = self.add_endpoint(0x010D, 4, name)
+    elif has_ct           e = self.add_endpoint(0x010C, 4, name)
+    elif channels >= 1    e = self.add_endpoint(0x0101, 3, name)
+    else                  e = self.add_endpoint(0x0100, 3, name)
     end
     e.clusters.push(matter.Groups(e))
     e.clusters.push(matter.OnOff(e, lamp))
@@ -328,7 +327,7 @@ class Matter_Device
         s = nil
       end
       if s == nil || s.find('power') == nil   break   end
-      self.add_light(matter.LocalLamp(index))
+      self.add_light(matter.LocalLamp(index), "light" + str(index))
       index += 1
     end
     return index
@@ -540,7 +539,8 @@ class Matter_Device
 
   # Stores the CASE sessions and subscriptions of a fabric, so controllers carry on after a restart
   def save_sessions(f)
-    if f == self.pending    return    end
+    # Until an UpdateNOC is complete, the record keeps the sessions of the identity that a restart returns to
+    if f == self.pending || self.updating(f)    return    end
     var w = matter.Tlv().st(nil)
     var order = []
     w.arr(1)
@@ -563,27 +563,33 @@ class Matter_Device
     for sub : self.im.subs
       var position = order.find(sub.session)
       if position == nil || !sub.active   continue    end
+      # A client whose subscription is left out subscribes again after a restart. Without a record
+      # its session would soon have to stop sending.
+      var event_paths = sub.event_paths != nil ? sub.event_paths : bytes()
+      if size(w.b) + size(sub.paths) + size(event_paths) + 64 > self.MAX_RECORD   continue    end
       w.st(nil)
       w.uint(1, position)
       w.uint(2, sub.id)
       w.uint(3, sub.floor_ms / 1000)
       w.uint(4, sub.ceiling_ms / 1000)
       w.bool(5, sub.filtered == true)
-      w.bin(6, self.im.pack_paths(sub.paths, 2))
-      if sub.event_paths != nil   w.bin(7, self.im.pack_paths(sub.event_paths, 1))    end
+      w.bin(6, sub.paths)
+      if sub.event_paths != nil   w.bin(7, sub.event_paths)   end
       w.uint(8, sub.event_min)
       w.close()
     end
     w.close()
     w.close()
-    if !matter.store_save("sessions" + str(f.index), w.b)
+    if matter.store_save("sessions" + str(f.index), w.b)
+      for session : order   matter.session_saved(session.ctx)   end
+    else
       log("MTR: Saving sessions of fabric " + str(f.index) + " failed", 1)
     end
   end
 
   def load_sessions(f)
     var stored = matter.store_load("sessions" + str(f.index))
-    var v = stored != nil ? matter.tlv(stored) : nil
+    var v = stored != nil ? matter.tlv(stored, self.im.MAX_ITEMS) : nil
     if !isinstance(v, map)    return    end
     var order = []
     for s : v.find(1, [])
@@ -604,21 +610,31 @@ class Matter_Device
     for r : v.find(2, [])
       var session = order[r[1]]
       if session == nil   continue    end
-      var event_paths = r.find(7)
-      var sub = matter.Subscription(r[2], session, self.im.unpack_paths(r[6], 2), r[3], r[4], matter.now())
+      var sub = matter.Subscription(r[2], session, r[6], r[3], r[4], matter.now())
       sub.filtered = r[5]
-      sub.event_paths = event_paths != nil ? self.im.unpack_paths(event_paths, 1) : nil
+      sub.event_paths = r.find(7)
       sub.event_min = r[8]
       sub.active = true
       sub.resuming = true
       self.im.subs.push(sub)
     end
+    # Restored sessions send only with a higher counter limit in flash
+    if size(order) > 0    self.save_sessions(f)   end
   end
 
+  # What a commissioner changes stays in RAM until it completes
   def save_fabric(f)
-    if f != self.pending && !self.updating(f)
-      matter.store_save("fabric" + str(f.index), f.encode())
-    end
+    if f == self.pending || self.updating(f)    return true   end
+    return matter.store_save("fabric" + str(f.index), f.encode())
+  end
+
+  # Puts a complete Access Control list into force, or keeps the old one when saving fails
+  def set_acl(f, entries)
+    var old = f.acl
+    f.acl = entries
+    if self.save_fabric(f)    return true   end
+    f.acl = old
+    return false
   end
 
   def open_basic_window(seconds)
@@ -627,6 +643,7 @@ class Matter_Device
 
   def open_window(seconds, iterations, discriminator, salt, w0, L, admin)
     import newmota
+    self.drop_handshakes(nil)
     self.window = {'iterations': iterations, 'discriminator': discriminator, 'salt': salt,
                    'w0': w0, 'L': L, 'admin': admin}
     self.window_deadline = newmota.millis() + seconds * 1000
@@ -635,11 +652,71 @@ class Matter_Device
   end
 
   def close_window()
+    self.drop_handshakes(nil)
     self.window = nil
     self.window_deadline = nil
     matter.ble_stop()
     self.changed(0, 0x003C, 0)
     self.publish()
+  end
+
+  # Closes the window before its time, and undoes what its commissioner did so far
+  def revoke_window()
+    if self.commissioning()   self.failsafe_expired()   end
+    self.close_window()
+  end
+
+  # True while a commissioner has a PASE session
+  def commissioning()
+    for s : self.sessions
+      if s.pase   return true   end
+    end
+    return false
+  end
+
+  # A PASE session lives as long as a fail-safe, as in connectedhomeip. Other handshakes end here.
+  def start_commissioning(session)
+    session.pase = true
+    self.drop_handshakes(nil)
+    if self.failsafe_deadline == nil    self.arm_failsafe(60, session)    end
+  end
+
+  # Without its state no handshake can finish. Only CASE handshakes have a fabric; nil ends PASE.
+  def drop_handshakes(fabric)
+    for h : self.pending_handshakes()
+      if h.fabric == fabric
+        self.drop_handshake(h)
+        h.lost()
+      end
+    end
+  end
+
+  # The handshakes, as a list that may outlive them
+  def pending_handshakes()
+    var out = []
+    for h : self.handshakes   out.push(h)   end
+    return out
+  end
+
+  # Ends a handshake that failed, and what the stack holds for it
+  def end_handshake(h)
+    self.drop_handshake(h)
+    matter.session_remove(h.ctx)
+    h.lost()
+  end
+
+  # Ends the sessions of a fabric; nil ends PASE. They take no more requests, but the answer to the one
+  # that ended them still has to go out and may need repeating.
+  def end_sessions(fabric)
+    var ended = []
+    for s : self.sessions
+      if fabric != nil ? s.fabric == fabric : s.pase    ended.push(s)   end
+    end
+    for s : ended
+      self.im.drop_session_subscriptions(s.ctx)
+      self.sessions.remove(s.ctx & 0xFF)
+      self.removals.push([s.ctx, matter.now() + 2000])
+    end
   end
 
   # The restart count that General Diagnostics reports, within its 16 bits
@@ -706,7 +783,7 @@ class Matter_Device
     import json
     if name == "MtrJoin"
       if payload == "1"       self.open_basic_window(self.WINDOW_SECONDS)
-      elif payload == "0"     self.close_window()
+      elif payload == "0"     self.revoke_window()
       elif payload != ""      return nil
       end
       return json.dump({name: self.window != nil ? 1 : 0})
@@ -721,8 +798,7 @@ class Matter_Device
     end
     var endpoints = []
     for e : self.endpoints    endpoints.push([e.id, e.device_types[0][0]])    end
-    var info = {'Fabrics': fabrics, 'Endpoints': endpoints, 'Window': self.window != nil ? 1 : 0,
-                'Enforce': self.enforce_access ? 1 : 0}
+    var info = {'Fabrics': fabrics, 'Endpoints': endpoints, 'Window': self.window != nil ? 1 : 0}
     if self.window != nil
       info['PairingCode'] = self.pairing_code()
       info['QRCode'] = self.qr_code()
@@ -805,35 +881,26 @@ class Matter_Device
     return crypto.EC_P256().ecdsa_verify_sha256(key, data, parsed.find(11))
   end
 
+  # Any node could act as an ICAC with its own NOC, so an authority has to say that it is one. One that
+  # names a fabric is only for that fabric.
+  static def is_authority(icac, noc)
+    var v = matter.tlv(icac)
+    var extensions = isinstance(v, map) ? v.find(10) : nil
+    var basic = isinstance(extensions, map) ? extensions.find(1) : nil
+    if !isinstance(basic, map) || !basic.find(1, false) || !isinstance(v.find(6), map)    return false    end
+    var fabric = v[6].find(21)
+    return fabric == nil || matter.Fabric.id64(fabric) == matter.Fabric.id64(matter.tlv(noc)[6].find(21))
+  end
+
   # Validates NOC -> optional ICAC -> root. Trust in the root comes from AddTrustedRootCertificate.
   def chain_valid(noc, icac, root)
-    var root_key = matter.tlv(root)[9]
-    var icac_certificate = (icac != nil && size(icac) > 0) ? icac : nil
-    if icac_certificate == nil
-      return self.signed_by(noc, root_key)
+    var key = matter.tlv(root)[9]
+    if icac != nil && size(icac) > 0
+      key = self.is_authority(icac, noc) && self.signed_by(icac, key) ? matter.tlv(icac)[9] : nil
     end
-    var parsed = matter.tlv(icac_certificate)
-    var extensions = isinstance(parsed, map) ? parsed.find(10) : nil
-    var basic = isinstance(extensions, map) ? extensions.find(1) : nil
-    if !isinstance(basic, map) || !basic.find(1, false)   return false    end
-    return self.signed_by(icac_certificate, root_key) && self.signed_by(noc, parsed[9])
-  end
-
-  # Reports a chain failure, and refuses it only once enforcement is on
-  def chain_accepted(noc, icac, root)
-    if self.chain_valid(noc, icac, root)    return true   end
-    log("MTR: NOC chain validation failed" + (self.enforce_access ? "" : ", accepted because enforcement is off"), 2)
-    return !self.enforce_access
-  end
-
-  # Access enforcement stays off until real controllers have passed without warnings
-  def set_enforce_access(value)
-    self.enforce_access = value
-    if value
-      matter.store_save("enforce", bytes("01"))
-    else
-      matter.store_remove("enforce")
-    end
+    if self.signed_by(noc, key)   return true   end
+    log("MTR: NOC chain validation failed", 2)
+    return false
   end
 
   def find_session(ctx)
@@ -841,20 +908,52 @@ class Matter_Device
     return (s != nil && s.ctx == ctx) ? s : nil
   end
 
-  def drop_handshake(ctx)
-    self.handshakes.remove(ctx & 0xFF)
+  # The stack has given the slot to a new peer, or its peer starts over
+  def add_handshake(h)
+    var old = self.handshakes.find(h.ctx & 0xFF)
+    self.handshakes[h.ctx & 0xFF] = h
+    if old != nil   old.lost()    end
   end
 
+  # Forgets a handshake, but not a later one in its slot
+  def drop_handshake(h)
+    if self.handshakes.find(h.ctx & 0xFF) == h    self.handshakes.remove(h.ctx & 0xFF)    end
+  end
+
+  # Arms, extends or, with 0 seconds, ends the fail-safe, and returns a CommissioningError. Only its
+  # owner may do so, and no controller takes it while a window waits for a commissioner.
   def arm_failsafe(seconds, session)
-    import newmota
-    self.failsafe_deadline = seconds > 0 ? newmota.millis() + seconds * 1000 : nil
-    if seconds == 0   self.failsafe_expired()   end
+    var armed = self.failsafe_deadline != nil
+    if armed ? self.failsafe_owner != session.fabric : (self.window != nil && !session.pase)
+      return 4                      # BusyWithOtherAdmin
+    end
+    if seconds == 0
+      if armed    self.failsafe_expired()   end
+      return 0
+    end
+    var now = matter.now()
+    if !armed
+      self.failsafe_owner = session.fabric
+      self.failsafe_limit = now + self.MAX_FAILSAFE_SECONDS * 1000
+    end
+    self.failsafe_deadline = now + seconds * 1000
+    if (self.failsafe_deadline - self.failsafe_limit) > 0
+      self.failsafe_deadline = self.failsafe_limit
+    end
+    return 0
+  end
+
+  # True when this session may use the armed fail-safe
+  def failsafe_held(session)
+    return self.failsafe_deadline != nil && self.failsafe_owner == session.fabric
   end
 
   # Undoes everything a commissioner did since arming
   def failsafe_expired()
     import newmota
     self.failsafe_deadline = nil
+    self.failsafe_owner = nil
+    self.end_sessions(nil)
     # A tested network is live but unsaved: a restart returns to the stored one
     if self.wifi_tested
       newmota.cmd("Restart 1")
@@ -868,6 +967,11 @@ class Matter_Device
       updated.icac = b[2]
       updated.key = b[3]
       updated.node_id = b[4]
+      self.save_fabric(updated)     # with what else changed meanwhile, such as its access control
+      # All its sessions end, as in connectedhomeip: some may hold the identity that is gone
+      self.drop_handshakes(updated)
+      self.end_sessions(updated)
+      self.save_sessions(updated)
       self.publish()
     end
     self.pending_for_update = nil
@@ -878,8 +982,10 @@ class Matter_Device
     self.breadcrumb = 0
     var f = self.pending
     if f != nil
+      self.end_sessions(f)
       self.pending = nil
       self.fabrics.remove(self.fabrics.find(f))
+      self.drop_handshakes(f)
       matter.fabric_remove(f.index)
       if size(self.fabrics) == 0 && self.window == nil
         self.open_basic_window(self.WINDOW_SECONDS)
@@ -889,58 +995,63 @@ class Matter_Device
     end
   end
 
-  # AddNOC: the fabric serves CASE at once and persists only at CommissioningComplete
+  # AddNOC: the fabric serves CASE at once and persists only at CommissioningComplete. Returns a
+  # status, or [NOC status, fabric index]. The checks follow connectedhomeip's order.
   def add_fabric(session, fields)
     import crypto
-    if self.pending_root == nil || self.pending_key == nil || self.pending != nil || self.pending_for_update
-      return [4, 0]                 # MissingCsr
-    end
-    if size(self.fabrics) >= self.MAX_FABRICS
-      return [5, 0]                 # TableFull
-    end
+    var ipk = fields.find(2)
+    if !isinstance(ipk, bytes) || size(ipk) != 16   return 0x85   end
+    if !self.failsafe_held(session)   return 0xCA   end
+    if self.noc_invoked()   return 0x87   end
+    if self.pending_key == nil    return [4, 0]   end       # MissingCsr
+    if self.pending_for_update    return 0x87   end
     var noc = fields.find(0)
     var parsed = noc != nil ? matter.tlv(noc) : nil
-    if !isinstance(parsed, map) || !isinstance(parsed.find(6), map)
+    if self.pending_root == nil || !isinstance(parsed, map) || !isinstance(parsed.find(6), map)
       return [3, 0]                 # InvalidNOC
     end
+    var subject = fields.find(3)
+    if subject == nil   return [6, 0]   end                 # InvalidAdminSubject: it would mean everyone
     if parsed.find(9) != crypto.EC_P256().public_key(self.pending_key)
       return [1, 0]                 # InvalidPublicKey
     end
-    var used = {}
-    for f : self.fabrics    used[f.index] = true    end
-    var index = 1
-    while used.contains(index)    index += 1    end
     var f = matter.Fabric()
-    f.index = index
     f.rcac = self.pending_root
     f.noc = noc
     var icac = fields.find(1)
     f.icac = (icac != nil && size(icac) > 0) ? icac : nil
-    f.ipk = fields.find(2)
+    f.ipk = ipk
     f.vendor = fields.find(4, 0)
     f.key = self.pending_key
     f.label = ""
     f.fabric_id = f.id64(parsed[6].find(21))
     f.node_id = f.id64(parsed[6].find(17))
-    # The commissioner's implicit administrator entry, until it writes its own list
-    var subject = fields.find(3)
-    f.acl = [{1: 5, 2: 2, 3: subject != nil ? [subject] : nil, 4: nil}]
-    if !self.chain_accepted(noc, f.icac, f.rcac)
-      return [3, 0]                 # InvalidNOC
-    end
-    var root_pub = f.root_pub()
-    f.compressed = crypto.HKDF_SHA256().derive(root_pub[1..], f.fabric_id.copy().reverse(),
+    # The commissioner's administrator entry, until it writes its own list
+    f.acl = [{1: 5, 2: 2, 3: [subject], 4: nil}]
+    f.compressed = crypto.HKDF_SHA256().derive(f.root_pub()[1..], f.fabric_id.copy().reverse(),
       bytes().fromstring("CompressedFabric"), 8)
+    var used = {}
+    for other : self.fabrics
+      # The compressed id stands for the root key and the fabric id
+      if other.compressed == f.compressed   return [9, 0]   end       # FabricConflict
+      used[other.index] = true
+    end
+    if !self.chain_valid(noc, f.icac, f.rcac)   return [3, 0]   end
+    if size(self.fabrics) >= self.MAX_FABRICS   return [5, 0]   end   # TableFull
+    f.index = 1
+    while used.contains(f.index)    f.index += 1    end
     self.pending = f
     self.pending_root = nil
     self.pending_key = nil
     self.fabrics.push(f)
+    self.failsafe_owner = f
+    if session.pase   session.fabric = f    end
     if self.window != nil && self.window.find('admin') == nil
       self.window = nil
       self.window_deadline = nil
     end
     self.publish()
-    return [0, index]
+    return [0, f.index]
   end
 
   # A commissioner may send one AddNOC or UpdateNOC per fail-safe
@@ -955,7 +1066,7 @@ class Matter_Device
   # UpdateNOC: new credentials for a fabric, undone by the fail-safe until CommissioningComplete
   def update_fabric(session, fields)
     import crypto
-    if self.failsafe_deadline == nil    return 0xCA   end
+    if !self.failsafe_held(session)   return 0xCA   end
     if self.noc_invoked()   return 0x87   end
     if self.pending_key == nil    return [4, 0]     end     # MissingCsr
     if !self.pending_for_update   return 0x87   end
@@ -972,7 +1083,7 @@ class Matter_Device
     if f.id64(parsed[6].find(21)) != f.fabric_id    return [3, f.index]   end
     var icac = fields.find(1)
     icac = (icac != nil && size(icac) > 0) ? icac : nil
-    if !self.chain_accepted(noc, icac, f.rcac)    return [3, f.index]   end
+    if !self.chain_valid(noc, icac, f.rcac)    return [3, f.index]   end
     self.update_backup = [f, f.noc, f.icac, f.key, f.node_id]
     f.noc = noc
     f.icac = icac
@@ -992,39 +1103,37 @@ class Matter_Device
     return [0, f.index]
   end
 
-  def complete_update()
-    var f = self.update_backup[0]
-    if !matter.store_save("fabric" + str(f.index), f.encode())
-      return false
-    end
-    self.update_backup = nil
-    self.failsafe_deadline = nil
-    self.breadcrumb = 0
-    self.save_sessions(f)
-    log("MTR: Fabric " + str(f.index) + " updated", 2)
-    return true
-  end
-
-  # A fabric that could not be saved stays pending, so the fail-safe rolls it back
-  def complete_fabric()
-    var f = self.pending
-    if !matter.store_save("fabric" + str(f.index), f.encode())
+  # CommissioningComplete: keeps what the owner changed since arming, a new or updated fabric and the
+  # network. When something cannot be saved the fail-safe stays armed and undoes it all.
+  def complete()
+    var f = self.failsafe_owner
+    var added = f == self.pending
+    var changed = added || self.updating(f)
+    if changed && !matter.store_save("fabric" + str(f.index), f.encode())
       return false
     end
     if self.wifi_ssid != nil && !matter.wifi_commit(self.wifi_ssid, self.wifi_password)
-      matter.store_remove("fabric" + str(f.index))
+      if added    matter.store_remove("fabric" + str(f.index))    end
       return false
     end
     self.wifi_ssid = nil
     self.wifi_password = nil
     self.wifi_tested = false
     self.pending = nil
+    self.pending_root = nil
+    self.pending_key = nil
+    self.pending_for_update = nil
+    self.update_backup = nil
     self.failsafe_deadline = nil
+    self.failsafe_owner = nil
     self.breadcrumb = 0
+    self.end_sessions(nil)
     self.close_window()
-    self.changed(0, 0x003E, 1)
-    self.save_sessions(f)
-    log("MTR: Fabric " + str(f.index) + " commissioned", 2)
+    if changed
+      self.changed(0, 0x003E, 1)
+      self.save_sessions(f)
+      log("MTR: Fabric " + str(f.index) + (added ? " commissioned" : " updated"), 2)
+    end
     return true
   end
 
@@ -1041,16 +1150,16 @@ class Matter_Device
   end
 
   def remove_fabric(f)
-    # A fabric still being commissioned is undone with everything else since arming
-    if f == self.pending
-      self.failsafe_expired()
-      return
-    end
+    # What it changed since arming is undone first; for a fabric still being commissioned that is all
+    var pending = f == self.pending
+    if self.failsafe_owner == f   self.failsafe_expired()   end
+    if pending    return    end
     for session : self.sessions
       if session.fabric == f    self.im.drop_session_subscriptions(session.ctx)   end
     end
     matter.store_remove("fabric" + str(f.index))
     matter.store_remove("sessions" + str(f.index))
+    self.drop_handshakes(f)
     matter.fabric_remove(f.index)
     self.fabrics.remove(self.fabrics.find(f))
     log("MTR: Fabric " + str(f.index) + " removed", 2)
@@ -1064,10 +1173,12 @@ class Matter_Device
   # Native entry point for each delivered message
   def message(ctx, exchange, peer_initiator, protocol, opcode, payload)
     if protocol == 0xFFFF
-      self.im.delivery_failed(ctx)
-      if self.client != nil   self.client.failed(ctx)   end
+      self.im.delivery_failed(ctx, exchange)
+      if self.client != nil   self.client.failed(ctx, exchange)   end
+      var h = self.handshakes.find(ctx & 0xFF)
+      if h != nil && h.ctx == ctx && h.exchange == exchange   self.end_handshake(h)   end
     elif protocol == 0
-      self.secure_channel(ctx, exchange, opcode, payload)
+      self.secure_channel(ctx, exchange, peer_initiator, opcode, payload)
     elif protocol == 1
       var session = self.find_session(ctx)
       if session != nil
@@ -1076,24 +1187,31 @@ class Matter_Device
     end
   end
 
-  def secure_channel(ctx, exchange, opcode, payload)
+  def secure_channel(ctx, exchange, peer_initiator, opcode, payload)
     var session = self.find_session(ctx)
     if session != nil
       # General 0, protocol 0, code 3 asks to close the session
-      if opcode == 0x40 && size(payload) >= 8 && payload.get(6, 2) == 3
+      if opcode == 0x40 && size(payload) >= 8 && payload.get(0, 2) == 0 && payload.get(6, 2) == 3
+        # The end of a PASE session undoes its commissioning, as in connectedhomeip
+        if session.pase   return self.failsafe_expired()    end
         self.im.drop_session_subscriptions(ctx)
         self.sessions.remove(ctx & 0xFF)
         matter.session_remove(ctx)
-        if session.fabric != nil    self.save_sessions(session.fabric)    end
+        self.save_sessions(session.fabric)
       end
       return
     end
-    var slot = ctx & 0xFF
-    var handshake = self.handshakes.find(slot)
-    # Sigma1 and PBKDFParamRequest start over; a newer peer in a slot replaces the older one
-    if handshake == nil || handshake.ctx != ctx || opcode == 0x20 || opcode == 0x30
+    for r : self.removals
+      if r[0] == ctx    return    end             # a closed session, not a handshake
+    end
+    var handshake = self.handshakes.find(ctx & 0xFF)
+    var known = handshake != nil && handshake.ctx == ctx
+    if !peer_initiator
+      if !known   return    end                   # this device has given it up
+    elif !known || opcode == 0x20 || opcode == 0x30
+      # Sigma1 and PBKDFParamRequest start over; a newer peer in a slot replaces the older one
       handshake = matter.Handshake(self, ctx)
-      self.handshakes[slot] = handshake
+      self.add_handshake(handshake)
     end
     handshake.message(exchange, opcode, payload)
   end
@@ -1110,16 +1228,16 @@ class Matter_Device
       if !self.moving[index].motion_tick(self, now)   self.moving.remove(index)   end
       index -= 1
     end
-    if self.window_deadline != nil && (now - self.window_deadline) >= 0
+    if self.failsafe_deadline != nil && (now - self.failsafe_deadline) >= 0   self.failsafe_expired()   end
+    # A commissioner that came in time may finish; its fail-safe limits it
+    if self.window_deadline != nil && (now - self.window_deadline) >= 0 && !self.commissioning()
       self.close_window()
     end
-    if self.failsafe_deadline != nil && (now - self.failsafe_deadline) >= 0
-      self.failsafe_expired()
-    end
     if size(self.removals) > 0 && (now - self.removals[0][1]) >= 0
-      var f = self.removals[0][0]
-      self.removals.remove(0)
-      self.remove_fabric(f)
+      var gone = self.removals.pop(0)[0]
+      if type(gone) == 'int'    matter.session_remove(gone)
+      else                      self.remove_fabric(gone)
+      end
     end
     var outputs = matter.output_revision()
     if outputs != self.seen_outputs || self.follow_due
@@ -1138,6 +1256,9 @@ class Matter_Device
           c.poll(self)
         end
       end
+    end
+    for h : self.pending_handshakes()
+      if (now - h.deadline) >= 0 || matter.max_message(h.ctx) == 0    self.end_handshake(h)   end
     end
     if self.bridge != nil   self.bridge.poll()    end
     if self.client != nil   self.client.tick(now)   end

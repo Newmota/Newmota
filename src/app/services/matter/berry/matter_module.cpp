@@ -133,11 +133,11 @@ constexpr std::uint32_t kTickMilliseconds = 250;
 #if USE_MATTER_CAMERA
 constexpr std::size_t kMaxStoredFile = 32000; // A TLS client certificate with its intermediates.
 #else
-constexpr std::size_t kMaxStoredFile = 2048;
+constexpr std::size_t kMaxStoredFile = 4096;
 #endif
 constexpr std::string_view kStoreDirectory{"/.newmota/matter"};
 constexpr unsigned kMaxTlvDepth = 8;
-constexpr unsigned kMaxTlvItems = 128;
+constexpr unsigned kMaxTlvItems = 128; // For what comes before authentication, and stored records.
 constexpr std::size_t kMaxScanResults = 10;
 constexpr std::uint32_t kStartWithoutWifiMilliseconds = 20000;
 
@@ -189,7 +189,8 @@ int Member(bvm* vm) {
 
 /** @brief Pushes one element and everything inside it; hostile input ends at the limits. */
 [[nodiscard]] bool push_tlv(bvm* const vm, const std::uint8_t* const data, const std::size_t size,
-    std::size_t& offset, const matter::TlvElement& element, const unsigned depth, unsigned& items) {
+    std::size_t& offset, const matter::TlvElement& element, const unsigned depth, unsigned& items,
+    const unsigned limit) {
     using matter::TlvType;
     offset = element.next;
     be_stack_require(vm, 6);
@@ -239,7 +240,7 @@ int Member(bvm* vm) {
     int position = 0;
     while (true) {
         matter::TlvElement child;
-        if (!matter::tlv_next(data, size, offset, child) || ++items > kMaxTlvItems)
+        if (!matter::tlv_next(data, size, offset, child) || ++items > limit)
             return false;
         if (child.type == TlvType::end) {
             offset = child.next;
@@ -247,7 +248,7 @@ int Member(bvm* vm) {
         }
         if (keyed)
             be_pushint(vm, child.has_tag ? static_cast<bint>(child.tag) : --position);
-        if (!push_tlv(vm, data, size, offset, child, depth + 1U, items))
+        if (!push_tlv(vm, data, size, offset, child, depth + 1U, items, limit))
             return false;
         if (keyed) {
             (void)be_data_insert(vm, -3);
@@ -261,7 +262,10 @@ int Member(bvm* vm) {
     return true;
 }
 
-/** @brief matter.tlv(bytes): lists and structures become maps by tag, arrays lists; nil if bad. */
+/**
+ * @brief matter.tlv(bytes[, limit]): lists and structures become maps by tag, arrays lists; nil if
+ * bad or with more items than the limit. Containers and their ends count too.
+ */
 int Tlv(bvm* vm) {
     std::size_t size = 0;
     const auto* const data = static_cast<const std::uint8_t*>(be_tobytes(vm, 1, &size));
@@ -269,8 +273,9 @@ int Tlv(bvm* vm) {
     std::size_t offset = 0;
     unsigned items = 0;
     const int top = be_top(vm);
+    const unsigned limit = top >= 2 ? static_cast<unsigned>(be_toint(vm, 2)) : kMaxTlvItems;
     if (data == nullptr || !matter::tlv_next(data, size, 0, element) ||
-        !push_tlv(vm, data, size, offset, element, 0, items)) {
+        !push_tlv(vm, data, size, offset, element, 0, items, limit)) {
         be_pop(vm, be_top(vm) - top);
         be_return_nil(vm);
     }
@@ -362,6 +367,12 @@ int SessionExport(bvm* vm) {
         be_return_nil(vm);
     be_pushbytes(vm, record, sizeof(record));
     be_return(vm);
+}
+
+/** @brief matter.session_saved(ctx) puts the counter limit of the last export into force. */
+int SessionSaved(bvm* vm) {
+    matter::stack_session_saved(be_toint(vm, 1));
+    be_return_nil(vm);
 }
 
 /** @brief matter.session_import(bytes) restores a session and gives its context, negative if not.
@@ -619,14 +630,11 @@ int StoreLoad(bvm* vm) {
     char path[64];
     if (!store_path(path, be_tostring(vm, 1)))
         be_raise(vm, "value_error", "invalid Matter store name");
-    std::size_t capacity = kMaxStoredFile;
-#if USE_MATTER_CAMERA
     fs::EntryType type{};
     std::uint32_t stored = 0;
     if (fs::stat(path, type, stored) != fs::ReadResult::succeeded)
         stored = 0;
-    capacity = std::clamp<std::size_t>(stored, 1, kMaxStoredFile);
-#endif
+    const std::size_t capacity = std::clamp<std::size_t>(stored, 1, kMaxStoredFile);
     auto* const buffer = static_cast<std::uint8_t*>(std::malloc(capacity));
     if (buffer == nullptr)
         be_raise(vm, "memory_error", "Matter store read");
@@ -955,6 +963,7 @@ be_native_module_attr_table(matter){
     be_native_module_function("session", newmota::NewSession),
     be_native_module_function("session_remove", newmota::RemoveSession),
     be_native_module_function("session_export", newmota::SessionExport),
+    be_native_module_function("session_saved", newmota::SessionSaved),
     be_native_module_function("session_import", newmota::SessionImport),
     be_native_module_function("output_revision", newmota::OutputRevision),
     be_native_module_function("sensor_revision", newmota::SensorRevision),

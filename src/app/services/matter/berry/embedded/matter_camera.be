@@ -16,7 +16,8 @@ class Matter_CameraStreams : Matter_Cluster
                            0x18, 0x1D, 0x1E, 0x1F, 0x20]
   static var ACCEPTED = [0x00, 0x02, 0x03, 0x06, 0x07, 0x0A, 0x0B, 0x0C]
   static var GENERATED = [0x01, 0x04, 0x08, 0x0D]
-  static var WRITE_PRIVILEGES = {0x18: 4}
+  static var READ_PRIVILEGES = {0x18: 4, 0x1D: 4, 0x1E: 4, 0x1F: 4, 0x20: 4}
+  static var WRITE_PRIVILEGES = {0x18: 4, 0x1D: 4, 0x1E: 4}
   static var USAGES = [3, 1]          # LiveView, Recording
   static var SAMPLE_RATES = [8000, 48000]   # captured at 8 kHz, Opus runs on a 48 kHz clock
   static var MIN_BIT_RATE = 256000
@@ -58,6 +59,12 @@ class Matter_CameraStreams : Matter_Cluster
     self.muted = false
     self.volume = self.MAX_VOLUME
     self.load()
+  end
+
+  # SetStreamPriorities is for administrators, CaptureSnapshot for everyone who operates the camera
+  def invoke_privilege(command)
+    if command == 0x0B    return 5    end
+    return command == 0x0C ? 3 : 4
   end
 
   # Allocations survive a restart, as the cluster requires

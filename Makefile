@@ -179,8 +179,9 @@ test-crypto:
 	@mkdir -p build/host
 	@$(MAKE) --no-print-directory build/host/crypto-primitives-test build/host/web-tls-server \
 		build/host/tls-client-test build/host/tls-trust-anchors-test \
-		build/host/camera-webrtc-test
+		build/host/camera-webrtc-test build/host/matter-stack-test
 	@build/host/crypto-primitives-test
+	@build/host/matter-stack-test
 	@if [ -f $(HOSTAP)/src/common/sae.c ]; then \
 		$(MAKE) --no-print-directory build/host/hostap-sae-test build/host/hostap-bignum-fuzz \
 			build/host/hostap-hash-test && \
@@ -263,6 +264,17 @@ build/host/camera-webrtc-test: $(BEARSSL_OBJ) $(CAMERA_WEBRTC_SRC) force-crypto-
 	@$(HOST_CXX) $(HOST_TEST_FLAGS) -DUSE_AUDIO_OPUS=1 -fsanitize=address,undefined \
 		-fno-omit-frame-pointer -Itools/tests/crypto/webrtc -Itools/tests/hardware $(HOST_APP_INC) \
 		-I$(BEARSSL_ROOT)/src $(CAMERA_WEBRTC_SRC) $(BEARSSL_OBJ) -o $@
+
+# Matter's sessions and TCP connections with a peer that fails, over a stand-in for lwIP.
+MATTER_STACK_SRC := src/app/services/matter/matter_stack.cpp src/app/services/matter/matter_wire.cpp \
+	src/app/services/matter/matter_dns_sd.cpp src/app/support/number.cpp src/platform/lwip/matter_tcp.cpp \
+	tools/tests/crypto/matter_stack_test.cpp
+
+build/host/matter-stack-test: $(BEARSSL_OBJ) $(MATTER_STACK_SRC) force-crypto-host
+	@mkdir -p $(dir $@)
+	@$(HOST_CXX) $(HOST_TEST_FLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer \
+		-Itools/tests/crypto/matter $(HOST_APP_INC) -I$(BEARSSL_ROOT)/src $(MATTER_STACK_SRC) \
+		$(BEARSSL_OBJ) -o $@
 
 # The firmware's trust anchor table, which the TLS client test replaces.
 TLS_ANCHORS_SRC := src/platform/tls_trust_anchors.cpp tools/tests/crypto/tls_trust_anchors_test.cpp

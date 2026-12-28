@@ -48,13 +48,13 @@ class Matter_WindowCovering : Matter_Cluster
   static def add_to(device)
     var index = 0
     while matter.shutter(index) != nil
-      _class.add(device, matter.LocalShutter(index))
       index += 1
+      _class.add(device, matter.LocalShutter(index - 1), "shutter" + str(index))
     end
   end
 
-  static def add(device, shutter)
-    var e = device.add_endpoint(0x0202, 3)
+  static def add(device, shutter, name)
+    var e = device.add_endpoint(0x0202, 3, name)
     e.clusters.push(matter.Groups(e))
     e.clusters.push(_class(e, shutter))
     return e

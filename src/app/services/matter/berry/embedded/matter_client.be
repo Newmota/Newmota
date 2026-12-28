@@ -7,7 +7,7 @@
 
 # CASE as the initiator, the mirror of Matter_Handshake's responder steps
 class Matter_CaseInitiator
-  var device, ctx, exchange, fabric, node, done
+  var device, ctx, exchange, deadline, fabric, node, done
   var msg1, msg2, msg3
   var priv, pub, peer_pub, shared
   var local_session, peer_session, peer_noc
@@ -19,6 +19,7 @@ class Matter_CaseInitiator
     self.fabric = fabric
     self.node = node
     self.done = done
+    self.deadline = matter.now() + matter.Device.HANDSHAKE_SECONDS * 1000
   end
 
   def send(opcode, payload)
@@ -56,11 +57,18 @@ class Matter_CaseInitiator
     end
   end
 
+  # Every way out leads here once. A failure also closes the connection.
   def finish(session)
     var done = self.done
+    if done == nil    return    end
     self.done = nil
-    self.device.drop_handshake(self.ctx)
-    if done != nil    done(session)   end
+    self.device.drop_handshake(self)
+    if session == nil   matter.session_remove(self.ctx)   end
+    done(session)
+  end
+
+  def lost()
+    self.finish(nil)
   end
 
   # Checks the responder and answers with Sigma3
@@ -89,7 +97,7 @@ class Matter_CaseInitiator
     var noc = matter.tlv(tbe.find(1, bytes()))
     if !isinstance(noc, map) || !isinstance(noc.find(6), map)   return self.finish(nil)   end
     var dn = noc[6]
-    if !self.device.chain_accepted(tbe[1], tbe.find(2), f.rcac) ||
+    if !self.device.chain_valid(tbe[1], tbe.find(2), f.rcac) ||
        matter.Fabric.id64(dn.find(21)) != f.fabric_id || matter.Fabric.id64(dn.find(17)) != self.node
       log("MTR: CASE responder is not the expected node", 2)
       return self.finish(nil)
@@ -132,7 +140,7 @@ class Matter_CaseInitiator
   # The responder's verdict on Sigma3: success installs the session
   def status(payload)
     import crypto
-    if self.msg3 == nil || size(payload) < 2 || payload.get(0, 2) != 0
+    if self.msg3 == nil || size(payload) < 8 || payload[0..7] != bytes("0000000000000000")
       log("MTR: CASE to a controller refused", 2)
       return self.finish(nil)
     end
@@ -222,7 +230,7 @@ class Matter_Client
     end
     var handshake = matter.CaseInitiator(self.device, ctx, r['fabric'], r['node'], / session -> self.established(k, session))
     self.connecting[k] = handshake
-    self.device.handshakes[ctx & 0xFF] = handshake
+    self.device.add_handshake(handshake)
     handshake.start()
   end
 
@@ -266,17 +274,18 @@ class Matter_Client
     return false
   end
 
-  # Reliable delivery gave up on a session: what was sent on it is lost
-  def failed(ctx)
+  # Reliable delivery gave up on a request
+  def failed(ctx, exchange)
+    var k = self.device.im.key(ctx, exchange)
     for r : self.requests.copy()
-      if r.find('ctx') == ctx   self.finish(r, nil, nil)    end
+      if r.find('key') == k   self.finish(r, nil, nil)    end
     end
   end
 
   def tick(now)
     for r : self.requests.copy()
-      if (now - r['deadline']) >= 0
-        self.finish(r, nil, nil)
+      if (now - r['deadline']) >= 0 || (r.find('key') != nil && matter.max_message(r['ctx']) == 0)
+        self.finish(r, nil, nil)        # no answer, or its session has ended
       elif r.find('key') == nil
         var session = self.session_for(r)
         if session != nil   self.send(r, session)   else self.connect(r)    end

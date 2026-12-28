@@ -35,7 +35,7 @@ namespace newmota::matter {
 namespace {
 constexpr std::size_t kSessions = 16; // Three CASE per fabric for five fabrics, plus PASE.
 constexpr std::size_t kUnsecured = 4;
-constexpr std::size_t kReliable = 4;
+constexpr std::size_t kReliable = 8; // Berry has four reports in flight; the rest is for answers.
 constexpr std::size_t kPendingAcks = 4;
 constexpr std::size_t kFailures = 4;
 constexpr unsigned kSessionsPerFabric = 3;
@@ -50,7 +50,7 @@ constexpr int kUnsecuredBase = static_cast<int>(kSessions);
 constexpr int kNoContext = -1;
 constexpr std::uint16_t kStandaloneAck = 0x10;
 constexpr std::uint32_t kMaxInitialCounter = 0x0FFFFFFFU;
-// A stored session resumes above this many sends, so a restart can never reuse a nonce.
+// A record lets its session send this many messages more.
 constexpr std::uint32_t kCounterReserve = 4096;
 constexpr std::size_t kNodeSize = kNodeIdSize;
 
@@ -79,7 +79,12 @@ struct Session {
     std::uint8_t generation{};
     Peer peer{};
     SessionParameters keys{};
-    std::uint32_t reserved{};
+    // A send counter must never return under the same key. A restart resumes at the limit in flash,
+    // so nothing goes out from there on until a higher one is saved. Without a record there is no
+    // limit.
+    bool stored{};
+    std::uint32_t limit{};
+    std::uint32_t offered{};
 };
 
 struct Unsecured {
@@ -155,23 +160,25 @@ State* state{};
     return milliseconds + milliseconds * value / 1020U;
 }
 
-/** @brief Sends a finished message on the transport the peer is reached through. */
-void transmit(const Peer& peer, const std::uint8_t* const data, const std::size_t size) {
+/** @brief Hands a finished message to the transport the peer is reached through. */
+bool transmit(const Peer& peer, const std::uint8_t* const data, const std::size_t size) {
     switch (peer.transport) {
     case Transport::udp:
-        (void)platform::matter_udp_send(peer.address, data, size);
-        break;
+        return platform::matter_udp_send(peer.address, data, size);
     case Transport::btp:
 #if USE_MATTER_BLE
-        (void)ble_link_send(data, size);
-#endif
+        return ble_link_send(data, size);
+#else
         break;
+#endif
     case Transport::tcp:
 #if USE_MATTER_TCP
-        (void)platform::matter_tcp_send(peer.connection, data, size);
-#endif
+        return platform::matter_tcp_send(peer.connection, data, size);
+#else
         break;
+#endif
     }
+    return false;
 }
 
 /** @brief The largest frame a transport carries. */
@@ -285,6 +292,13 @@ void make_nonce(std::uint8_t (&nonce)[13], const std::uint8_t flags, const std::
     if (session == nullptr && entry == nullptr)
         return 0;
     Peer& peer = session != nullptr ? session->peer : entry->peer;
+    if (session != nullptr && session->stored) {
+        const auto left = static_cast<std::int32_t>(session->limit - peer.send_counter);
+        if (left <= static_cast<std::int32_t>(kCounterReserve / 2U))
+            state->dirty_fabrics |= 1UL << (session->keys.fabric & 31U);
+        if (left <= 0)
+            return 0;
+    }
     FrameHeader frame;
     frame.counter = peer.send_counter;
     if (session != nullptr) {
@@ -316,11 +330,6 @@ void make_nonce(std::uint8_t (&nonce)[13], const std::uint8_t flags, const std::
             return 0;
     }
     counter = peer.send_counter++;
-    // Asks for a new record while the stored range still covers this session.
-    if (session != nullptr && session->keys.fabric != 0U &&
-        static_cast<std::int32_t>(session->reserved - peer.send_counter) <
-            static_cast<std::int32_t>(kCounterReserve / 2U))
-        state->dirty_fabrics |= 1UL << (session->keys.fabric & 31U);
     return total;
 }
 
@@ -339,7 +348,7 @@ void send_ack(const int context, const std::uint16_t exchange, const bool initia
     const std::size_t size =
         build_message(context, header, nullptr, 0, counter, state->transmit, kMaxFrameSize);
     if (size != 0U)
-        transmit(*peer, state->transmit, size);
+        (void)transmit(*peer, state->transmit, size);
 }
 
 void queue_ack(const int context, const std::uint16_t exchange, const bool initiator,
@@ -483,11 +492,13 @@ void forget_context(const int context) {
                 body + body_size, false))
             return false;
         fresh = replay_is_new(peer->replay, frame.counter, true);
-        if (fresh)
+        if (fresh) {
+            // Anyone can repeat an old message from elsewhere, so only a new one moves the session.
             replay_record(peer->replay, frame.counter);
-        peer->address = datagram.peer;
-        peer->transport = transport;
-        peer->connection = connection;
+            peer->address = datagram.peer;
+            peer->transport = transport;
+            peer->connection = connection;
+        }
         peer->last_used = now;
     }
 
@@ -540,13 +551,19 @@ void answer_query(const platform::UdpDatagram& datagram) {
     }
 }
 
-/** @brief Ends what travelled on a TCP connection that closed; its sessions die with it. */
-void drop_closed_connections() {
+/**
+ * @brief Ends what travelled on a TCP connection that closed; its sessions die with it. An open one
+ * stays as long as it has a session.
+ */
+void check_connections() {
 #if USE_MATTER_TCP
     for (std::size_t slot = 0; slot < kSessions; ++slot) {
         Session& session = state->sessions[slot];
-        if (session.used && session.peer.transport == Transport::tcp &&
-            !platform::matter_tcp_alive(session.peer.connection))
+        if (!session.used || session.peer.transport != Transport::tcp)
+            continue;
+        if (platform::matter_tcp_alive(session.peer.connection))
+            platform::matter_tcp_keep(session.peer.connection);
+        else
             stack_session_remove(encode_context(slot, session.generation));
     }
     for (std::size_t slot = 0; slot < kUnsecured; ++slot) {
@@ -568,7 +585,7 @@ void poll_network(const std::uint32_t now) {
         if (platform::matter_udp_ready())
             platform::matter_tcp_poll();
 #endif
-        drop_closed_connections();
+        check_connections();
     }
     std::array<std::array<std::uint8_t, 16>, platform::kMatterAddressCount> addresses{};
     std::uint32_t generation = 0;
@@ -621,12 +638,15 @@ void stack_poll(const std::uint32_t now) {
             continue;
         Peer* const peer = find_peer(entry.context);
         if (peer == nullptr || entry.sends >= kMaxRetransmissions) {
-            if (peer != nullptr && state->failure_count < kFailures)
+            if (peer != nullptr) {
+                if (state->failure_count == kFailures)
+                    continue; // The next poll reports it.
                 state->failures[state->failure_count++] = {entry.context, entry.exchange};
+            }
             release_reliable(entry);
             continue;
         }
-        transmit(*peer, entry.frame, entry.size);
+        (void)transmit(*peer, entry.frame, entry.size);
         // Backoff 1.6^(sendCount - MRP_BACKOFF_THRESHOLD 1): the first retransmission keeps it.
         if (++entry.sends > 1U)
             entry.interval += entry.interval / 2U + entry.interval / 10U;
@@ -738,11 +758,13 @@ bool stack_send(const int context, const std::uint16_t exchange, const bool init
                 now + jittered(peer->retransmit), peer->retransmit, 0};
         }
     }
+    // A message that is repeated anyway counts as sent
+    if (sent)
+        sent = transmit(*peer, output, total) || slot != nullptr;
     if (sent) {
         if (acknowledged != nullptr)
             *acknowledged = {};
         peer->last_used = now;
-        transmit(*peer, output, total);
     }
     std::free(large);
     return sent;
@@ -874,7 +896,6 @@ int stack_session_new(const int from_context, const SessionParameters& parameter
     chosen->peer.last_used = last_used;
     chosen->peer.retransmit = retransmit;
     chosen->peer.send_counter = random_counter();
-    chosen->reserved = chosen->peer.send_counter + kCounterReserve;
     return encode_context(slot, generation);
 }
 
@@ -882,7 +903,7 @@ std::size_t stack_session_export(const int context, std::uint8_t* const output) 
     Session* const session = state != nullptr ? find_session(context) : nullptr;
     if (session == nullptr || session->peer.transport != Transport::udp)
         return 0;
-    session->reserved = session->peer.send_counter + kCounterReserve;
+    session->offered = session->peer.send_counter + kCounterReserve;
     std::uint8_t* cursor = output;
     const auto put = [&cursor](const void* const data, const std::size_t size) {
         std::memcpy(cursor, data, size);
@@ -898,13 +919,20 @@ std::size_t stack_session_export(const int context, std::uint8_t* const output) 
     put(session->peer.address.address.data(), 16);
     put(&session->peer.address.port, 2);
     put(&session->peer.address.zone, 1);
-    put(&session->reserved, 4);
+    put(&session->offered, 4);
     put(&session->peer.replay.highest, 4);
     put(&session->peer.retransmit, 4);
     static_assert(2U + 2U + 16U + 16U + kNodeSize + kNodeSize + 1U + 16U + 2U + 1U + 4U + 4U + 4U ==
                       kSessionRecordSize,
         "the record size matches its fields");
     return kSessionRecordSize;
+}
+
+void stack_session_saved(const int context) {
+    if (Session* const session = state != nullptr ? find_session(context) : nullptr) {
+        session->limit = session->offered;
+        session->stored = true;
+    }
 }
 
 int stack_session_import(
@@ -939,9 +967,12 @@ int stack_session_import(
     get(&session.peer.send_counter, 4);
     get(&session.peer.replay.highest, 4);
     get(&session.peer.retransmit, 4);
+    // Which older messages arrived was not stored, so all of them count as seen
+    session.peer.replay.seen = UINT32_MAX;
     session.peer.replay.started = true;
     session.peer.last_used = now;
-    session.reserved = session.peer.send_counter + kCounterReserve;
+    session.limit = session.peer.send_counter;
+    session.stored = true;
     return encode_context(slot, generation);
 }
 
@@ -968,6 +999,13 @@ void stack_session_remove(const int context) {
         forget_context(context);
         session->keys = {};
         session->used = false;
+    } else if (Unsecured* const entry = find_unsecured(context)) {
+        forget_context(context);
+        entry->used = false;
+#if USE_MATTER_TCP
+        if (entry->initiator)
+            platform::matter_tcp_disconnect(entry->peer.connection);
+#endif
     }
 }
 
