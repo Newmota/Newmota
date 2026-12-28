@@ -49,7 +49,7 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
     ),
     "USE_BERRY_TF_LITE": (
         "Core services",
-        "Berry TFL module: TensorFlow Lite models on data or the microphone; not on the S31 yet.",
+        "Berry TFL module: TensorFlow Lite models on data or the microphone.",
     ),
     "USE_BERRY_DRIVERS": (
         "Core services",

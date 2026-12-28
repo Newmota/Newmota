@@ -232,7 +232,7 @@ bool Model::prepare(const std::uint8_t* const data, const std::size_t size, LogR
         return false;
     }
     add_operators(interpreter_->resolver);
-    // The vector units of the S3 and P4 need this alignment; the heap guarantees less.
+    // The vector units of the S3, P4 and S31 need this alignment; the heap guarantees less.
     constexpr std::size_t alignment = tflite::MicroArenaBufferAlignment();
     const auto address = reinterpret_cast<std::uintptr_t>(arena_.get());
     const auto padding = std::min((alignment - address % alignment) % alignment, arena_bytes_);

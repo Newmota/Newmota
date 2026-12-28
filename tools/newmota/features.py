@@ -2400,10 +2400,6 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
         raise BuildError(f"USE_MATTER requires hardware entropy; {environment.name} has none")
     if values["USE_BERRY_TF_LITE"] and environment.chip == "rp2040":
         raise BuildError("USE_BERRY_TF_LITE requires the RP2350's Cortex-M33 on this family")
-    if values["USE_BERRY_TF_LITE"] and environment.chip == "esp32s31":
-        raise BuildError(
-            "USE_BERRY_TF_LITE is deferred on the ESP32-S31: a very new, untested chip"
-        )
     for name, spec in OPTIONAL_FEATURES.items():
         if values[name] and (
             environment.role not in spec.roles or environment.platform not in spec.platforms

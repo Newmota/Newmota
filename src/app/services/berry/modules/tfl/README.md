@@ -2,9 +2,8 @@
 
 `import TFL` runs one TensorFlow Lite model at a time, on data from a script or on the microphone.
 The functions are Tasmota's. `USE_BERRY_TF_LITE` is off by default and available on ESP chips, the
-RP2350 and BK7258; it selects Berry. The ESP32-S31 is deferred: the chip is very new and untested, so
-the build refuses the feature there for now. The microphone also needs `USE_I2S`, which the
-ESP32-C2 lacks. Neither the module nor its examples have run on hardware yet.
+RP2350 and BK7258; it selects Berry. The microphone also needs `USE_I2S`, which the ESP32-C2
+lacks. Neither the module nor its examples have run on hardware yet; this includes the ESP32-S31.
 
 | Example | Shows |
 | --- | --- |

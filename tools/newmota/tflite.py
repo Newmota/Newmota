@@ -92,6 +92,8 @@ ESP_NN_TARGET_SOURCES = {
         "softmax/esp_nn_softmax_s8_riscv_pie.c",
     ),
 }
+# The S31 has the P4's vector unit (PIE), on core 1 only: ESP-IDF moves a task there on first use.
+ESP_NN_TARGET_SOURCES["esp32s31"] = ESP_NN_TARGET_SOURCES["esp32p4"]
 
 
 def tflite_sources(environment: Environment) -> tuple[str, ...]:
