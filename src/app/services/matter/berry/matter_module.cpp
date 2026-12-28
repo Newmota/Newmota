@@ -31,6 +31,9 @@
 #if USE_MATTER_SHUTTER
 #include "drivers/shutter/shutter.h"
 #endif
+#if USE_MATTER_CAMERA
+#include "services/matter/berry/matter_node.h"
+#endif
 
 #include "newmota/platform/network.h"
 #include "newmota/platform/platform.h"
@@ -98,11 +101,24 @@ extern "C" {
     X(CameraPTZ, USE_MATTER_CAMERA)                                                                \
     X(WebRTCProvider, USE_MATTER_CAMERA)
 
+// Classes only a camera node uses; no code of other builds names them.
+#if USE_MATTER_CAMERA
+#define MATTER_CAMERA_NODE_CLASSES(X)                                                              \
+    X(CameraNode)                                                                                  \
+    X(NodeClient)                                                                                  \
+    X(TimeSync)                                                                                    \
+    X(TlsCertificates)                                                                             \
+    X(TlsClient)
+#else
+#define MATTER_CAMERA_NODE_CLASSES(X)
+#endif
+
 extern "C" {
 #define DECLARE_CLASS(name) extern const bclass be_class_Matter_##name;
 #define DECLARE_OPTIONAL(name, feature) DECLARE_CLASS(name)
 MATTER_CLASSES(DECLARE_CLASS)
 MATTER_OPTIONAL_CLASSES(DECLARE_OPTIONAL)
+MATTER_CAMERA_NODE_CLASSES(DECLARE_CLASS)
 #undef DECLARE_OPTIONAL
 #undef DECLARE_CLASS
 }
@@ -113,7 +129,11 @@ namespace fs = filesystem;
 
 constexpr unsigned kMessagesPerTick = 4;
 constexpr std::uint32_t kTickMilliseconds = 250;
+#if USE_MATTER_CAMERA
+constexpr std::size_t kMaxStoredFile = 32000; // A TLS client certificate with its intermediates.
+#else
 constexpr std::size_t kMaxStoredFile = 2048;
+#endif
 constexpr std::string_view kStoreDirectory{"/.newmota/matter"};
 constexpr unsigned kMaxTlvDepth = 8;
 constexpr unsigned kMaxTlvItems = 128;
@@ -143,8 +163,8 @@ struct NamedClass {
 
 #define CLASS_ENTRY(name) {#name, &be_class_Matter_##name},
 #define OPTIONAL_ENTRY(name, feature) {#name, feature ? &be_class_Matter_##name : nullptr},
-constexpr NamedClass kClasses[] = {
-    MATTER_CLASSES(CLASS_ENTRY) MATTER_OPTIONAL_CLASSES(OPTIONAL_ENTRY)};
+constexpr NamedClass kClasses[] = {MATTER_CLASSES(CLASS_ENTRY)
+        MATTER_OPTIONAL_CLASSES(OPTIONAL_ENTRY) MATTER_CAMERA_NODE_CLASSES(CLASS_ENTRY)};
 #undef OPTIONAL_ENTRY
 #undef CLASS_ENTRY
 
@@ -598,11 +618,19 @@ int StoreLoad(bvm* vm) {
     char path[64];
     if (!store_path(path, be_tostring(vm, 1)))
         be_raise(vm, "value_error", "invalid Matter store name");
-    auto* const buffer = static_cast<std::uint8_t*>(std::malloc(kMaxStoredFile));
+    std::size_t capacity = kMaxStoredFile;
+#if USE_MATTER_CAMERA
+    fs::EntryType type{};
+    std::uint32_t stored = 0;
+    if (fs::stat(path, type, stored) != fs::ReadResult::succeeded)
+        stored = 0;
+    capacity = std::clamp<std::size_t>(stored, 1, kMaxStoredFile);
+#endif
+    auto* const buffer = static_cast<std::uint8_t*>(std::malloc(capacity));
     if (buffer == nullptr)
         be_raise(vm, "memory_error", "Matter store read");
     std::size_t size = 0;
-    const auto result = fs::read_file(path, buffer, kMaxStoredFile, size);
+    const auto result = fs::read_file(path, buffer, capacity, size);
     // A power cut while a record is first created can leave it empty: read that as absent.
     if (result == fs::ReadResult::not_found || (result == fs::ReadResult::succeeded && size == 0)) {
         std::free(buffer);
@@ -871,7 +899,11 @@ int dispatch_matter_events(bvm* const vm) {
         be_getmodule(vm, "matter");
         be_setglobal(vm, "matter");
         be_pop(vm, 1);
+#if USE_MATTER_CAMERA
+        be_pushntvclass(vm, &be_class_Matter_CameraNode);
+#else
         be_pushntvclass(vm, &be_class_Matter_Device);
+#endif
         be_call(vm, 0);
         be_setglobal(vm, "_matter");
         be_pop(vm, 1);
@@ -959,6 +991,16 @@ be_native_module_attr_table(matter){
     be_native_module_function("build_passcode", newmota::BuildPasscode),
     be_native_module_function("build_discriminator", newmota::BuildDiscriminator),
     be_native_module_function("wifi_commit", newmota::WifiCommit),
+#if USE_MATTER_CAMERA
+    be_native_module_function("time", newmota::matter_time),
+    be_native_module_function("time_set", newmota::matter_time_set),
+    be_native_module_function("time_shift", newmota::matter_time_shift),
+    be_native_module_function("zone", newmota::matter_zone),
+    be_native_module_function("zone_hold", newmota::matter_zone_hold),
+    be_native_module_function("zone_release", newmota::matter_zone_release),
+    be_native_module_function("ntp_server", newmota::matter_ntp_server),
+    be_native_module_function("x509_key", newmota::matter_x509_key),
+#endif
 };
 extern const bntvmodule_t be_native_module_matter = {
     "matter", matter_attrs, sizeof(matter_attrs) / sizeof(matter_attrs[0]), nullptr};

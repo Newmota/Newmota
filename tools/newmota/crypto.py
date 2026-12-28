@@ -227,6 +227,8 @@ PRIMITIVE_SOURCES: dict[str, tuple[str, ...]] = {
         "x509/x509_decoder.c",
         "x509/x509_minimal.c",
     ),
+    # Certificate fields and key without the validation engine of the TLS client.
+    "X509_DECODER": ("x509/x509_decoder.c",),
     # TLS 1.2 server with one P-256 certificate, ECDHE_ECDSA and AES-128-GCM.
     "TLS_SERVER": (
         "rand/hmac_drbg.c",

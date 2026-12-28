@@ -33,4 +33,7 @@
 #endif
 #if USE_MATTER_CAMERA
 #include "solidified_matter_camera.h"
+#include "solidified_matter_node.h"
+#include "solidified_matter_time.h"
+#include "solidified_matter_tls.h"
 #endif

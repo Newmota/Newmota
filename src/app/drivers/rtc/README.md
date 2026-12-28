@@ -101,7 +101,7 @@ configured VDET1 threshold (normally approximately 2.75 V) during this sequence,
 since INIEN gates I2C below it. DS1307 has no historical loss-of-oscillation flag:
 a running, plausible calendar is its strongest available validity evidence.
 
-`Status 7` adds `Source` (`none`, `manual`, `ntp`, `gps`, or `rtc`) and `Valid` to `StatusTIM`.
+`Status 7` adds `Source` (`none`, `manual`, `ntp`, `gps`, `rtc`, or `matter`) and `Valid` to `StatusTIM`.
 Source identifies the latest accepted sample's origin, independent of current network
 connectivity. Berry's existing `rtc()` map adds `source`; `rtc('source')` returns the
 same string. Optional `StatusTIM.RTC` reports `Chip`, one-based `Bus` (zero if no chip

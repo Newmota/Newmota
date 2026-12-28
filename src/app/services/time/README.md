@@ -1,7 +1,9 @@
 # Shared UTC and optional NTP server
 
 The shared Time service accepts NTP, optional UBX GPS, optional RTC bootstrap, and
-manual `Time <epoch>` samples. `Time 0` releases the manual hold. Civil timezone
+manual `Time <epoch>` samples. With `USE_MATTER_CAMERA` a Matter controller can also set UTC, the
+offset and one more NTP server; see [Matter](../matter/README.md#time-and-tls-on-the-root-endpoint)
+for the precedence. `Time 0` releases the manual hold. Civil timezone
 settings affect local presentation; NTP replies always contain UTC.
 
 Network-capable applications select the NTP client by default. Configure its three

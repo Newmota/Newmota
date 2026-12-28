@@ -160,8 +160,8 @@ port of the session the request came from, and runs CASE as the initiator there.
 guess that holds for SDK controllers, which listen for TCP on their UDP port. A request that gets
 no answer within 30 seconds fails.
 
-`USE_MATTER_CAMERA` selects `USE_MATTER_TCP`, `USE_CSI_WEBCAM` and `USE_AUDIO_OPUS`, since Matter
-audio is Opus or AAC, never G.711. It adds a Camera endpoint
+`USE_MATTER_CAMERA` selects `USE_MATTER_TCP`, `USE_CSI_WEBCAM`, `USE_NTP` and `USE_AUDIO_OPUS`, since
+Matter audio is Opus or AAC, never G.711. It adds a Camera endpoint
 (0x0142) with Camera AV Stream Management (audio, video and snapshot), Camera AV Settings User
 Level Management with digital PTZ, and the WebRTC Transport Provider, and lists the WebRTC
 Transport Requestor as its client cluster.
@@ -193,6 +193,43 @@ Transport Requestor as its client cluster.
   request are ignored, and a viewer outside the LAN needs full ICE with TURN, which the driver
   does not have.
 
+### Time and TLS on the root endpoint
+
+A node with a Camera endpoint must also have Time Synchronization, as server and client, TLS
+Certificate Management and TLS Client Management on its root endpoint. They exist only in builds with
+`USE_MATTER_CAMERA` and only when a camera was found at the start. Not yet tested against a controller.
+
+Time Synchronization (time zone, NTP client and time sync client) works on the clock the rest of the
+firmware uses:
+
+- UTC: `Time <epoch>`, NTP and GPS outrank Matter, since they are at least as exact and a controller
+  cannot know about them. `SetUTCTime` sets the clock while none of them has, also over an RTC, and
+  answers `TimeNotAccepted` otherwise. A later NTP or GPS sample takes over. `StatusTIM.Source` then
+  shows `matter`. Granularity is seconds at best, and minutes for an RTC.
+- Local time: the last one set decides. A zone and DST table from a controller apply to the whole
+  device, until `Timezone`, `TimeStd` or `TimeDst` is set. While the controller's DST table is empty
+  or expired, Matter's local time is null and the device keeps its own settings. Without a controller's
+  zone, the attributes show the device's own offsets as they apply now. One zone and four DST entries
+  fit; there is no time zone database.
+- `DefaultNTP` is one more server, tried after `NtpServer1` to `3`. It may be an IPv6 address.
+- A trusted time source is asked once a minute until it answers and then hourly, while no better source
+  set the clock. The device only uses a session that node already has, because it cannot look up other
+  nodes yet.
+- The settings are written to flash by their commands only. An expired DST entry is dropped from memory
+  and filtered again after a restart.
+
+The TLS clusters store what a controller provisions: per fabric 5 root certificates, 2 client
+certificates with a P-256 key made on the device, and 5 endpoints. **Nothing uses them yet.** Their
+consumer in Matter is Push AV Stream Transport, which Newmota does not have.
+
+- All their commands need a TCP session and answer `InvalidTransportType` over UDP. The certificate
+  lists hold the certificates over TCP when all fit one message, and only their ids otherwise.
+- A certificate must be X.509, and valid now once the clock is set. No chain or signature is checked;
+  that is for the later TLS connection. A client certificate must match the key of its request.
+- A client certificate with its intermediates may have 31000 bytes, since one message has to carry it.
+- Each record is written when a command changes it and removed with its fabric, also when the fail-safe
+  undoes the fabric. No command or attribute returns a private key.
+
 ## Access control
 
 Each fabric keeps its own access control list, and CASE certificates are checked against the fabric's
@@ -213,14 +250,17 @@ Bytes from the network before authentication, and anything done per packet, are 
 - `matter_dns_sd`: the DNS-SD responder.
 - `matter_btp` and `matter_ble`: BLE commissioning, with BTP's rules covered by `make test-host`.
 - `matter_cert`: rebuilds the signed part of a certificate, checked against an X.509 encoder.
+- `matter_x509`: decodes the certificates a controller provisions, with BearSSL, and checks the names
+  of NTP servers. `make test-host` covers it, and runs the Berry clusters of the camera's root endpoint.
 - `platform/lwip/matter_udp`: IPv6 sockets and the DNS-SD multicast group.
 
 Everything above is solidified Berry in `berry/embedded/`. It never sees raw frames, and it parses
 TLV only through the bounded `matter.tlv()`. In the result, structures and lists are maps by tag,
 arrays are lists, and 8-byte integers stay little-endian `bytes` because Berry has no 64-bit integer.
 
-Fabrics, the device identity, and CASE sessions with their subscriptions are stored in
-`/.newmota/matter/`, unencrypted. A controller therefore carries on after a restart without a new
+Fabrics, the device identity, CASE sessions with their subscriptions, and what a controller provisions
+for TLS, with the private keys, are stored in `/.newmota/matter/`, unencrypted. The web file manager
+does not open that directory. A controller therefore carries on after a restart without a new
 handshake, and each resumed subscription gets a full report as soon as the network is up. Sessions keep
 a reserved range of send counters and resume above it, so a restart cannot reuse a nonce. Saving happens
 when a session or subscription changes and when that range runs short.

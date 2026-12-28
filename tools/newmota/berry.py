@@ -33,7 +33,10 @@ SOLIDIFIED_SOURCES = {
     "USE_MATTER_ENERGY": (ROOT / "src/app/services/matter/berry/embedded/matter_energy.be",),
     "USE_MATTER_SHUTTER": (ROOT / "src/app/services/matter/berry/embedded/matter_shutter.be",),
     "USE_MATTER_TCP": (ROOT / "src/app/services/matter/berry/embedded/matter_client.be",),
-    "USE_MATTER_CAMERA": (ROOT / "src/app/services/matter/berry/embedded/matter_camera.be",),
+    "USE_MATTER_CAMERA": tuple(
+        ROOT / "src/app/services/matter/berry/embedded" / f"matter_{name}.be"
+        for name in ("camera", "time", "tls", "node")
+    ),
     "USE_BERRY_DRIVERS": (
         ROOT / "src/app/services/berry/modules/newmota/embedded/driver_class.be",
     ),
@@ -71,6 +74,12 @@ SOLIDIFY_BASES = {
     "matter_energy": (ROOT / "src/app/services/matter/berry/embedded/matter_model.be",),
     "matter_shutter": (ROOT / "src/app/services/matter/berry/embedded/matter_model.be",),
     "matter_camera": (ROOT / "src/app/services/matter/berry/embedded/matter_model.be",),
+    "matter_time": (ROOT / "src/app/services/matter/berry/embedded/matter_model.be",),
+    "matter_tls": (ROOT / "src/app/services/matter/berry/embedded/matter_model.be",),
+    "matter_node": (
+        ROOT / "src/app/services/matter/berry/embedded/matter_client.be",
+        ROOT / "src/app/services/matter/berry/embedded/matter_device.be",
+    ),
 }
 
 

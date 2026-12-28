@@ -311,7 +311,7 @@ sensor, with its driver built in and its ISP tuning written into the factory fil
 name: p4-matter-cam
 inherit: esp32p4
 features:
-  USE_MATTER_CAMERA: true    # selects USE_MATTER_TCP, USE_CSI_WEBCAM and USE_AUDIO_OPUS
+  USE_MATTER_CAMERA: true    # selects USE_MATTER_TCP, USE_CSI_WEBCAM, USE_NTP and USE_AUDIO_OPUS
   USE_WIFI: true             # through the ESP-Hosted companion
 solidify:
   - berry/drivers/camera/ov5647.be

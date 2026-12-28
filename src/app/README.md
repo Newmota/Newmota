@@ -35,7 +35,7 @@ use the shared time owner; `strftime()` and `strptime()` provide bounded portabl
 conversion, and `add_cron()`/`remove_cron()`/`next_cron()` provide cooperative local-time
 recurrence. Cron callbacks share the 16-entry callback limit with timers and deferred work.
 `StatusTIM.Source` and Berry `rtc('source')` identify the latest accepted sample as
-`none`, `manual`, `ntp`, `gps`, or `rtc`. Optional default-off `USE_GPS` provides
+`none`, `manual`, `ntp`, `gps`, `rtc`, or `matter`. Optional default-off `USE_GPS` provides
 UBX receiver setup, UTC priority over NTP, and navigation diagnostics; see
 [GPS configuration and limits](drivers/gps/README.md).
 Optional default-off RTC chip features add an external

@@ -435,6 +435,7 @@ DEPENDENCY_REASONS: dict[str | tuple[str, str], str] = {
     "USE_SHUTTER": "shows the shutters to Matter",
     "USE_CSI_WEBCAM": "streams from the CSI camera",
     ("USE_MATTER_CAMERA", "USE_AUDIO_OPUS"): "Matter cameras send Opus, not G.711",
+    ("USE_MATTER_CAMERA", "USE_NTP"): "Matter cameras set their clock with an NTP client",
     "USE_MESSAGE_ROUTING": "publishes through the message router",
     ("USE_APP_MESSAGE_ROUTING", "USE_MESSAGE_ROUTING"): "the application side of the router",
     "USE_APP_MESSAGE_ROUTING": "publishes through the application's message router",

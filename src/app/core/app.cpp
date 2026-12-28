@@ -181,6 +181,9 @@
 #endif
 #if USE_MATTER
 #include "services/matter/berry/matter_module.h"
+#if USE_MATTER_CAMERA
+#include "services/matter/berry/matter_node.h"
+#endif
 #endif
 #include "services/berry/berry_service.h"
 #include "services/berry/newmota_module.h"
@@ -2189,6 +2192,9 @@ void EnterSafebootOnBootLoop() {
     matter_module_enable(matter_enabled != 0U && !boot_guard().reduced());
     matter_module_bind_network(&network);
     matter_module_bind_power(&power);
+#if USE_MATTER_CAMERA
+    matter_node_bind_time(&time_service);
+#endif
 #endif
 #if USE_MQTT
 #if USE_ENERGY_PROTECTION_POLICY

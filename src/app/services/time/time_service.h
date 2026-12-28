@@ -26,6 +26,7 @@
 
 #include <array>
 #include <cstdint>
+#include <string_view>
 
 namespace newmota {
 
@@ -43,7 +44,16 @@ struct CivilTime final {
 };
 
 /** @brief Origin of the latest accepted time sample, independent of connectivity. */
-enum class TimeSource : std::uint8_t { none, manual, ntp, rtc, gps };
+enum class TimeSource : std::uint8_t {
+    none,
+    manual,
+    ntp,
+    rtc,
+    gps,
+#if USE_MATTER_CAMERA
+    controller, /**< A Matter controller or the node it named as trusted time source. */
+#endif
+};
 /** @brief Stable source names shared by StatusTIM and Berry. */
 [[nodiscard]] const char* time_source_name(TimeSource source);
 
@@ -110,6 +120,28 @@ class TimeService final {
         return gps_active_ && static_cast<std::uint32_t>(now - gps_sample_) < 5000U;
     }
 
+#if USE_MATTER_CAMERA
+    /** @brief Accepts UTC from a Matter controller unless Time, NTP or GPS set the clock. */
+    [[nodiscard]] bool accept_controller_seconds(
+        std::uint32_t seconds, std::uint16_t millisecond, std::uint32_t now);
+    /** @brief Puts the UTC offset under a controller until release_offset().
+     * @param known False leaves the timezone settings in effect meanwhile.
+     */
+    void hold_offset(bool known, std::int32_t seconds, bool daylight);
+
+    /** @brief Returns the UTC offset to the timezone settings; every command that sets one does. */
+    void release_offset() { offset_held_ = false; }
+
+    [[nodiscard]] bool offset_held() const { return offset_held_; }
+
+    /** @brief Returns the standard offset of the timezone settings, without daylight time. */
+    [[nodiscard]] std::int16_t standard_offset_minutes() const;
+    /** @brief Names the server tried after the configured ones.
+     * @param server Text the caller keeps valid until the next call; empty for none.
+     */
+    void set_controller_server(std::string_view server);
+#endif
+
     /** @brief Binds one optional application-task observer of accepted automatic samples.
      * @param callback Receives context, accepted UTC seconds, and monotonic sample milliseconds.
      * A null callback detaches the observer.
@@ -147,6 +179,8 @@ class TimeService final {
     [[nodiscard]] std::int16_t timezone_offset(std::uint32_t utc_seconds,
         std::uint32_t daylight_start, std::uint32_t standard_start, bool* daylight = nullptr) const;
 #if USE_NTP
+    /** @brief Returns one server of the rotation, empty for an unused slot. */
+    [[nodiscard]] std::string_view server(std::uint8_t index) const;
     /** @brief Starts a correlated NTP request without waiting for DNS. */
     [[nodiscard]] platform::NetworkResult start(std::uint32_t now);
     /** @brief Validates the selected peer's reply and updates UTC. */
@@ -170,6 +204,13 @@ class TimeService final {
     bool synchronized_{};
     bool manual_time_{};
     TimeSource source_{TimeSource::none};
+#if USE_MATTER_CAMERA
+    bool offset_held_{};
+    bool offset_known_{};
+    bool held_daylight_{};
+    std::int16_t held_minutes_{};
+    std::string_view controller_server_{};
+#endif
     AutomaticSyncCallback automatic_sync_{};
     void* automatic_sync_context_{};
 };

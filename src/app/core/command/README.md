@@ -67,7 +67,7 @@ across server changes; `Time 0` releases that hold and requests synchronization.
 its five-second exchange timeout, one-minute failure retry, hourly refresh, and correlated
 reply checks.
 
-`Status 7` includes `StatusTIM.Source` (`none`, `manual`, `ntp`, `gps`, or `rtc`) and
+`Status 7` includes `StatusTIM.Source` (`none`, `manual`, `ntp`, `gps`, `rtc`, or `matter`) and
 `Valid`. Source records the origin of the latest accepted sample, independently of
 network connectivity. Optional RTC chip features add `StatusTIM.RTC` diagnostics and can
 bootstrap an invalid clock. Accepted NTP samples update the chip when needed; manual

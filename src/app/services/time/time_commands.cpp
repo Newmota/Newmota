@@ -210,9 +210,16 @@ namespace {
 }
 #endif
 
+/** @brief Ends a time zone set by a Matter controller: the last one set decides. */
+void use_own_offset([[maybe_unused]] TimeService& time) {
+#if USE_MATTER_CAMERA
+    time.release_offset();
+#endif
+}
+
 /** @brief Handles fixed-offset and Timezone 99 automatic-DST selection. */
 [[nodiscard]] CommandStatus timezone_command(
-    const CommandRequest& request, Settings& settings, CommandOutput& output) {
+    const CommandRequest& request, Settings& settings, TimeService& time, CommandOutput& output) {
     if (!request.is_query()) {
         SettingsUpdateResult result{};
         const auto payload = support::trim_ascii(request.payload);
@@ -234,6 +241,7 @@ namespace {
         if (status != CommandStatus::handled) {
             return status;
         }
+        use_own_offset(time);
     }
     return write_timezone_response(output, settings) ? CommandStatus::handled
                                                      : CommandStatus::failed;
@@ -306,7 +314,7 @@ namespace {
 
 /** @brief Handles one standard or daylight transition-rule command. */
 [[nodiscard]] CommandStatus time_rule_command(const CommandRequest& request, Settings& settings,
-    CommandOutput& output, const std::uint8_t index, const char* name) {
+    TimeService& time, CommandOutput& output, const std::uint8_t index, const char* name) {
     if (!request.is_query()) {
         TimeRule rule = settings.time_rule(index);
         const auto payload = support::trim_ascii(request.payload);
@@ -321,6 +329,7 @@ namespace {
         if (status != CommandStatus::handled) {
             return status;
         }
+        use_own_offset(time);
     }
     return write_rule(output, name, settings.time_rule(index)) ? CommandStatus::handled
                                                                : CommandStatus::failed;
@@ -351,16 +360,16 @@ CommandStatus dispatch_time(
     case Command::Time:
         return time_command(request, settings, time, output);
     case Command::Timezone:
-        return timezone_command(request, settings, output);
+        return timezone_command(request, settings, time, output);
 #if USE_NTP
     case Command::NtpServer:
         return ntp_server_command(request, settings, time, output);
 #endif
     case Command::TimeStd:
-        return time_rule_command(request, settings, output, Settings::kStandardTimeRule,
+        return time_rule_command(request, settings, time, output, Settings::kStandardTimeRule,
             command_table_name(kTimeCommands, command));
     case Command::TimeDst:
-        return time_rule_command(request, settings, output, Settings::kDaylightTimeRule,
+        return time_rule_command(request, settings, time, output, Settings::kDaylightTimeRule,
             command_table_name(kTimeCommands, command));
     case Command::count_:
         break;

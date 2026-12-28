@@ -37,6 +37,8 @@ constexpr std::uint16_t kNtpPort = 123;
 constexpr std::uint32_t kNtpTimeoutMilliseconds = 5'000;
 constexpr std::uint32_t kRetryMilliseconds = 60'000;
 constexpr std::uint32_t kRefreshMilliseconds = 60 * 60'000;
+// A Matter controller may name one more server.
+constexpr std::uint8_t kServerCount = Settings::kNtpServerCount + (USE_MATTER_CAMERA ? 1 : 0);
 constexpr std::uint32_t kNtpToUnixSeconds = 2'208'988'800U;
 constexpr std::uint32_t kNtpEraToUnixSeconds =
     std::numeric_limits<std::uint32_t>::max() - kNtpToUnixSeconds + 1U;
@@ -112,11 +114,26 @@ const char* time_source_name(const TimeSource source) {
         return "gps";
     case TimeSource::rtc:
         return "rtc";
+#if USE_MATTER_CAMERA
+    case TimeSource::controller:
+        return "matter";
+#endif
     case TimeSource::none:
         return "none";
     }
     return "none";
 }
+
+#if USE_NTP
+// Inlined, so builds without the Matter camera get no code for it.
+[[gnu::always_inline]] inline std::string_view TimeService::server(const std::uint8_t index) const {
+#if USE_MATTER_CAMERA
+    if (index == Settings::kNtpServerCount)
+        return controller_server_;
+#endif
+    return settings_.ntp_server(index);
+}
+#endif
 
 /** @brief Attempts and maintains UTC synchronization while Wi-Fi is online. */
 void TimeService::poll(const std::uint32_t now, const bool network_connected) {
@@ -167,9 +184,9 @@ void TimeService::poll(const std::uint32_t now, const bool network_connected) {
         if (!deadline_reached(now, next_attempt_))
             return;
         std::uint8_t skipped = 0;
-        while (settings_.ntp_server(server_).empty()) {
-            server_ = static_cast<std::uint8_t>((server_ + 1) % Settings::kNtpServerCount);
-            if (++skipped == Settings::kNtpServerCount)
+        while (server(server_).empty()) {
+            server_ = static_cast<std::uint8_t>((server_ + 1) % kServerCount);
+            if (++skipped == kServerCount)
                 return;
         }
         const auto result = start(now);
@@ -204,11 +221,11 @@ void TimeService::poll(const std::uint32_t now, const bool network_connected) {
             return;
         }
     }
-    const auto address = settings_.ntp_server(server_);
+    const auto address = server(server_);
     AddLog(LogLevel::info, "NTP: no valid reply from %.*s", static_cast<int>(address.size()),
         address.data());
     next_attempt_ = now + kRetryMilliseconds;
-    server_ = static_cast<std::uint8_t>((server_ + 1) % Settings::kNtpServerCount);
+    server_ = static_cast<std::uint8_t>((server_ + 1) % kServerCount);
 #else
     (void)network_connected;
 #endif
@@ -362,6 +379,45 @@ bool TimeService::accept_gps_seconds(
     return true;
 }
 
+#if USE_MATTER_CAMERA
+bool TimeService::accept_controller_seconds(
+    const std::uint32_t seconds, const std::uint16_t fraction, const std::uint32_t now) {
+    if (manual_time_ || source_ == TimeSource::ntp || source_ == TimeSource::gps ||
+        seconds < kFirstValidTime)
+        return false;
+    sync_utc_seconds_ = seconds;
+    sync_milliseconds_ = now - fraction;
+    synchronized_ = true;
+    source_ = TimeSource::controller;
+#if USE_NTP_SERVER
+    server_reference(seconds, fraction, now);
+#endif
+    if (automatic_sync_)
+        automatic_sync_(automatic_sync_context_, TimeSource::controller, seconds, now - fraction);
+    AddLog(LogLevel::info, "RTC: synchronized from Matter");
+    return true;
+}
+
+void TimeService::hold_offset(const bool known, const std::int32_t seconds, const bool daylight) {
+    constexpr std::int32_t kDayMinutes = 24 * 60;
+    offset_held_ = true;
+    offset_known_ = known;
+    held_minutes_ = static_cast<std::int16_t>(
+        std::clamp<std::int32_t>(seconds / 60, -kDayMinutes, kDayMinutes));
+    held_daylight_ = daylight;
+}
+
+std::int16_t TimeService::standard_offset_minutes() const {
+    return settings_.timezone_automatic()
+               ? settings_.time_rule(Settings::kStandardTimeRule).offset_minutes
+               : settings_.timezone_offset_minutes();
+}
+
+void TimeService::set_controller_server(const std::string_view server) {
+    controller_server_ = server;
+}
+#endif
+
 void TimeService::invalidate_gps(std::uint32_t now) {
     const bool active = gps_active_;
     gps_active_ = false;
@@ -414,6 +470,13 @@ std::int16_t TimeService::timezone_offset(const std::uint32_t utc,
     const std::uint32_t daylight_start, const std::uint32_t standard_start, bool* active) const {
     if (active)
         *active = false;
+#if USE_MATTER_CAMERA
+    if (offset_held_ && offset_known_) {
+        if (active)
+            *active = held_daylight_;
+        return held_minutes_;
+    }
+#endif
     if (!settings_.timezone_automatic()) {
         return settings_.timezone_offset_minutes();
     }
@@ -450,8 +513,7 @@ platform::NetworkResult TimeService::start(const std::uint32_t now) {
         token_[index + 4] = static_cast<std::uint8_t>(now >> (24U - 8U * index));
     }
     std::memcpy(request.data() + 40, token_.data(), token_.size());
-    return platform::udp_start(
-        settings_.ntp_server(server_), kNtpPort, request.data(), request.size());
+    return platform::udp_start(server(server_), kNtpPort, request.data(), request.size());
 }
 
 /** @brief Checks unicast server mode, stratum, version and request token. */
@@ -474,7 +536,7 @@ bool TimeService::accept(const std::uint8_t* response, const std::uint32_t now) 
     sync_milliseconds_ = now;
     synchronized_ = true;
     manual_time_ = false;
-    const auto address = settings_.ntp_server(server_);
+    const auto address = server(server_);
     source_ = TimeSource::ntp;
 #if USE_NTP_SERVER
     server_reference(unix_seconds, 0, now);
@@ -545,6 +607,9 @@ platform::NtpServerClock TimeService::ntp_server_clock(std::uint32_t now) const 
         break;
     case TimeSource::manual:
     case TimeSource::rtc:
+#if USE_MATTER_CAMERA
+    case TimeSource::controller:
+#endif
         result.quality = platform::NtpServerQuality::local;
         result.stratum = 10;
         result.maximum_age_ms = UINT32_MAX;

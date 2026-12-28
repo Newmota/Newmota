@@ -10,6 +10,7 @@
 */
 
 #include "newmota/platform/network.h"
+#include "newmota_features.h"
 
 // Some vendor lwIP port headers lack their own C++ linkage guards.
 extern "C" {
@@ -35,7 +36,11 @@ enum class Phase : std::uint8_t { idle, starting, working, succeeded, failed };
 struct Exchange final {
     std::atomic<Phase> phase{Phase::idle};
     std::atomic<bool> cancelled{false}, queued{false};
+#if USE_MATTER_CAMERA
+    std::array<char, 129> host{}; // Matter's DefaultNTP has up to 128 characters.
+#else
     std::array<char, 64> host{};
+#endif
     std::array<std::uint8_t, 48> request{}, response{};
     std::size_t request_size{}, response_size{};
     std::uint16_t port{};
@@ -78,7 +83,11 @@ void resolved(const char*, const ip_addr_t* address, void*) {
         return;
     }
     exchange.address = *address;
+#if USE_MATTER_CAMERA
+    exchange.socket = udp_new_ip_type(IP_GET_TYPE(address)); // DefaultNTP may be an IPv6 address.
+#else
     exchange.socket = udp_new();
+#endif
     if (exchange.socket == nullptr) {
         finish(Phase::failed);
         return;

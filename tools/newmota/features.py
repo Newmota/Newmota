@@ -1014,10 +1014,16 @@ OPTIONAL_FEATURES = {
     "USE_MATTER_TCP": FeatureSpec(
         ("platform/lwip/matter_tcp.cpp",), dependencies=("USE_MATTER",), platforms=("esp",)
     ),
+    # The Camera device type also makes Time Synchronization with an NTP client and the two TLS
+    # clusters mandatory on the root endpoint, so they come with it.
     "USE_MATTER_CAMERA": FeatureSpec(
-        (),
-        dependencies=("USE_MATTER_TCP", "USE_CSI_WEBCAM", "USE_AUDIO_OPUS"),
+        (
+            "app/services/matter/berry/matter_node.cpp",
+            "app/services/matter/matter_x509.cpp",
+        ),
+        dependencies=("USE_MATTER_TCP", "USE_CSI_WEBCAM", "USE_AUDIO_OPUS", "USE_NTP"),
         platforms=("esp",),
+        crypto=("X509_DECODER",),
     ),
     "USE_I2S": FeatureSpec(
         (
