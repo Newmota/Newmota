@@ -196,10 +196,11 @@ implementation and qualification work is complete:
   All support `IRHVAC`, decoded reception and direct `IRSend` replay of the inner
   `IrReceived` object.
   `IRHVAC` keeps no state between calls, so `Incremental` and `StateMode` `SendStore`
-  have no effect and a received state is not remembered. It replies `Done` instead of the
-  state, rejects invalid JSON and documents over 64 tokens, and limits temperatures that
+  have no effect and a received state is not remembered. It replies with the
+  requested state like Tasmota, but `Model` is -1 for other makers' model names and errors get
+  the general command error. It rejects invalid JSON and documents over 64 tokens, and limits temperatures that
   Tasmota cannot convert to whole degrees (below 0 or from 256) to the device range.
-  `Command` is ignored, where Tasmota's `Config` replaces the Haier clock and sleep settings.
+  `Command` is ignored and reported as `Control`, where Tasmota's `Config` replaces the Haier clock and sleep settings.
   For YR-W02, AC160 and AC176, `Celsius` off sends native Fahrenheit degrees. Tasmota switches the unit
   back to Celsius and sends 30 °C for every setting from 60 to 86 °F except 77.
   AC160 sends a light toggle only for `Light` On. Without a stored state, Tasmota toggles the

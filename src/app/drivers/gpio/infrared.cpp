@@ -98,18 +98,6 @@ bool scalar(std::string_view text, std::uint64_t& result) {
     return parsed.ec == std::errc{} && parsed.ptr == end;
 }
 
-#if USE_IR_FULL
-bool parse_hvac(std::string_view text, Transmission& out, bool& send) {
-    hvac::Command command;
-    if (!out.state.pack(text, command))
-        return false;
-    out.channel = command.channel;
-    out.frequency = 38000;
-    send = command.send;
-    return true;
-}
-#endif
-
 /** @brief Kept out of parse() so its tokens never share the stack with IRHVAC's. */
 [[gnu::noinline]] bool parse_json(std::string_view text, Transmission& out) {
     using namespace support;
@@ -210,10 +198,9 @@ bool parse_hvac(std::string_view text, Transmission& out, bool& send) {
     return false;
 }
 
-/** @brief Leaves send false for an IRHVAC that only stores its state, as Tasmota's StoreOnly. */
-bool parse(const CommandRequest& request, Transmission& out, bool hvac, bool& send) {
+bool parse(const CommandRequest& request, Transmission& out) {
     auto text = support::trim_ascii(request.payload);
-    const unsigned minimum = hvac ? 1 : request.index;
+    const unsigned minimum = request.index;
     if (text.empty() || !minimum || minimum > 20)
         return false;
     out.code = {};
@@ -223,15 +210,7 @@ bool parse(const CommandRequest& request, Transmission& out, bool hvac, bool& se
     out.period = 0;
     out.remaining = 1;
     out.channel = 1;
-    send = true;
-    if (hvac) { // Never set in SMALL.
-#if USE_IR_FULL
-        if (!parse_hvac(text, out, send))
-            return false;
-        if (!send)
-            return true;
-#endif
-    } else if (text.front() == '{') {
+    if (text.front() == '{') {
         if (!parse_json(text, out))
             return false;
     } else {
@@ -367,7 +346,7 @@ bool report_hvac(const hvac::State& state, const RawView& frame, unsigned channe
         state.name(), state.size() * 8, value);
     if (head <= 0 || static_cast<unsigned>(head) >= kCapacity)
         return false;
-    const unsigned length = state.format_hvac(event + head, kCapacity - head);
+    const unsigned length = state.climate().format(state, event + head, kCapacity - head);
     const unsigned size = head + length;
     const int tail = std::snprintf(event + size, kCapacity - size, ",\"Channel\":%u}}", channel);
     if (!length || tail <= 0 || static_cast<unsigned>(tail) >= kCapacity - size)
@@ -542,6 +521,33 @@ const char* poll(std::uint32_t now, const Settings& settings) {
 #define NEWMOTA_IR_COMMANDS(X) X(IRSend) X(IrReceiveEnable) NEWMOTA_IR_HVAC(X)
 NEWMOTA_LISTED_COMMAND_TABLE(IrCommand, kIrCommands, NEWMOTA_IR_COMMANDS);
 
+#if USE_IR_FULL
+/** @brief Kept out of send_hvac() so the text does not share the stack with a transmission. */
+[[gnu::noinline]] bool reply_hvac(const hvac::Climate& climate, CommandOutput& output) {
+    char text[384]; // The longest object has 352 characters.
+    const unsigned length = climate.format(tx->state, text, sizeof(text));
+    return length && output.write("{\"IRHVAC\":") && output.write({text, length}) &&
+           output.write("}");
+}
+
+/** @brief Replies with the requested settings like Tasmota, also when StoreOnly sends nothing. */
+CommandStatus send_hvac(std::string_view text, CommandOutput& output) {
+    hvac::Command command;
+    if (!tx->state.pack(support::trim_ascii(text), command))
+        return CommandStatus::invalid;
+    if (command.send) {
+        tx->channel = command.channel;
+        tx->frequency = 38000;
+        tx->remaining = 1;
+        if (!pins[tx->channel - 1].valid())
+            return CommandStatus::invalid;
+        if (!start())
+            return CommandStatus::failed;
+    }
+    return reply_hvac(command.climate, output) ? CommandStatus::handled : CommandStatus::failed;
+}
+#endif
+
 CommandStatus command(const CommandRequest& request, CommandOutput& output) {
     const auto cmd = find_command<IrCommand>(kIrCommands, request.name);
 #if USE_IR_FULL
@@ -554,12 +560,14 @@ CommandStatus command(const CommandRequest& request, CommandOutput& output) {
         if (tx->carrier.valid())
             return output.format("{\"%s\":\"Busy\"}", name) ? CommandStatus::handled
                                                             : CommandStatus::failed;
-        bool send{};
-        if (!parse(request, *tx, hvac, send))
+#if USE_IR_FULL
+        if (hvac)
+            return send_hvac(request.payload, output);
+#endif
+        if (!parse(request, *tx))
             return CommandStatus::invalid;
-        return (!send || start()) && output.format("{\"%s\":\"Done\"}", name)
-                   ? CommandStatus::handled
-                   : CommandStatus::failed;
+        return start() && output.format("{\"%s\":\"Done\"}", name) ? CommandStatus::handled
+                                                                   : CommandStatus::failed;
     }
     if (cmd != IrCommand::IrReceiveEnable || !event)
         return CommandStatus::unknown;

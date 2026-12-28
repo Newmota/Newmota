@@ -181,15 +181,17 @@ the last command or the state received from a remote, so `Incremental` has no ef
 | `Celsius` | `Off` reads `Temp` in °F | On |
 | `FanSpeed` | `Auto`, `Automatic`; `Min`, `Minimum`, `Lowest`; `Low`, `Lo`; `Medium`, `Med`, `Mid`; `High`, `Hi`; `Max`, `Maximum`, `Highest`; or 1–6 for Min, Low, Medium, Med-High, High and Max. `Med-High`, `Quiet` and other values select Auto | Auto |
 | `SwingV` | `Lowest`, `Min`, `Minimum`, `Bottom`, `Down`; `Low`; `Middle`, `Mid`, `Med`, `Medium`, `Centre`; `High`, `Hi`; `Highest`, `Max`, `Maximum`, `Top`, `Up`. `Auto`, `Off` and other values swing automatically | Auto |
-| `StateMode` | `StoreOnly` replies `Done` without sending | Send |
+| `StateMode` | `StoreOnly` replies without sending | Send |
 | `Channel` | A configured output from 1 to 4 | 1 |
 
 Keys and text values ignore case. The first occurrence of a key counts. Other keys,
 such as `Model`, `SwingH`, `Quiet`, `Turbo`, `Econo`, `Light`, `Filter`,
-`Clean`, `Beep`, `Sleep`, `Clock`, `iFeel` and `SensorTemp`, are ignored because
-Daikin160 has no such settings. Invalid JSON, a document of more than 64 JSON tokens
+`Clean`, `Beep`, `Sleep`, `Clock`, `iFeel` and `SensorTemp`, only appear in the reply,
+because Daikin160 has no such settings. Invalid JSON, a document of more than 64 JSON tokens
 (31 plain members), another vendor or an invalid `Channel` rejects the command.
-`{"IRHVAC":"Done"}` confirms transmission. Both commands return `Busy` while a send is active.
+After sending, the reply is Tasmota's `IRHVAC` object, as in the received report below. It
+shows the requested settings, not the values the device rounds or limits them to.
+`Command` is always `Control`, and `Clock` appears only when it was given. Both commands return `Busy` while a send is active.
 
 For `IRSend`, `Data` takes `0x` followed by 40 hex digits in byte order, quoted or
 not, with `Bits` from 153 to 160. The bytes are sent as given, without checks,

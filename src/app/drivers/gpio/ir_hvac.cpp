@@ -111,6 +111,7 @@ bool unpack(const RawView& frame, std::uint8_t* out, unsigned count, bool haier 
 
 /** Name groups as in IRac::strToOpmode(), strToFanspeed() and strToSwingV(): a control
  * character groups synonyms by Daikin value. Haier maps the groups to its own codes.
+ * Each group starts with the name Tasmota reports.
  */
 constexpr std::uint8_t kModeOff = 1;
 constexpr char kModes[] = "\1"
@@ -128,48 +129,65 @@ constexpr char kFans[] = "\3"
                          "\4"
                          "Low\0Lo\0"
                          "\5"
-                         "Med\0Medium\0Mid\0"
+                         "Medium\0Med\0Mid\0"
+                         "\12"
+                         "Med-High\0"
                          "\6"
                          "High\0Hi\0"
                          "\7"
                          "Max\0Maximum\0Highest\0";
 constexpr char kSwings[] = "\17"
-                           "Auto\0Automatic\0On\0Swing\0Upper-Middle\0"
+                           "Auto\0Automatic\0On\0Swing\0"
+                           "\17"
+                           "Upper-Middle\0"
                            "\1"
-                           "Min\0Minimum\0Lowest\0Bottom\0Down\0"
+                           "Lowest\0Min\0Minimum\0Bottom\0Down\0"
                            "\2"
                            "Low\0"
                            "\3"
-                           "Mid\0Middle\0Med\0Medium\0Centre\0"
+                           "Middle\0Mid\0Med\0Medium\0Centre\0"
                            "\4"
                            "High\0Hi\0"
                            "\5"
                            "Highest\0Max\0Maximum\0Top\0Up\0";
-/** YRW02 uses Middle (0) for Off and unrecognized horizontal positions. */
+/** YRW02 uses Middle (0) for Off and unrecognized horizontal positions. The value 8 keeps
+ * Middle and Wide apart from Off in the reply and drops out of the three bits sent.
+ */
 constexpr char kHorizontal[] = "\3"
-                               "LeftMax\0Left Max\0MaxLeft\0Max Left\0"
+                               "Left Max\0LeftMax\0MaxLeft\0Max Left\0"
                                "\4"
                                "Left\0"
                                "\5"
                                "Right\0"
                                "\6"
-                               "RightMax\0Right Max\0MaxRight\0Max Right\0"
+                               "Right Max\0RightMax\0MaxRight\0Max Right\0"
                                "\7"
-                               "Auto\0Automatic\0On\0Swing\0";
-/** Tasmota's FanSpeed 1-6: Min, Low, Medium, Medium-High (Auto on Daikin160), High, Max. */
-constexpr std::uint8_t kFanNumbers[]{3, 4, 5, 10, 6, 7};
+                               "Auto\0Automatic\0On\0Swing\0"
+                               "\10"
+                               "Middle\0Mid\0Med\0Medium\0Centre\0"
+                               "\10"
+                               "Wide\0";
+/** Tasmota's FanSpeed 1-6. Daikin160 and Haier send Med-High as Auto. */
+constexpr const char* kFanNumbers[]{"Min", "Low", "Medium", "Med-High", "High", "Max"};
 constexpr unsigned kFanAuto = 10, kSwingAuto = 15;
 
-unsigned lookup(std::string_view name, const char* table, unsigned fallback) {
+/** @brief Finds the group of @p name and its first entry. @p first is kept without a match. */
+unsigned lookup(
+    std::string_view name, const char* table, unsigned fallback, const char** first = nullptr) {
     unsigned value = fallback;
+    const char* group = table;
     for (const char* p = table; *p;) {
         if (static_cast<unsigned char>(*p) < ' ') {
             value = static_cast<unsigned char>(*p++);
+            group = p;
             continue;
         }
         const std::string_view entry{p};
-        if (support::ascii_iequals(name, entry))
+        if (support::ascii_iequals(name, entry)) {
+            if (first)
+                *first = group;
             return value;
+        }
         p += entry.size() + 1;
     }
     return fallback;
@@ -310,6 +328,29 @@ struct Reader {
     }
 };
 
+/** @brief Rounds to tenths within the range Tasmota's text field holds. */
+int tenths(float value) {
+    const float scaled = value * 10.0f;
+    return scaled >= 9999.0f    ? 9999
+           : scaled <= -9999.0f ? -9999
+                                : static_cast<int>(scaled + (scaled < 0 ? -0.5f : 0.5f));
+}
+
+struct TenthsText {
+    char text[12];
+};
+
+/** @brief Drops a zero fraction like Tasmota's %-1_f. */
+TenthsText tenths_text(int value) {
+    TenthsText result;
+    const unsigned size = value < 0 ? 0U - static_cast<unsigned>(value) : value;
+    const int length =
+        std::snprintf(result.text, sizeof(result.text), "%s%u", value < 0 ? "-" : "", size / 10);
+    if (size % 10)
+        std::snprintf(result.text + length, sizeof(result.text) - length, ".%u", size % 10);
+    return result;
+}
+
 /** @brief IRHVAC also accepts the decimal protocol number with atoi semantics. */
 Type vendor_type(std::string_view name) {
     if (const auto type = protocol(name); type != Type::none)
@@ -354,32 +395,28 @@ unsigned State::size() const {
 bool State::pack(std::string_view text, Command& command) {
     using namespace support;
 
+    // The first fields have the numbers of Climate::Flag.
     enum Field {
-        vendor,
+        vendor = Climate::celsius + 1,
         protocol,
-        power,
         mode,
         temp,
         fan,
         swing,
-        celsius,
         state_mode,
         channel,
-        filter,
         sleep,
         clock,
         horizontal,
-        quiet,
-        turbo,
         model,
-        clean,
-        light,
+        sensor,
         count
     };
 
-    static constexpr std::string_view keys[count]{"Vendor", "Protocol", "Power", "Mode", "Temp",
-        "FanSpeed", "SwingV", "Celsius", "StateMode", "Channel", "Filter", "Sleep", "Clock",
-        "SwingH", "Quiet", "Turbo", "Model", "Clean", "Light"};
+    static constexpr std::string_view keys[count]{"Quiet", "Turbo", "Econo", "Light", "Filter",
+        "Clean", "Beep", "iFeel", "Power", "Celsius", "Vendor", "Protocol", "Mode", "Temp",
+        "FanSpeed", "SwingV", "StateMode", "Channel", "Sleep", "Clock", "SwingH", "Model",
+        "SensorTemp"};
     // Room for Tasmota's whole IRHVAC state plus the request-only keys.
     constexpr std::size_t kTokens = 64;
     JsonToken tokens[kTokens]{};
@@ -410,18 +447,43 @@ bool State::pack(std::string_view text, Command& command) {
                      ascii_iequals(json.text(fields[state_mode]), "StoreOnly"));
 
     // stdAc::state_t defaults: power and mode off, 25 degrees, automatic fan, swing off.
-    const unsigned operation = fields[mode] ? lookup(read.text(fields[mode]), kModes, 0) : kModeOff;
+    auto& climate = command.climate;
+    for (unsigned f = 0; f <= Climate::celsius; ++f)
+        climate.set(f, read.boolean(fields[f], f == Climate::celsius));
+    unsigned operation = kModeOff;
+    if (fields[mode])
+        operation = lookup(read.text(fields[mode]), kModes, 0, &climate.mode);
+    else
+        climate.mode = "Off";
     // IRac::cleanState() turns the power off when the mode is Off.
-    const bool on = read.boolean(fields[power], false) && operation != kModeOff;
+    if (operation == kModeOff)
+        climate.flags &= ~(1U << Climate::power);
+    const bool on = climate.on(Climate::power);
     unsigned speed = kFanAuto;
     if (fields[fan]) {
         const auto number = read.unsigned_value(fields[fan]);
-        speed = number >= 1 && number <= 6 ? kFanNumbers[number - 1]
-                                           : lookup(read.text(fields[fan]), kFans, kFanAuto);
+        speed =
+            lookup(number >= 1 && number <= 6 ? kFanNumbers[number - 1] : read.text(fields[fan]),
+                kFans, kFanAuto, &climate.fan);
     }
-    const unsigned position = lookup(read.text(fields[swing]), kSwings, 0);
+    const unsigned position = lookup(read.text(fields[swing]), kSwings, 0, &climate.vertical);
+    const unsigned side =
+        lookup(read.text(fields[horizontal]), kHorizontal, 0, &climate.horizontal);
+    if (fields[model]) {
+        const auto name = read.text(fields[model]);
+        const int number = static_cast<std::int16_t>(read.unsigned_value(fields[model]));
+        climate.model = ascii_iequals(name, "V9014557-A")   ? 1
+                        : ascii_iequals(name, "V9014557-B") ? 2
+                        : number > 0                        ? number
+                                                            : -1;
+    }
+    climate.sleep = read.minutes(fields[sleep]);
+    climate.clock = read.minutes(fields[clock]);
+    if (fields[sensor])
+        climate.sensor = tenths(read.real(fields[sensor]));
     float degrees = fields[temp] ? read.real(fields[temp]) : 25.0f;
-    const bool fahrenheit = !read.boolean(fields[celsius], true);
+    climate.temp = tenths(degrees);
+    const bool fahrenheit = !climate.on(Climate::celsius);
     const bool native_f = fahrenheit && type != Type::haier && type != Type::daikin160;
     if (fahrenheit && !native_f)
         degrees = static_cast<float>((degrees - 32.0) * 5.0 / 9.0); // fahrenheitToCelsius()
@@ -436,13 +498,11 @@ bool State::pack(std::string_view text, Command& command) {
     if (haier) {
         static constexpr std::uint8_t fans[]{3, 3, 2, 1, 1}; // Min through Max
         const unsigned fan_bits = speed == kFanAuto ? 0 : fans[speed - 3];
-        const bool sleeping = read.minutes(fields[sleep]) >= 0;
-        const bool health = read.boolean(fields[filter], false);
+        const bool sleeping = climate.sleep >= 0;
+        const bool health = climate.on(Climate::filter);
         if (type != Type::haier) {
             const bool ac160 = type == Type::haier160;
-            const bool model_b =
-                type == Type::haier176 && (ascii_iequals(read.text(fields[model]), "V9014557-B") ||
-                                              read.unsigned_value(fields[model]) == 2);
+            const bool model_b = type == Type::haier176 && climate.model == 2;
             static constexpr std::uint8_t modes[]{0, 0, 2, 1, 4, 0, 6};
             static constexpr std::uint8_t vanes[]{0, 2, 10, 2, 1, 1};
             static constexpr std::uint8_t vanes160[]{0, 3, 8, 6, 4, 1};
@@ -450,7 +510,6 @@ bool State::pack(std::string_view text, Command& command) {
             unsigned vane = position == kSwingAuto ? 12 : (ac160 ? vanes160 : vanes)[position];
             if (!ac160 && vane == 2 && mode_bits == 4)
                 vane = 3; // Heat uses Bottom in place of Middle.
-            const unsigned side = ac160 ? 0 : lookup(read.text(fields[horizontal]), kHorizontal, 0);
             // The Fahrenheit scale skips codes 17 and 19. Its low bit lives in byte 10.
             unsigned temperature = whole - low;
             bytes[10] = 0;
@@ -461,15 +520,15 @@ bool State::pack(std::string_view text, Command& command) {
             }
             bytes[0] = model_b ? 0x59 : 0xA6;
             bytes[1] = static_cast<std::uint8_t>(temperature << 4 | vane);
-            bytes[2] = static_cast<std::uint8_t>(side << 5);
+            bytes[2] = static_cast<std::uint8_t>(ac160 ? 0 : side << 5);
             bytes[3] = health ? 2 : 0;
             bytes[4] = on ? 0x40 : 0;
             bytes[5] = static_cast<std::uint8_t>((fan_bits ? fan_bits : 5) << 5);
             bytes[6] = 0;
             if (mode_bits == 1 || mode_bits == 4)
-                bytes[6] = read.boolean(fields[turbo], false)   ? 0x40
-                           : read.boolean(fields[quiet], false) ? 0x80
-                                                                : 0;
+                bytes[6] = climate.on(Climate::turbo)   ? 0x40
+                           : climate.on(Climate::quiet) ? 0x80
+                                                        : 0;
             bytes[7] = static_cast<std::uint8_t>(mode_bits << 5);
             bytes[8] = sleeping ? 0x80 : 0;
             bytes[9] = 0;
@@ -483,12 +542,12 @@ bool State::pack(std::string_view text, Command& command) {
                 if (ac160) {
                     if (mode_bits == 4)
                         bytes[4] |= 0x80; // Auxiliary heating.
-                    if (read.boolean(fields[clean], false)) {
+                    if (climate.on(Climate::clean)) {
                         bytes[10] |= 0x10;
                         bytes[15] = 0x40;
                     }
                     // Without history only an explicit Light On requests a toggle.
-                    if (read.boolean(fields[light], false))
+                    if (climate.on(Climate::light))
                         bytes[12] = 21;
                 }
                 bytes[length - 1] = checksum(bytes + kYrw02Bytes, length - kYrw02Bytes - 1);
@@ -501,7 +560,7 @@ bool State::pack(std::string_view text, Command& command) {
         static constexpr std::uint8_t modes[]{0, 0, 2, 1, 3, 0, 4};
         static constexpr std::uint8_t vanes[]{0, 2, 2, 1, 1, 1}; // Off, Lowest through Highest
         const unsigned vane = position == kSwingAuto ? 3 : vanes[position];
-        const auto time = read.minutes(fields[clock]);
+        const int time = climate.clock;
         const unsigned minutes = time < 0 ? 0 : time > 1439 ? 1439 : time;
         bytes[0] = 0xA5;
         bytes[1] = static_cast<std::uint8_t>((whole - 16) << 4 | on);
@@ -558,40 +617,32 @@ void State::format(char (&text)[kStateText]) const {
     *p = '\0';
 }
 
-unsigned State::format_hvac(char* out, std::size_t capacity) const {
-    const char* mode;
-    const char* speed;
-    const char* swing;
-    const char* horizontal = "Off";
+Climate State::climate() const {
+    Climate out;
     unsigned temp;
-    bool on;
-    bool fahrenheit{}, quiet{}, turbo{}, health{}, sleeping{};
+    bool fahrenheit{}, sleeping{};
     static constexpr const char* haier_fans[]{"Auto", "Max", "Medium", "Min"};
-    const char* model = "-1";
-    bool light{}, clean{};
     if (type != Type::haier && type != Type::daikin160) {
         static constexpr const char* modes[]{
             "Auto", "Cool", "Dry", "Auto", "Heat", "Auto", "Fan", "Auto"};
         static constexpr const char* vertical[]{"Off", "Highest", "Middle", "Lowest"};
         static constexpr const char* sides[]{
             "Middle", "Off", "Off", "Left Max", "Left", "Right", "Right Max", "Auto"};
-        on = bytes[4] & 0x40;
-        mode = modes[bytes[7] >> 5];
+        out.set(Climate::power, bytes[4] & 0x40);
+        out.mode = modes[bytes[7] >> 5];
         const unsigned fan = bytes[5] >> 5;
-        speed = haier_fans[fan < 4 ? fan : 0];
+        out.fan = haier_fans[fan < 4 ? fan : 0];
         const unsigned vane = bytes[1] & 15;
         if (type == Type::haier160) {
             static constexpr const char* vertical160[]{
                 "Off", "Highest", "Highest", "Lowest", "High", "Auto", "Middle", "Auto", "Low"};
-            swing = vane <= 8 ? vertical160[vane] : "Auto";
-            light = (bytes[12] & 31) == 21;
-            clean = (bytes[10] & 0x10) && (bytes[15] & 0x40);
+            out.vertical = vane <= 8 ? vertical160[vane] : "Auto";
+            out.set(Climate::light, (bytes[12] & 31) == 21);
+            out.set(Climate::clean, (bytes[10] & 0x10) && (bytes[15] & 0x40));
         } else {
-            swing = vane < 4 ? vertical[vane] : vane == 10 ? "Low" : "Auto";
-            horizontal = sides[bytes[2] >> 5];
-            model = type == Type::yrw02 ? "1"
-                    : bytes[0] == 0x59  ? R"("V9014557-B")"
-                                        : R"("V9014557-A")";
+            out.vertical = vane < 4 ? vertical[vane] : vane == 10 ? "Low" : "Auto";
+            out.horizontal = sides[bytes[2] >> 5];
+            out.model = type == Type::haier176 && bytes[0] == 0x59 ? 2 : 1;
         }
         fahrenheit = bytes[10] & 0x20;
         temp = bytes[1] >> 4;
@@ -601,20 +652,20 @@ unsigned State::format_hvac(char* out, std::size_t capacity) const {
         } else {
             temp += 16;
         }
-        quiet = bytes[6] & 0x80;
-        turbo = bytes[6] & 0x40;
-        health = bytes[3] & 2;
+        out.set(Climate::quiet, bytes[6] & 0x80);
+        out.set(Climate::turbo, bytes[6] & 0x40);
+        out.set(Climate::filter, bytes[3] & 2);
         sleeping = bytes[8] & 0x80;
     } else if (type == Type::haier) {
         static constexpr const char* modes[]{
             "Auto", "Cool", "Dry", "Heat", "Fan", "Auto", "Auto", "Auto"};
         static constexpr const char* swings[]{"Off", "Highest", "Lowest", "Auto"};
-        on = (bytes[1] & 15) != 0;
+        out.set(Climate::power, (bytes[1] & 15) != 0);
         temp = (bytes[1] >> 4) + 16U;
-        mode = modes[bytes[6] >> 5];
-        speed = haier_fans[bytes[5] >> 6];
-        swing = swings[bytes[2] >> 6];
-        health = bytes[4] & 0x20;
+        out.mode = modes[bytes[6] >> 5];
+        out.fan = haier_fans[bytes[5] >> 6];
+        out.vertical = swings[bytes[2] >> 6];
+        out.set(Climate::filter, bytes[4] & 0x20);
         sleeping = bytes[7] & 0x40;
     } else {
         // Daikin's getFan() subtracts two except for Auto and Quiet. The common
@@ -623,25 +674,41 @@ unsigned State::format_hvac(char* out, std::size_t capacity) const {
             "Auto", "Auto", "Dry", "Cool", "Heat", "Auto", "Fan", "Auto"};
         static constexpr const char* fans[]{"Auto", "Auto", "Auto", "Low", "Medium", "Medium",
             "High", "Max", "Auto", "Auto", "Auto", "Min", "Auto", "Min", "Auto", "Auto"};
-        mode = modes[bytes[12] >> 4 & 7];
-        speed = fans[bytes[17] & 15];
+        out.mode = modes[bytes[12] >> 4 & 7];
+        out.fan = fans[bytes[17] & 15];
         static constexpr const char* swings[]{"Auto", "Lowest", "Low", "Middle", "High", "Highest"};
         const unsigned vane = bytes[13] >> 4;
-        swing = swings[vane <= 5 ? vane : 0];
-        on = bytes[12] & 1;
+        out.vertical = swings[vane <= 5 ? vane : 0];
+        out.set(Climate::power, bytes[12] & 1);
         temp = (bytes[16] >> 1 & 63) + 10U;
     }
+    out.set(Climate::celsius, !fahrenheit);
+    out.set(Climate::beep, type != Type::daikin160);
+    out.temp = static_cast<int>(temp) * 10;
+    out.sleep = sleeping ? 0 : -1;
+    return out;
+}
+
+unsigned Climate::format(const State& state, char* out, std::size_t capacity) const {
     // Tasmota's sendACJsonState() for a control command, unsupported features included.
+    const auto text = [this](Flag flag) { return on(flag) ? "On" : "Off"; };
+    char number[12], time[24]{};
+    std::snprintf(number, sizeof(number), "%d", model);
+    if (clock != -1)
+        std::snprintf(time, sizeof(time), ",\"Clock\":%d", clock);
+    const char* name = number;
+    if (state.type == Type::haier176 && (model == 1 || model == 2))
+        name = model == 1 ? R"("V9014557-A")" : R"("V9014557-B")";
     const int size = std::snprintf(out, capacity,
         "{\"Vendor\":\"%s\",\"Model\":%s,\"Command\":\"Control\",\"Mode\":\"%s\","
-        "\"Power\":\"%s\",\"Celsius\":\"%s\",\"Temp\":%u,\"FanSpeed\":\"%s\",\"SwingV\":\"%s\","
-        "\"SwingH\":\"%s\",\"Quiet\":\"%s\",\"Turbo\":\"%s\",\"Econo\":\"Off\","
-        "\"Light\":\"%s\",\"Filter\":\"%s\",\"Clean\":\"%s\",\"Beep\":\"%s\",\"Sleep\":%d,"
-        "\"iFeel\":\"Off\",\"SensorTemp\":null}",
-        name(), model, mode, on ? "On" : "Off", fahrenheit ? "Off" : "On", temp, speed, swing,
-        horizontal, quiet ? "On" : "Off", turbo ? "On" : "Off", light ? "On" : "Off",
-        health ? "On" : "Off", clean ? "On" : "Off", type == Type::daikin160 ? "Off" : "On",
-        sleeping ? 0 : -1);
+        "\"Power\":\"%s\",\"Celsius\":\"%s\",\"Temp\":%s,\"FanSpeed\":\"%s\",\"SwingV\":\"%s\","
+        "\"SwingH\":\"%s\",\"Quiet\":\"%s\",\"Turbo\":\"%s\",\"Econo\":\"%s\","
+        "\"Light\":\"%s\",\"Filter\":\"%s\",\"Clean\":\"%s\",\"Beep\":\"%s\",\"Sleep\":%d%s,"
+        "\"iFeel\":\"%s\",\"SensorTemp\":%s}",
+        state.name(), name, mode, text(power), text(celsius), tenths_text(temp).text, fan, vertical,
+        horizontal, text(quiet), text(turbo), text(econo), text(light), text(filter), text(clean),
+        text(beep), sleep, time, text(ifeel),
+        sensor == kNoSensor ? "null" : tenths_text(sensor).text);
     return size > 0 && static_cast<std::size_t>(size) < capacity ? static_cast<unsigned>(size) : 0;
 }
 

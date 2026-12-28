@@ -36,10 +36,39 @@ enum class Type : std::uint8_t {
 /** @brief Looks up a full-state protocol by name for IRSend. */
 Type protocol(std::string_view name);
 
+struct State;
+
+/** @brief Tasmota's IRHVAC settings, either requested or decoded from a received state. */
+struct Climate {
+    /** @brief Bits of flags. IRHVAC reads quiet through ifeel in this order. */
+    enum Flag { quiet, turbo, econo, light, filter, clean, beep, ifeel, power, celsius };
+
+    static constexpr int kNoSensor = -1000; ///< Tasmota's kNoTempValue.
+
+    const char* mode{"Auto"};
+    const char* fan{"Auto"};
+    const char* vertical{"Off"};
+    const char* horizontal{"Off"};
+    int model{-1};
+    int temp{250};         ///< In tenths of a degree.
+    int sensor{kNoSensor}; ///< In tenths of a degree.
+    int sleep{-1};
+    int clock{-1};
+    unsigned flags{};
+
+    bool on(Flag flag) const { return flags >> flag & 1; }
+
+    void set(unsigned flag, bool value) { flags |= static_cast<unsigned>(value) << flag; }
+
+    /** @brief Writes Tasmota's IRHVAC state object. @return Its length, or 0 if it does not fit. */
+    unsigned format(const State& state, char* out, std::size_t capacity) const;
+};
+
 /** @brief Fields of an IRHVAC command besides the state itself. */
 struct Command {
     std::uint32_t channel{1};
-    bool send{true}; ///< False for Tasmota's `StateMode` `StoreOnly`.
+    bool send{true};   ///< False for Tasmota's `StateMode` `StoreOnly`.
+    Climate climate{}; ///< The request as Tasmota reports it, not limited to the protocol.
 };
 
 struct State {
@@ -56,8 +85,8 @@ struct State {
     bool parse(std::string_view text, bool lsb, unsigned bits);
     /** @brief Formats a replayable state in byte order, including leading zeroes. */
     void format(char (&text)[kStateText]) const;
-    /** @brief Writes Tasmota's IRHVAC state object. @return Its length, or 0 if it does not fit. */
-    unsigned format_hvac(char* out, std::size_t capacity) const;
+    /** @brief Decodes the settings of a received state. */
+    Climate climate() const;
     /** @brief Reuses the ordinary TX buffer for one section at a time. */
     void encode(Frame& frame, bool second) const;
 };
