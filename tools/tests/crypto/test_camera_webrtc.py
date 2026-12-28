@@ -837,6 +837,17 @@ class CameraWebRtcTest(unittest.TestCase):
         viewer, keys = self.connect(self.command("answer", self.offer))
         self.check_media(viewer, keys, 103)
 
+    def test_stop_while_congested(self) -> None:
+        """The rest of a picture, here of 48 packets, does not delay a stop."""
+
+        self.connect(self.command("answer", self.offer))
+        before, after = map(int, self.command("congested").split())
+        self.assertGreaterEqual(before, 4)
+        self.assertLessEqual(after, 1)
+        self.assertEqual(self.command("start"), "1\n")
+        viewer, keys = self.connect(self.command("answer", self.offer))
+        self.check_media(viewer, keys, 103)
+
 
 if __name__ == "__main__":
     unittest.main()

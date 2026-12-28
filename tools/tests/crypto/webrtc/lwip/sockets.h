@@ -16,10 +16,13 @@
 #include <sys/time.h>
 #include <unistd.h>
 
+/** @brief sendto(), or a network without room for most packets; in camera_webrtc_test.cpp. */
+ssize_t lwip_sendto(
+    int socket, const void* data, size_t size, int flags, const sockaddr* to, socklen_t to_size);
+
 #define lwip_socket socket
 #define lwip_bind bind
 #define lwip_setsockopt setsockopt
-#define lwip_sendto sendto
 #define lwip_recvfrom recvfrom
 #define lwip_close close
 #define inet_ntoa_r(address, text, size) inet_ntop(AF_INET, &(address), text, size)

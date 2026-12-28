@@ -15,13 +15,21 @@
  * Standard input has one command per line: `answer <file>` and `accept <file>` take an SDP text,
  * `offer` makes one, `send` sends one keyframe, one predicted frame and one audio packet, `session`
  * gives the session's number and `end <number>` ends it, `stop` and `start` restart the camera.
- * Each prints its result and a line with a single dot.
+ * `congested` stops it while another thread sends a large keyframe on a slow network, and prints
+ * the packets that thread sent before and after that. Each prints its result and a line with a
+ * single dot.
  */
 #include "newmota/log.h"
 #include "newmota/platform/camera_webrtc.h"
 #include "newmota/platform/crypto_random.h"
 #include "newmota/platform/platform.h"
 
+extern "C" {
+#include "lwip/sockets.h"
+}
+
+#include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cstdarg>
 #include <cstdio>
@@ -40,8 +48,26 @@ namespace {
 constexpr std::uint8_t kSps[]{0x67, 0x42, 0x00, 0x29, 0x8d, 0x01};
 constexpr std::uint8_t kPps[]{0x68, 0xca, 0x43};
 unsigned keyframes_asked{};
-std::thread receiver;
+std::thread receiver, sender;
+std::atomic<bool> slow{};
+std::atomic<std::uint32_t> slow_packets{}; // sent while the network is slow
+std::uint32_t last_room{};
 } // namespace
+
+ssize_t lwip_sendto(const int socket, const void* const data, const size_t size, const int flags,
+    const sockaddr* const to, const socklen_t to_size) {
+    // Room for one packet each 60 ms, which is less than a packet's longest wait.
+    if (slow.load()) {
+        const auto now = newmota::platform::monotonic_milliseconds();
+        if (now - last_room < 60U) {
+            errno = ENOMEM;
+            return -1;
+        }
+        last_room = now;
+        ++slow_packets;
+    }
+    return sendto(socket, data, size, flags, to, to_size);
+}
 
 namespace newmota {
 void AddLog(LogLevel, const char* const format, ...) {
@@ -98,6 +124,8 @@ bool start_tasks(void (*const receive)()) {
 void join_tasks() {
     if (receiver.joinable())
         receiver.join();
+    if (sender.joinable()) // the BK7258 has a task that sends
+        sender.join();
 }
 } // namespace camera_webrtc::port
 } // namespace platform
@@ -136,6 +164,20 @@ void send() {
     }
     std::cout << webrtc::send_audio(kAudio, sizeof(kAudio)) << ' ' << keyframes_asked << '\n';
 }
+
+void stop_congested() {
+    slow.store(true);
+    sender = std::thread([] {
+        const auto unit = access_unit(true, 50000);
+        webrtc::send_video({unit.data(), unit.size(), true}, 90000);
+    });
+    while (slow_packets.load() < 4U)
+        newmota::platform::sleep_for_milliseconds(1);
+    const auto before = slow_packets.load();
+    webrtc::stop();
+    std::cout << before << ' ' << slow_packets.load() - before << '\n';
+    slow.store(false);
+}
 } // namespace
 
 int main() {
@@ -168,6 +210,8 @@ int main() {
             webrtc::end_session(static_cast<std::uint32_t>(std::stoul(argument)));
         else if (command == "stop")
             webrtc::stop();
+        else if (command == "congested")
+            stop_congested();
         else if (command == "start")
             std::cout << webrtc::start() << '\n';
         std::cout << std::string(text.data(), size) << ".\n" << std::flush;

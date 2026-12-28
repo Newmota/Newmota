@@ -1203,7 +1203,7 @@ std::size_t encrypt_packet(Track& track, const std::uint8_t* head, const std::si
 
 /**
  * @brief Encrypts and sends one RTP packet whose payload is @p head and @p payload.
- * @param room_ms How long to wait while lwIP has no memory for it.
+ * @param room_ms How long to wait while lwIP has no memory for it; stop() ends the wait.
  * @return false when it was not sent.
  */
 bool send_srtp(Track& track, const std::uint8_t* head, const std::size_t head_size,
@@ -1218,7 +1218,7 @@ bool send_srtp(Track& track, const std::uint8_t* head, const std::size_t head_si
     for (;;) {
         {
             const Lock lock;
-            if (state.load() != State::streaming || !track.active)
+            if (!running.load() || state.load() != State::streaming || !track.active)
                 return false;
             if (size == 0U) {
                 size =
