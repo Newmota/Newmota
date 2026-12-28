@@ -149,8 +149,17 @@ bool h264_encode(const std::uint8_t* yuv, Encoded& out) {
     return true;
 }
 
-bool h264_parameter_sets(const std::uint8_t*& sps, std::size_t& sps_size, const std::uint8_t*& pps,
+std::uint32_t h264_motion() {
+    return enc.motion;
+}
+
+} // namespace newmota::platform::camera_csi::detail
+
+namespace newmota::platform::camera_h264 {
+
+bool parameter_sets(const std::uint8_t*& sps, std::size_t& sps_size, const std::uint8_t*& pps,
     std::size_t& pps_size) {
+    const auto& enc = camera_csi::detail::enc;
     sps = enc.sps;
     sps_size = enc.sps_size;
     pps = enc.pps;
@@ -158,12 +167,8 @@ bool h264_parameter_sets(const std::uint8_t*& sps, std::size_t& sps_size, const 
     return enc.sps_size > 0U && enc.pps_size > 0U;
 }
 
-std::uint32_t h264_motion() {
-    return enc.motion;
+void request_keyframe() {
+    camera_csi::detail::idr_requested.store(true);
 }
 
-void h264_request_idr() {
-    idr_requested.store(true);
-}
-
-} // namespace newmota::platform::camera_csi::detail
+} // namespace newmota::platform::camera_h264

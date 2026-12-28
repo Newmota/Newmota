@@ -47,18 +47,52 @@ boards are not tested yet. It differs from the ESP chips:
   multiples of 8, up to 2040. The sensor clock divides 480 MHz by a whole number up to 32.
 - `WcQuality` sets the size range the hardware encoder aims at, from the next frame on: 20 to
   35 KiB for VGA at the default 12, in proportion to the pixels and inversely to the value.
+- `WcSession 2` makes the chip encode [H.264](#h264-on-the-bk7258) instead of JPEG.
 - Three frame buffers of half a byte per pixel are in PSRAM: 152 KiB each at VGA, 452 KiB at
   1280x720. The encoder's line buffer, 32 bytes per pixel of width, is in internal RAM.
 - The [stream endpoint](#stream-endpoint) answers as on ESP chips. While it is on it takes about
   11 KiB of internal RAM, and up to 15 KiB more per viewer for data on its way.
-- Home has a second card with the basic settings: stream, resolution, quality, mirror, flip and a link
-  to a snapshot. It sends the `Wc*` commands and shows what `Webcam` and `WcStream` answer. It is there
+- Home has a second card with the basic settings: stream, session, resolution, quality, mirror, flip and
+  a link to a snapshot. It sends the `Wc*` commands and shows what `Webcam` and `WcStream` answer. It is there
   while the camera runs, so the stream can be switched on again from it.
 
 `gc2145.be` has `WcResolution` 9 (480x320), 10 (VGA) and 13 (1280x720). It needs no PWDN or RESET
 pin: it resets the sensor by register and puts it into standby when the camera stops. It ignores
 `WcAWBGain`, `WcWBMode`, `WcAECDSP`, `WcAECValue`, `WcAGC`, `WcAGCGain`, `WcGainCeiling`,
 `WcWPC`, `WcDCW` and `WcBPC`.
+
+### H.264 on the BK7258
+
+Not tested on hardware yet. The chip has one path from the sensor to its two encoders, so the camera
+makes either JPEG or H.264. `WcSession` selects which, is stored and restarts the camera:
+
+| `WcSession` | Meaning |
+| --- | --- |
+| `0` | Stop the camera; not stored |
+| `1` | MJPEG and snapshots, the default |
+| `2` | H.264 |
+
+In session 2 the stream server always starts with the camera and sends the raw stream (Annex B):
+
+- `/clip.h264` starts at a keyframe and has no end. `/clip.h264?s=5` ends after 5 seconds, up to 3600.
+  Save a clip with `curl -o clip.h264 "http://<ip>:81/clip.h264?s=5"` or watch with
+  `ffplay -f h264 "http://<ip>:81/clip.h264"`. The raw stream has no time stamps, and its header always
+  names 30 frames per second, so a player may run faster than the camera.
+- Up to three viewers share it. One that cannot keep up misses frames and goes on at the next keyframe.
+- `/stream` and `/snapshot.jpg` answer `503`, and `cam.get_image()` returns `nil` or `false`.
+- Browsers do not play the raw stream, so `/` and Home have links instead of a picture. There is no
+  RTSP, WebSocket or WebRTC here.
+
+A keyframe comes every 30 frames, at the start of a clip and after a lost frame; predicted frames are
+never sent after a gap. `WcQuality` sets the bits per macroblock that the encoder aims at. Width and
+height have to be multiples of 16. Six frame buffers of a quarter byte per pixel are in PSRAM. The line
+buffer takes 64 bytes per pixel of width in one piece of internal RAM: 40 KiB at VGA, 80 KiB at 1280x720.
+Without that much free the start fails, and `Webcam` shows the reason. The camera card of Home is gone
+then; `WcSession 1` in the console brings MJPEG back.
+
+`WcStatus` shows the state, session and size, `FramesCaptured`, `FramesUnsent` (viewers went without),
+`FramesLost` (damaged or too large), and in H.264 `KeyFrames`, `FPS`, `Kbps`, `Buffers`, the last and
+largest frame `Size` and whether `SpsPps` are known.
 
 ## Start-up
 
@@ -88,6 +122,7 @@ service's bounded responses:
 | `/` | A page showing the stream; it connects again by itself, but the WebRTC page of a CSI camera must be reloaded |
 | `/snapshot.jpg`, `/cam.jpg` | The newest JPEG frame |
 | `/stream`, `/cam.mjpeg` | `multipart/x-mixed-replace` MJPEG |
+| `/clip.h264`, `/clip.h264?s=<seconds>` | BK7258 in [session 2](#h264-on-the-bk7258): raw H.264 |
 
 While the camera streams and the server runs, the web UI's Home page shows the port-81 page
 in a card, as Tasmota's main page shows the stream. The card is as wide as the picture, up to the
@@ -118,8 +153,9 @@ at every start. Changing one while streaming applies it at once.
 | `WcInit` | | Restart the camera |
 | `WcStop` | | Stop the camera and stream server, PWDN high |
 | `WcStream` | `0`/`1`, `off`/`on` | Stream server on port 81 |
+| `WcSession`, `WcStatus` | `0`…`2`, none | BK7258: [MJPEG or H.264](#h264-on-the-bk7258) and its counters |
 | `WcResolution` | `0`…`15` | Tasmota's framesize index (`10` = VGA, default; `15` = UXGA) |
-| `WcStats` | | `FPS`, `CamFail` (dropped frames), `JpegFail` (damaged frames), `Frames`, `Buffer` |
+| `WcStats` | | `FPS`, `CamFail` (dropped frames), `JpegFail` (damaged frames, in H.264 as well), `Frames`, `Buffer` |
 | `WcSetDefaults` | | Tasmota's defaults for all settings below |
 | `WcMirror`, `WcFlip` | `0`/`1` | Horizontal mirror, vertical flip |
 | `WcBrightness`, `WcContrast`, `WcSaturation`, `WcAELevel` | `-2`…`2` | |
@@ -132,7 +168,7 @@ at every start. Changing one while streaming applies it at once.
 | `WcAGCGain` | `0`…`30` | Manual gain |
 | `WcGainCeiling` | `0`…`6` | 2× … 128× |
 | `WcGammaCorrect`, `WcLensCorrect`, `WcWPC`, `WcBPC`, `WcDCW`, `WcColorbar` | `0`/`1` | DSP corrections and test pattern |
-| `WcQuality` | `4`…`63` | JPEG quality scale, lower is better; default 12 |
+| `WcQuality` | `4`…`63` | Quality scale of JPEG and H.264, lower is better; default 12 |
 
 On ESP chips, frame buffers hold a quarter byte per pixel (at least 32 KiB): 76 KiB at VGA, 480 KiB at UXGA,
 three of them plus the controller's spare in PSRAM. A frame that does not fit is counted in

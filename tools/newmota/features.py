@@ -303,6 +303,8 @@ WEB_TLS_BEARSSL_PLATFORMS = ("esp", "beken", "bouffalo")
 ESP_DSP_TARGETS = ("esp32s3", "esp32p4")
 # Cortex-M33 SDK targets whose FFT runs on CMSIS-DSP.
 CMSIS_DSP_TARGETS = ("rp2350-arm-s", "rtl8721d")
+# SDK targets whose DVP camera has a hardware H.264 encoder behind it.
+WEBCAM_H264_TARGETS = ("bk7258",)
 # CMSIS-DSP's float complex FFT with its bit reversal and constant tables.
 CMSIS_DSP_SOURCES = (
     "CommonTables/arm_common_tables.c",
@@ -2379,6 +2381,10 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
             )
     # Code shared by the DVP and CSI cameras: the Berry module, commands and settings.
     values["USE_CAMERA"] = values["USE_WEBCAM"] or values["USE_CSI_WEBCAM"]
+    # WcSession 2 of a DVP camera; derived, never selected.
+    values["USE_WEBCAM_H264"] = (
+        values["USE_WEBCAM"] and environment.sdk_target in WEBCAM_H264_TARGETS
+    )
     # One Tamp decompressor for the fonts and Berry extensions; derived, never selected.
     values["USE_TAMP"] = values["USE_DISPLAY_FONTS"] or values["USE_BERRY_EXTENSIONS"]
     # Driver classes a personal environment builds in; derived from its solidify list.

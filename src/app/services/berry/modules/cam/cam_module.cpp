@@ -24,6 +24,9 @@
 #if USE_CSI_WEBCAM
 #include "newmota/platform/camera_csi.h"
 #endif
+#if USE_WEBCAM_H264
+#include "newmota/platform/camera_h264.h"
+#endif
 #include "newmota/platform/i2c.h"
 #include "newmota/platform/platform.h"
 #include "services/berry/berry_service.h"
@@ -43,6 +46,9 @@ extern "C" {
 #include <memory>
 #include <new>
 #include <string_view>
+
+/** @brief Whether the camera has more than MJPEG, hence WcSession and WcStatus. */
+#define NEWMOTA_WC_SESSIONS (USE_CSI_WEBCAM || USE_WEBCAM_H264)
 
 namespace newmota {
 namespace {
@@ -135,10 +141,16 @@ int sensor_integer(bvm* vm, const int sensor, const char* name) {
 }
 
 /** @brief Applies one stored setting through the sensor; unsupported keys are ignored. The quality
- * goes to whoever makes the JPEG, the sensor or the chip. */
+ * goes to whoever encodes the picture, the sensor or the chip. */
 void apply_setting(bvm* vm, const int sensor, const std::size_t index, const int value) {
 #if USE_WEBCAM
     if (index == camera::kQualitySetting && camera::status().mode.yuv) {
+#if USE_WEBCAM_H264
+        if (platform::camera_h264::capturing()) {
+            platform::camera_h264::set_quality(static_cast<std::uint8_t>(value));
+            return;
+        }
+#endif
         platform::camera::set_quality(static_cast<std::uint8_t>(value));
         return;
     }
@@ -169,12 +181,12 @@ struct Window final {
     int x, y, width, height, binning, fps, format;
 };
 
-/** @brief Starts the stream server: stored WcStream, or a CSI session that needs its page. */
+/** @brief Starts the stream server: stored WcStream, or a session that sends through it. */
 void serve_if_wanted() {
     const auto& stored = camera::stored();
     bool wanted = stored.stream;
-#if USE_CSI_WEBCAM
-    wanted = wanted || stored.session != 1U; // the H.264 player and the WebRTC offer
+#if NEWMOTA_WC_SESSIONS
+    wanted = wanted || stored.session != 1U; // the H.264 player or clip and the WebRTC offer
 #endif
     if (wanted && !platform::camera::serve(true, camera::kStreamPort))
         AddLog(
@@ -363,6 +375,15 @@ void stop_camera(bvm* vm) {
     camera::power_down();
 }
 
+/** @brief The counters of the running capture. */
+platform::camera::Statistics statistics() {
+#if USE_WEBCAM_H264
+    if (const auto h264 = platform::camera_h264::info(); h264.capturing)
+        return {h264.frames, h264.skipped, h264.lost, h264.buffer_size, true};
+#endif
+    return platform::camera::statistics();
+}
+
 const char* phase_name(const camera::Phase phase) {
     switch (phase) {
     case camera::Phase::idle:
@@ -427,12 +448,15 @@ int Stop(bvm* vm) {
 /** @brief `cam.info()` returns the state and counters as a map; `mode` is the resolution. */
 int Info(bvm* vm) {
     const auto& status = camera::status();
-    const auto stats = platform::camera::statistics();
+    const auto stats = statistics();
     be_newobject(vm, "map");
     map_insert_string(vm, "state", phase_name(status.phase));
     map_insert_string(vm, "sensor", status.sensor.data());
     map_insert_int(vm, "width", status.mode.width);
     map_insert_int(vm, "height", status.mode.height);
+#if USE_WEBCAM_H264
+    map_insert_int(vm, "session", static_cast<int>(camera::stored().session));
+#endif
 #if USE_CSI_WEBCAM
     const auto csi = platform::camera_csi::info();
     map_insert_int(vm, "session", static_cast<int>(camera::stored().session));
@@ -461,7 +485,8 @@ void push_frame(bvm* vm, void* opaque) {
 }
 
 /**
- * @brief `cam.get_image()` copies the newest JPEG frame into bytes, or returns nil.
+ * @brief `cam.get_image()` copies the newest JPEG frame into bytes, or returns nil, which is
+ * always so in H.264.
  *
  * Raises value_error for a frame above the VM's bytes limit instead of returning a cut JPEG.
  * With USE_BERRY_IMAGE, `cam.get_image(img [, format])` stores the JPEG in the `img`, or
@@ -682,6 +707,10 @@ bool parse_value(std::string_view payload, const camera::Setting& setting, std::
     X(WcPan)                                                                                       \
     X(WcTilt)                                                                                      \
     X(WcPosition)
+#elif USE_WEBCAM_H264
+#define NEWMOTA_WC_CSI_COMMANDS(X)                                                                 \
+    X(WcSession)                                                                                   \
+    X(WcStatus)
 #else
 #define NEWMOTA_WC_CSI_COMMANDS(X)
 #endif
@@ -742,7 +771,7 @@ bool write_overview(bvm* vm, CommandOutput& output) {
             unsigned(status.mode.height)) ||
         !write_modes(vm, output))
         return false;
-#if USE_CSI_WEBCAM
+#if NEWMOTA_WC_SESSIONS
     if (!output.format(",\"Session\":%u", unsigned(stored.session)))
         return false;
 #endif
@@ -770,6 +799,66 @@ void apply_live(bvm* vm, const std::size_t index, const int value) {
     be_pop(vm, be_top(vm) - top);
 }
 
+#if NEWMOTA_WC_SESSIONS
+const char* session_name(const unsigned session) {
+    static constexpr const char* kNames[] = {
+        "None", "MJPEG", USE_CSI_WEBCAM ? "RTSP" : "H264", "WebRTC", "Still"};
+    return session < 5U ? kNames[session] : "Unknown";
+}
+
+/** @brief Tasmota's WcSession: 0 stops the camera, another session is stored and starts it. */
+CommandStatus handle_session(
+    bvm* vm, const CommandRequest& request, const std::string_view payload, CommandOutput& output) {
+    if (!request.is_query()) {
+        std::uint32_t value{};
+        if (!support::parse_unsigned_decimal(payload, camera::kMaximumSession, value))
+            return CommandStatus::invalid;
+        if (value == 0U) {
+            stop_camera(vm);
+        } else {
+            auto stored = camera::stored();
+            stored.session = static_cast<std::uint8_t>(value);
+            if (!camera::store(stored))
+                return CommandStatus::failed;
+            (void)start_camera(vm, stored.resolution); // a session change starts it
+        }
+    }
+    const unsigned type =
+        camera::status().phase == camera::Phase::streaming ? camera::stored().session : 0U;
+    return output.format("{\"WcSession\":{\"Type\":%u,\"Name\":\"%s\",\"Stored\":%u}}", type,
+               session_name(type), unsigned(camera::stored().session))
+               ? CommandStatus::handled
+               : CommandStatus::failed;
+}
+#endif
+
+#if USE_WEBCAM_H264
+/** @brief WcStatus with the CSI camera's keys where the DVP camera has the same value. */
+bool write_status(CommandOutput& output) {
+    const auto& status = camera::status();
+    const auto stats = statistics();
+    const bool streaming = status.phase == camera::Phase::streaming;
+    if (!output.format("{\"WcStatus\":{\"State\":\"%s\",\"Session\":\"%s\","
+                       "\"Resolution\":\"%ux%u\",\"FramesCaptured\":%u,\"FramesUnsent\":%u,"
+                       "\"FramesLost\":%u",
+            phase_name(status.phase), session_name(streaming ? camera::stored().session : 0U),
+            unsigned(status.mode.width), unsigned(status.mode.height), unsigned(stats.frames),
+            unsigned(stats.dropped), unsigned(stats.invalid)))
+        return false;
+    const auto h264 = platform::camera_h264::info();
+    if (!h264.capturing)
+        return output.write("}}");
+    const std::uint8_t* sps{};
+    const std::uint8_t* pps{};
+    std::size_t sps_size{}, pps_size{};
+    const bool sets = platform::camera_h264::parameter_sets(sps, sps_size, pps, pps_size);
+    return output.format(",\"KeyFrames\":%u,\"FPS\":%u,\"Kbps\":%u,\"Buffers\":%u,"
+                         "\"Size\":{\"Last\":%u,\"Max\":%u},\"SpsPps\":%s}}",
+        unsigned(h264.keyframes), unsigned(h264.fps), unsigned(h264.kbps), unsigned(h264.buffers),
+        unsigned(h264.last_size), unsigned(h264.max_size), sets ? "true" : "false");
+}
+#endif
+
 #if USE_CSI_WEBCAM
 /** @brief Restarts a running camera in its mode, a preset or WcWindow's window. */
 void restart_camera(bvm* vm) {
@@ -778,11 +867,6 @@ void restart_camera(bvm* vm) {
     const Window window{
         mode.offset_x, mode.offset_y, mode.width, mode.height, mode.binning, mode.fps, mode.format};
     (void)start_camera(vm, resolution, resolution == camera::kWindowResolution ? &window : nullptr);
-}
-
-const char* session_name(const unsigned session) {
-    static constexpr const char* kNames[] = {"None", "MJPEG", "RTSP", "WebRTC", "Still"};
-    return session < 5U ? kNames[session] : "Unknown";
 }
 
 /**
@@ -851,32 +935,12 @@ CommandStatus write_position(
     return written ? CommandStatus::handled : CommandStatus::failed;
 }
 
-/** @brief Tasmota's CSI-only commands: WcSession, WcStatus, WcConfig and WcWindow. */
+/** @brief Tasmota's CSI-only commands: WcStatus, WcConfig, WcWindow, pan and tilt. */
 CommandStatus handle_csi(bvm* vm, const WcCommand command, const CommandRequest& request,
     const std::string_view payload, CommandOutput& output) {
     const auto done = [&](const bool written) {
         return written ? CommandStatus::handled : CommandStatus::failed;
     };
-    if (command == WcCommand::WcSession) {
-        if (!request.is_query()) {
-            std::uint32_t value{};
-            if (!support::parse_unsigned_decimal(payload, USE_CSI_STILL ? 4U : 3U, value))
-                return CommandStatus::invalid;
-            if (value == 0U) {
-                stop_camera(vm);
-            } else {
-                auto stored = camera::stored();
-                stored.session = static_cast<std::uint8_t>(value);
-                if (!camera::store(stored))
-                    return CommandStatus::failed;
-                (void)start_camera(vm, stored.resolution); // a session change starts it
-            }
-        }
-        const unsigned type =
-            camera::status().phase == camera::Phase::streaming ? camera::stored().session : 0U;
-        return done(output.format("{\"WcSession\":{\"Type\":%u,\"Name\":\"%s\",\"Stored\":%u}}",
-            type, session_name(type), unsigned(camera::stored().session)));
-    }
     if (command == WcCommand::WcStatus) {
         const auto info = platform::camera_csi::info();
         const auto& status = camera::status();
@@ -992,6 +1056,14 @@ CommandStatus handle(bvm* vm, const CommandRequest& request, CommandOutput& outp
         stop_camera(vm);
         return done(output.write("{\"WcStop\":\"Done\"}"));
     }
+#if NEWMOTA_WC_SESSIONS
+    if (selected == WcCommand::WcSession)
+        return handle_session(vm, request, payload, output);
+#endif
+#if USE_WEBCAM_H264
+    if (selected == WcCommand::WcStatus)
+        return done(write_status(output));
+#endif
 #if USE_CSI_WEBCAM
     if (const auto csi = handle_csi(vm, selected, request, payload, output);
         csi != CommandStatus::unknown)
@@ -1043,7 +1115,7 @@ CommandStatus handle(bvm* vm, const CommandRequest& request, CommandOutput& outp
         return done(output.write("{\"WcSetDefaults\":\"Done\"}"));
     }
     if (selected == WcCommand::WcStats) {
-        const auto stats = platform::camera::statistics();
+        const auto stats = statistics();
         const auto elapsed = platform::monotonic_milliseconds() - started_ms;
         const auto fps = stats.capturing && elapsed > 0U
                              ? static_cast<unsigned>(stats.frames * 1000ULL / elapsed)

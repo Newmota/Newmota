@@ -263,7 +263,7 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
     # Camera
     "USE_WEBCAM": (
         "Camera",
-        "DVP camera with Berry sensor drivers, JPEG snapshot and MJPEG stream.",
+        "DVP camera with Berry sensor drivers, JPEG snapshot and MJPEG; H.264 on BK7258.",
     ),
     "USE_CSI_WEBCAM": (
         "Camera",

@@ -560,7 +560,7 @@ bool resume() {
         return false;
     }
     if (pipe.session == Session::h264 || pipe.session == Session::webrtc)
-        detail::h264_request_idr();
+        camera_h264::request_keyframe();
     return true;
 }
 
@@ -638,7 +638,7 @@ Info info() {
     const std::uint8_t* sps{};
     const std::uint8_t* pps{};
     std::size_t sps_size{}, pps_size{};
-    result.sps_pps = detail::h264_parameter_sets(sps, sps_size, pps, pps_size);
+    result.sps_pps = camera_h264::parameter_sets(sps, sps_size, pps, pps_size);
     result.buffers = static_cast<std::uint8_t>(pipe.frame_count);
     return result;
 }

@@ -874,12 +874,14 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)pollLights
 /*#endif*/
 /*#if USE_WEBCAM*/
 // The stream page of port 81 as a card while it streams. The server has room for a few viewers, so
-// the card goes whenever Home is not on screen; an HTTPS page may only link to the HTTP stream.
+// the card goes whenever Home is not on screen; an HTTPS page may only link to the HTTP stream. In
+// session 2 port 81 sends H.264, which browsers do not play, so the card has only the link.
 let cameraTimer=0,cameraPolling=false,cameraKey="",cameraLoaded=false;
 function cameraCard(data){
  const card=document.createElement("section"),head=document.createElement("h3"),link=document.createElement("a");
  card.className="cam";head.className="row";link.href=`http://${location.hostname}:${data.port}/`;link.target="_blank";link.rel="noopener";link.textContent="Open stream";
  head.append(`${data.sensor} · ${data.width}×${data.height}`,link);card.append(head);
+ if(data.session===2)return card;
  card.style.width=`calc(${data.width}px + 2.5rem + 2px)`; // the picture's own size, padding and border
  if(location.protocol==="http:"){cameraLoaded=false;const frame=document.createElement("iframe");frame.title="Camera";frame.style.aspectRatio=data.width+"/"+data.height;frame.src=link.href;card.append(frame)}
  return card}
@@ -901,6 +903,8 @@ function cameraControls(data){
  };
  const toggle=(label,command,on)=>{const node=document.createElement("input");node.type="checkbox";node.className="sw";add(label,node,command,()=>node.checked?1:0,(w,stream)=>{node.checked=on(w,stream)})};
  toggle("Stream","WcStream",(w,stream)=>stream==="ON");
+ const session=document.createElement("select");session.append(new Option("MJPEG",1),new Option("H.264",2));
+ add("Session",session,"WcSession",()=>session.value,w=>{session.value=w.Session});
  const mode=document.createElement("select"),quality=document.createElement("input"),level=document.createElement("span");
  add("Resolution",mode,"WcResolution",()=>mode.value,w=>{
   mode.replaceChildren(...(w.Modes||"").split(",").map(item=>{const [index,size]=item.split(" ");return new Option(size,index,false,size===w.Width+"x"+w.Height)}));
@@ -909,7 +913,7 @@ function cameraControls(data){
  quality.type="range";quality.min=4;quality.max=63;const showLevel=()=>{level.textContent=`Quality ${quality.value} (4 is best)`};quality.addEventListener("input",showLevel);
  add(level,quality,"WcQuality",()=>quality.value,w=>{quality.value=w.Quality;showLevel()});
  toggle("Mirror","WcMirror",w=>w.Mirror===1);toggle("Flip","WcFlip",w=>w.Flip===1);
- if(data.stream){const link=document.createElement("a");link.href=`http://${location.hostname}:${data.port}/snapshot.jpg`;link.target="_blank";link.rel="noopener";link.textContent="Snapshot";card.append(link)}
+ if(data.stream){const h264=data.session===2,link=document.createElement("a");link.href=`http://${location.hostname}:${data.port}/${h264?"clip.h264?s=10":"snapshot.jpg"}`;link.target="_blank";link.rel="noopener";link.textContent=h264?"Clip of 10 seconds":"Snapshot";card.append(link)}
  refresh();return card}
 async function pollCamera(){
  clearTimeout(cameraTimer);
@@ -919,7 +923,7 @@ async function pollCamera(){
  try{
   const data=await controllerApi("/api/camera");
   // A server restart drops the viewers and counts in starts.
-  const key=[data.stream,data.starts,data.width,data.height,data.sensor].join();
+  const key=[data.stream,data.starts,data.session,data.width,data.height,data.sensor].join();
   // Once loaded the stream page keeps itself going; a load that failed is tried again here.
   const frame=byId("camera-grid").querySelector("iframe");
   if(frame&&!cameraLoaded)frame.src=frame.src;

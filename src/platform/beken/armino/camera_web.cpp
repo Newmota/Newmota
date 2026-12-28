@@ -14,10 +14,15 @@
  * One task accepts clients and answers pages and snapshots. A stream request passes its session to
  * a second task, which writes each frame to every viewer. All memory exists only while the endpoint
  * is on. lwIP copies what it sends into internal RAM, up to TCP_SND_BUF per client.
+ *
+ * Every start of the camera starts the server anew, so one server serves either JPEG or H.264. In
+ * H.264 the only stream is /clip.h264; pictures answer that there is no frame.
  */
 #include "newmota/platform/camera.h"
+#include "newmota/platform/camera_h264.h"
 #include "newmota/platform/camera_web.h"
 #include "newmota/platform/web_http.h"
+#include "support/number.h"
 
 #include <array>
 #include <atomic>
@@ -46,12 +51,24 @@ constexpr timeval kSocketTimeout{5, 0};
 constexpr int kNoSocket = -1;
 constexpr char kText[] = "text/html";
 constexpr char kLastChunk[] = "0\r\n\r\n";
+constexpr char kClipPath[] = "/clip.h264";
+constexpr char kClipType[] = "video/h264";
+constexpr std::uint32_t kMaximumClipSeconds = 3600;
+
+/** @brief The page of "/" in H.264: browsers do not play the raw stream, but they save it. */
+constexpr char kClipPage[] = R"html(<!doctype html><html><head>
+<meta name=viewport content="width=device-width"><title>Camera</title></head>
+<body style="font:16px sans-serif"><p>H.264 stream for a video player:
+<a href="/clip.h264">/clip.h264</a></p><p><a href="/clip.h264?s=10" download>Save 10 seconds</a></p>
+</body></html>)html";
 
 /** @brief A client. While streaming is set it belongs to the sender, otherwise to the server. */
 struct Session final {
     std::atomic<bool> streaming{};
     int socket{kNoSocket};
-    std::uint32_t used{}; // The lowest is the least recently used.
+    std::uint32_t used{};     // The lowest is the least recently used.
+    std::uint32_t seconds{};  // Length of an H.264 clip; 0 for one without an end.
+    std::uint64_t first_us{}; // Time of its first frame, a keyframe; 0 before it.
 };
 
 struct Server final {
@@ -59,6 +76,7 @@ struct Server final {
     std::atomic<std::uint32_t> tasks{};
     int listener{kNoSocket};
     std::uint32_t uses{};
+    const bool h264{camera_h264::capturing()};
     std::array<Session, kSessions> sessions{};
     std::array<char, web_http::header_limit> request;
 };
@@ -123,19 +141,34 @@ bool send_snapshot(const int socket) {
     return sent;
 }
 
-/** @brief Answers a stream request and passes the session to the sender. */
-bool begin_stream(Session& session) {
+/**
+ * @brief Answers a stream request and passes the session to the sender.
+ * @param seconds Length of an H.264 clip, or 0.
+ */
+bool begin_stream(Session& session, const std::uint32_t seconds) {
     if (viewers() == web::kMaxStreams)
         return respond(session.socket, "503 Service Unavailable", web::kTooManyViewers);
     char head[160];
     const int length = std::snprintf(head, sizeof(head),
         "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nTransfer-Encoding: chunked\r\n"
         "Cache-Control: no-store\r\n\r\n",
-        web::kStreamType);
+        server->h264 ? kClipType : web::kStreamType);
     if (!send_all(session.socket, head, static_cast<std::size_t>(length), 0))
         return false;
+    session.seconds = seconds;
+    session.first_us = 0;
+    if (server->h264)
+        camera_h264::request_keyframe();
     session.streaming.store(true);
     return true;
+}
+
+/** @brief Reads the length of a clip from the query `s=<seconds>`; without one it has no end. */
+bool clip_seconds(const string_view query, std::uint32_t& seconds) {
+    seconds = 0;
+    return query.empty() ||
+           (query.substr(0, 2) == "s=" &&
+               support::parse_unsigned_decimal(query.substr(2), kMaximumClipSeconds, seconds));
 }
 
 /** @brief Answers one request. @return false when the connection has to be closed. */
@@ -150,10 +183,13 @@ bool answer(Session& session, const string_view headers) {
         return false;
     }
     auto path = line.substr(method_end + 1U, target_end - method_end - 1U);
-    path = path.substr(0, path.find('?'));
+    const auto mark = path.find('?');
+    const auto query = mark == string_view::npos ? string_view{} : path.substr(mark + 1U);
+    path = path.substr(0, mark);
     const bool index = path == "/";
     const bool snapshot = path == "/snapshot.jpg" || path == "/cam.jpg";
-    if (!index && !snapshot && path != "/stream" && path != "/cam.mjpeg") {
+    const bool clip = path == kClipPath;
+    if (!index && !snapshot && !clip && path != "/stream" && path != "/cam.mjpeg") {
         (void)respond(socket, "404 Not Found", "Nothing matches the given URI");
         return false;
     }
@@ -163,8 +199,15 @@ bool answer(Session& session, const string_view headers) {
         return false;
     }
     if (index)
-        return respond(socket, "200 OK", web::kIndex);
-    return snapshot ? send_snapshot(socket) : begin_stream(session);
+        return respond(socket, "200 OK", server->h264 ? kClipPage : web::kIndex);
+    if (snapshot)
+        return send_snapshot(socket);
+    if (clip != server->h264)
+        return respond(socket, "503 Service Unavailable", web::kNoFrame);
+    std::uint32_t seconds{};
+    if (clip && !clip_seconds(query, seconds))
+        return respond(socket, "400 Bad Request", "Use s=1 to s=3600");
+    return begin_stream(session, seconds);
 }
 
 /** @brief Reads and answers what a client sent. @return false when the session has to be closed. */
@@ -283,30 +326,76 @@ bool send_frame(const int socket, const Frame& frame) {
            send_all(socket, kTail, sizeof(kTail) - 1U, 0);
 }
 
+/** @brief Writes one H.264 frame as a chunk. */
+bool send_unit(const int socket, const camera_h264::Encoded& unit) {
+    char head[16];
+    const int length = std::snprintf(head, sizeof(head), "%x\r\n", unsigned(unit.size));
+    return send_all(socket, head, static_cast<std::size_t>(length), MSG_MORE) &&
+           send_all(socket, unit.data, unit.size, MSG_MORE) && send_all(socket, "\r\n", 2U, 0);
+}
+
+/** @brief Ends every stream in order, as its source has stopped. */
+void end_streams() {
+    for (auto& session : server->sessions)
+        if (session.streaming.load())
+            end_stream(session, send_all(session.socket, kLastChunk, sizeof(kLastChunk) - 1U, 0));
+}
+
+/** @brief Writes the JPEG after @p last to every viewer and moves @p last on. */
+void send_next_picture(std::uint32_t& last) {
+    Frame frame{};
+    if (!take(frame, last, web::kFrameTimeoutMs)) {
+        if (!statistics().capturing)
+            end_streams();
+        return;
+    }
+    last = frame.sequence;
+    for (auto& session : server->sessions)
+        if (session.streaming.load() && !server->stopping.load() &&
+            !send_frame(session.socket, frame))
+            end_stream(session, false);
+    give(frame);
+}
+
+/** @brief Writes the H.264 frame after @p last to every viewer, a new one from a keyframe on. */
+void send_next_unit(std::uint32_t& last) {
+    camera_h264::Frame frame{};
+    if (!camera_h264::take(frame, last, web::kFrameTimeoutMs)) {
+        if (!camera_h264::capturing())
+            end_streams();
+        return;
+    }
+    last = frame.sequence;
+    for (auto& session : server->sessions) {
+        if (!session.streaming.load() || server->stopping.load())
+            continue;
+        if (session.first_us == 0U) {
+            if (!frame.unit.key)
+                continue;
+            session.first_us = frame.time_us;
+        }
+        if (session.seconds != 0U &&
+            frame.time_us - session.first_us >= std::uint64_t{session.seconds} * 1000000U)
+            end_stream(session, send_all(session.socket, kLastChunk, sizeof(kLastChunk) - 1U, 0));
+        else if (!send_unit(session.socket, frame.unit))
+            end_stream(session, false);
+    }
+    camera_h264::give(frame);
+}
+
 /** @brief Writes each new frame to every viewer until the endpoint stops. */
 void sender_task(void*) {
     auto& sessions = server->sessions;
     std::uint32_t last{};
     while (!server->stopping.load()) {
         if (viewers() == 0U) {
+            last = 0; // The next viewer starts with the newest frame.
             rtos_delay_milliseconds(50);
-            continue;
+        } else if (server->h264) {
+            send_next_unit(last);
+        } else {
+            send_next_picture(last);
         }
-        Frame frame{};
-        if (!take(frame, last, web::kFrameTimeoutMs)) {
-            if (!statistics().capturing)
-                for (auto& session : sessions)
-                    if (session.streaming.load())
-                        end_stream(session,
-                            send_all(session.socket, kLastChunk, sizeof(kLastChunk) - 1U, 0));
-            continue;
-        }
-        last = frame.sequence;
-        for (auto& session : sessions)
-            if (session.streaming.load() && !server->stopping.load() &&
-                !send_frame(session.socket, frame))
-                end_stream(session, false);
-        give(frame);
     }
     for (auto& session : sessions)
         if (session.streaming.load())

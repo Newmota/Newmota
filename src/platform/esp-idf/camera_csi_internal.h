@@ -13,6 +13,7 @@
  */
 #pragma once
 #include "newmota/platform/camera_csi.h"
+#include "newmota/platform/camera_h264.h"
 
 #include "driver/isp.h"
 #include "driver/jpeg_types.h"
@@ -81,25 +82,17 @@ void jpeg_begin_still();
 /** @brief Encodes one captured frame into the ring. @return false when it was dropped. */
 bool jpeg_encode(const std::uint8_t* frame, std::size_t frame_size);
 
-/** @brief One encoded H.264 access unit in the encoder's output buffer. */
-struct Encoded final {
-    const std::uint8_t* data;
-    std::size_t size;
-    bool key;
-};
+using camera_h264::Encoded;
+using camera_h264::for_each_nal;
 
-/** @brief Opens the hardware encoder and captures SPS/PPS from a probe frame. */
+/** @brief Opens the hardware encoder and captures camera_h264::parameter_sets() from a probe frame.
+ */
 bool h264_open(std::uint8_t quality);
 void h264_close();
 /** @brief Encodes one YUV420 frame. */
 bool h264_encode(const std::uint8_t* yuv, Encoded& out);
-/** @brief The SPS and PPS NAL units without start codes, if captured. */
-bool h264_parameter_sets(const std::uint8_t*& sps, std::size_t& sps_size, const std::uint8_t*& pps,
-    std::size_t& pps_size);
 /** @brief Smoothed P-frame size, Tasmota's motion value. */
 std::uint32_t h264_motion();
-/** @brief Makes the next encoded frame an IDR, for a viewer that lost the picture; any task. */
-void h264_request_idr();
 
 /** @brief Starts RTSP on 554, the WebSocket on 82 and the RTP socket (camera_csi_rtsp.cpp). */
 bool h264_net_start();
@@ -127,32 +120,5 @@ void webrtc_send_video(const Encoded& frame);
  */
 bool still_convert(
     std::uint8_t* buffer, const Mode& mode, const Ccm& ccm, const std::atomic<bool>& abort);
-
-/** @brief Splits an Annex B stream into NAL units without start codes. */
-template <typename Sink> void for_each_nal(const std::uint8_t* data, std::size_t size, Sink sink) {
-    std::size_t position{};
-    while (position + 3 <= size) {
-        std::size_t start{};
-        if (data[position] == 0 && data[position + 1] == 0 && data[position + 2] == 1)
-            start = position + 3;
-        else if (position + 4 <= size && data[position] == 0 && data[position + 1] == 0 &&
-                 data[position + 2] == 0 && data[position + 3] == 1)
-            start = position + 4;
-        else {
-            ++position;
-            continue;
-        }
-        std::size_t end = size;
-        for (std::size_t i = start; i + 3 <= size; ++i)
-            if (data[i] == 0 && data[i + 1] == 0 &&
-                (data[i + 2] == 1 || (i + 4 <= size && data[i + 2] == 0 && data[i + 3] == 1))) {
-                end = i;
-                break;
-            }
-        if (end > start)
-            sink(data + start, end - start);
-        position = end;
-    }
-}
 
 } // namespace newmota::platform::camera_csi::detail

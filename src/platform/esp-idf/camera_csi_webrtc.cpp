@@ -766,7 +766,7 @@ void handle_rtcp(std::uint8_t* data, std::size_t size) {
         const std::uint8_t type = data[offset + 1];
         const std::uint8_t format = data[offset] & 0x1FU;
         if (type == 206 && (format == 1 || format == 4)) // PLI or FIR
-            h264_request_idr();
+            camera_h264::request_keyframe();
         offset += length;
     }
 }
@@ -1076,7 +1076,7 @@ void webrtc_send_video(const Encoded& frame) {
     const std::uint8_t* sps{};
     const std::uint8_t* pps{};
     std::size_t sps_size{}, pps_size{};
-    const bool sets = h264_parameter_sets(sps, sps_size, pps, pps_size);
+    const bool sets = camera_h264::parameter_sets(sps, sps_size, pps, pps_size);
     for_each_nal(frame.data, frame.size, [&](const std::uint8_t* nal, const std::size_t size) {
         if ((nal[0] & 0x1FU) == 5U && sets) { // SPS/PPS before every IDR for Chrome
             send_srtp(rtc->video, sps, sps_size, false);
@@ -1103,7 +1103,7 @@ std::size_t describe(
     const std::uint8_t* pps{};
     std::size_t sps_size{}, pps_size{};
     char sprop[800]{}, profile[7] = "42001E"; // fits both base64 sets and the key
-    if (h264_parameter_sets(sps, sps_size, pps, pps_size)) {
+    if (camera_h264::parameter_sets(sps, sps_size, pps, pps_size)) {
         char sps_text[512], pps_text[256];
         base64(sps, sps_size, sps_text, sizeof(sps_text));
         base64(pps, pps_size, pps_text, sizeof(pps_text));

@@ -41,6 +41,14 @@ inline constexpr std::uint8_t kMaximumResolution = 15; // UXGA
 #endif
 inline constexpr std::uint8_t kWindowResolution = 255; // WcWindow's custom CSI mode
 
+/** @brief The highest WcSession; a DVP camera without an H.264 encoder has no such command. */
+#if USE_WEBCAM_H264
+inline constexpr std::uint8_t kMaximumSession = 2;
+#else
+inline constexpr std::uint8_t kMaximumSession = USE_CSI_STILL ? 4 : 3;
+#endif
+inline constexpr std::uint8_t kH264Session = 2;
+
 /** @brief The settings' Tasmota command names, in kSettings order; cam_module.cpp matches them. */
 #define NEWMOTA_WC_SETTING_COMMANDS(X)                                                             \
     X(WcMirror)                                                                                    \
@@ -110,7 +118,7 @@ inline constexpr std::size_t kFlipSetting = 1;
 struct Stored final {
     std::uint8_t resolution{kDefaultResolution};
     bool stream{};
-    std::uint8_t session{1}; ///< CSI: WcSession 1 MJPEG, 2 H.264, 3 WebRTC, 4 still
+    std::uint8_t session{1}; ///< WcSession 1 MJPEG, 2 H.264; CSI: 3 WebRTC, 4 still
     std::array<std::int16_t, kSettings.size()> values{};
 };
 

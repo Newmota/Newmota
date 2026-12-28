@@ -461,7 +461,12 @@ def native_requirements(
     webcam = values.get("USE_WEBCAM", False)
     if webcam:
         sources.extend(
-            ("platform/beken/armino/camera.cpp", "platform/beken/armino/camera_web.cpp")
+            (
+                "platform/beken/armino/camera.cpp",
+                "platform/beken/armino/camera_capture.cpp",
+                "platform/beken/armino/camera_h264.cpp",
+                "platform/beken/armino/camera_web.cpp",
+            )
         )
     if values.get("USE_WEB", False):
         sources.append("platform/beken/web.cpp")
@@ -481,9 +486,12 @@ def native_requirements(
         "CONFIG_BLE",
     )
     settings |= dict.fromkeys(ble_settings, "y" if ble else "n")
-    # The camera's line buffer and the JPEG encoder.
-    webcam_settings = ("CONFIG_YUV_BUF", "CONFIG_JPEGENC_HW")
+    # The camera's line buffer, the JPEG and the H.264 encoder.
+    webcam_settings = ("CONFIG_YUV_BUF", "CONFIG_JPEGENC_HW", "CONFIG_H264")
     settings |= dict.fromkeys(webcam_settings, "y" if webcam else "n")
+    if webcam:
+        # The other levels overwrite the bit budget of WcQuality at every start of the encoder.
+        settings["CONFIG_H264_QUALITY_LEVEL"] = "0"
     return tuple(sources), (), settings
 
 

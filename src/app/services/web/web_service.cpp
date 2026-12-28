@@ -2156,6 +2156,12 @@ void WebService::handle(platform::WebExchange& exchange, const std::uint32_t now
             error(response, 507, "Camera status exceeded response limit");
             return;
         }
+#if USE_WEBCAM_H264
+        if (!output.format(",\"session\":%u", unsigned(camera::stored().session))) {
+            error(response, 507, "Camera status exceeded response limit");
+            return;
+        }
+#endif
 #if USE_CSI_WEBCAM
         // The card's direction pad moves the window with WcPosition.
         const auto at = camera::position(status.mode);

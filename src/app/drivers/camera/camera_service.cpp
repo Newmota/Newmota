@@ -21,6 +21,9 @@
 #if USE_WEBCAM
 #include "gpio_ids.h"
 #endif
+#if USE_WEBCAM_H264
+#include "newmota/platform/camera_h264.h"
+#endif
 #if USE_CSI_WEBCAM
 #include "core/storage/filesystem.h"
 #include "drivers/audio/audio_webrtc.h"
@@ -49,7 +52,7 @@ std::uint8_t sccb{};
 
 bool in_range(const Stored& value) {
     if (value.resolution > kMaximumResolution || value.session < 1U ||
-        value.session > (USE_CSI_STILL ? 4U : 3U))
+        value.session > kMaximumSession)
         return false;
     for (std::size_t i = 0; i < kSettings.size(); ++i)
         if (value.values[i] < kSettings[i].minimum || value.values[i] > kSettings[i].maximum)
@@ -231,8 +234,14 @@ bool power_up(const std::uint32_t xclk_hz) {
 
 bool start_capture(const Capture& mode) {
 #if USE_WEBCAM
-    const auto result = platform::camera::start({mode.width, mode.height,
-        mode.yuv ? platform::camera::Format::yuyv : platform::camera::Format::jpeg});
+    const platform::camera::Mode dvp{mode.width, mode.height,
+        mode.yuv ? platform::camera::Format::yuyv : platform::camera::Format::jpeg};
+#if USE_WEBCAM_H264
+    const auto result = saved.session == kH264Session ? platform::camera_h264::start(dvp)
+                                                      : platform::camera::start(dvp);
+#else
+    const auto result = platform::camera::start(dvp);
+#endif
 #else
     platform::camera_csi::Mode csi{};
     csi.width = mode.width;
