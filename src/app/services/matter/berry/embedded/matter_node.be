@@ -1,10 +1,34 @@
-# The node of a build with the Matter camera. Its Camera device type makes Time Synchronization,
-# as server and client, TLS Certificate Management and TLS Client Management mandatory on the root
-# endpoint (connectedhomeip data_model/1.6.1/device_types/Camera.xml and RootNodeDeviceType.xml).
+# The node of a build with the Matter camera. Its Camera device type makes Power Source, Time
+# Synchronization, as server and client, TLS Certificate Management and TLS Client Management
+# mandatory on the root endpoint (connectedhomeip data_model/1.6.1/device_types/Camera.xml and RootNodeDeviceType.xml).
 # Without a camera endpoint the node is a plain Matter_Device. Only with USE_MATTER_CAMERA.
 
+#@ solidify:Matter_PowerSource,weak
 #@ solidify:Matter_NodeClient,weak
 #@ solidify:Matter_CameraNode,weak
+
+# One wired source for the whole node: the board's DC supply
+class Matter_PowerSource : Matter_Cluster
+  static var CLUSTER = 0x002F
+  static var REVISION = 3
+  static var FEATURES = 0x01          # Wired
+  static var ATTRIBUTES = [0, 1, 2, 5, 0x1F]
+
+  def read(device, session, attr, w, t)
+    if attr == 0        w.uint(t, 1)  # Active
+    elif attr == 1      w.uint(t, 0)  # Order: the first source
+    elif attr == 2      w.str(t, "DC supply")
+    elif attr == 5      w.uint(t, 1)  # DC
+    elif attr == 0x1F
+      w.arr(t)
+      for e : device.endpoints    w.uint(nil, e.id)   end
+      w.close()
+    else
+      return false
+    end
+    return true
+  end
+end
 
 class Matter_NodeClient : Matter_Client
   # Reads UTCTime and Granularity from a trusted time source given as [fabric index, node id,
@@ -63,6 +87,8 @@ class Matter_CameraNode : Matter_Device
     self.client = matter.NodeClient(self)
     self.time = matter.TimeSync(root)
     self.tls = matter.TlsCertificates(root)
+    root.device_types.push([0x0011, 1])
+    root.clusters.push(matter.PowerSource(root))
     root.clusters.push(self.time)
     root.clusters.push(self.tls)
     root.clusters.push(matter.TlsClient(root, self.tls))
@@ -81,6 +107,11 @@ class Matter_CameraNode : Matter_Device
     if self.tls == nil    return    end
     self.tls.forget(index)
     self.time.forget(self, index)
+    for e : self.endpoints
+      for c : e.clusters
+        if c.id() == 0x0553   c.forget(self, index)   end
+      end
+    end
   end
 
   def remove_fabric(f)

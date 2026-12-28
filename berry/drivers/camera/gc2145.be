@@ -77,12 +77,13 @@ class GC2145
 
   static modes = "9 480x320,10 640x480,13 1280x720"  # WcResolution values
 
-  var wire, name, width, height, xclk, yuv
+  var wire, name, width, height, fps, xclk, yuv
 
   def init()
     self.name = "GC2145"
     self.xclk = 24000000
     self.yuv = true
+    self.fps = 20
     self.width = 0
     self.height = 0
   end

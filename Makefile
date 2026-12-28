@@ -178,7 +178,8 @@ build/host/tflite_micro.a: $(TFLM)/README.md
 test-crypto:
 	@mkdir -p build/host
 	@$(MAKE) --no-print-directory build/host/crypto-primitives-test build/host/web-tls-server \
-		build/host/tls-client-test build/host/tls-trust-anchors-test
+		build/host/tls-client-test build/host/tls-trust-anchors-test \
+		build/host/camera-webrtc-test
 	@build/host/crypto-primitives-test
 	@if [ -f $(HOSTAP)/src/common/sae.c ]; then \
 		$(MAKE) --no-print-directory build/host/hostap-sae-test build/host/hostap-bignum-fuzz \
@@ -252,6 +253,16 @@ build/host/tls-client-test: $(BEARSSL_OBJ) $(TLS_CLIENT_SRC) force-crypto-host
 	@mkdir -p $(dir $@)
 	@$(HOST_CXX) $(HOST_TEST_FLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer \
 		-Isrc/platform -Isrc/platform/include -Isrc/app/include -I$(BEARSSL_ROOT)/src $(TLS_CLIENT_SRC) $(BEARSSL_OBJ) -o $@
+
+# The camera's real WebRTC session on POSIX sockets; test_camera_webrtc.py views it.
+CAMERA_WEBRTC_SRC := src/platform/lwip/camera_webrtc.cpp src/app/support/crc32_portable.cpp \
+	src/app/support/number.cpp tools/tests/crypto/camera_webrtc_test.cpp
+
+build/host/camera-webrtc-test: $(BEARSSL_OBJ) $(CAMERA_WEBRTC_SRC) force-crypto-host
+	@mkdir -p $(dir $@)
+	@$(HOST_CXX) $(HOST_TEST_FLAGS) -DUSE_AUDIO_OPUS=1 -fsanitize=address,undefined \
+		-fno-omit-frame-pointer -Itools/tests/crypto/webrtc -Itools/tests/hardware $(HOST_APP_INC) \
+		-I$(BEARSSL_ROOT)/src $(CAMERA_WEBRTC_SRC) $(BEARSSL_OBJ) -o $@
 
 # The firmware's trust anchor table, which the TLS client test replaces.
 TLS_ANCHORS_SRC := src/platform/tls_trust_anchors.cpp tools/tests/crypto/tls_trust_anchors_test.cpp

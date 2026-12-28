@@ -1,5 +1,5 @@
 /*
-  audio_webrtc.cpp - Microphone audio for the CSI camera's WebRTC track in Newmota
+  audio_webrtc.cpp - Microphone audio for the camera's WebRTC track in Newmota
 
   Copyright (C) 2026 Christian Baars and Newmota contributors
 
@@ -19,7 +19,7 @@
 #include "drivers/audio/audio_webrtc.h"
 
 #include "newmota_features.h"
-#include "newmota/platform/camera_csi.h"
+#include "newmota/platform/camera_webrtc.h"
 
 #if USE_I2S
 #include "drivers/audio/audio_session.h"
@@ -111,12 +111,12 @@ void send_frame() {
     const auto size =
         opus_encode(audio.opus, audio.pcm.data(), int(kFrameSamples), packet, kOpusMaxPacket);
     if (size > 0)
-        (void)platform::camera_csi::webrtc_send_audio(packet, static_cast<std::size_t>(size));
+        (void)platform::camera_webrtc::send_audio(packet, static_cast<std::size_t>(size));
 #else
     std::uint8_t packet[kFrameSamples];
     for (std::size_t i = 0; i < kFrameSamples; ++i)
         packet[i] = alaw(audio.pcm[i]);
-    (void)platform::camera_csi::webrtc_send_audio(packet, sizeof(packet));
+    (void)platform::camera_webrtc::send_audio(packet, sizeof(packet));
 #endif
 }
 
@@ -137,11 +137,11 @@ void step(void*) {
 }
 
 bool start() {
-    if (i2s::Config wired{}; !i2s::configured_config(wired, platform::i2s::Direction::receive)) {
+    auto config = audio::command_config().input; // the I2SConfig Rx profile over the template
+    if (!platform::i2s::receives(config)) {
         AddLog(LogLevel::info, "CAM: no I2S microphone for WebRTC audio");
         return false;
     }
-    auto config = audio::command_config().input; // the I2SConfig Rx profile over the template
     config.sample_rate = kSampleRate;
     config.slot_mask = platform::i2s::kLeftSlotMask; // one microphone, mono
     config.sample_bits = platform::i2s::SampleWidth::bits16;
@@ -173,7 +173,7 @@ bool start() {
 } // namespace
 
 void poll_audio() {
-    const bool wanted = platform::camera_csi::webrtc_streaming();
+    const bool wanted = platform::camera_webrtc::streaming_audio();
     if (wanted && !audio.open && !audio.unavailable)
         audio.unavailable = !start();
     else if (!wanted) {

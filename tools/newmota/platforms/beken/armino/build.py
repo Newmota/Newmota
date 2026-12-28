@@ -466,12 +466,15 @@ def native_requirements(
                 "platform/beken/armino/camera_capture.cpp",
                 "platform/beken/armino/camera_h264.cpp",
                 "platform/beken/armino/camera_web.cpp",
+                "platform/beken/armino/camera_webrtc_port.cpp",
+                "platform/lwip/camera_webrtc.cpp",
+                "app/drivers/audio/audio_webrtc.cpp",
             )
         )
     if values.get("USE_WEB", False):
         sources.append("platform/beken/web.cpp")
-    if ble or values.get("USE_WEB", False):
-        # web_random() and BLE pairing read the same generator as TLS.
+    if ble or webcam or values.get("USE_WEB", False):
+        # web_random(), BLE pairing and WebRTC read the same generator as TLS.
         sources.append("platform/beken/armino/crypto_random.cpp")
     if values.get("USE_WEB_HTTPS", False):
         sources.append("platform/web_tls_socket.cpp")

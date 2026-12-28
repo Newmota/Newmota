@@ -9,7 +9,7 @@
   (at your option) any later version.
 */
 /** @file camera_csi_internal.h
- * @brief Seams between the pipeline, ISP, H.264 and WebRTC parts of the CSI camera.
+ * @brief Seams between the pipeline, ISP and H.264 parts of the CSI camera.
  */
 #pragma once
 #include "newmota/platform/camera_csi.h"
@@ -101,14 +101,6 @@ void h264_net_stop();
 bool h264_net_watched();
 /** @brief Sends one access unit to the WebSocket client and, after PLAY, over RTP. */
 void h264_net_send(const Encoded& frame);
-
-/** @brief Starts the DTLS/STUN socket on UDP 5005 and its handshake task. */
-bool webrtc_start();
-void webrtc_stop();
-/** @brief Reports whether media flows to a viewer whose STUN requests still arrive; any task. */
-bool webrtc_watched();
-/** @brief Sends one access unit over SRTP once DTLS is done. */
-void webrtc_send_video(const Encoded& frame);
 
 /**
  * @brief Turns one RAW8 or packed RAW10 still into RGB565 in place (camera_csi_still.cpp).

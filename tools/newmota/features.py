@@ -233,6 +233,8 @@ SDK_MISSING_FEATURES: dict[str, dict[str, str]] = {
         "USE_SDCARD": "the BDK chips have no SD card adapter",
         "USE_BLE": "the BDK chips have no BLE adapter",
         "USE_MATTER_BRIDGE": "the BDK chips have no Matter bridge",
+        "USE_MATTER_TCP": "only Matter cameras use it, and the BDK chips have none",
+        "USE_MATTER_CAMERA": "the BDK chips have no camera adapter",
         "USE_BERRY_TF_LITE": "the BDK chips have no worker task for the inference",
         "USE_BERRY_SPI": "the BDK chips have no SPI controller adapter",
     },
@@ -305,6 +307,21 @@ ESP_DSP_TARGETS = ("esp32s3", "esp32p4")
 CMSIS_DSP_TARGETS = ("rp2350-arm-s", "rtl8721d")
 # SDK targets whose DVP camera has a hardware H.264 encoder behind it.
 WEBCAM_H264_TARGETS = ("bk7258",)
+# WebRTC: STUN and SRTP authentication and the DTLS 1.2 handshake with
+# ECDHE-ECDSA-AES128-GCM-SHA256. The CSI camera's WebSocket handshake takes SHA-1 as well.
+CAMERA_WEBRTC_CRYPTO = (
+    "SHA1",
+    "SHA224_SHA256",
+    "HMAC",
+    "AES",
+    "GCM",
+    "GHASH",
+    "EC",
+    "ECDSA_SIGN",
+    "ECDSA_VERIFY",
+    "INT_I15",
+    "TLS12_PRF",
+)
 # CMSIS-DSP's float complex FFT with its bit reversal and constant tables.
 CMSIS_DSP_SOURCES = (
     "CommonTables/arm_common_tables.c",
@@ -1012,7 +1029,9 @@ OPTIONAL_FEATURES = {
     "USE_MATTER_SHUTTER": FeatureSpec((), dependencies=("USE_MATTER", "USE_SHUTTER")),
     # Large messages over TCP, and the device as a client of its controllers.
     "USE_MATTER_TCP": FeatureSpec(
-        ("platform/lwip/matter_tcp.cpp",), dependencies=("USE_MATTER",), platforms=("esp",)
+        ("platform/lwip/matter_tcp.cpp",),
+        dependencies=("USE_MATTER",),
+        platforms=("esp", "beken"),
     ),
     # The Camera device type also makes Time Synchronization with an NTP client and the two TLS
     # clusters mandatory on the root endpoint, so they come with it.
@@ -1022,7 +1041,7 @@ OPTIONAL_FEATURES = {
             "app/services/matter/matter_x509.cpp",
         ),
         dependencies=("USE_MATTER_TCP", "USE_CSI_WEBCAM", "USE_AUDIO_OPUS", "USE_NTP"),
-        platforms=("esp",),
+        platforms=("esp", "beken"),
         crypto=("X509_DECODER",),
     ),
     "USE_I2S": FeatureSpec(
@@ -1147,20 +1166,7 @@ OPTIONAL_FEATURES = {
         ),
         dependencies=("USE_BERRY", "USE_I2C"),
         platforms=("esp",),
-        # WebRTC: STUN and SRTP authentication, the DTLS 1.2 handshake with
-        # ECDHE-ECDSA-AES128-GCM-SHA256, and the WebSocket handshake.
-        crypto=(
-            "SHA1",
-            "SHA224_SHA256",
-            "HMAC",
-            "AES",
-            "GCM",
-            "GHASH",
-            "EC",
-            "ECDSA_SIGN",
-            "INT_I15",
-            "TLS12_PRF",
-        ),
+        crypto=CAMERA_WEBRTC_CRYPTO,
     ),
     # Tasmota's Berry img class: one image in a kept native buffer, JPEG decoded by JPEGDEC.
     "USE_BERRY_IMAGE": FeatureSpec(
@@ -1662,6 +1668,19 @@ OPTIONAL_FEATURES = {
     ),
 }
 FEATURE_DEPENDENCIES.update({name: spec.dependencies for name, spec in OPTIONAL_FEATURES.items()})
+# Dependencies that differ on an SDK target: its Matter camera is the DVP one with H.264.
+TARGET_DEPENDENCIES: dict[str, dict[str, tuple[str, ...]]] = {
+    target: {
+        "USE_MATTER_CAMERA": ("USE_MATTER_TCP", "USE_WEBCAM", "USE_AUDIO_OPUS", "USE_NTP"),
+    }
+    for target in WEBCAM_H264_TARGETS
+}
+
+
+def feature_dependencies(environment: Environment) -> dict[str, tuple[str, ...]]:
+    """Return what every feature needs on the environment's chip."""
+
+    return FEATURE_DEPENDENCIES | TARGET_DEPENDENCIES.get(environment.sdk_target, {})
 
 
 # Berry exposure is independent from portable C requirements. A native consumer
@@ -1793,6 +1812,12 @@ def crypto_selection(
     for name, spec in OPTIONAL_FEATURES.items():
         if values is not None and values.get(name):
             primitives.update(spec.crypto)
+    if (
+        values is not None
+        and values.get("USE_WEBCAM", False)
+        and environment.sdk_target in WEBCAM_H264_TARGETS
+    ):
+        primitives.update(CAMERA_WEBRTC_CRYPTO)
     # The ESP-IDF fork leaves the SDK's application-side image hash (bootloader_sha256_*)
     # to the application when no requirement links mbedTLS; Newmota supplies it with
     # BearSSL SHA-256 (src/platform/esp-idf/sdk_image_sha256.c).
@@ -1888,7 +1913,7 @@ def _requirements(
 ) -> tuple[tuple[str, ...], tuple[str, ...], dict[str, str]]:
     """Resolve owned sources and verified native requirements before SDK configuration."""
 
-    for feature, dependencies in FEATURE_DEPENDENCIES.items():
+    for feature, dependencies in feature_dependencies(environment).items():
         for name in dependencies:
             if values[feature] and not values[name]:
                 raise BuildError(f"{feature} requires {name}: {dependency_reason(feature, name)}")
@@ -2270,10 +2295,11 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
         values[name] = enabled
         if not enabled:
             disabled.add(name)
+    needed = feature_dependencies(environment)
     # Turning a feature off also drops what is only on by default above it.
     while True:
         changed = False
-        for name, dependencies in FEATURE_DEPENDENCIES.items():
+        for name, dependencies in needed.items():
             if (
                 name not in disabled
                 and name not in overrides
@@ -2286,7 +2312,7 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
             break
     while True:
         changed = False
-        for name, dependencies in FEATURE_DEPENDENCIES.items():
+        for name, dependencies in needed.items():
             if not values[name]:
                 continue
             for dependency in dependencies:
@@ -2294,7 +2320,7 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
                     # Name the explicit setting that turned the dependency off.
                     blocker = dependency
                     while blocker not in overrides and blocker not in missing:
-                        blocker = next(d for d in FEATURE_DEPENDENCIES[blocker] if d in disabled)
+                        blocker = next(d for d in needed[blocker] if d in disabled)
                     if blocker in missing:
                         raise BuildError(f"{name} requires {blocker}: {missing[blocker]}")
                     raise BuildError(
@@ -2387,10 +2413,12 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
             )
     # Code shared by the DVP and CSI cameras: the Berry module, commands and settings.
     values["USE_CAMERA"] = values["USE_WEBCAM"] or values["USE_CSI_WEBCAM"]
-    # WcSession 2 of a DVP camera; derived, never selected.
+    # WcSession 2 of a DVP camera, and WcSession 3 of every camera with H.264; derived, never
+    # selected.
     values["USE_WEBCAM_H264"] = (
         values["USE_WEBCAM"] and environment.sdk_target in WEBCAM_H264_TARGETS
     )
+    values["USE_CAMERA_WEBRTC"] = values["USE_CSI_WEBCAM"] or values["USE_WEBCAM_H264"]
     # One Tamp decompressor for the fonts and Berry extensions; derived, never selected.
     values["USE_TAMP"] = values["USE_DISPLAY_FONTS"] or values["USE_BERRY_EXTENSIONS"]
     # Driver classes a personal environment builds in; derived from its solidify list.
@@ -2617,7 +2645,7 @@ def resolve_features(
         "sources": sources,
         "sdk_requirements": sdk_requirements,
         "native_settings": native_settings,
-        "dependencies": FEATURE_DEPENDENCIES,
+        "dependencies": feature_dependencies(environment),
         "sensors": {
             name: {
                 **vars(spec.sensor),

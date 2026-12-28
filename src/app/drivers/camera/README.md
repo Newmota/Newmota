@@ -47,7 +47,7 @@ boards are not tested yet. It differs from the ESP chips:
   multiples of 8, up to 2040. The sensor clock divides 480 MHz by a whole number up to 32.
 - `WcQuality` sets the size range the hardware encoder aims at, from the next frame on: 20 to
   35 KiB for VGA at the default 12, in proportion to the pixels and inversely to the value.
-- `WcSession 2` makes the chip encode [H.264](#h264-on-the-bk7258) instead of JPEG.
+- `WcSession 2` and `3` make the chip encode [H.264](#h264-on-the-bk7258) instead of JPEG.
 - Three frame buffers of half a byte per pixel are in PSRAM: 152 KiB each at VGA, 452 KiB at
   1280x720. The encoder's line buffer, 32 bytes per pixel of width, is in internal RAM.
 - The [stream endpoint](#stream-endpoint) answers as on ESP chips. While it is on it takes about
@@ -71,8 +71,9 @@ makes either JPEG or H.264. `WcSession` selects which, is stored and restarts th
 | `0` | Stop the camera; not stored |
 | `1` | MJPEG and snapshots, the default |
 | `2` | H.264 |
+| `3` | H.264, for [WebRTC](#webrtc-on-the-bk7258) as well |
 
-In session 2 the stream server always starts with the camera and sends the raw stream (Annex B):
+In sessions 2 and 3 the stream server always starts with the camera and sends the raw stream (Annex B):
 
 - `/clip.h264` starts at a keyframe and has no end. `/clip.h264?s=5` ends after 5 seconds, up to 3600.
   Save a clip with `curl -o clip.h264 "http://<ip>:81/clip.h264?s=5"` or watch with
@@ -80,8 +81,8 @@ In session 2 the stream server always starts with the camera and sends the raw s
   names 30 frames per second, so a player may run faster than the camera.
 - Up to three viewers share it. One that cannot keep up misses frames and goes on at the next keyframe.
 - `/stream` and `/snapshot.jpg` answer `503`, and `cam.get_image()` returns `nil` or `false`.
-- Browsers do not play the raw stream, so `/` and Home have links instead of a picture. There is no
-  RTSP, WebSocket or WebRTC here.
+- Browsers do not play the raw stream, so in session 2 `/` and Home have links instead of a picture.
+  There is no RTSP or WebSocket here.
 
 A keyframe comes every 30 frames, at the start of a clip and after a lost frame; predicted frames are
 never sent after a gap. `WcQuality` sets the bits per macroblock that the encoder aims at. Width and
@@ -92,7 +93,39 @@ then; `WcSession 1` in the console brings MJPEG back.
 
 `WcStatus` shows the state, session and size, `FramesCaptured`, `FramesUnsent` (viewers went without),
 `FramesLost` (damaged or too large), and in H.264 `KeyFrames`, `FPS`, `Kbps`, `Buffers`, the last and
-largest frame `Size` and whether `SpsPps` are known.
+largest frame `Size`, whether `SpsPps` are known, and whether a `WebRTC` viewer takes media.
+
+### WebRTC on the BK7258
+
+Not tested on hardware yet. With `WcSession 3` the page on port 81, and the card on Home, show live
+video with sound in a browser. It is the same [WebRTC](#mipi-csi-on-the-esp32-p4) as on the ESP32-P4: one viewer on the
+LAN. `/clip.h264` works beside it.
+
+Sound comes from the microphone of `I2SConfig`. The board's analog microphone is
+`I2SConfig {"Rx":{"mode":"internal","slot_mask":1}}`. `USE_WEBCAM` alone sends no sound; `USE_I2S` adds it
+as G.711 and `USE_AUDIO_OPUS` as Opus. SRTP runs in software.
+
+While it streams, session 3 takes internal RAM besides the encoder's line buffer: 7 KiB for the
+connection, 13 KiB for the stacks of its two tasks, and with sound the 24 KiB stack of the audio task.
+
+With `USE_MATTER_CAMERA` a Matter controller can open the stream. This
+[personal build](../../../../user_config/README.md) needs the large flash layout:
+
+```yaml
+name: t5-matter-camera
+inherit: generic-t5-e1-8m-large
+features:
+  USE_WEBCAM: true
+  USE_MATTER: true
+  USE_MATTER_BLE: true
+  USE_BLE: true
+  USE_MATTER_CAMERA: true    # selects USE_MATTER_TCP, USE_WEBCAM, USE_NTP and USE_AUDIO_OPUS
+solidify:
+  - berry/drivers/camera/gc2145.be
+```
+
+Set `WcSession 3` for video; Matter snapshots need `WcSession 1`. See
+[Matter](../../services/matter/README.md#tcp-and-the-camera).
 
 ## Start-up
 
@@ -119,10 +152,11 @@ service's bounded responses:
 
 | Path | Response |
 | --- | --- |
-| `/` | A page showing the stream; it connects again by itself, but the WebRTC page of a CSI camera must be reloaded |
+| `/` | A page showing the stream; it connects again by itself, but the WebRTC page must be reloaded |
 | `/snapshot.jpg`, `/cam.jpg` | The newest JPEG frame |
 | `/stream`, `/cam.mjpeg` | `multipart/x-mixed-replace` MJPEG |
-| `/clip.h264`, `/clip.h264?s=<seconds>` | BK7258 in [session 2](#h264-on-the-bk7258): raw H.264 |
+| `/clip.h264`, `/clip.h264?s=<seconds>` | BK7258 in [sessions 2 and 3](#h264-on-the-bk7258): raw H.264 |
+| `POST /webrtc/offer` | In session 3: the SDP answer to a browser's offer |
 
 While the camera streams and the server runs, the web UI's Home page shows the port-81 page
 in a card, as Tasmota's main page shows the stream. The card is as wide as the picture, up to the
@@ -131,7 +165,9 @@ screen or the browser tab is hidden, so it does not take a viewer slot, and load
 server restarts. A page loaded over HTTPS may not embed the plain
 HTTP stream and shows only the link to it.
 
-The endpoint has no password, like Tasmota's. One sender task writes each frame to up to three
+The server has no password, and that includes the WebRTC offer, so everyone on the network can watch and,
+with a microphone, listen. Tasmota's MJPEG stream on port 81 has none either, but Tasmota takes the WebRTC
+offer on its main web server, behind the web password. One sender task writes each frame to up to three
 MJPEG viewers, as Tasmota's stream serves several clients; a slow viewer slows the others, and a
 fourth gets `503`. The MJPEG page at `/` retries a refused stream every 2 s, asks for a new one within about
 10 s when the picture stops changing, and closes its stream while its tab is hidden. The audio listener also uses port 81, so `I2SStream` listening
@@ -153,7 +189,7 @@ at every start. Changing one while streaming applies it at once.
 | `WcInit` | | Restart the camera |
 | `WcStop` | | Stop the camera and stream server, PWDN high |
 | `WcStream` | `0`/`1`, `off`/`on` | Stream server on port 81 |
-| `WcSession`, `WcStatus` | `0`…`2`, none | BK7258: [MJPEG or H.264](#h264-on-the-bk7258) and its counters |
+| `WcSession`, `WcStatus` | `0`…`3`, none | BK7258: [MJPEG or H.264](#h264-on-the-bk7258) and its counters |
 | `WcResolution` | `0`…`15` | Tasmota's framesize index (`10` = VGA, default; `15` = UXGA) |
 | `WcStats` | | `FPS`, `CamFail` (dropped frames), `JpegFail` (damaged frames, in H.264 as well), `Frames`, `Buffer` |
 | `WcSetDefaults` | | Tasmota's defaults for all settings below |
@@ -244,13 +280,22 @@ bitrate (quality × 60 kbit/s) and restarts a running camera.
 | `4` Still | With `USE_CSI_STILL`: a full-sensor JPEG still for each `/snapshot.jpg` on port 81; see [full-sensor stills](#full-sensor-stills) |
 | `0` | Stops the camera |
 
-WebRTC is LAN only: the device is an ICE-lite host candidate and a DTLS 1.2 server with a
-fixed self-signed certificate (Tasmota's), pinned by its fingerprint in the SDP answer.
+WebRTC is LAN only: the device is an ICE-lite host candidate and a DTLS 1.2 server. It makes a new P-256
+key and a self-signed certificate at each camera start, and its SDP answer carries the fingerprint. The
+viewer must show the ECDSA P-256 certificate whose SHA-256 fingerprint is in its own SDP, as browsers do
+by default. Only addresses that passed a STUN check with the password of the session take part.
+The answer follows the offer: it takes one video and one audio section and rejects the others, and an
+offer without an audio section gets no sound. The code is
+shared by the ESP32-P4 and the BK7258, and `make test-crypto` runs it against OpenSSL.
+Media goes to one viewer: a new one replaces the one before, and media ends 30 seconds after the
+viewer's last connectivity check. When the network
+has no room for a packet within 100 ms, the rest of that picture is dropped.
 Each track sends an RTCP sender report every 5 seconds, and a picture loss or full intra
 request from the viewer makes the next frame an IDR.
 With `USE_I2S` the configured I2S microphone is sent at 8 kHz, as Opus with
 `USE_AUDIO_OPUS`, otherwise as G.711 A-law; the audio driver must not be using the input
-at the same time. Without `USE_I2S` the answer offers an audio track that stays silent.
+at the same time. The microphone needs its pins in the template, except the BK7258's own converters.
+Without `USE_I2S` the answer offers an audio track that stays silent.
 The offer is posted to `POST /webrtc/offer` on port 81, because SDP offers exceed the
 main web service's request size. With `USE_MATTER_CAMERA`, a Matter controller can send the
 offer instead; see [Matter](../../services/matter/README.md#tcp-and-the-camera).

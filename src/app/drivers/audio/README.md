@@ -160,8 +160,8 @@ writes the defaults when neither slot is valid; a save writes the slot not holdi
 record, so an unusable newer slot falls back to the older one. The file holds wire fields and gains, never pins; pins
 always come from the hardware template, and `reset` returns to template-derived defaults
 and unity gains. The profiles are the starting point for command sessions, Berry
-`audio.Session` maps, the level meter and spectrum analyzer, and the WebRTC camera
-microphone, so board settings made here apply everywhere. The
+`audio.Session` maps, the level meter and spectrum analyzer, and the microphone of a
+WebRTC camera, so board settings made here apply everywhere. The
 query's `Saved` flags show which directions were set explicitly. Changes require the
 command operation to have stopped. Routes and controllers are still resolved when a
 session opens. `msb_right`

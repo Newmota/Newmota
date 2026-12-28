@@ -903,7 +903,7 @@ function cameraControls(data){
  };
  const toggle=(label,command,on)=>{const node=document.createElement("input");node.type="checkbox";node.className="sw";add(label,node,command,()=>node.checked?1:0,(w,stream)=>{node.checked=on(w,stream)})};
  toggle("Stream","WcStream",(w,stream)=>stream==="ON");
- const session=document.createElement("select");session.append(new Option("MJPEG",1),new Option("H.264",2));
+ const session=document.createElement("select");session.append(new Option("MJPEG",1),new Option("H.264",2),new Option("WebRTC",3));
  add("Session",session,"WcSession",()=>session.value,w=>{session.value=w.Session});
  const mode=document.createElement("select"),quality=document.createElement("input"),level=document.createElement("span");
  add("Resolution",mode,"WcResolution",()=>mode.value,w=>{
@@ -913,7 +913,7 @@ function cameraControls(data){
  quality.type="range";quality.min=4;quality.max=63;const showLevel=()=>{level.textContent=`Quality ${quality.value} (4 is best)`};quality.addEventListener("input",showLevel);
  add(level,quality,"WcQuality",()=>quality.value,w=>{quality.value=w.Quality;showLevel()});
  toggle("Mirror","WcMirror",w=>w.Mirror===1);toggle("Flip","WcFlip",w=>w.Flip===1);
- if(data.stream){const h264=data.session===2,link=document.createElement("a");link.href=`http://${location.hostname}:${data.port}/${h264?"clip.h264?s=10":"snapshot.jpg"}`;link.target="_blank";link.rel="noopener";link.textContent=h264?"Clip of 10 seconds":"Snapshot";card.append(link)}
+ if(data.stream){const h264=data.session>1,link=document.createElement("a");link.href=`http://${location.hostname}:${data.port}/${h264?"clip.h264?s=10":"snapshot.jpg"}`;link.target="_blank";link.rel="noopener";link.textContent=h264?"Clip of 10 seconds":"Snapshot";card.append(link)}
  refresh();return card}
 async function pollCamera(){
  clearTimeout(cameraTimer);

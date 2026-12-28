@@ -38,30 +38,36 @@ bool parameter_sets(const std::uint8_t*& sps, std::size_t& sps_size, const std::
 /** @brief Makes the next encoded frame an IDR, for a viewer that lost the picture; any task. */
 void request_keyframe();
 
+/**
+ * @brief Finds the next 00 00 01 at or after @p from. @return Its position, or @p size.
+ *
+ * It looks at every third byte while no start code can be near, since the frames can lie in PSRAM
+ * without a cache.
+ */
+inline std::size_t find_start_code(
+    const std::uint8_t* const data, const std::size_t from, const std::size_t size) {
+    for (std::size_t i = from + 2; i < size;) {
+        if (data[i] > 1)
+            i += 3;
+        else if (data[i] == 0)
+            ++i;
+        else if (data[i - 1] == 0 && data[i - 2] == 0)
+            return i - 2;
+        else
+            i += 3;
+    }
+    return size;
+}
+
 /** @brief Splits an Annex B stream into NAL units without start codes. */
 template <typename Sink> void for_each_nal(const std::uint8_t* data, std::size_t size, Sink sink) {
-    std::size_t position{};
-    while (position + 3 <= size) {
-        std::size_t start{};
-        if (data[position] == 0 && data[position + 1] == 0 && data[position + 2] == 1)
-            start = position + 3;
-        else if (position + 4 <= size && data[position] == 0 && data[position + 1] == 0 &&
-                 data[position + 2] == 0 && data[position + 3] == 1)
-            start = position + 4;
-        else {
-            ++position;
-            continue;
-        }
-        std::size_t end = size;
-        for (std::size_t i = start; i + 3 <= size; ++i)
-            if (data[i] == 0 && data[i + 1] == 0 &&
-                (data[i + 2] == 1 || (i + 4 <= size && data[i + 2] == 0 && data[i + 3] == 1))) {
-                end = i;
-                break;
-            }
+    for (auto code = find_start_code(data, 0, size); code < size;) {
+        const auto start = code + 3;
+        code = find_start_code(data, start, size);
+        // The zero before a start code of four bytes belongs to it.
+        const auto end = code < size && code > start && data[code - 1] == 0 ? code - 1 : code;
         if (end > start)
             sink(data + start, end - start);
-        position = end;
     }
 }
 

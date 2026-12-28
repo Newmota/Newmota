@@ -24,9 +24,12 @@
 #if USE_WEBCAM_H264
 #include "newmota/platform/camera_h264.h"
 #endif
+#if USE_CAMERA_WEBRTC
+#include "drivers/audio/audio_webrtc.h"
+#include "newmota/platform/camera_webrtc.h"
+#endif
 #if USE_CSI_WEBCAM
 #include "core/storage/filesystem.h"
-#include "drivers/audio/audio_webrtc.h"
 #include "newmota/platform/camera_csi.h"
 
 #include <memory>
@@ -237,8 +240,8 @@ bool start_capture(const Capture& mode) {
     const platform::camera::Mode dvp{mode.width, mode.height,
         mode.yuv ? platform::camera::Format::yuyv : platform::camera::Format::jpeg};
 #if USE_WEBCAM_H264
-    const auto result = saved.session == kH264Session ? platform::camera_h264::start(dvp)
-                                                      : platform::camera::start(dvp);
+    const auto result = saved.session == kMjpegSession ? platform::camera::start(dvp)
+                                                       : platform::camera_h264::start(dvp);
 #else
     const auto result = platform::camera::start(dvp);
 #endif
@@ -262,15 +265,24 @@ bool start_capture(const Capture& mode) {
         fail(result_text(result));
         return false;
     }
+#if USE_WEBCAM_H264
+    if (saved.session == kWebRtcSession && !platform::camera_webrtc::start()) {
+        fail("no memory or socket for WebRTC");
+        return false;
+    }
+#endif
     state.phase = Phase::streaming;
     return true;
 }
 
 void power_down() {
-#if USE_CSI_WEBCAM
+#if USE_CAMERA_WEBRTC
     stop_audio(); // the audio worker sends on the WebRTC socket
 #endif
     (void)platform::camera::serve(false, kStreamPort);
+#if USE_WEBCAM_H264
+    platform::camera_webrtc::stop(); // its sender holds frames of the camera
+#endif
 #if USE_WEBCAM
     platform::camera::stop();
     if (pwdn.valid())
@@ -303,20 +315,25 @@ bool watched() {
     if (platform::camera_csi::watched())
         return true;
 #endif
+#if USE_CAMERA_WEBRTC
+    if (platform::camera_webrtc::streaming())
+        return true;
+#endif
     return platform::camera::watched();
 }
 
 void poll(const std::uint32_t now) {
 #if USE_CSI_WEBCAM
-    if (state.phase != Phase::streaming)
-        return;
-    if (now - last_awb >= kAwbPeriodMs) {
+    if (state.phase == Phase::streaming && now - last_awb >= kAwbPeriodMs) {
         last_awb = now;
         platform::camera_csi::poll_awb();
     }
-    poll_audio();
 #else
     (void)now;
+#endif
+#if USE_CAMERA_WEBRTC
+    if (state.phase == Phase::streaming)
+        poll_audio();
 #endif
 }
 

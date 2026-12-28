@@ -77,6 +77,7 @@ SOLIDIFY_BASES = {
     "matter_time": (ROOT / "src/app/services/matter/berry/embedded/matter_model.be",),
     "matter_tls": (ROOT / "src/app/services/matter/berry/embedded/matter_model.be",),
     "matter_node": (
+        ROOT / "src/app/services/matter/berry/embedded/matter_model.be",
         ROOT / "src/app/services/matter/berry/embedded/matter_client.be",
         ROOT / "src/app/services/matter/berry/embedded/matter_device.be",
     ),

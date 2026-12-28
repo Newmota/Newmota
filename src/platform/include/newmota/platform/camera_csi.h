@@ -132,48 +132,8 @@ void poll_awb();
 /** @brief Reports whether the session needs a network that this firmware does not have. */
 [[nodiscard]] bool network_available();
 
-/**
- * @brief Answers a WebRTC SDP offer from the port-81 endpoint or a Matter controller.
- * @param local_ip IPv4 address of the interface the offer arrived on, network order; 0 takes
- *        the default interface's, for an offer that came over Matter.
- * @return The answer length, or 0 when the session is not WebRTC or the offer is invalid.
- */
-[[nodiscard]] std::size_t webrtc_answer(const char* offer, std::size_t offer_size,
-    std::uint32_t local_ip, char* answer, std::size_t capacity);
-
-/**
- * @brief Makes an SDP offer for a Matter controller, with setup:actpass.
- * @param local_ip As for webrtc_answer.
- * @return The offer length, or 0 outside a WebRTC session.
- */
-[[nodiscard]] std::size_t webrtc_offer(std::uint32_t local_ip, char* offer, std::size_t capacity);
-
-/**
- * @brief Takes the answer to the last offer.
- * @return false without a pending offer, or when the answer wants this side as the DTLS client.
- */
-[[nodiscard]] bool webrtc_accept_answer(const char* answer, std::size_t answer_size);
-
-/** @brief Reports whether the WebRTC peer completed DTLS and takes media. */
-[[nodiscard]] bool webrtc_streaming();
-
-/** @brief Reports whether an RTSP, WebSocket or WebRTC viewer takes the H.264 stream. */
+/** @brief Reports whether an RTSP or WebSocket viewer takes the H.264 stream. */
 [[nodiscard]] bool watched();
-
-/** @brief Payload type and RTP clock step of the WebRTC audio track. */
-struct AudioCodec final {
-    std::uint8_t payload_type;
-    std::uint16_t samples_per_packet; ///< RTP timestamp step per 20 ms packet
-};
-
-/** @brief Returns the audio codec the SDP answer offers. */
-[[nodiscard]] AudioCodec webrtc_audio_codec();
-
-/**
- * @brief Sends one encoded 20 ms audio packet; safe from an audio worker task.
- * @return false while the peer is not streaming.
- */
-bool webrtc_send_audio(const std::uint8_t* payload, std::size_t size);
 
 /** @brief Returns the session's viewer page for the port-81 root. */
 [[nodiscard]] const char* page();

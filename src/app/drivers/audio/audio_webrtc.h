@@ -1,5 +1,5 @@
 /*
-  audio_webrtc.h - Microphone audio for the CSI camera's WebRTC track in Newmota
+  audio_webrtc.h - Microphone audio for the camera's WebRTC track in Newmota
 
   Copyright (C) 2026 Christian Baars and Newmota contributors
 

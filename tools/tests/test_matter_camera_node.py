@@ -1,8 +1,8 @@
-"""Time Synchronization and the TLS clusters of a Matter camera, run on the host.
+"""The clusters of a Matter camera node, run on the host.
 
 The real Berry classes, from the Interaction Model down, run in the Berry Python port. Only the
 native matter module and crypto are stand-ins. Values and expected answers follow connectedhomeip's
-TC_TIMESYNC_2_4 to 2_13, TC_TLSCERT and TC_TLSCLIENT tests.
+TC_TIMESYNC_2_4 to 2_13, TC_TLSCERT and TC_TLSCLIENT tests. The camera data are the BK7258's.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from newmota.model import ROOT
 
 BERRY_ROOT = ROOT / "src/third_party/berry"
 EMBEDDED = ROOT / "src/app/services/matter/berry/embedded"
-CLASSES = ("base38", "tlv", "im", "model", "device", "client", "time", "tls", "node")
+CLASSES = ("base38", "tlv", "im", "model", "device", "client", "time", "tls", "node", "camera")
 
 # Keys and digests only have to differ and to be the same each time.
 CRYPTO = """
@@ -61,6 +61,25 @@ newmota.cmd = def (c) return c == "Status 5" ? {'StatusNET': {'Mac': "02:00:00:0
 newmota.now = 1000
 newmota.millis = def () return newmota.now end
 return newmota
+"""
+
+# The BK7258 with a GC2145 at 640x480
+CAM = """
+var cam = module("cam")
+cam.state = {'width': 640, 'height': 480, 'fps': 20, 'session': 1}
+cam.image = bytes("FFD8FFD9")
+cam.offers = []
+cam.info = def () return cam.state end
+cam.get_image = def () return cam.image end
+cam.media = 0
+cam.webrtc_answer = def (sdp)
+  cam.offers.push(sdp)
+  cam.media += 1
+  return ["v=0 answer", cam.media]
+end
+cam.webrtc_session = def () return cam.media end
+cam.webrtc_close = def (id) if id == cam.media cam.media = 0 end end
+return cam
 """
 
 RUNNER = """
@@ -190,7 +209,8 @@ for name : ["Base38", "Tlv", "Report", "Subscription", "IM", "Cluster", "Descrip
             "BasicInformation", "GeneralCommissioning", "NetworkCommissioning",
             "GeneralDiagnostics", "AdminCommissioning", "OperationalCredentials", "GroupKeys",
             "Identify", "Groups", "OnOff", "VirtualOutput", "Fabric", "Session", "Endpoint",
-            "Device", "Client", "NodeClient", "TimeSync", "TlsCertificates", "TlsClient"]
+            "Device", "Client", "NodeClient", "PowerSource", "TimeSync", "TlsCertificates", "TlsClient",
+            "CameraPTZ", "WebRTCProvider"]
   matter.(name) = global.("Matter_" + name)
 end
 class Cameras
@@ -243,12 +263,13 @@ def check(name, got, want)
   print("FAILED " + name + ": got " + str(got) + ", want " + str(want))
 end
 def T() return matter.Tlv().st(1) end
-# Invokes on the root endpoint as fabric ctx + 1. Gives a status, ["cluster", status] or the
+var target = 0                  # The endpoint of invoke() and read()
+# Invokes as fabric ctx + 1. Gives a status, ["cluster", status] or the
 # response fields with the response command under "command".
 def invoke(cluster, command, fields, ctx)
   ctx = ctx != nil ? ctx : 0
   var w = matter.Tlv().st(nil).bool(0, false).bool(1, false).arr(2).st(nil)
-  w.lst(0).uint(0, 0).uint(1, cluster).uint(2, command).close()
+  w.lst(0).uint(0, target).uint(1, cluster).uint(2, command).close()
   w.raw(fields.close().b).close().close().uint(0xFF, 13).close()
   sent = []
   node.message(ctx, 7, true, 1, 8, w.b)
@@ -267,7 +288,7 @@ end
 def read(cluster, attribute, ctx)
   ctx = ctx != nil ? ctx : 0
   var w = matter.Tlv().st(nil).arr(0)
-  matter.Report.path(w, nil, 0, cluster, attribute)
+  matter.Report.path(w, nil, target, cluster, attribute)
   w.close().bool(3, ctx < 0).uint(0xFF, 13).close()
   sent = []
   node.message(ctx, 7, true, 1, 2, w.b)
@@ -331,8 +352,11 @@ end
 # The root endpoint
 def test_root()
   var servers = read(0x1D, 1)
-  check("servers", [servers.find(0x38) != nil, servers.find(0x801) != nil, servers.find(0x802) != nil],
-    [true, true, true])
+  for id : [0x2F, 0x38, 0x801, 0x802] check("server " + str(id), servers.find(id) != nil, true) end
+  check("device types", read(0x1D, 0), [{0: 0x16, 1: node.endpoints[0].device_types[0][1]}, {0: 0x11, 1: 1}])
+  check("power source", [read(0x2F, 0), read(0x2F, 1), read(0x2F, 2), read(0x2F, 5), read(0x2F, 0x1F)],
+    [1, 0, "DC supply", 1, [0, 1]])
+  check("wired", [read(0x2F, 0xFFFC), read(0x2F, 0xFFFD)], [1, 3])
   check("clients", read(0x1D, 2), [0x38])
   check("features", [read(0x38, 0xFFFC), read(0x801, 0xFFFC), read(0x802, 0xFFFC)], [0x0B, 0, 0])
 end
@@ -580,6 +604,82 @@ def test_lifetime()
 end
 test_lifetime()
 
+# The Camera endpoint over the BK7258's encoder
+def video(low, high, codec)
+  var w = T().uint(0, 3).uint(1, codec).uint(2, 1).uint(3, 30)
+  w.st(4).uint(0, low).uint(1, 240).close().st(5).uint(0, high).uint(1, 1080).close()
+  return w.uint(6, 300000).uint(7, 2000000).uint(8, 4000)
+end
+def audio(codec, rate)
+  return T().uint(0, 3).uint(1, codec).uint(2, 1).uint(3, rate).uint(4, 16000).uint(5, 16)
+end
+def snapshot() return T().uint(0, 0).uint(1, 1).st(2).uint(0, 320).uint(1, 240).close()
+  .st(3).uint(0, 1920).uint(1, 1080).close().uint(4, 90) end
+def test_camera()
+  import cam
+  matter.CameraStreams = global.Matter_CameraStreams
+  files["fabric1"] = fabric(1).encode()
+  start()
+  target = node.endpoints[1].id
+  var servers = read(0x1D, 1)
+  check("camera servers", [servers.find(0x551) != nil, servers.find(0x552), servers.find(0x553) != nil],
+    [true, nil, true])
+  check("requestor", read(0x1D, 2), [0x554])
+  check("features", read(0x551, 0xFFFC), 7)
+  check("one encoder", [read(0x551, 0), read(0x551, 1)], [1, 640 * 480 * 20])
+  check("sensor", read(0x551, 2), {0: 640, 1: 480, 2: 20})
+  check("bit rates", [read(0x551, 5), read(0x551, 0x0B)], [[{0: 0, 1: {0: 640, 1: 480}, 2: 264000}], 4320000])
+  check("microphone", read(0x551, 7), {0: 1, 1: [0], 2: [8000, 48000], 3: [16]})
+  check("snapshots", read(0x551, 0x0A), [{0: {0: 640, 1: 480}, 1: 20, 2: 0, 3: true, 4: true}])
+  check("frame rate", read(0x551, 0x0C), 20)
+  check("viewport", read(0x551, 0x18), {0: 0, 1: 0, 2: 640, 3: 480})
+
+  check("H.264", invoke(0x551, 3, video(320, 1920, 0)), {"command": 4, 0: 1})
+  check("H.265", invoke(0x551, 3, video(320, 1920, 1)), 0x87)
+  check("too large", invoke(0x551, 3, video(1280, 1920, 0)), 0x87)
+  check("Opus", invoke(0x551, 0, audio(0, 48000)), {"command": 1, 0: 2})
+  check("AAC", invoke(0x551, 0, audio(1, 48000)), 0x87)
+  check("no snapshot stream", invoke(0x551, 0x0C, T().null(0)), 0xCB)
+  check("snapshot stream", invoke(0x551, 7, snapshot()), {"command": 8, 0: 3})
+  var captured = invoke(0x551, 0x0C, T().null(0))
+  check("snapshot", [captured[0], captured[1], captured[2]], [cam.image, 0, {0: 640, 1: 480}])
+
+  # The encoder has no JPEG while it makes H.264
+  cam.image = nil
+  check("JPEG fails", invoke(0x551, 0x0C, T().null(0)), 1)
+  cam.state['session'] = 3
+  check("snapshot during H.264", invoke(0x551, 0x0C, T().null(0)), 0xCB)
+
+  var offer = T().null(0).str(1, "v=0 offer").uint(2, 3).uint(3, 1).null(4).null(5)
+  invoke(0x553, 2, offer)
+  var provider = node.find_cluster(target, 0x553)
+  check("offer", [cam.offers, size(provider.sessions)], [["v=0 offer"], 1])
+
+  # Each way a session ends takes it from CurrentSessions and stops its media
+  provider.poll(node)
+  check("session runs", size(read(0x553, 0)), 1)
+  check("end", [invoke(0x553, 6, T().uint(0, provider.sessions[0]['id']).uint(1, 2)), read(0x553, 0), cam.media],
+    [0, [], 0])
+  invoke(0x553, 2, offer)
+  cam.media += 1                  # A browser took over
+  var media = cam.media
+  provider.poll(node)
+  var last = node.client.requests[-1]
+  check("replaced", [last['command'], matter.tlv(last['fields'])[1], read(0x553, 0), cam.media], [3, 4, [], media])
+  invoke(0x553, 2, offer)
+  node.remove_fabric(node.fabrics[0])
+  check("fabric removed", [provider.sessions, cam.media], [[], 0])
+  var f = fabric(1)
+  node.fabrics.push(f)
+  node.pending = f
+  node.sessions[0] = matter.Session(0, bytes(-16), f)
+  invoke(0x553, 2, offer)
+  check("session of a pending fabric", [size(provider.sessions), cam.media != 0], [1, true])
+  node.failsafe_expired()
+  check("fail-safe", [provider.sessions, cam.media], [[], 0])
+end
+test_camera()
+
 print("failures", failures)
 """
 
@@ -592,6 +692,7 @@ class MatterCameraNodeTest(unittest.TestCase):
             helpers = Path(name)
             (helpers / "crypto.be").write_text(CRYPTO)
             (helpers / "newmota.be").write_text(NEWMOTA)
+            (helpers / "cam.be").write_text(CAM)
             (helpers / "runner.be").write_text(RUNNER)
             result = subprocess.run(
                 [

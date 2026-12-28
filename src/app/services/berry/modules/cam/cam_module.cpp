@@ -27,6 +27,9 @@
 #if USE_WEBCAM_H264
 #include "newmota/platform/camera_h264.h"
 #endif
+#if USE_CAMERA_WEBRTC
+#include "newmota/platform/camera_webrtc.h"
+#endif
 #include "newmota/platform/i2c.h"
 #include "newmota/platform/platform.h"
 #include "services/berry/berry_service.h"
@@ -48,7 +51,7 @@ extern "C" {
 #include <string_view>
 
 /** @brief Whether the camera has more than MJPEG, hence WcSession and WcStatus. */
-#define NEWMOTA_WC_SESSIONS (USE_CSI_WEBCAM || USE_WEBCAM_H264)
+#define NEWMOTA_WC_SESSIONS USE_CAMERA_WEBRTC
 
 namespace newmota {
 namespace {
@@ -186,7 +189,8 @@ void serve_if_wanted() {
     const auto& stored = camera::stored();
     bool wanted = stored.stream;
 #if NEWMOTA_WC_SESSIONS
-    wanted = wanted || stored.session != 1U; // the H.264 player or clip and the WebRTC offer
+    wanted = wanted || stored.session !=
+                           camera::kMjpegSession; // the H.264 player or clip and the WebRTC offer
 #endif
     if (wanted && !platform::camera::serve(true, camera::kStreamPort))
         AddLog(
@@ -208,17 +212,17 @@ const char* read_mode(bvm* vm, const int sensor, camera::Capture& mode) {
         return "sensor reported no frame size";
     mode.width = static_cast<std::uint16_t>(width);
     mode.height = static_cast<std::uint16_t>(height);
+    const int fps = sensor_integer(vm, sensor, "fps");
+    mode.fps = static_cast<std::uint8_t>(fps > 0 ? std::min(fps, 120) : 30);
 #if USE_CSI_WEBCAM
     // Tasmota's sensor files call the lane rate mipi_clock.
     int lane_mbps = sensor_integer(vm, sensor, "lane_mbps");
     if (lane_mbps <= 0)
         lane_mbps = sensor_integer(vm, sensor, "mipi_clock");
     const int lanes = sensor_integer(vm, sensor, "lanes");
-    const int fps = sensor_integer(vm, sensor, "fps");
     mode.format = static_cast<std::uint8_t>(std::clamp(sensor_integer(vm, sensor, "format"), 0, 2));
     mode.lanes = static_cast<std::uint8_t>(lanes > 0 ? std::min(lanes, 4) : 2);
     mode.lane_mbps = static_cast<std::uint16_t>(std::clamp(lane_mbps, 0, 0xffff));
-    mode.fps = static_cast<std::uint8_t>(fps > 0 ? std::min(fps, 120) : 30);
     mode.bayer = static_cast<std::uint8_t>(std::clamp(sensor_integer(vm, sensor, "bayer"), 0, 3));
     mode.offset_x = static_cast<std::int16_t>(
         std::clamp(sensor_integer(vm, sensor, "offset_x"), -0x8000, 0x7fff));
@@ -456,6 +460,7 @@ int Info(bvm* vm) {
     map_insert_int(vm, "height", status.mode.height);
 #if USE_WEBCAM_H264
     map_insert_int(vm, "session", static_cast<int>(camera::stored().session));
+    map_insert_int(vm, "fps", status.mode.fps); // the sensor's; WcStatus has the measured rate
 #endif
 #if USE_CSI_WEBCAM
     const auto csi = platform::camera_csi::info();
@@ -572,44 +577,71 @@ int SetViewport(bvm* vm) {
     push_viewport(vm, camera::viewport(camera::status().mode));
     be_return(vm);
 }
+#endif
 
 #if USE_MATTER_CAMERA
-/** @brief `cam.webrtc_answer(sdp)` answers an offer from Matter; nil outside a WebRTC session. */
-int WebRtcAnswer(bvm* vm) {
-    constexpr std::size_t kMaxAnswer = 4096;
-    const char* const offer = be_isstring(vm, 1) ? be_tostring(vm, 1) : nullptr;
-    if (offer == nullptr)
-        be_return_nil(vm);
-    auto answer = std::unique_ptr<char[]>(new (std::nothrow) char[kMaxAnswer]);
-    const std::size_t size = answer ? platform::camera_csi::webrtc_answer(
-                                          offer, std::strlen(offer), 0U, answer.get(), kMaxAnswer)
-                                    : 0U;
+constexpr std::size_t kMaxSdp = 4096;
+
+/** @brief Returns [sdp, session number], or nil without an SDP. */
+int ReturnSdp(bvm* vm, const char* const sdp, const std::size_t size, const std::uint32_t id) {
     if (size == 0U)
         be_return_nil(vm);
-    be_pushnstring(vm, answer.get(), size);
+    be_newobject(vm, "list");
+    be_pushnstring(vm, sdp, size);
+    be_data_push(vm, -2);
+    be_pop(vm, 1);
+    be_pushint(vm, static_cast<bint>(id));
+    be_data_push(vm, -2);
+    be_pop(vm, 1);
+    be_pop(vm, 1);
     be_return(vm);
 }
 
-/** @brief `cam.webrtc_offer()` makes an offer for Matter's SolicitOffer, or nil. */
-int WebRtcOffer(bvm* vm) {
-    constexpr std::size_t kMaxOffer = 4096;
-    auto offer = std::unique_ptr<char[]>(new (std::nothrow) char[kMaxOffer]);
-    const std::size_t size =
-        offer ? platform::camera_csi::webrtc_offer(0U, offer.get(), kMaxOffer) : 0U;
-    if (size == 0U)
+/**
+ * @brief `cam.webrtc_answer(sdp)` answers an offer from Matter with [answer, session number]; nil
+ * outside a WebRTC session.
+ */
+int WebRtcAnswer(bvm* vm) {
+    const char* const offer = be_isstring(vm, 1) ? be_tostring(vm, 1) : nullptr;
+    if (offer == nullptr)
         be_return_nil(vm);
-    be_pushnstring(vm, offer.get(), size);
-    be_return(vm);
+    auto answer = std::unique_ptr<char[]>(new (std::nothrow) char[kMaxSdp]);
+    std::uint32_t id{};
+    const std::size_t size = answer ? platform::camera_webrtc::answer(
+                                          offer, std::strlen(offer), 0U, answer.get(), kMaxSdp, &id)
+                                    : 0U;
+    return ReturnSdp(vm, answer.get(), size, id);
+}
+
+/** @brief `cam.webrtc_offer()` makes [offer, session number] for Matter's SolicitOffer, or nil. */
+int WebRtcOffer(bvm* vm) {
+    auto offer = std::unique_ptr<char[]>(new (std::nothrow) char[kMaxSdp]);
+    std::uint32_t id{};
+    const std::size_t size =
+        offer ? platform::camera_webrtc::offer(0U, offer.get(), kMaxSdp, id) : 0U;
+    return ReturnSdp(vm, offer.get(), size, id);
 }
 
 /** @brief `cam.webrtc_accept(sdp)` takes the answer to that offer; false if it cannot. */
 int WebRtcAccept(bvm* vm) {
     const char* const answer = be_isstring(vm, 1) ? be_tostring(vm, 1) : nullptr;
-    be_pushbool(vm, answer != nullptr &&
-                        platform::camera_csi::webrtc_accept_answer(answer, std::strlen(answer)));
+    be_pushbool(vm,
+        answer != nullptr && platform::camera_webrtc::accept_answer(answer, std::strlen(answer)));
     be_return(vm);
 }
-#endif
+
+/** @brief `cam.webrtc_session()` gives the number of the current session, 0 without one. */
+int WebRtcSession(bvm* vm) {
+    be_pushint(vm, static_cast<bint>(platform::camera_webrtc::session()));
+    be_return(vm);
+}
+
+/** @brief `cam.webrtc_close(number)` ends that session if it is still the current one. */
+int WebRtcClose(bvm* vm) {
+    if (be_isint(vm, 1))
+        platform::camera_webrtc::end_session(static_cast<std::uint32_t>(be_toint(vm, 1)));
+    be_return_nil(vm);
+}
 #endif
 
 /**
@@ -853,9 +885,10 @@ bool write_status(CommandOutput& output) {
     std::size_t sps_size{}, pps_size{};
     const bool sets = platform::camera_h264::parameter_sets(sps, sps_size, pps, pps_size);
     return output.format(",\"KeyFrames\":%u,\"FPS\":%u,\"Kbps\":%u,\"Buffers\":%u,"
-                         "\"Size\":{\"Last\":%u,\"Max\":%u},\"SpsPps\":%s}}",
+                         "\"Size\":{\"Last\":%u,\"Max\":%u},\"SpsPps\":%s,\"WebRTC\":%s}}",
         unsigned(h264.keyframes), unsigned(h264.fps), unsigned(h264.kbps), unsigned(h264.buffers),
-        unsigned(h264.last_size), unsigned(h264.max_size), sets ? "true" : "false");
+        unsigned(h264.last_size), unsigned(h264.max_size), sets ? "true" : "false",
+        platform::camera_webrtc::streaming() ? "true" : "false");
 }
 #endif
 
@@ -962,7 +995,7 @@ CommandStatus handle_csi(bvm* vm, const WcCommand command, const CommandRequest&
                           "\"SpsPps\":%s,\"WebRTC\":%s}}",
                 unsigned(info.last_size), unsigned(info.min_size), unsigned(info.max_size),
                 unsigned(info.motion), info.sps_pps ? "true" : "false",
-                platform::camera_csi::webrtc_streaming() ? "true" : "false"));
+                platform::camera_webrtc::streaming() ? "true" : "false"));
     }
     if (command == WcCommand::WcConfig) {
         const auto& status = camera::status();
@@ -1176,11 +1209,13 @@ be_native_module_attr_table(cam){
 #if USE_CSI_WEBCAM
     be_native_module_function("viewport", newmota::Viewport),
     be_native_module_function("set_viewport", newmota::SetViewport),
+#endif
 #if USE_MATTER_CAMERA
     be_native_module_function("webrtc_answer", newmota::WebRtcAnswer),
     be_native_module_function("webrtc_offer", newmota::WebRtcOffer),
     be_native_module_function("webrtc_accept", newmota::WebRtcAccept),
-#endif
+    be_native_module_function("webrtc_session", newmota::WebRtcSession),
+    be_native_module_function("webrtc_close", newmota::WebRtcClose),
 #endif
     be_native_module_function("write_regs", newmota::WriteRegs),
     be_native_module_function("write_reg", newmota::WriteReg),

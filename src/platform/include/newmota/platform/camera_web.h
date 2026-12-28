@@ -47,6 +47,33 @@ load();
 parent.postMessage('camera','*');
 </script></body></html>)html";
 
+/** @brief The page of "/" in a WebRTC session; LAN only, so it has no STUN servers. */
+inline constexpr char kWebRtcPage[] =
+    "<!doctype html><html><head><meta name=viewport content=\"width=device-width\">"
+    "<title>Camera</title></head><body style=\"margin:0;background:#000;color:#ccc\">"
+    "<video id=v autoplay muted controls playsinline style=\"width:100%\"></video>"
+    "<pre id=l style=\"font-size:10px\"></pre><script>"
+    "const l=s=>{document.getElementById('l').textContent+=s+'\\n';};"
+    "const p=new RTCPeerConnection({iceServers:[]});"
+    "p.ontrack=e=>{const v=document.getElementById('v');"
+    "if(e.streams&&e.streams[0])v.srcObject=e.streams[0];"
+    "else{if(!v.srcObject)v.srcObject=new MediaStream();v.srcObject.addTrack(e.track);}};"
+    "p.oniceconnectionstatechange=()=>l('ICE: '+p.iceConnectionState);"
+    "p.addTransceiver('video',{direction:'recvonly'});"
+    "p.addTransceiver('audio',{direction:'recvonly'});"
+    "p.createOffer().then(o=>p.setLocalDescription(o)).then(()=>fetch('/webrtc/offer',"
+    "{method:'POST',headers:{'Content-Type':'text/plain'},body:p.localDescription.sdp}))"
+    ".then(r=>{if(!r.ok)throw new Error('Server '+r.status);return r.text();})"
+    ".then(s=>p.setRemoteDescription({type:'answer',sdp:s})).then(()=>l('Answer set'))"
+    ".catch(e=>l('ERROR: '+e.message));parent.postMessage('camera','*');</script></body></html>";
+
+/** @brief Limits and answers of POST /webrtc/offer. */
+inline constexpr std::size_t kMaxOffer = 16384;
+inline constexpr std::size_t kMaxAnswer = 4096;
+inline constexpr char kSdpType[] = "application/sdp";
+inline constexpr char kBadOffer[] = "Body missing or too large";
+inline constexpr char kNoSession[] = "WebRTC session not ready";
+
 inline constexpr char kStreamType[] = "multipart/x-mixed-replace;boundary=newmotaframe";
 /** @brief Starts one frame of the stream; takes its size as unsigned. */
 inline constexpr char kPartFormat[] =

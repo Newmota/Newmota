@@ -27,6 +27,7 @@
 
 #include "newmota_features.h"
 #include "newmota/log.h"
+#include "newmota/platform/camera_webrtc.h"
 
 #include "esp_cache.h"
 #include "esp_cam_ctlr.h"
@@ -75,6 +76,7 @@ struct Pipeline final {
     esp_cam_ctlr_trans_t trans{};
     TaskHandle_t task{};
     std::uint32_t started_ms{};
+    std::uint32_t rtp_time{}; ///< 90 kHz clock of the encoded frames for WebRTC
 #if USE_CSI_STILL
     detail::Ccm ccm{detail::kIdentityCcm}; ///< the still session's colour matrix
 #endif
@@ -154,10 +156,12 @@ bool encode_h264(const std::uint8_t* frame) {
     detail::stats.encode_us = static_cast<std::uint32_t>(esp_timer_get_time() - started);
     detail::stats.last_size = static_cast<std::uint32_t>(out.size);
     detail::stats.bytes_sent += static_cast<std::uint32_t>(out.size);
-    if (pipe.session == Session::h264)
+    if (pipe.session == Session::h264) {
         detail::h264_net_send(out);
-    else
-        detail::webrtc_send_video(out);
+    } else {
+        pipe.rtp_time += 90000U / (pipe.mode.fps ? pipe.mode.fps : 30U);
+        camera_webrtc::send_video(out, pipe.rtp_time);
+    }
     return true;
 }
 
@@ -512,7 +516,7 @@ camera::Result start(const Mode& mode, const Session session, const std::uint8_t
         return built;
     if (session == Session::h264 && !detail::h264_net_start())
         return fail("RTSP/WebSocket servers", ESP_FAIL, camera::Result::failed);
-    if (session == Session::webrtc && !detail::webrtc_start())
+    if (session == Session::webrtc && !camera_webrtc::start())
         return fail("WebRTC", ESP_FAIL, camera::Result::failed);
     stopping.store(false);
     if (xTaskCreatePinnedToCore(processing_task, "camera", kTaskStack, nullptr, kTaskPriority,
@@ -568,6 +572,9 @@ void stop() {
     running.store(false);
     stopping.store(true);
     if (pipe.task) {
+        // It may be sending a picture, waiting for lwIP's memory at each packet. Without a session
+        // it stops at the next one; a new offer cannot get as far as media before that.
+        camera_webrtc::end_session(camera_webrtc::session());
         xTaskNotifyGive(pipe.task);
         for (int i = 0; i < 50 && pipe.task; ++i)
             vTaskDelay(pdMS_TO_TICKS(25));
@@ -577,7 +584,7 @@ void stop() {
             pipe.task = nullptr;
         }
     }
-    detail::webrtc_stop();
+    camera_webrtc::stop();
     detail::h264_net_stop();
     detail::isp_release();
     detail::h264_close();
@@ -613,7 +620,7 @@ void poll_awb() {
 }
 
 bool watched() {
-    return detail::h264_net_watched() || detail::webrtc_watched();
+    return detail::h264_net_watched();
 }
 
 Info info() {

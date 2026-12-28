@@ -16,11 +16,13 @@
  * is on. lwIP copies what it sends into internal RAM, up to TCP_SND_BUF per client.
  *
  * Every start of the camera starts the server anew, so one server serves either JPEG or H.264. In
- * H.264 the only stream is /clip.h264; pictures answer that there is no frame.
+ * H.264 the only stream is /clip.h264; pictures answer that there is no frame. In a WebRTC session
+ * the page posts its offer to /webrtc/offer and takes the media from camera_webrtc.cpp.
  */
 #include "newmota/platform/camera.h"
 #include "newmota/platform/camera_h264.h"
 #include "newmota/platform/camera_web.h"
+#include "newmota/platform/camera_webrtc.h"
 #include "newmota/platform/web_http.h"
 #include "support/number.h"
 
@@ -29,6 +31,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <new>
 #include <string_view>
 
@@ -45,7 +48,8 @@ using std::string_view;
 
 constexpr std::size_t kSessions = web::kMaxStreams + 1U; // the streams plus a page or snapshot
 constexpr int kBacklog = 5;
-constexpr std::uint32_t kStackBytes = 4096; // rtos_create_thread() takes bytes.
+// rtos_create_thread() takes bytes. The server's stack also holds the SDP answer's work.
+constexpr std::uint32_t kServerStackBytes = 8192, kSenderStackBytes = 4096;
 constexpr std::uint32_t kPollMs = 100; // How soon the server sees a stop or a returned session.
 constexpr timeval kSocketTimeout{5, 0};
 constexpr int kNoSocket = -1;
@@ -53,6 +57,7 @@ constexpr char kText[] = "text/html";
 constexpr char kLastChunk[] = "0\r\n\r\n";
 constexpr char kClipPath[] = "/clip.h264";
 constexpr char kClipType[] = "video/h264";
+constexpr char kOfferPath[] = "/webrtc/offer";
 constexpr std::uint32_t kMaximumClipSeconds = 3600;
 
 /** @brief The page of "/" in H.264: browsers do not play the raw stream, but they save it. */
@@ -77,6 +82,8 @@ struct Server final {
     int listener{kNoSocket};
     std::uint32_t uses{};
     const bool h264{camera_h264::capturing()};
+    const char* const page{
+        camera_webrtc::active() ? web::kWebRtcPage : (h264 ? kClipPage : web::kIndex)};
     std::array<Session, kSessions> sessions{};
     std::array<char, web_http::header_limit> request;
 };
@@ -171,8 +178,63 @@ bool clip_seconds(const string_view query, std::uint32_t& seconds) {
                support::parse_unsigned_decimal(query.substr(2), kMaximumClipSeconds, seconds));
 }
 
-/** @brief Answers one request. @return false when the connection has to be closed. */
-bool answer(Session& session, const string_view headers) {
+/** @brief Returns the Content-Length of a request, or 0. */
+std::size_t content_length(const string_view headers) {
+    for (auto start = headers.find("\r\n"); start != string_view::npos;) {
+        start += 2U;
+        const auto end = headers.find("\r\n", start);
+        const auto line = headers.substr(start, end == string_view::npos ? end : end - start);
+        const auto colon = line.find(':');
+        std::size_t length{};
+        if (colon != string_view::npos &&
+            web_http::ascii_iequals(line.substr(0, colon), "Content-Length"))
+            return web_http::decimal(web_http::trim_ows(line.substr(colon + 1U)), length) ? length
+                                                                                          : 0U;
+        start = end;
+    }
+    return 0;
+}
+
+/**
+ * @brief Answers a WebRTC offer in the request body with the device's SDP, then ends the
+ * connection.
+ * @param received The part of the body that came with the headers.
+ */
+void answer_offer(const int socket, const string_view headers, const string_view received) {
+    const auto length = content_length(headers);
+    if (length == 0U || length > web::kMaxOffer) {
+        (void)respond(socket, "400 Bad Request", web::kBadOffer);
+        return;
+    }
+    const std::unique_ptr<char[]> offer(new (std::nothrow) char[length]);
+    const std::unique_ptr<char[]> answer(new (std::nothrow) char[web::kMaxAnswer]);
+    std::size_t size{};
+    if (offer && answer) {
+        size = received.copy(offer.get(), length);
+        while (size < length) {
+            const auto part = recv(socket, offer.get() + size, length - size, 0);
+            if (part <= 0)
+                return;
+            size += static_cast<std::size_t>(part);
+        }
+        sockaddr_in local{};
+        socklen_t local_size = sizeof(local);
+        (void)getsockname(socket, reinterpret_cast<sockaddr*>(&local), &local_size);
+        size = camera_webrtc::answer(
+            offer.get(), length, local.sin_addr.s_addr, answer.get(), web::kMaxAnswer);
+    }
+    if (size == 0U)
+        (void)respond(socket, "500 Internal Server Error", web::kNoSession);
+    else
+        (void)respond(socket, "200 OK", web::kSdpType, "", answer.get(), size);
+}
+
+/**
+ * @brief Answers one request.
+ * @param rest What came after its headers.
+ * @return false when the connection has to be closed.
+ */
+bool answer(Session& session, const string_view headers, const string_view rest) {
     const int socket = session.socket;
     const auto line = headers.substr(0, headers.find("\r\n"));
     const auto method_end = line.find(' ');
@@ -189,17 +251,22 @@ bool answer(Session& session, const string_view headers) {
     const bool index = path == "/";
     const bool snapshot = path == "/snapshot.jpg" || path == "/cam.jpg";
     const bool clip = path == kClipPath;
-    if (!index && !snapshot && !clip && path != "/stream" && path != "/cam.mjpeg") {
+    const bool offer = path == kOfferPath;
+    if (!index && !snapshot && !clip && !offer && path != "/stream" && path != "/cam.mjpeg") {
         (void)respond(socket, "404 Not Found", "Nothing matches the given URI");
         return false;
     }
-    if (line.substr(0, method_end) != "GET") {
+    if (line.substr(0, method_end) != (offer ? "POST" : "GET")) {
         (void)respond(
             socket, "405 Method Not Allowed", "Specified method is invalid for this resource");
         return false;
     }
+    if (offer) {
+        answer_offer(socket, headers, rest);
+        return false;
+    }
     if (index)
-        return respond(socket, "200 OK", server->h264 ? kClipPage : web::kIndex);
+        return respond(socket, "200 OK", server->page);
     if (snapshot)
         return send_snapshot(socket);
     if (clip != server->h264)
@@ -216,7 +283,7 @@ bool serve_client(Session& session) {
     std::size_t size{};
     while (!server->stopping.load()) {
         if (const auto end = web_http::header_end(request.data(), size)) {
-            if (!answer(session, {request.data(), end}))
+            if (!answer(session, {request.data(), end}, {request.data() + end, size - end}))
                 return false;
             size -= end;
             if (size == 0U || session.streaming.load())
@@ -403,10 +470,11 @@ void sender_task(void*) {
     finish_task();
 }
 
-bool start_task(const char* const name, const beken_thread_function_t function) {
+bool start_task(const char* const name, const beken_thread_function_t function,
+    const std::uint32_t stack_bytes) {
     server->tasks.fetch_add(1U);
     if (rtos_create_thread(
-            nullptr, BEKEN_APPLICATION_PRIORITY, name, function, kStackBytes, nullptr) == kNoErr)
+            nullptr, BEKEN_APPLICATION_PRIORITY, name, function, stack_bytes, nullptr) == kNoErr)
         return true;
     server->tasks.fetch_sub(1U);
     return false;
@@ -452,8 +520,8 @@ bool serve(const bool enable, const std::uint16_t port) {
     server = new (std::nothrow) Server;
     if (server == nullptr)
         return false;
-    if (!open_listener(port) || !start_task("camstream", sender_task) ||
-        !start_task("camweb", server_task)) {
+    if (!open_listener(port) || !start_task("camstream", sender_task, kSenderStackBytes) ||
+        !start_task("camweb", server_task, kServerStackBytes)) {
         stop_server();
         return false;
     }

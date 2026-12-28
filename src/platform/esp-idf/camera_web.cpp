@@ -21,6 +21,7 @@
 #include "newmota_features.h"
 #if USE_CSI_WEBCAM
 #include "newmota/platform/camera_csi.h"
+#include "newmota/platform/camera_webrtc.h"
 #include "lwip/sockets.h"
 #endif
 
@@ -78,7 +79,6 @@ constexpr char kH264Page[] =
     "if(performance.now()-t>1000){fps=n;kb=Math.round(b/1024);n=0;b=0;t=performance.now();}};}"
     "start();})();parent.postMessage('camera','*');</script></body></html>";
 
-// WebRTC with the offer posted to this server; LAN only, so no STUN servers.
 #if USE_CSI_STILL
 // The still session captures one still per request; the button asks for the next.
 constexpr char kStillPage[] =
@@ -93,36 +93,14 @@ constexpr char kStillPage[] =
     "i.src='/snapshot.jpg?'+Date.now()}c();parent.postMessage('camera','*')</script></body></html>";
 #endif
 
-constexpr char kWebRtcPage[] =
-    "<!doctype html><html><head><meta name=viewport content=\"width=device-width\">"
-    "<title>Camera</title></head><body style=\"margin:0;background:#000;color:#ccc\">"
-    "<video id=v autoplay muted controls playsinline style=\"width:100%\"></video>"
-    "<pre id=l style=\"font-size:10px\"></pre><script>"
-    "const l=s=>{document.getElementById('l').textContent+=s+'\\n';};"
-    "const p=new RTCPeerConnection({iceServers:[]});"
-    "p.ontrack=e=>{const v=document.getElementById('v');"
-    "if(e.streams&&e.streams[0])v.srcObject=e.streams[0];"
-    "else{if(!v.srcObject)v.srcObject=new MediaStream();v.srcObject.addTrack(e.track);}};"
-    "p.oniceconnectionstatechange=()=>l('ICE: '+p.iceConnectionState);"
-    "p.addTransceiver('video',{direction:'recvonly'});"
-    "p.addTransceiver('audio',{direction:'recvonly'});"
-    "p.createOffer().then(o=>p.setLocalDescription(o)).then(()=>fetch('/webrtc/offer',"
-    "{method:'POST',headers:{'Content-Type':'text/plain'},body:p.localDescription.sdp}))"
-    ".then(r=>{if(!r.ok)throw new Error('Server '+r.status);return r.text();})"
-    ".then(s=>p.setRemoteDescription({type:'answer',sdp:s})).then(()=>l('Answer set'))"
-    ".catch(e=>l('ERROR: '+e.message));parent.postMessage('camera','*');</script></body></html>";
-
-constexpr std::size_t kMaxOffer = 16384;
-constexpr std::size_t kMaxAnswer = 4096;
-
 /** @brief Answers a WebRTC offer in the request body with the device's SDP. */
 esp_err_t offer_handler(httpd_req_t* request) {
-    if (request->content_len == 0 || request->content_len > kMaxOffer) {
+    if (request->content_len == 0 || request->content_len > web::kMaxOffer) {
         httpd_resp_set_status(request, "400 Bad Request");
-        return httpd_resp_send(request, "Body missing or too large", HTTPD_RESP_USE_STRLEN);
+        return httpd_resp_send(request, web::kBadOffer, HTTPD_RESP_USE_STRLEN);
     }
     char* offer = static_cast<char*>(std::malloc(request->content_len));
-    char* answer = static_cast<char*>(std::malloc(kMaxAnswer));
+    char* answer = static_cast<char*>(std::malloc(web::kMaxAnswer));
     std::size_t received{};
     while (offer && answer && received < request->content_len) {
         const int size = httpd_req_recv(request, offer + received, request->content_len - received);
@@ -136,14 +114,14 @@ esp_err_t offer_handler(httpd_req_t* request) {
         httpd_req_to_sockfd(request), reinterpret_cast<sockaddr*>(&local), &length);
     const std::size_t size =
         offer && answer && received == request->content_len
-            ? camera_csi::webrtc_answer(offer, received, local.sin_addr.s_addr, answer, kMaxAnswer)
+            ? camera_webrtc::answer(offer, received, local.sin_addr.s_addr, answer, web::kMaxAnswer)
             : 0U;
     esp_err_t result;
     if (size == 0U) {
         httpd_resp_set_status(request, "500 Internal Server Error");
-        result = httpd_resp_send(request, "WebRTC session not ready", HTTPD_RESP_USE_STRLEN);
+        result = httpd_resp_send(request, web::kNoSession, HTTPD_RESP_USE_STRLEN);
     } else {
-        httpd_resp_set_type(request, "application/sdp");
+        httpd_resp_set_type(request, web::kSdpType);
         result = httpd_resp_send(request, answer, static_cast<ssize_t>(size));
     }
     std::free(offer);
@@ -336,7 +314,7 @@ const char* camera_csi::page() {
     case Session::h264:
         return camera::kH264Page;
     case Session::webrtc:
-        return camera::kWebRtcPage;
+        return camera::web::kWebRtcPage;
 #if USE_CSI_STILL
     case Session::still:
         return camera::kStillPage;

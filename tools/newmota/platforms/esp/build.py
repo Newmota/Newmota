@@ -969,8 +969,9 @@ def native_requirements(
                 "platform/esp-idf/camera_csi_jpeg.cpp",
                 "platform/esp-idf/camera_csi_h264.cpp",
                 "platform/esp-idf/camera_csi_rtsp.cpp",
-                "platform/esp-idf/camera_csi_webrtc.cpp",
                 "platform/esp-idf/camera_web.cpp",
+                "platform/esp-idf/camera_webrtc_port.cpp",
+                "platform/lwip/camera_webrtc.cpp",
                 *(f"third_party/esp_h264/{source}" for source in ESP_H264_SOURCES),
             )
         )

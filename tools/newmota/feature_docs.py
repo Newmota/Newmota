@@ -165,7 +165,7 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
     ),
     "USE_MATTER_CAMERA": (
         "Network and time",
-        "Matter Camera on the CSI camera: stream allocation, snapshots and WebRTC offers.",
+        "Matter Camera on a CSI camera or the BK7258's: streams, snapshots and WebRTC offers.",
     ),
     # Bluetooth
     "USE_BLE": ("Bluetooth", "Bluetooth LE host and the Berry BLE module."),
@@ -263,7 +263,7 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
     # Camera
     "USE_WEBCAM": (
         "Camera",
-        "DVP camera with Berry sensor drivers, JPEG snapshot and MJPEG; H.264 on BK7258.",
+        "DVP camera with Berry sensor drivers, JPEG and MJPEG; H.264 and WebRTC on BK7258.",
     ),
     "USE_CSI_WEBCAM": (
         "Camera",
@@ -434,6 +434,7 @@ DEPENDENCY_REASONS: dict[str | tuple[str, str], str] = {
     "USE_MATTER_TCP": "sends large messages over Matter's TCP transport",
     "USE_SHUTTER": "shows the shutters to Matter",
     "USE_CSI_WEBCAM": "streams from the CSI camera",
+    "USE_WEBCAM": "streams from the DVP camera",
     ("USE_MATTER_CAMERA", "USE_AUDIO_OPUS"): "Matter cameras send Opus, not G.711",
     ("USE_MATTER_CAMERA", "USE_NTP"): "Matter cameras set their clock with an NTP client",
     "USE_MESSAGE_ROUTING": "publishes through the message router",

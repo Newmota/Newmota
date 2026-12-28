@@ -148,7 +148,7 @@ exist yet. Commands answer only while the stack runs, otherwise with `{"<command
 
 ## TCP and the camera
 
-Not yet tested against a controller. `USE_MATTER_TCP` (ESP-IDF) adds Matter's TCP transport on port
+Not yet tested against a controller. `USE_MATTER_TCP` (ESP-IDF and BK7258) adds Matter's TCP transport on port
 5540 for large messages, which the camera's commands need. Each message travels after its 4-byte
 length, up to 32000 bytes, because Berry `bytes` stop at 32 KiB. TCP carries no MRP. A session
 established over TCP ends when its connection closes and is not stored. DNS-SD then announces
@@ -160,8 +160,9 @@ port of the session the request came from, and runs CASE as the initiator there.
 guess that holds for SDK controllers, which listen for TCP on their UDP port. A request that gets
 no answer within 30 seconds fails.
 
-`USE_MATTER_CAMERA` selects `USE_MATTER_TCP`, `USE_CSI_WEBCAM`, `USE_NTP` and `USE_AUDIO_OPUS`, since
-Matter audio is Opus or AAC, never G.711. It adds a Camera endpoint
+`USE_MATTER_CAMERA` selects `USE_MATTER_TCP`, the camera, `USE_NTP` and `USE_AUDIO_OPUS`, since Matter audio
+is Opus or AAC, never G.711. The camera is `USE_CSI_WEBCAM` on the ESP32-P4 and `USE_WEBCAM` on the
+[BK7258](../../drivers/camera/README.md#webrtc-on-the-bk7258). It adds a Camera endpoint
 (0x0142) with Camera AV Stream Management (audio, video and snapshot), Camera AV Settings User
 Level Management with digital PTZ, and the WebRTC Transport Provider, and lists the WebRTC
 Transport Requestor as its client cluster.
@@ -172,16 +173,23 @@ Transport Requestor as its client cluster.
   clock); snapshots take JPEG. Allocations are stored in the
   Matter store.
 - `CaptureSnapshot` sends one JPEG frame. A frame larger than the session carries, which means
-  any real image over UDP, answers `ResourceExhausted`.
+  any real image over UDP, answers `ResourceExhausted`. The BK7258 has no JPEG while it makes H.264, so in
+  `WcSession 2` and `3` the command answers `InvalidInState`. The Camera device type requires snapshots;
+  `SnapshotCapabilities` says that they need the encoder, and `MaxConcurrentEncoders` is 1.
+- Resolution and frame rate are those the camera runs at now. The BK7258 also gives the bit rates its
+  encoder reaches in that mode.
+- `MicrophoneMuted` and the microphone's volume are stored, but do not change the sound yet.
 - `ProvideOffer` and `SolicitOffer` need `WcSession 3`. For `ProvideOffer` the driver answers,
   the device replies with the session, and then it invokes `Answer` on the controller's
   requestor endpoint. For `SolicitOffer` the driver makes an offer with `setup:actpass`, which
   goes to the requestor as `Offer`; `ProvideAnswer` then needs `setup:active`, because the device
   runs only the DTLS server. The driver serves one peer, so a new session ends the earlier one
-  with `End` (`Replaced`).
+  with `End` (`Replaced`). A viewer in the browser takes the driver over as well; the device sees that
+  within a second and sends the same `End`, or one with `Unknown` when the camera has stopped.
 - `ProvideICECandidates` is accepted and ignored, since the ICE-lite host learns its peer from
-  STUN. `EndSession` forgets the session.
-- Digital PTZ moves the sensor window, as `WcPan` and `WcTilt` do; see
+  STUN. `EndSession` ends the session and its media. So do the removal of its fabric and a fail-safe
+  that expires before commissioning is complete.
+- Digital PTZ is there with a CSI camera only. It moves the sensor window, as `WcPan` and `WcTilt` do; see
   [pan and tilt](../../drivers/camera/README.md#pan-and-tilt). `VideoSensorParams` gives the
   whole sensor array, and viewports are rectangles in its pixels. One window serves every
   stream, so `DPTZStreams` lists each allocated video stream with the same viewport, and
@@ -193,11 +201,14 @@ Transport Requestor as its client cluster.
   request are ignored, and a viewer outside the LAN needs full ICE with TURN, which the driver
   does not have.
 
-### Time and TLS on the root endpoint
+### Power, time and TLS on the root endpoint
 
-A node with a Camera endpoint must also have Time Synchronization, as server and client, TLS
+A node with a Camera endpoint must also have Power Source, Time Synchronization, as server and client, TLS
 Certificate Management and TLS Client Management on its root endpoint. They exist only in builds with
 `USE_MATTER_CAMERA` and only when a camera was found at the start. Not yet tested against a controller.
+
+Power Source is one wired DC supply for all endpoints, always active. Newmota does not know about
+batteries. Other nodes do not need the cluster and do not have it.
 
 Time Synchronization (time zone, NTP client and time sync client) works on the clock the rest of the
 firmware uses:

@@ -106,6 +106,7 @@ extern "C" {
 #define MATTER_CAMERA_NODE_CLASSES(X)                                                              \
     X(CameraNode)                                                                                  \
     X(NodeClient)                                                                                  \
+    X(PowerSource)                                                                                 \
     X(TimeSync)                                                                                    \
     X(TlsCertificates)                                                                             \
     X(TlsClient)

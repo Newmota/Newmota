@@ -1,8 +1,8 @@
-# Camera device type (0x0142) over the CSI camera: Camera AV Stream Management, digital PTZ in
-# Camera AV Settings User Level Management, and the WebRTC Transport Provider, which sends its
-# answer to the controller's WebRTC Transport Requestor. Only with USE_MATTER_CAMERA. The driver
-# answers offers and makes them; it runs one encoder and one WebRTC peer at a time, as an
-# ICE-lite host on the LAN.
+# Camera device type (0x0142) over the CSI camera or the BK7258's DVP camera: Camera AV Stream
+# Management, digital PTZ in Camera AV Settings User Level Management for a CSI camera, whose
+# window moves in the sensor, and the WebRTC Transport Provider, which sends its answer to the
+# controller's WebRTC Transport Requestor. Only with USE_MATTER_CAMERA. The driver answers offers
+# and makes them; it runs one encoder and one WebRTC peer at a time, as an ICE-lite host on the LAN.
 
 #@ solidify:Matter_CameraStreams,weak
 #@ solidify:Matter_CameraPTZ,weak
@@ -29,18 +29,21 @@ class Matter_CameraStreams : Matter_Cluster
   var priorities, next_id
   var muted, volume
 
-  # Adds the Camera endpoint when the build has the CSI camera and its `cam` module
+  # Adds the Camera endpoint when the build has a camera and its `cam` module
   static def add_to(device)
+    var movable
     try
       import cam
-      if cam.info() == nil   return    end
+      var info = cam.info()
+      if info == nil   return    end
+      movable = info.contains('sensor_width')
     except ..
       return
     end
     var e = device.add_endpoint(0x0142, 1, "camera")    # sensors found later follow it
     var streams = matter.CameraStreams(e)
     e.clusters.push(streams)
-    e.clusters.push(matter.CameraPTZ(e, streams))
+    if movable    e.clusters.push(matter.CameraPTZ(e, streams))    end
     e.clusters.push(matter.WebRTCProvider(e, streams))
     e.clients = [0x0554]              # WebRTC Transport Requestor
   end
@@ -99,13 +102,23 @@ class Matter_CameraStreams : Matter_Cluster
   end
 
   # The part of the sensor the stream shows, [x1, y1, x2, y2] in full-sensor pixels; the whole
-  # window while the camera does not stream
+  # window while the camera does not stream. A DVP sensor scales its picture itself and does not
+  # tell from which pixels, so its picture counts as the whole sensor.
   static def viewport()
     import cam
-    var v = cam.viewport()
+    var v = cam.info().contains('sensor_width') ? cam.viewport() : nil
     if v != nil   return v    end
     var m = matter.CameraStreams.mode()
     return [0, 0, m[0], m[1]]
+  end
+
+  # The lowest and highest bit rate of the encoder in mode `m`. The BK7258 gives a macroblock of
+  # 256 pixels 11 bits at WcQuality 63 and 180 at 4.
+  def bit_rates(m)
+    import cam
+    if cam.info().contains('sensor_width')    return [self.MIN_BIT_RATE, self.MAX_BANDWIDTH]    end
+    var pixels = m[0] * m[1] * m[2]
+    return [pixels / 256 * 11, pixels / 256 * 180]
   end
 
   static def write_viewport(w, t, v)
@@ -143,7 +156,7 @@ class Matter_CameraStreams : Matter_Cluster
       w.st(nil)
       w.uint(0, 0)                    # H264
       self.resolution(w, 1, m[0], m[1])
-      w.uint(2, self.MIN_BIT_RATE)
+      w.uint(2, self.bit_rates(m)[0])
       w.close()
       w.close()
     elif attr == 6    w.uint(t, 1048576)
@@ -164,7 +177,7 @@ class Matter_CameraStreams : Matter_Cluster
       w.bool(4, true)
       w.close()
       w.close()
-    elif attr == 0x0B   w.uint(t, self.MAX_BANDWIDTH)
+    elif attr == 0x0B   w.uint(t, self.bit_rates(m)[1])
     elif attr == 0x0C   w.uint(t, m[2])
     elif attr == 0x0E   self.int_list(w, t, self.USAGES)
     elif attr == 0x0F
@@ -220,7 +233,12 @@ class Matter_CameraStreams : Matter_Cluster
 
   def write(device, session, attr, value)
     if attr == 0x18                   # moves the one window every stream shows
-      return matter.CameraPTZ.set_viewport(value) != nil ? 0 : 0x87
+      import cam
+      if cam.info().contains('sensor_width')
+        return matter.CameraPTZ.set_viewport(value) != nil ? 0 : 0x87
+      end
+      var v = self.viewport()         # which cannot move
+      return isinstance(value, map) && [value.find(0), value.find(1), value.find(2), value.find(3)] == v ? 0 : 0x87
     elif attr == 0x1D
       if type(value) != 'bool'    return 0x87   end
       self.muted = value
@@ -332,7 +350,10 @@ class Matter_CameraStreams : Matter_Cluster
     var id = fields.find(0)
     if id != nil && self.find_stream(self.snapshot, id) == nil    return 0x8B   end
     var data = cam.get_image()
-    if data == nil    return 0x01   end
+    if data == nil                    # INVALID_IN_STATE: the encoder makes H.264 now
+      var kind = cam.info().find('session', 1)
+      return kind == 2 || kind == 3 ? 0xCB : 0x01
+    end
     if size(data) + 96 > matter.max_message(session.ctx)    return 0x89   end
     var w = matter.Tlv().st(1)
     w.bin(0, data)
@@ -436,6 +457,7 @@ class Matter_WebRTCProvider : Matter_Cluster
   static var REQUESTOR = 0x0554
   static var WEBRTC_SESSION = 3       # WcSession
   static var REPLACED = 4             # WebRTCEndReasonEnum
+  static var UNKNOWN = 12
 
   var streams, sessions, next_id
 
@@ -503,6 +525,34 @@ class Matter_WebRTCProvider : Matter_Cluster
     device.client.invoke(via, s['ep'], self.REQUESTOR, 0x03, w, false, nil)
   end
 
+  # Ends a session with its media, unless the driver already has a newer one
+  def remove(device, s)
+    import cam
+    cam.webrtc_close(s['media'])
+    self.sessions.remove(self.sessions.find(s))
+    device.changed(self.endpoint.id, self.CLUSTER, 0)
+  end
+
+  # The end of a fabric
+  def forget(device, index)
+    for s : self.sessions.copy()
+      if s['fabric'].index == index   self.remove(device, s)    end
+    end
+  end
+
+  # A viewer in the browser may have replaced the session, or the camera has stopped
+  def poll(device)
+    if size(self.sessions) == 0   return    end
+    import cam
+    var current = cam.webrtc_session()
+    for s : self.sessions.copy()
+      if s['media'] != current
+        self.send_end(device, s, current != 0 ? self.REPLACED : self.UNKNOWN)
+        self.remove(device, s)
+      end
+    end
+  end
+
   def invoke(device, session, command, fields, exchange)
     if !isinstance(fields, map)   return 0x85   end
     if session.fabric == nil    return 0xCB   end
@@ -514,8 +564,7 @@ class Matter_WebRTCProvider : Matter_Cluster
     if command == 0x05                # ProvideICECandidates: ICE-lite learns the peer from STUN
       return 0
     elif command == 0x06              # EndSession
-      self.sessions.remove(self.sessions.find(s))
-      device.changed(self.endpoint.id, self.CLUSTER, 0)
+      self.remove(device, s)
       return 0
     end
     return 0x81
@@ -539,7 +588,7 @@ class Matter_WebRTCProvider : Matter_Cluster
     for other : self.sessions.copy()
       if other != s
         self.send_end(device, other, self.REPLACED)
-        self.sessions.remove(self.sessions.find(other))
+        self.remove(device, other)
       end
     end
     if self.sessions.find(s) == nil
@@ -570,8 +619,9 @@ class Matter_WebRTCProvider : Matter_Cluster
     var offer = cam.webrtc_offer()
     if offer == nil   return 0x01   end
     s['offered'] = true
+    s['media'] = offer[1]
     self.take_over(device, s)
-    self.send_sdp(device, session, s, 0x00, offer)
+    self.send_sdp(device, session, s, 0x00, offer[0])
     var w = matter.Tlv().st(1)
     w.uint(0, s['id'])
     w.bool(1, false)                  # the offer is ready, not deferred
@@ -608,8 +658,9 @@ class Matter_WebRTCProvider : Matter_Cluster
     var answer = cam.webrtc_answer(sdp)
     if answer == nil    return 0x01   end
     s['offered'] = false
+    s['media'] = answer[1]
     self.take_over(device, s)
-    self.send_sdp(device, session, s, 0x01, answer)
+    self.send_sdp(device, session, s, 0x01, answer[0])
     var w = matter.Tlv().st(1)
     w.uint(0, s['id'])
     self.stream_fields(w, s, 1)

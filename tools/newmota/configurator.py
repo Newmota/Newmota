@@ -20,15 +20,15 @@ from newmota.catalog import (
     user_reserved_names,
 )
 from newmota.feature_docs import FEATURE_DOCS, GROUPS
-from newmota.features import CORE_FEATURES, FEATURE_DEPENDENCIES, OPTIONAL_FEATURES, feature_values
+from newmota.features import (
+    CORE_FEATURES,
+    OPTIONAL_FEATURES,
+    feature_dependencies,
+    feature_values,
+)
 from newmota.model import ROOT, USER_CONFIG_DIR, BuildError, Environment
 
 SELECTABLE = (*OPTIONAL_FEATURES, *CORE_FEATURES)
-# feature_values also forces USE_DISPLAY for USE_LVGL, outside the dependency table.
-DEPENDENCIES = {
-    **FEATURE_DEPENDENCIES,
-    "USE_LVGL": (*FEATURE_DEPENDENCIES["USE_LVGL"], "USE_DISPLAY"),
-}
 PROFILES = ("Compact", "Standard", "Extended")
 LANGUAGE_DIR = ROOT / "language"
 
@@ -45,13 +45,21 @@ def user_files() -> list[Path]:
     return sorted(USER_CONFIG_DIR.glob("*.yaml"))
 
 
-def dependency_closure(name: str) -> set[str]:
+def feature_needs(environment: Environment) -> dict[str, tuple[str, ...]]:
+    """Return the direct needs of every feature on the environment's chip."""
+
+    needs = feature_dependencies(environment)
+    # feature_values also forces USE_DISPLAY for USE_LVGL, outside the dependency table.
+    return {**needs, "USE_LVGL": (*needs["USE_LVGL"], "USE_DISPLAY")}
+
+
+def dependency_closure(name: str, needs: dict[str, tuple[str, ...]]) -> set[str]:
     """Return every feature that `name` needs, directly or through other features."""
 
     seen: set[str] = set()
     pending = [name]
     while pending:
-        for dependency in DEPENDENCIES.get(pending.pop(), ()):
+        for dependency in needs.get(pending.pop(), ()):
             if dependency not in seen:
                 seen.add(dependency)
                 pending.append(dependency)
@@ -279,7 +287,7 @@ class ConfigSession:
         return tuple(
             other
             for other in SELECTABLE
-            if self.values.get(other) and name in DEPENDENCIES.get(other, ())
+            if self.values.get(other) and name in feature_needs(self.base).get(other, ())
         )
 
     def state(self, name: str) -> FeatureState:
@@ -287,7 +295,7 @@ class ConfigSession:
 
         group, summary = FEATURE_DOCS[name]
         enabled = self.values.get(name, False)
-        needs = tuple(DEPENDENCIES.get(name, ()))
+        needs = tuple(feature_needs(self.base).get(name, ()))
         users = self.required_by(name)
         reason = ""
         if enabled:
@@ -308,7 +316,7 @@ class ConfigSession:
 
     def _enable_candidate(self, name: str) -> dict[str, bool]:
         candidate = dict(self.requested)
-        for dependency in dependency_closure(name):
+        for dependency in dependency_closure(name, feature_needs(self.base)):
             if candidate.get(dependency) is False:
                 del candidate[dependency]
         candidate[name] = self.feature_settings.get(name, True)
@@ -340,7 +348,7 @@ class ConfigSession:
         for other in SELECTABLE:
             if other == name or not self._is_own(other):
                 continue
-            if name in dependency_closure(other):
+            if name in dependency_closure(other, feature_needs(self.base)):
                 candidate[other] = False
         candidate[name] = False
         _, error = self._resolve(candidate)

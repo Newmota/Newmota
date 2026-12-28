@@ -1211,10 +1211,14 @@ def validate_catalog() -> CatalogValidation:
 
     from newmota.configurator import SELECTABLE
     from newmota.feature_docs import validate_dependency_reasons, validate_feature_docs
-    from newmota.features import FEATURE_DEPENDENCIES
+    from newmota.features import FEATURE_DEPENDENCIES, TARGET_DEPENDENCIES
 
     errors.extend(validate_feature_docs(set(SELECTABLE)))
-    errors.extend(validate_dependency_reasons(FEATURE_DEPENDENCIES))
+    dependencies = dict(FEATURE_DEPENDENCIES)
+    for changes in TARGET_DEPENDENCIES.values():
+        for name, needs in changes.items():
+            dependencies[name] = (*dependencies[name], *needs)
+    errors.extend(validate_dependency_reasons(dependencies))
 
     try:
         gpio_registry = load_gpio_registry()
