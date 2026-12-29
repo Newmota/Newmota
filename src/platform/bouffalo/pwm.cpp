@@ -21,6 +21,7 @@ extern "C" {
 #include "bflb_clock.h"
 #include "bflb_gpio.h"
 #include "bflb_pwm_v1.h"
+#include "bl602_clock.h"
 #include "hardware/pwm_v1_reg.h"
 }
 
@@ -172,15 +173,6 @@ void reset_channel_registers(bflb_device_s* const device, const std::uint8_t cha
     write_pwm_register(device, channel_offset(channel, PWM0_CONFIG_OFFSET), PWM_STOP_MODE);
 }
 
-[[nodiscard]] bool channel_reset_safe(bflb_device_s* const device, const std::uint8_t channel) {
-    const auto config = pwm_register(device, channel_offset(channel, PWM0_CONFIG_OFFSET));
-    return (config == 0U || config == PWM_STOP_MODE) &&
-           pwm_register(device, channel_offset(channel, PWM0_CLKDIV_OFFSET)) == 0U &&
-           pwm_register(device, channel_offset(channel, PWM0_THRE1_OFFSET)) == 0U &&
-           pwm_register(device, channel_offset(channel, PWM0_THRE2_OFFSET)) == 0U &&
-           pwm_register(device, channel_offset(channel, PWM0_PERIOD_OFFSET)) == 0U;
-}
-
 [[nodiscard]] bool write_thresholds(bflb_device_s* const device, const std::uint8_t channel,
     const std::uint16_t period, const std::uint16_t duty) {
     const auto high =
@@ -195,6 +187,8 @@ void reset_channel_registers(bflb_device_s* const device, const std::uint8_t cha
     if (!configure_safe_gpio(entry.request)) {
         return false;
     }
+    // Stop at once and drop leftover mode, inversion, and clock bits.
+    write_pwm_register(device, channel_offset(entry.channel, PWM0_CONFIG_OFFSET), PWM_STOP_EN);
     const auto config =
         bflb_pwm_v1_channel_config_s{BFLB_SYSTEM_PBCLK, entry.timing.divider, entry.timing.period};
     bflb_pwm_v1_channel_init(device, entry.channel, &config);
@@ -232,7 +226,7 @@ void reset_channel_registers(bflb_device_s* const device, const std::uint8_t cha
         return false;
     }
     reset_channel_registers(device, entry.channel);
-    return channel_reset_safe(device, entry.channel);
+    return true;
 }
 
 [[nodiscard]] NativeOutput* output_for_handle(const PwmHandle handle) {
@@ -265,7 +259,8 @@ void reset_channel_registers(bflb_device_s* const device, const std::uint8_t cha
         }
         return PwmResult::success;
     }
-    const auto source_hz = bflb_clk_get_system_clock(BFLB_SYSTEM_PBCLK);
+    // The SDK's bflb_clk_get_system_clock() is a stub on BL602 and returns 0.
+    const auto source_hz = Clock_System_Clock_Get(BL_SYSTEM_CLOCK_BCLK);
     bool planned_channel[kChannelCount]{};
     for (std::size_t i = 0U; i < count; ++i) {
         results[i] = {};
@@ -300,10 +295,6 @@ void reset_channel_registers(bflb_device_s* const device, const std::uint8_t cha
                                     native.handle.slot != handles[i].slot ||
                                     native.handle.generation != handles[i].generation))) {
             results[i].result = PwmResult::ownership_conflict;
-            continue;
-        }
-        if (!native.used && !channel_reset_safe(device, channel)) {
-            results[i].result = PwmResult::resource_unavailable;
             continue;
         }
         Timing timing{};
@@ -462,12 +453,6 @@ void reset_channel_registers(bflb_device_s* const device, const std::uint8_t cha
         return PwmResult::success;
     }
     reset_channel_registers(device, channel);
-    if (!channel_reset_safe(device, channel)) {
-        native->quarantined = true;
-        result = {PwmApplyState::unknown, PwmResult::quarantined, PwmOutputState::quarantined,
-            failure_domain(channel)};
-        return PwmResult::success;
-    }
     *native = NativeOutput{};
     result = {PwmApplyState::applied, PwmResult::success, PwmOutputState::active,
         failure_domain(channel)};
