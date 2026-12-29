@@ -41,12 +41,6 @@ namespace newmota::platform::detail {
 namespace {
 
 constexpr std::size_t kChannelCount = PWM_COUNT;
-constexpr std::size_t kGroupCount =
-#if NEWMOTA_BEKEN_PWM_UNITS
-    PWM_COUNT;
-#else
-    PWM_GROUP_NUM;
-#endif
 #if NEWMOTA_BEKEN_PWM_UNITS
 char kPwmDeviceName[] = "pwm";
 #endif
@@ -86,22 +80,15 @@ NativeState g_native{};
 // Exists from prepare until activation or discard.
 std::unique_ptr<NativePlan> g_plan;
 
-[[nodiscard]] std::uint8_t group_for_channel(const std::uint8_t channel) {
-#if NEWMOTA_BEKEN_PWM_UNITS
-    return channel;
-#else
-    return static_cast<std::uint8_t>(channel / PWM_CHAN_IN_GROUP);
-#endif
-}
-
 #if !NEWMOTA_BEKEN_PWM_UNITS
-[[nodiscard]] std::uint8_t sibling_for_channel(const std::uint8_t channel) {
-    return static_cast<std::uint8_t>(channel ^ 1U);
+// Two channels share one control register, but each has its own bits and timing in it.
+[[nodiscard]] std::uint8_t group_for_channel(const std::uint8_t channel) {
+    return static_cast<std::uint8_t>(channel / PWM_CHAN_IN_GROUP);
 }
 #endif
 
 [[nodiscard]] std::uint16_t failure_domain(const std::uint8_t channel) {
-    return static_cast<std::uint16_t>(group_for_channel(channel) + 1U);
+    return static_cast<std::uint16_t>(channel + 1U);
 }
 
 [[nodiscard]] bool route_for_pin(const PinId pin, std::uint8_t& channel) {
@@ -196,22 +183,6 @@ std::unique_ptr<NativePlan> g_plan;
     const auto config = gpio_config_register(pin);
     return pin_mux_mode(pin) == second_function_mode(entry.channel) &&
            (config & GCFG_FUNCTION_ENABLE_BIT) != 0U;
-}
-
-[[nodiscard]] bool sibling_pair_idle(const std::uint8_t channel) {
-#if NEWMOTA_BEKEN_PWM_UNITS
-    (void)channel;
-    return true;
-#else
-    const auto group = group_for_channel(channel);
-    const auto sibling = sibling_for_channel(channel);
-    const auto control = group_control(group);
-    const auto sibling_index = static_cast<std::uint8_t>(sibling & 1U);
-    const auto sibling_enabled = PWM_GROUP_PWM_ENABLE_MASK(sibling_index);
-    return pwm_check_is_used(sibling) == 0U && (control & sibling_enabled) == 0U &&
-           (control & PWM_GROUP_PWM_GROUP_MODE_ENABLE_MASK) == 0U &&
-           (control & PWM_GROUP_PWM_PRE_DIV_MASK) == 0U;
-#endif
 }
 
 [[nodiscard]] bool channel_running(const std::uint8_t channel) {
@@ -329,7 +300,7 @@ std::unique_ptr<NativePlan> g_plan;
     plan.valid = true;
     plan.reconfiguration = reconfiguration;
     plan.token = token;
-    bool planned_group[kGroupCount]{};
+    bool planned_channel[kChannelCount]{};
     for (std::size_t i = 0U; i < count; ++i) {
         results[i] = {};
         std::uint8_t channel = 0U;
@@ -337,30 +308,28 @@ std::unique_ptr<NativePlan> g_plan;
             results[i].result = PwmResult::unsupported_route;
             continue;
         }
-        const auto group = group_for_channel(channel);
-        if (planned_group[group]) {
+        if (planned_channel[channel]) {
             results[i].result = PwmResult::resource_unavailable;
             continue;
         }
-        bool active_pair_conflict = false;
+        bool active_conflict = false;
         const PwmBackendActiveOutput* active_target = nullptr;
         for (std::size_t j = 0U; j < active_count; ++j) {
             const auto& candidate = active[j];
             std::uint8_t other_channel = 0U;
-            if (!route_for_pin(candidate.request.pin, other_channel) ||
-                group_for_channel(other_channel) != group) {
+            if (!route_for_pin(candidate.request.pin, other_channel) || other_channel != channel) {
                 continue;
             }
             const bool is_target = reconfiguration && candidate.handle.slot == handles[i].slot &&
                                    candidate.handle.generation == handles[i].generation;
-            if (is_target && other_channel == channel) {
+            if (is_target) {
                 active_target = &candidate;
             } else {
-                active_pair_conflict = true;
+                active_conflict = true;
             }
         }
         auto& native = g_native.outputs[channel];
-        if (active_pair_conflict ||
+        if (active_conflict ||
             (reconfiguration && (active_target == nullptr || !native.used ||
                                     native.handle.slot != handles[i].slot ||
                                     native.handle.generation != handles[i].generation)) ||
@@ -368,12 +337,10 @@ std::unique_ptr<NativePlan> g_plan;
             results[i].result = PwmResult::ownership_conflict;
             continue;
         }
-        if (!sibling_pair_idle(channel) ||
 #if NEWMOTA_BEKEN_PWM_UNITS
-            (!reconfiguration && !channel_disabled(channel))) {
+        if (!reconfiguration && !channel_disabled(channel)) {
 #else
-            (!reconfiguration &&
-                (pwm_check_is_used(channel) != 0U || !channel_disabled(channel)))) {
+        if (!reconfiguration && (pwm_check_is_used(channel) != 0U || !channel_disabled(channel))) {
 #endif
             results[i].result = PwmResult::resource_unavailable;
             continue;
@@ -391,7 +358,7 @@ std::unique_ptr<NativePlan> g_plan;
         entry.handle = handles[i];
         entry.timing = timing;
         entry.retained_duty = reconfiguration ? active_target->applied_duty : 0U;
-        planned_group[group] = true;
+        planned_channel[channel] = true;
         results[i].result = PwmResult::success;
         results[i].effective = {timing.frequency, timing.resolution};
         results[i].failure_domain = failure_domain(channel);

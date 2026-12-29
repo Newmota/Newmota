@@ -263,19 +263,13 @@ std::unique_ptr<NativePlan> g_plan;
     return (TIM5->EN & kTimerRunningMask) != 0U;
 }
 
-/** @brief Confirms a pad is electrically safe GPIO at the requested level. */
+/** @brief Drives a pad to its inactive level and confirms the GPIO mux. */
 [[nodiscard]] bool set_safe_gpio(const PwmRequest& request) {
     const auto pin = request.pin.value();
     if (gpio_configure_output(request.pin, request.inverted) != GpioResult::success) {
         return false;
     }
-    return Pinmux_ConfigGet(static_cast<u8>(pin)) == PINMUX_FUNCTION_GPIO &&
-           (GPIO_ReadDataBit(pin) != 0U) == request.inverted;
-}
-
-/** @brief Checks that an unused request pad is still owned by GPIO. */
-[[nodiscard]] bool pad_available(const PinId pin) {
-    return Pinmux_ConfigGet(static_cast<u8>(pin.value())) == PINMUX_FUNCTION_GPIO;
+    return Pinmux_ConfigGet(static_cast<u8>(pin)) == PINMUX_FUNCTION_GPIO;
 }
 
 /** @brief Confirms there is no native TIM5 owner before first acquisition. */
@@ -605,10 +599,6 @@ PwmResult prepare(void*, const PwmPlanToken token, const bool reconfiguration,
             continue;
         }
         if (!reconfiguration && g_state.outputs[channels[index]].used) {
-            results[index].result = PwmResult::ownership_conflict;
-            continue;
-        }
-        if (!reconfiguration && !pad_available(requests[index].pin)) {
             results[index].result = PwmResult::ownership_conflict;
             continue;
         }

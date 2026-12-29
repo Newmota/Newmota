@@ -233,14 +233,13 @@ void worst_group_error(const PwmRequest* requests, const std::size_t count,
     return found;
 }
 
-/** @brief Tests the active-low electrical input latch and SIO route. */
+/** @brief Drives a pad to its inactive level and verifies the SIO route and direction. */
 [[nodiscard]] bool prepare_safe_gpio(const std::uint16_t pin, const bool inverted) {
     const auto gpio = static_cast<uint>(pin);
     gpio_set_function(gpio, GPIO_FUNC_SIO);
     gpio_put(gpio, inverted);
     gpio_set_dir(gpio, GPIO_OUT);
-    return gpio_get_function(gpio) == GPIO_FUNC_SIO && gpio_get_dir(gpio) != 0U &&
-           gpio_get(gpio) == inverted;
+    return gpio_get_function(gpio) == GPIO_FUNC_SIO && gpio_get_dir(gpio) != 0U;
 }
 
 /** @brief Retains enough native identity to release any uncertain activation. */
@@ -640,7 +639,7 @@ void set_slice_outcomes(PwmBackendOperationResult* results, const std::size_t* p
     }
 }
 
-/** @brief Restores safe SIO levels and verifies GPIO readback. */
+/** @brief Returns a group's pads to their inactive SIO levels. */
 [[nodiscard]] bool safe_group_pads(
     const NativePlan& plan, const std::size_t* entries, const std::size_t count) {
     bool safe = true;
