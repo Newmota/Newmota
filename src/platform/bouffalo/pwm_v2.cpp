@@ -185,9 +185,20 @@ std::unique_ptr<NativePlan> g_plan;
     return (getreg32(kGlbPwmConfig0) & kGlbPwmDifferential) == 0U;
 }
 
+/**
+ * @brief Stops the group at once.
+ *
+ * The reset default waits for the period end, but the SDK gives up after 100 ms.
+ */
+void stop_group(bflb_device_s* const device) {
+    putreg32(pwm_register(device, PWM_MC0_CONFIG0_OFFSET) & ~PWM_STOP_MODE,
+        device->reg_base + PWM_MC0_CONFIG0_OFFSET);
+    bflb_pwm_v2_stop(device);
+}
+
 /** @brief Stops the group and programs the shared clock divider and period. */
 [[nodiscard]] bool program_group(bflb_device_s* const device, const Timing& timing) {
-    bflb_pwm_v2_stop(device);
+    stop_group(device);
     if (!group_stopped(device) || !select_single_ended()) {
         return false;
     }
@@ -527,7 +538,7 @@ void quarantine(const PlanEntry& entry, PwmBackendOperationResult& result) {
         any_used = any_used || remaining.used;
     }
     if (!any_used) {
-        bflb_pwm_v2_stop(device);
+        stop_group(device);
         g_native.timing = {};
     }
     result = {PwmApplyState::applied, PwmResult::success, PwmOutputState::active,

@@ -29,6 +29,7 @@ constexpr std::uint64_t kTimerClockHz = 40'000'000U;
 constexpr std::uint64_t kPpm = 1'000'000U;
 constexpr std::uint32_t kMinimumIntervals = 2U;
 constexpr std::uint32_t kMaximumIntervals = 65'535U;
+constexpr std::uint32_t kMaximumDivisor = 256U;
 constexpr std::uint16_t kTimerFailureDomain = 1U;
 constexpr std::size_t kTimerChannelCount = 18U;
 constexpr std::uint32_t kChannelEnableMask = TIM_CCER_CCxE;
@@ -44,6 +45,12 @@ struct Route {
 // BW16 exposes these five PA pads. Use the KM4/TIM5 route consistently so
 // GPIO13 and GPIO30 do not alias through the KM0 channel map.
 constexpr Route kRoutes[] = {{12U, 0U}, {13U, 1U}, {25U, 4U}, {26U, 5U}, {30U, 7U}};
+
+/** @brief Prescaler divisor and period in divided timer counts. */
+struct Timebase {
+    std::uint32_t divisor{1U};
+    std::uint32_t intervals{};
+};
 
 struct NativeOutput {
     bool used{};
@@ -67,7 +74,7 @@ struct NativePlan {
     bool valid{};
     bool reconfiguration{};
     PwmPlanToken token{};
-    std::uint32_t intervals{};
+    Timebase timebase{};
     std::size_t count{};
     PlanEntry entries[kMaximumPwmOutputs]{};
 };
@@ -76,7 +83,7 @@ struct NativeState {
     bool timer_owned{};
     bool timer_configured{};
     bool quarantined{};
-    std::uint32_t intervals{};
+    Timebase timebase{};
     NativeOutput outputs[kTimerChannelCount]{};
 };
 
@@ -118,11 +125,12 @@ std::unique_ptr<NativePlan> g_plan;
 }
 
 /** @brief Returns TIM5's exact effective carrier and usable resolution. */
-[[nodiscard]] PwmEffectiveSettings effective_settings(const std::uint32_t intervals) {
-    return {{kTimerClockHz, intervals}, pwm_resolution_bits(intervals)};
+[[nodiscard]] PwmEffectiveSettings effective_settings(const Timebase& timebase) {
+    return {{kTimerClockHz, static_cast<std::uint64_t>(timebase.divisor) * timebase.intervals},
+        pwm_resolution_bits(timebase.intervals)};
 }
 
-/** @brief Checks the exact interval range accepted by one frequency request. */
+/** @brief Checks the undivided interval range accepted by one frequency request. */
 [[nodiscard]] bool allowed_interval_range(
     const PwmRequest& request, std::uint64_t& minimum, std::uint64_t& maximum) {
     if (request.frequency_hz == 0U || request.max_error_ppm >= kPpm) {
@@ -144,14 +152,15 @@ std::unique_ptr<NativePlan> g_plan;
     return true;
 }
 
-/** @brief Picks the most accurate fixed TIM5 period satisfying a set. */
-[[nodiscard]] bool plan_intervals(
-    const PwmRequest* requests, const std::size_t count, std::uint32_t& intervals) {
+/** @brief Picks the smallest divisor and most accurate TIM5 period satisfying a set. */
+[[nodiscard]] bool plan_timebase(
+    const PwmRequest* requests, const std::size_t count, Timebase& timebase) {
     if (requests == nullptr || count == 0U) {
         return false;
     }
-    std::uint64_t lower = kMinimumIntervals;
-    std::uint64_t upper = kMaximumIntervals;
+    std::uint32_t minimum_intervals = kMinimumIntervals;
+    std::uint64_t lower = 0U;
+    std::uint64_t upper = std::numeric_limits<std::uint64_t>::max();
     std::uint32_t minimum_target = std::numeric_limits<std::uint32_t>::max();
     std::uint32_t maximum_target = 0U;
     for (std::size_t index = 0U; index < count; ++index) {
@@ -169,8 +178,8 @@ std::unique_ptr<NativePlan> g_plan;
             request.min_resolution_bits == 0U
                 ? 1U
                 : ((std::uint32_t{1U} << request.min_resolution_bits) - 1U);
-        if (resolution_floor > lower) {
-            lower = resolution_floor;
+        if (resolution_floor > minimum_intervals) {
+            minimum_intervals = resolution_floor;
         }
         std::uint64_t request_lower = 0U;
         std::uint64_t request_upper = 0U;
@@ -184,7 +193,23 @@ std::unique_ptr<NativePlan> g_plan;
             upper = request_upper;
         }
     }
-    if (lower > upper || lower > kMaximumIntervals) {
+    // Twice the mean target period. The smallest divisor that fits it keeps the best resolution.
+    const auto doubled_center = kTimerClockHz *
+                                (static_cast<std::uint64_t>(minimum_target) + maximum_target) /
+                                (static_cast<std::uint64_t>(minimum_target) * maximum_target);
+    const auto divisor = doubled_center / (2U * kMaximumIntervals + 1U) + 1U;
+    if (divisor > kMaximumDivisor) {
+        return false;
+    }
+    lower = (lower + divisor - 1U) / divisor;
+    if (lower < minimum_intervals) {
+        lower = minimum_intervals;
+    }
+    upper /= divisor;
+    if (upper > kMaximumIntervals) {
+        upper = kMaximumIntervals;
+    }
+    if (lower > upper) {
         return false;
     }
     bool found = false;
@@ -192,19 +217,13 @@ std::unique_ptr<NativePlan> g_plan;
     std::uint64_t best_error_denominator = 1U;
     std::uint8_t best_resolution = 0U;
     std::uint32_t selected = 0U;
-    const auto center_numerator = static_cast<std::uint64_t>(kTimerClockHz) *
-                                  (static_cast<std::uint64_t>(minimum_target) + maximum_target);
-    const auto center_denominator =
-        static_cast<std::uint64_t>(2U) * minimum_target * maximum_target;
-    if (center_denominator == 0U) {
-        return false;
-    }
-    const auto center = center_numerator / center_denominator;
+    const auto center = doubled_center / (2U * divisor);
     const auto consider = [&](const std::uint64_t candidate) {
-        if (candidate < lower || candidate > upper || candidate > kMaximumIntervals) {
+        if (candidate < lower || candidate > upper) {
             return;
         }
-        const auto effective = effective_settings(static_cast<std::uint32_t>(candidate));
+        const auto effective = effective_settings(
+            {static_cast<std::uint32_t>(divisor), static_cast<std::uint32_t>(candidate)});
         bool accepted = true;
         std::uint64_t worst_error_numerator = 0U;
         std::uint64_t worst_error_denominator = 1U;
@@ -254,13 +273,18 @@ std::unique_ptr<NativePlan> g_plan;
     if (!found) {
         return false;
     }
-    intervals = selected;
+    timebase = {static_cast<std::uint32_t>(divisor), selected};
     return true;
 }
 
 /** @brief Confirms whether TIM5 is currently enabled or still running. */
 [[nodiscard]] bool timer_running() {
     return (TIM5->EN & kTimerRunningMask) != 0U;
+}
+
+/** @brief Confirms that TIM5 holds the given prescaler and period. */
+[[nodiscard]] bool timebase_matches(const Timebase& timebase) {
+    return TIM5->PSC == timebase.divisor - 1U && TIM5->ARR == timebase.intervals - 1U;
 }
 
 /** @brief Drives a pad to its inactive level and confirms the GPIO mux. */
@@ -287,9 +311,7 @@ std::unique_ptr<NativePlan> g_plan;
 
 /** @brief Validates all retained outputs against live TIM5 and pin-mux state. */
 [[nodiscard]] bool retained_hardware_matches() {
-    if (!g_state.timer_configured || g_state.intervals < kMinimumIntervals ||
-        g_state.intervals > kMaximumIntervals || !timer_running() || TIM5->PSC != 0U ||
-        TIM5->ARR != g_state.intervals - 1U) {
+    if (!g_state.timer_configured || !timer_running() || !timebase_matches(g_state.timebase)) {
         return false;
     }
     bool claimed[kTimerChannelCount]{};
@@ -306,7 +328,7 @@ std::unique_ptr<NativePlan> g_plan;
         if ((register_value & kChannelEnableMask) == 0U ||
             (register_value & kChannelConfigurationMask) != (TIM_OCPreload_Enable | mode) ||
             (register_value & 0xffffU) !=
-                pwm_duty_interval(output.applied_duty, g_state.intervals) ||
+                pwm_duty_interval(output.applied_duty, g_state.timebase.intervals) ||
             Pinmux_ConfigGet(static_cast<u8>(output.request.pin.value())) !=
                 PINMUX_FUNCTION_PWM_HS) {
             return false;
@@ -373,20 +395,23 @@ std::unique_ptr<NativePlan> g_plan;
 }
 
 /** @brief Configures the shared 40 MHz TIM5 timebase and verifies registers. */
-[[nodiscard]] bool configure_timebase(const std::uint32_t intervals) {
-    if (intervals < kMinimumIntervals || intervals > kMaximumIntervals) {
-        return false;
-    }
+[[nodiscard]] bool configure_timebase(const Timebase& timebase) {
     RTIM_TimeBaseInitTypeDef configuration{};
     RTIM_TimeBaseStructInit(&configuration);
     configuration.TIM_Idx = 5U;
-    configuration.TIM_Prescaler = 0U;
-    configuration.TIM_Period = intervals - 1U;
+    configuration.TIM_Prescaler = timebase.divisor - 1U;
+    configuration.TIM_Period = timebase.intervals - 1U;
     configuration.TIM_UpdateEvent = ENABLE;
     configuration.TIM_UpdateSource = TIM_UpdateSource_Global;
     configuration.TIM_ARRProtection = ENABLE;
     RTIM_TimeBaseInit(TIM5, &configuration, TIMER5_IRQ, nullptr, 0U);
-    return TIM5->PSC == 0U && TIM5->ARR == intervals - 1U;
+    return timebase_matches(timebase);
+}
+
+/** @brief Loads the preloaded compares of the stopped timer for its first period. */
+void load_compares() {
+    TIM5->EGR = TIM_EventSource_Update;
+    while ((TIM5->SR & TIM_SR_UG_DONE) == 0U) {}
 }
 
 /** @brief Builds a normalized duty compare value including exact endpoints. */
@@ -475,17 +500,18 @@ void retain_quarantined_plan() {
             return false;
         }
     }
-    if (!configure_timebase(g_plan->intervals)) {
+    if (!configure_timebase(g_plan->timebase)) {
         return false;
     }
     for (std::size_t index = 0U; index < g_plan->count; ++index) {
         const auto& entry = g_plan->entries[index];
         const auto duty = entry.existing ? entry.old_duty : entry.request.initial_duty;
-        if (!configure_channel(
-                entry.channel, entry.request.inverted, compare_for_duty(duty, g_plan->intervals))) {
+        if (!configure_channel(entry.channel, entry.request.inverted,
+                compare_for_duty(duty, g_plan->timebase.intervals))) {
             return false;
         }
     }
+    load_compares();
     for (std::size_t index = 0U; index < g_plan->count; ++index) {
         if (!set_pwm_mux(g_plan->entries[index].request.pin)) {
             return false;
@@ -496,13 +522,14 @@ void retain_quarantined_plan() {
             return false;
         }
     }
-    if (!start_timer() || TIM5->PSC != 0U || TIM5->ARR != g_plan->intervals - 1U) {
+    if (!start_timer() || !timebase_matches(g_plan->timebase)) {
         return false;
     }
     for (std::size_t index = 0U; index < g_plan->count; ++index) {
         const auto& entry = g_plan->entries[index];
         const auto duty = entry.existing ? entry.old_duty : entry.request.initial_duty;
-        const auto expected = compare_for_duty(duty, g_plan->intervals) | TIM_OCPreload_Enable |
+        const auto expected = compare_for_duty(duty, g_plan->timebase.intervals) |
+                              TIM_OCPreload_Enable |
                               (entry.request.inverted ? TIM_CCPolarity_Low : TIM_CCPolarity_High);
         if ((TIM5->CCMRx[entry.channel] &
                 (0x00ffffffU | kChannelConfigurationMask | kChannelEnableMask)) !=
@@ -514,7 +541,7 @@ void retain_quarantined_plan() {
     }
     g_state.timer_owned = true;
     g_state.timer_configured = true;
-    g_state.intervals = g_plan->intervals;
+    g_state.timebase = g_plan->timebase;
     for (std::size_t index = 0U; index < g_plan->count; ++index) {
         const auto& entry = g_plan->entries[index];
         retain_output(entry, entry.existing ? entry.old_duty : entry.request.initial_duty);
@@ -530,16 +557,17 @@ void retain_quarantined_plan() {
             return false;
         }
         if (!configure_channel(entry.channel, entry.request.inverted,
-                compare_for_duty(entry.request.initial_duty, g_plan->intervals))) {
+                compare_for_duty(entry.request.initial_duty, g_plan->timebase.intervals))) {
             return false;
         }
         if (!set_pwm_mux(entry.request.pin) || !set_channel_enabled(entry.channel, true)) {
             return false;
         }
-        const auto expected = compare_for_duty(entry.request.initial_duty, g_plan->intervals) |
-                              TIM_OCPreload_Enable |
-                              (entry.request.inverted ? TIM_CCPolarity_Low : TIM_CCPolarity_High) |
-                              kChannelEnableMask;
+        const auto expected =
+            compare_for_duty(entry.request.initial_duty, g_plan->timebase.intervals) |
+            TIM_OCPreload_Enable |
+            (entry.request.inverted ? TIM_CCPolarity_Low : TIM_CCPolarity_High) |
+            kChannelEnableMask;
         if ((TIM5->CCMRx[entry.channel] &
                 (0x00ffffffU | kChannelConfigurationMask | kChannelEnableMask)) != expected ||
             Pinmux_ConfigGet(static_cast<u8>(entry.request.pin.value())) !=
@@ -665,7 +693,7 @@ PwmResult prepare(void*, const PwmPlanToken token, const bool reconfiguration,
                 return PwmResult::success;
             }
         }
-        if (!plan_intervals(requests, count, g_plan->intervals)) {
+        if (!plan_timebase(requests, count, g_plan->timebase)) {
             for (std::size_t index = 0U; index < count; ++index) {
                 results[index].result = PwmResult::requirements_unsatisfied;
             }
@@ -680,21 +708,20 @@ PwmResult prepare(void*, const PwmPlanToken token, const bool reconfiguration,
                 continue;
             }
             accepted[accepted_count] = requests[index];
-            std::uint32_t trial_intervals = 0U;
-            if (!plan_intervals(accepted, accepted_count + 1U, trial_intervals)) {
+            // A rejected trial leaves the last accepted timebase in place.
+            if (!plan_timebase(accepted, accepted_count + 1U, g_plan->timebase)) {
                 results[index].result = PwmResult::requirements_unsatisfied;
                 valid[index] = false;
                 continue;
             }
             ++accepted_count;
-            g_plan->intervals = trial_intervals;
         }
         if (accepted_count == 0U) {
             return PwmResult::success;
         }
     } else {
-        g_plan->intervals = g_state.intervals;
-        const auto effective = effective_settings(g_state.intervals);
+        g_plan->timebase = g_state.timebase;
+        const auto effective = effective_settings(g_state.timebase);
         for (std::size_t index = 0U; index < count; ++index) {
             if (valid[index] &&
                 (!pwm_frequency_meets_request(effective.frequency, requests[index]) ||
@@ -705,7 +732,7 @@ PwmResult prepare(void*, const PwmPlanToken token, const bool reconfiguration,
         }
     }
 
-    const auto effective = effective_settings(g_plan->intervals);
+    const auto effective = effective_settings(g_plan->timebase);
     g_plan->valid = true;
     g_plan->reconfiguration = reconfiguration;
     g_plan->token = token;
@@ -820,7 +847,7 @@ PwmResult write_batch(void*, const PwmDutyUpdate* const updates, const std::size
     }
     for (std::size_t index = 0U; index < count; ++index) {
         auto* const output = batch_outputs[index];
-        const auto compare = compare_for_duty(updates[index].duty, g_state.intervals);
+        const auto compare = compare_for_duty(updates[index].duty, g_state.timebase.intervals);
         RTIM_CCRxSet(TIM5, compare, output->channel);
         if ((TIM5->CCMRx[output->channel] & 0xffffU) != compare) {
             g_state.quarantined = true;
@@ -873,7 +900,7 @@ PwmResult release(void*, const PwmBackendActiveOutput& output, PwmBackendOperati
     if (last_output) {
         g_state.quarantined = false;
         g_state.timer_configured = false;
-        g_state.intervals = 0U;
+        g_state.timebase = {};
     }
     result = {
         PwmApplyState::applied, PwmResult::success, PwmOutputState::active, kTimerFailureDomain};

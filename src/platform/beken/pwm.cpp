@@ -26,6 +26,7 @@ extern "C" {
 #define NEWMOTA_BEKEN_PWM_UNITS 0
 #endif
 #if NEWMOTA_BEKEN_PWM_UNITS
+#include "icu_pub.h"
 #include "pwm.h"
 #else
 #include "pwm_bk7231n.h"
@@ -251,20 +252,17 @@ std::unique_ptr<NativePlan> g_plan;
 }
 
 [[nodiscard]] bool cleanup_channel(const PlanEntry& entry) {
+    const bool safe_pad = set_safe_gpio(entry.request);
 #if NEWMOTA_BEKEN_PWM_UNITS
     UINT32 channel = entry.channel;
     const bool stopped =
-        sddev_control(kPwmDeviceName, CMD_PWM_UNIT_DISABLE, &channel) == PWM_SUCCESS;
-    pwm_param_t parameter{};
-    parameter.channel = entry.channel;
-    parameter.cfg.bits.mode = PWM_PWM_MODE;
-    parameter.cfg.bits.clk = PWM_CLK_26M;
-    const bool deinitialized =
-        sddev_control(kPwmDeviceName, CMD_PWM_DEINIT_PARAM, &parameter) == PWM_SUCCESS;
-    return stopped && deinitialized && channel_disabled(entry.channel) &&
-           set_safe_gpio(entry.request);
+        sddev_control(kPwmDeviceName, CMD_PWM_UNIT_DISABLE, &channel) == PWM_SUCCESS &&
+        channel_disabled(entry.channel);
+    // CMD_PWM_DEINIT_PARAM would turn GPIO20/21 into inputs for PWM4/5.
+    UINT32 clock = PWD_PWM0_CLK_BIT << entry.channel;
+    (void)icu_ctrl(CMD_CLK_PWR_DOWN, &clock);
+    return safe_pad && stopped;
 #else
-    const bool safe_pad = set_safe_gpio(entry.request);
     const bool stopped = pwm_stop(entry.channel) == PWM_SUCCESS;
     const auto group = group_for_channel(entry.channel);
     const auto post = static_cast<std::uint8_t>(entry.channel & 1U);
