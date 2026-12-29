@@ -144,7 +144,9 @@ void start_pwm(bvm* vm, ScriptPin& claim) {
     request.logical_output = {gpio::PwmOutputOwner::berry, claim.pin.value()};
     request.pin = claim.pin;
     request.frequency_hz = claim.frequency;
-    request.max_error_ppm = gpio::kMaximumPwmErrorPpm;
+    // 1 %: a semitone is only 6 %, so the general 5 % would be audible.
+    request.max_error_ppm = 10'000U;
+    request.min_resolution_bits = 8U;
     request.inverted = inverted_buzzer(claim.pin);
     request.initial_duty = claim.duty;
     gpio::PwmPlanToken token{};
