@@ -135,17 +135,6 @@ static_assert(
 #endif
 #if USE_SENSOR_SETTINGS
 constexpr std::uint16_t kSensorsSize = SensorSettings::kMaximumDriverId / 8;
-constexpr RecordSlots kSensorSlots{"/.newmota/sensors.a", "/.newmota/sensors.b"};
-constexpr std::array<std::uint8_t, 4> kSensorMagic{'N', 'M', 'S', 'P'};
-constexpr std::uint8_t kSensorFileVersion = 1U;
-constexpr std::size_t kSensorPresentationSize = 5;
-// Magic (4), version (1), generation (4), disabled bitmap, presentation, CRC-32 (4).
-constexpr std::size_t kSensorVersionOffset = 4;
-constexpr std::size_t kSensorGenerationOffset = kSensorVersionOffset + 1;
-constexpr std::size_t kSensorDisabledOffset = kSensorGenerationOffset + 4;
-constexpr std::size_t kSensorOutputOffset = kSensorDisabledOffset + kSensorsSize;
-constexpr std::size_t kSensorCrcOffset = kSensorOutputOffset + kSensorPresentationSize;
-constexpr std::size_t kSensorFileSize = kSensorCrcOffset + 4;
 #endif
 constexpr std::uint16_t kPowerSize =
     7 + (kMaximumPowerOutputs * 2) + 2 + 2 + 1 + (kMaximumInterlockGroups * 4) + 3 + 3;
@@ -341,98 +330,42 @@ void write_u32(std::uint8_t* const destination, const std::uint32_t value) {
 }
 
 #if USE_SENSOR_SETTINGS
-/** @brief Validates one sensor policy record and decodes its generation and fields. */
-[[nodiscard]] bool decode_sensor_settings(const std::uint8_t* const bytes, const std::size_t size,
-    SensorSettings& settings, std::uint32_t& generation) {
-    if (size != kSensorFileSize || !std::equal(kSensorMagic.begin(), kSensorMagic.end(), bytes) ||
-        bytes[kSensorVersionOffset] != kSensorFileVersion ||
-        read_u32(bytes + kSensorCrcOffset) !=
-            support::crc32_finalize(
-                support::crc32_update(support::kCrc32InitialState, bytes, kSensorCrcOffset)))
-        return false;
-
-    const auto* const output = bytes + kSensorOutputOffset;
-    const auto signed_byte = [](const std::uint8_t value) {
-        return static_cast<std::int16_t>(
-            value <= 127U ? value : static_cast<std::int16_t>(value) - 256);
-    };
-    const auto temperature_offset_value = signed_byte(output[3]);
-    const auto humidity_offset_value = signed_byte(output[4]);
-    if (output[0] > 3U || output[1] > 3U || output[2] > 3U || temperature_offset_value < -126 ||
-        temperature_offset_value > 126 || humidity_offset_value < -100 ||
-        humidity_offset_value > 100)
-        return false;
-
-    generation = read_u32(bytes + kSensorGenerationOffset);
-    std::copy_n(bytes + kSensorDisabledOffset, kSensorsSize, settings.disabled.begin());
-    settings.output.temperature_resolution = output[0];
-    settings.output.humidity_resolution = output[1];
-    settings.output.pressure_resolution = output[2];
-    settings.output.temperature_offset_tenths = static_cast<std::int8_t>(temperature_offset_value);
-    settings.output.humidity_offset_tenths = static_cast<std::int8_t>(humidity_offset_value);
-    return true;
+/** @brief Whether every field has a value that the command accepts. */
+[[nodiscard]] bool valid_output(const SensorOutputSettings& output) {
+    return output.temperature_resolution <= 3U && output.humidity_resolution <= 3U &&
+           output.pressure_resolution <= 3U && output.temperature_offset_tenths >= -126 &&
+           output.temperature_offset_tenths <= 126 && output.humidity_offset_tenths >= -100 &&
+           output.humidity_offset_tenths <= 100;
 }
 
-/** @brief Decodes the sensor policy slots and keeps the newest valid one. */
-class SensorSettingsReader final : public RecordSlotReader {
-  public:
-    explicit SensorSettingsReader(SensorSettings& newest) : newest_(newest) {}
+/** @brief The sensor policy: the bitmap of disabled drivers, then five bytes of presentation. */
+constexpr RecordSpec kSensorSpec{"/.newmota/sensors", {'N', 'M', 'S', 'P'}, 1, RecordClass::config,
+    kSensorsSize + 5U, [](const std::uint8_t* const payload, std::size_t, void* const context) {
+        SensorSettings settings{};
+        std::copy_n(payload, kSensorsSize, settings.disabled.begin());
+        const auto* const output = payload + kSensorsSize;
+        settings.output.temperature_resolution = output[0];
+        settings.output.humidity_resolution = output[1];
+        settings.output.pressure_resolution = output[2];
+        settings.output.temperature_offset_tenths = static_cast<std::int8_t>(output[3]);
+        settings.output.humidity_offset_tenths = static_cast<std::int8_t>(output[4]);
+        if (!valid_output(settings.output))
+            return false;
+        *static_cast<SensorSettings*>(context) = settings;
+        return true;
+    }};
+RecordFile sensor_file{kSensorSpec};
 
-    bool check(const std::uint8_t, const std::uint8_t* const bytes, const std::size_t size,
-        std::uint32_t& generation) override {
-        return decode_sensor_settings(bytes, size, parsed_, generation);
-    }
-
-    void keep(const std::uint8_t, const std::uint8_t* const, const std::size_t) override {
-        newest_ = parsed_;
-    }
-
-  private:
-    SensorSettings parsed_{};
-    SensorSettings& newest_;
-};
-
-/** @brief Reads the app-owned, CRC-protected driver policy slots into @p settings. */
-[[nodiscard]] RecordSlotsLoad read_sensor_settings(SensorSettings& settings) {
-    std::array<std::uint8_t, kSensorFileSize> bytes{};
-    SensorSettingsReader reader(settings);
-    return kSensorSlots.load(bytes.data(), bytes.size(), reader);
-}
-
-/** @brief Writes the sensor policy into the slot not holding the newest stored record. */
 [[nodiscard]] bool save_sensor_settings(const SensorSettings& settings) {
-    if (settings.output.temperature_resolution > 3U || settings.output.humidity_resolution > 3U ||
-        settings.output.pressure_resolution > 3U ||
-        settings.output.temperature_offset_tenths < -126 ||
-        settings.output.temperature_offset_tenths > 126 ||
-        settings.output.humidity_offset_tenths < -100 ||
-        settings.output.humidity_offset_tenths > 100)
-        return false;
-    if (filesystem::ensure_directory(kSettingsDirectory) != filesystem::MutationResult::succeeded)
-        return false;
-    SensorSettings current{};
-    const auto stored = read_sensor_settings(current);
-    // A slot that could not be read may hold the newest record; never write over it blindly.
-    if (!stored.readable())
-        return false;
-
-    std::array<std::uint8_t, kSensorFileSize> bytes{};
-    std::copy(kSensorMagic.begin(), kSensorMagic.end(), bytes.begin());
-    bytes[kSensorVersionOffset] = kSensorFileVersion;
-    write_u32(bytes.data() + kSensorGenerationOffset, next_generation(stored.generation));
-    std::copy(settings.disabled.begin(), settings.disabled.end(),
-        bytes.begin() + static_cast<std::ptrdiff_t>(kSensorDisabledOffset));
-    auto* const output = bytes.data() + kSensorOutputOffset;
+    RecordBuffer<kSensorSpec.payload_size> buffer;
+    auto* const output =
+        std::copy(settings.disabled.begin(), settings.disabled.end(), buffer.payload());
     output[0] = settings.output.temperature_resolution;
     output[1] = settings.output.humidity_resolution;
     output[2] = settings.output.pressure_resolution;
     output[3] = static_cast<std::uint8_t>(settings.output.temperature_offset_tenths);
     output[4] = static_cast<std::uint8_t>(settings.output.humidity_offset_tenths);
-    write_u32(bytes.data() + kSensorCrcOffset,
-        support::crc32_finalize(
-            support::crc32_update(support::kCrc32InitialState, bytes.data(), kSensorCrcOffset)));
-    return kSensorSlots.write(stored.slot, bytes.data(), bytes.size()) ==
-           filesystem::MutationResult::succeeded;
+    return sensor_file.save(buffer);
 }
 #endif
 
@@ -2173,11 +2106,10 @@ SettingsLoadResult Settings::load(Transaction& transaction) {
     }
 
 #if USE_SENSOR_SETTINGS
-    SensorSettings sensor_policy{};
-    const auto sensor_result = read_sensor_settings(sensor_policy);
-    if (sensor_result.loaded()) {
-        data_.sensors = sensor_policy;
-    } else if (!sensor_result.clean()) {
+    RecordBuffer<kSensorSpec.payload_size> sensor_record;
+    const auto sensor_result =
+        sensor_file.load(sensor_record.record.data(), sensor_record.record.size(), &data_.sensors);
+    if (sensor_result != RecordState::loaded && sensor_result != RecordState::absent) {
         // A corrupt policy must not resume probes on a potentially conflicting address.
         data_.sensors.disabled.fill(0xffU);
     }
@@ -3068,10 +3000,7 @@ SensorPresentation Settings::sensor_presentation() const {
 
 /** @brief Persists the new output settings before making them active. */
 SettingsUpdateResult Settings::set_sensor_output_settings(const SensorOutputSettings& settings) {
-    if (settings.temperature_resolution > 3U || settings.humidity_resolution > 3U ||
-        settings.pressure_resolution > 3U || settings.temperature_offset_tenths < -126 ||
-        settings.temperature_offset_tenths > 126 || settings.humidity_offset_tenths < -100 ||
-        settings.humidity_offset_tenths > 100)
+    if (!valid_output(settings))
         return SettingsUpdateResult::invalid;
 
     const auto& current = data_.sensors.output;
@@ -3686,7 +3615,7 @@ SettingsUpdateResult Settings::reset_to_defaults(const bool preserve_wifi, const
     if (kSlots.remove(RecordSlots::target(active_slot_)) != filesystem::MutationResult::succeeded)
         return SettingsUpdateResult::failed;
 #if USE_SENSOR_SETTINGS
-    if (kSensorSlots.remove_both() != filesystem::MutationResult::succeeded)
+    if (!sensor_file.remove())
         return SettingsUpdateResult::failed;
 #endif
     suppress_power_save_until_restart_ = true;
