@@ -319,7 +319,7 @@ names that `/dl` leaves out; the device refuses them too.
   request for 30 seconds the device does the same by itself.
 
 With `write` the device saves its state, ends all scripts and locks the records in
-`RecordSlots::write()`, so that no save replaces what was restored. Commands that change a setting
+`RecordFile::save()`, so that no save replaces what was restored. Commands that change a setting
 then answer `Restore active`. Restored settings stay locked until the restart; without them the end
 of the restore unlocks the records, and the restart saves the state as always. The page sends files
 that start by themselves last (`autoexec.be`, `preinit.be`, `<id>.next`) and the settings after

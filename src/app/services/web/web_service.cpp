@@ -22,7 +22,7 @@
 #include "core/command/result_timestamp.h"
 #include "core/message/message.h"
 #include "core/storage/filesystem.h"
-#include "core/storage/record_slots.h"
+#include "core/storage/record_file.h"
 #include "core/system/boot_counter.h"
 #include "core/system/boot_guard.h"
 #if USE_PWM
@@ -1015,7 +1015,7 @@ void WebService::end_restore() {
     // The restore stays active until the restart, and restored settings stay locked. Without them
     // the live ones go on, so the restart saves the state as always.
     if (settings_.generation() == restore_.generation)
-        RecordSlots::lock(false);
+        lock_records(false);
     CommandOutput output{[](void*, std::string_view) { return true; }, nullptr};
     (void)commands_.execute("Restart 1", CommandSource::web_console, output);
 }

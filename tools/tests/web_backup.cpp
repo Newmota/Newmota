@@ -17,13 +17,12 @@
  * empty folder.
  */
 #include "core/storage/filesystem.h"
-#include "core/storage/record_slots.h"
-#include "lfs.h"
+#include "core/storage/record_file.h"
 #include "newmota/log.h"
-#include "newmota/platform/block_device.h"
 #include "newmota/platform/network.h"
 #include "newmota/platform/platform.h"
 #include "newmota/platform/web.h"
+#include "ram_flash.h"
 #include "services/settings/settings.h"
 #include "services/web/backup.h"
 #include "support/crc32.h"
@@ -47,14 +46,8 @@ namespace {
 using newmota::platform::WebOutcome;
 namespace filesystem = newmota::filesystem;
 
-constexpr std::uint32_t kBlockSize = 4096U;
-constexpr std::uint32_t kBlockCount = 64U;
-constexpr std::uint32_t kPageSize = 128U;
 constexpr const char* kPassword = "a-stored-password";
 
-std::array<std::uint8_t, kBlockSize * kBlockCount> flash{};
-/** @brief How many flash accesses that change it still work, or -1 without a power cut. */
-int power_budget = -1;
 std::string log_text;
 std::string folder;
 int failures = 0;
@@ -64,73 +57,6 @@ void check(const bool condition, const std::string& what) {
         std::fprintf(stderr, "web backup: %s\n", what.c_str());
         ++failures;
     }
-}
-
-/** @brief Counts one flash change; false after the power cut. */
-bool powered() {
-    if (power_budget == 0)
-        return false;
-    if (power_budget > 0)
-        --power_budget;
-    return true;
-}
-
-bool flash_read(
-    const void*, const std::uint32_t offset, void* const buffer, const std::size_t size) {
-    std::memcpy(buffer, flash.data() + offset, size);
-    return true;
-}
-
-bool flash_program(
-    const void*, const std::uint32_t offset, const void* const buffer, const std::size_t size) {
-    if (!powered())
-        return false;
-    std::memcpy(flash.data() + offset, buffer, size);
-    return true;
-}
-
-bool flash_erase(const void*, const std::uint32_t offset, const std::size_t size) {
-    if (!powered())
-        return false;
-    std::memset(flash.data() + offset, 0xFF, size);
-    return true;
-}
-
-bool flash_sync(const void*) {
-    return true;
-}
-
-/** @brief Formats the flash image as the factory image tool does before the first mount. */
-bool format_flash() {
-    static std::array<std::uint8_t, 512U> read_buffer{}, program_buffer{};
-    static std::array<std::uint8_t, 128U> lookahead_buffer{};
-    lfs_config config{};
-    config.read = [](const lfs_config*, const lfs_block_t block, const lfs_off_t offset,
-                      void* const buffer, const lfs_size_t size) {
-        return flash_read(nullptr, block * kBlockSize + offset, buffer, size) ? 0 : LFS_ERR_IO;
-    };
-    config.prog = [](const lfs_config*, const lfs_block_t block, const lfs_off_t offset,
-                      const void* const buffer, const lfs_size_t size) {
-        return flash_program(nullptr, block * kBlockSize + offset, buffer, size) ? 0 : LFS_ERR_IO;
-    };
-    config.erase = [](const lfs_config*, const lfs_block_t block) {
-        return flash_erase(nullptr, block * kBlockSize, kBlockSize) ? 0 : LFS_ERR_IO;
-    };
-    config.sync = [](const lfs_config*) { return 0; };
-    config.read_size = kPageSize;
-    config.prog_size = kPageSize;
-    config.block_size = kBlockSize;
-    config.block_count = kBlockCount;
-    config.block_cycles = 512;
-    config.cache_size = 512U;
-    config.lookahead_size = 128U;
-    config.read_buffer = read_buffer.data();
-    config.prog_buffer = program_buffer.data();
-    config.lookahead_buffer = lookahead_buffer.data();
-    config.disk_version = 0x00020000U;
-    flash.fill(0xFF);
-    lfs_t native{};
-    return lfs_format(&native, &config) == LFS_ERR_OK;
 }
 
 std::string pattern(const std::size_t size, const unsigned seed) {
@@ -503,15 +429,15 @@ std::string without_item(std::string record, const unsigned tag) {
 Restored give(newmota::Settings& settings, const std::string& record, const bool write,
     std::uint64_t& defaults) {
     write_test_file(kStaging, record);
-    newmota::RecordSlots::lock(write);
+    newmota::lock_records(write);
     const auto result = settings.restore_record(kStaging, write, defaults);
-    check(newmota::RecordSlots::locked() == write, "the lock stays until the restart");
+    check(newmota::records_locked() == write, "the lock stays until the restart");
     return result;
 }
 
 /** @brief Starts again from the flash, as after a restart. */
 std::unique_ptr<newmota::Settings> restart() {
-    newmota::RecordSlots::lock(false);
+    newmota::lock_records(false);
     power_budget = -1;
     filesystem::unmount();
     check(filesystem::mount() == filesystem::MountResult::mounted, "mount after a restart");
@@ -620,7 +546,7 @@ void test_restore() {
     settings = restart();
     check(settings->read_only() && settings->generation() == kept, "one damaged slot");
     check(settings->flush_power_state(9U) == SettingsUpdateResult::failed, "no save");
-    newmota::RecordSlots::lock(true);
+    newmota::lock_records(true);
     (void)settings->flush_power_state(9U);
     check(give(*settings, record, true, defaults) == Restored::accepted, "restore a damaged slot");
     settings = restart();
@@ -630,11 +556,11 @@ void test_restore() {
     // A restore without settings: what changed under the lock is saved after it.
     check(settings->flush_power_state(1U) == SettingsUpdateResult::saved, "a relay is on");
     const auto before = settings->generation();
-    newmota::RecordSlots::lock(true);
+    newmota::lock_records(true);
     (void)settings->flush_power_state(0U);
     (void)settings->flush_power_state(0U);
     check(settings->generation() == before, "nothing is saved under the lock");
-    newmota::RecordSlots::lock(false);
+    newmota::lock_records(false);
     check(settings->flush_power_state(0U) == SettingsUpdateResult::saved, "the save after it");
     settings = restart();
     check(settings->power_settings().saved_state == 0U, "the relay stays off");
@@ -673,7 +599,7 @@ void test_restore_power_cut() {
         settings = restart();
         power_budget = budget;
         std::uint64_t defaults = 0U;
-        newmota::RecordSlots::lock(true);
+        newmota::lock_records(true);
         (void)(staged_file(new_file) &&
                filesystem::write_file(kStaging, record.data(), record.size()) ==
                    filesystem::MutationResult::succeeded &&
@@ -712,12 +638,6 @@ void AddLog(const LogLevel, const char* const format, ...) {
 } // namespace newmota
 
 namespace newmota::platform {
-bool open_filesystem_block_device(BlockDevice& device) {
-    device = BlockDevice{flash.data(), static_cast<std::uint32_t>(flash.size()), kPageSize,
-        kPageSize, kBlockSize, flash_read, flash_program, flash_erase, flash_sync};
-    return true;
-}
-
 NetworkInfo network_info() {
     NetworkInfo info{};
     std::strcpy(info.hostname, "host-1.x");

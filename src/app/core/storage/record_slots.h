@@ -24,7 +24,7 @@
  */
 #pragma once
 #include "core/storage/filesystem.h"
-#include "newmota_features.h"
+#include "core/storage/record_file.h"
 
 #include <array>
 #include <cstddef>
@@ -34,26 +34,6 @@ namespace newmota {
 
 /** @brief Slot index meaning that neither slot holds a valid record. */
 inline constexpr std::uint8_t kNoRecordSlot = 2U;
-
-/**
- * @brief Reports whether generation @p candidate was written after @p reference.
- *
- * Serial-number order (RFC 1982) keeps two adjacent generations ordered across the wrap.
- */
-[[nodiscard]] constexpr bool newer_generation(
-    const std::uint32_t candidate, const std::uint32_t reference) {
-    return candidate != reference &&
-           static_cast<std::uint32_t>(candidate - reference) < 0x80000000U;
-}
-
-static_assert(newer_generation(2U, 1U) && !newer_generation(1U, 2U));
-static_assert(newer_generation(1U, UINT32_MAX) && !newer_generation(UINT32_MAX, 1U));
-static_assert(!newer_generation(7U, 7U));
-
-/** @brief The generation a save writes after @p generation; it skips 0 when it wraps. */
-[[nodiscard]] constexpr std::uint32_t next_generation(const std::uint32_t generation) {
-    return generation == UINT32_MAX ? 1U : generation + 1U;
-}
 
 /** @brief Physical and logical state of one slot after a load. */
 enum class RecordSlotState : std::uint8_t {
@@ -127,14 +107,6 @@ class RecordSlots final {
     }
 
     [[nodiscard]] const char* path(const std::uint8_t slot) const { return paths_[slot]; }
-
-    /** @brief Refuses every write() while @p locked, so that no save replaces restored records. */
-#if USE_WEB_BACKUP
-    static void lock(bool locked);
-    [[nodiscard]] static bool locked();
-#else
-    [[nodiscard]] static constexpr bool locked() { return false; }
-#endif
 
     /**
      * @brief Reads both slots into @p buffer and selects the newest valid record.

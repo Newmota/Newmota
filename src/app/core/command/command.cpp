@@ -73,7 +73,7 @@
 #include "core/system/restart.h"
 #endif
 #include "core/storage/filesystem_commands.h"
-#include "core/storage/record_slots.h"
+#include "core/storage/record_file.h"
 #include "core/system/boot_counter.h"
 #if USE_HARDWARE_COMMANDS
 #include "core/hardware/hardware_commands.h"
@@ -169,7 +169,7 @@ constexpr std::size_t kMaximumBracketDepth = 8;
     case CommandStatus::invalid:
         return output.write("{\"Command\":\"Invalid arguments\"}");
     case CommandStatus::failed:
-        if (RecordSlots::locked())
+        if (records_locked())
             return output.write("{\"Command\":\"Restore active\"}");
         return output.write("{\"Command\":\"Failed\"}");
     case CommandStatus::unknown:

@@ -1,0 +1,185 @@
+/*
+  record_file.h - The file format of every stored record of Newmota
+
+  Copyright (C) 2026 Christian Baars and Newmota contributors
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+*/
+/** @file record_file.h
+ * @brief One checksummed record in /.newmota, in one file or in two files A and B.
+ *
+ * Every owner of stored data (the settings, a driver, a service) describes its record with a
+ * RecordSpec and keeps one RecordFile. The owner supplies the buffer: kRecordHeaderSize bytes for
+ * the header, then its payload, so a record is never copied.
+ *
+ * The header names the owner, the version of the payload and the class of the record, so a record
+ * can be listed, checked and replaced without its owner: read the header, build a RecordSpec from
+ * it and the path, and use load() and save().
+ *
+ * A save replaces a file with one filesystem::write_file. LittleFS commits a file on sync, so a
+ * power cut leaves the old or the new content. A file of at most 512 bytes even lies in the block
+ * of its folder, whose commits carry a checksum of their own: such a record has one file. A
+ * larger one, and the settings, use two: a save writes the file that was not loaded, and a load
+ * takes the newest intact one. The generation in the header orders them, also across its wrap.
+ *
+ * LittleFS commits the entry of a new file before its data, so a file of 0 bytes counts as
+ * missing. A damaged file never stops a save, it gets replaced. Saves stay closed only while a
+ * file cannot be read or holds an intact record of newer firmware.
+ */
+#pragma once
+#include "newmota_features.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+namespace newmota {
+
+/** @brief What a stored value belongs to; it decides what a backup or a reset does with it. */
+enum class RecordClass : std::uint8_t {
+    config = 1, ///< Set by the user.
+    board = 2,  ///< Belongs to this board: calibration, addresses.
+    values = 3, ///< Counted or measured, as an energy total.
+    local = 4,  ///< Only means something on this device, as the boot count.
+};
+
+/** @brief The first bytes of every record, little endian as every supported chip. */
+struct RecordHeader final {
+    std::array<char, 4> magic{}; ///< Names the owner.
+    std::uint8_t version{};      ///< Of the payload.
+    RecordClass record_class{};
+    std::uint16_t size{};       ///< Of the payload.
+    std::uint32_t generation{}; ///< Counts the saves; never 0 in a file.
+    std::uint32_t crc{};        ///< CRC-32 of the fields above and the payload.
+};
+
+inline constexpr std::size_t kRecordHeaderSize = 16;
+static_assert(sizeof(RecordHeader) == kRecordHeaderSize);
+
+/**
+ * @brief Checks the length and checksum of a whole record of any owner.
+ * @param header Set when the record is intact.
+ */
+[[nodiscard]] bool intact_record(
+    const std::uint8_t* record, std::size_t size, RecordHeader& header);
+
+/** @brief Writes the low @p bytes bytes of @p value, little endian. */
+void put_le(std::uint8_t* target, std::uint32_t value, std::size_t bytes);
+/** @brief Reads what put_le() wrote. */
+[[nodiscard]] std::uint32_t get_le(const std::uint8_t* source, std::size_t bytes);
+
+/**
+ * @brief Whether generation @p candidate was written after @p reference.
+ *
+ * Serial-number order (RFC 1982) keeps two adjacent generations ordered across the wrap.
+ */
+[[nodiscard]] constexpr bool newer_generation(
+    const std::uint32_t candidate, const std::uint32_t reference) {
+    return candidate != reference &&
+           static_cast<std::uint32_t>(candidate - reference) < 0x80000000U;
+}
+
+/** @brief The generation a save writes after @p generation; it skips 0 when it wraps. */
+[[nodiscard]] constexpr std::uint32_t next_generation(const std::uint32_t generation) {
+    return generation == UINT32_MAX ? 1U : generation + 1U;
+}
+
+/** @brief Refuses every save while @p locked, so that no save replaces restored records. */
+#if USE_WEB_BACKUP
+void lock_records(bool locked);
+[[nodiscard]] bool records_locked();
+#else
+[[nodiscard]] constexpr bool records_locked() {
+    return false;
+}
+#endif
+
+/** @brief Name, format and content check of one owner's record. */
+struct RecordSpec final {
+    /** @brief The file. A name that ends in ".a" is a pair with a second file ".b". */
+    const char* path;
+    std::array<char, 4> magic;
+    /** @brief A stored record with a lower version is replaced, one with a higher is kept. */
+    std::uint8_t version;
+    RecordClass record_class;
+    /** @brief The only accepted payload size, or 0 when it varies. */
+    std::uint16_t payload_size{};
+    /** @brief Checks the content of an intact payload, or decodes it into @p context. */
+    bool (*valid)(const std::uint8_t* payload, std::size_t size, void* context){};
+    /** @brief Whether a refused payload comes from newer firmware rather than from damage. */
+    bool refused_is_newer{};
+};
+
+/** @brief The outcome of RecordFile::load(). */
+enum class RecordState : std::uint8_t {
+    unavailable, /**< No file system, or a file could not be read. */
+    absent,      /**< Nothing is stored. */
+    damaged,     /**< No stored record is usable. */
+    newer,       /**< Only a record of newer firmware is stored. */
+    recovered,   /**< A record was loaded, but the other file is not usable. */
+    loaded,
+};
+
+/** @brief A buffer for a record with a payload of @p kPayloadSize bytes. */
+template <std::size_t kPayloadSize> struct RecordBuffer final {
+    static_assert(kRecordHeaderSize + kPayloadSize <= 512U, "larger records need two files");
+    alignas(std::uint32_t) std::array<std::uint8_t, kRecordHeaderSize + kPayloadSize> record{};
+
+    [[nodiscard]] std::uint8_t* payload() { return record.data() + kRecordHeaderSize; }
+};
+
+/** @brief The stored record of one owner. */
+class RecordFile final {
+  public:
+    constexpr explicit RecordFile(const RecordSpec& spec) : spec_(spec) {}
+
+    /**
+     * @brief Reads the newest usable record into @p record; never writes.
+     * @param record At least the header size; its content is only defined after a loaded record.
+     * @param context Passed to RecordSpec::valid.
+     * @param size Set to the size of the loaded payload.
+     */
+    RecordState load(std::uint8_t* record, std::size_t capacity, void* context = nullptr,
+        std::size_t* size = nullptr);
+
+    /** @brief Loads a payload of fixed size; false when none was loaded. */
+    template <std::size_t kSize> [[nodiscard]] bool load(RecordBuffer<kSize>& buffer) {
+        return load(buffer.record.data(), buffer.record.size()) >= RecordState::recovered;
+    }
+
+    /**
+     * @brief Stores the payload in @p record, whose header it fills in.
+     *
+     * Nothing is written when the stored record already has this payload.
+     * @return false when saves are closed or the write failed; the stored record is unchanged then.
+     */
+    [[nodiscard]] bool save(std::uint8_t* record, std::size_t payload_size);
+
+    template <std::size_t kSize> [[nodiscard]] bool save(RecordBuffer<kSize>& buffer) {
+        return save(buffer.record.data(), kSize);
+    }
+
+    /** @brief As save(), but also over a record that load() keeps, and as the only file. */
+    [[nodiscard]] bool replace(std::uint8_t* record, std::size_t payload_size);
+
+    /** @brief Removes the record. */
+    [[nodiscard]] bool remove();
+
+    /** @brief Whether the last load() allows saves. */
+    [[nodiscard]] bool writable() const { return writable_; }
+
+    /** @brief The generation of the newest intact record, or 0. */
+    [[nodiscard]] std::uint32_t generation() const { return generation_; }
+
+  private:
+    const RecordSpec& spec_;
+    std::uint32_t generation_{};
+    std::uint32_t crc_{};
+    std::uint8_t slot_{1U}; ///< The file of the loaded record; a save writes the other one.
+    bool writable_{};
+};
+
+} // namespace newmota

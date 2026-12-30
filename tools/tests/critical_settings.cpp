@@ -9,6 +9,7 @@
   (at your option) any later version.
 */
 
+#include "core/storage/record_file.h"
 #include "core/storage/record_slots.h"
 #include "fake_filesystem.h"
 #include "newmota/log.h"
@@ -406,7 +407,7 @@ int main() {
                                                                            : "/.newmota/settings.b",
                true, missing) == SettingsRestoreResult::accepted,
         "a restore with the critical store", failures);
-    RecordSlots::lock(false);
+    lock_records(false);
     Settings restored;
     expect(restored.load() == SettingsLoadResult::loaded && restored.ssid(0U) == "of-backup" &&
                restored.time_format() == 2U && restored.web_password() == "live-password" &&

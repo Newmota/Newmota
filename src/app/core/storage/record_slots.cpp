@@ -14,20 +14,6 @@
 #include "core/storage/record_slots.h"
 
 namespace newmota {
-#if USE_WEB_BACKUP
-namespace {
-bool writes_locked = false;
-} // namespace
-
-void RecordSlots::lock(const bool locked) {
-    writes_locked = locked;
-}
-
-bool RecordSlots::locked() {
-    return writes_locked;
-}
-#endif
-
 RecordSlotsLoad RecordSlots::load(
     std::uint8_t* const buffer, const std::size_t capacity, RecordSlotReader& reader) const {
     RecordSlotsLoad result{};
@@ -72,8 +58,8 @@ RecordSlotsLoad RecordSlots::load(
 
 filesystem::MutationResult RecordSlots::write(
     const std::uint8_t loaded, const void* const data, const std::size_t size) const {
-    return locked() ? filesystem::MutationResult::failed
-                    : filesystem::write_file(paths_[target(loaded)], data, size);
+    return records_locked() ? filesystem::MutationResult::failed
+                            : filesystem::write_file(paths_[target(loaded)], data, size);
 }
 
 filesystem::MutationResult RecordSlots::remove(const std::uint8_t slot) const {

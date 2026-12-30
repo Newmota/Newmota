@@ -73,7 +73,7 @@
 #include "core/message/message.h"
 #include "core/scheduler.h"
 #include "core/storage/filesystem.h"
-#include "core/storage/record_slots.h"
+#include "core/storage/record_file.h"
 #if USE_SDCARD
 #include "core/storage/sd_card_mount.h"
 #endif
@@ -314,7 +314,7 @@ void save_application_state(void* const context) {
 
 /** @brief Saves everything before a controlled restart, except after a restore, which did so. */
 void save_application_state_before_restart(void* const context) {
-    if (!RecordSlots::locked())
+    if (!records_locked())
         save_application_state(context);
 #if USE_SHUTTER
     else
@@ -605,7 +605,7 @@ bool prepare_restore(const bool write) {
 #elif USE_ENERGY || USE_COUNTER || USE_SDCARD || USE_SHUTTER
     save_application_state(nullptr);
 #endif
-    RecordSlots::lock(true);
+    lock_records(true);
     (void)settings.flush_power_state(power.saved_state()); // In memory, also if the save failed.
     return true;
 }

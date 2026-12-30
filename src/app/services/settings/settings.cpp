@@ -23,6 +23,7 @@
 #include "drivers/sensors/sensor_service.h"
 #endif
 #include "core/storage/filesystem.h"
+#include "core/storage/record_file.h"
 #include "core/storage/record_slots.h"
 #include "gpio_ids.h"
 #include "newmota/log.h"
@@ -2303,7 +2304,7 @@ bool Settings::option(const std::uint16_t index, std::uint8_t& value) const {
 
 /** @brief Acquires an update's workspace and copies the live settings into it. */
 bool Settings::begin_transaction(Transaction& transaction) const {
-    if (RecordSlots::locked()) {
+    if (records_locked()) {
         AddLog(LogLevel::error, "CFG: Restore active");
         return false;
     }
@@ -2416,7 +2417,7 @@ SettingsRestoreResult Settings::restore_record(
     }
 
     const bool nothing_loaded = generation_ == 0U;
-    RecordSlots::lock(false);
+    lock_records(false);
     bool saved = save(transaction, true);
     // Damage in the other slot would lock the settings at the next start.
     if (saved && nothing_loaded)
@@ -2424,7 +2425,7 @@ SettingsRestoreResult Settings::restore_record(
                 filesystem::MutationResult::succeeded;
     if (saved && platform::critical_settings_store_enabled())
         saved = save_critical_wifi(candidate, true);
-    RecordSlots::lock(true);
+    lock_records(true);
     return saved ? Result::accepted : Result::failed;
 }
 #endif
@@ -3579,7 +3580,7 @@ SettingsUpdateResult Settings::persist_power_state(const std::uint32_t current_p
     if (data_.power.saved_state == saved_power && !state_dirty_) {
         return SettingsUpdateResult::unchanged;
     }
-    if (RecordSlots::locked()) {
+    if (records_locked()) {
         // The restored record takes it from here, or the save at the end of a restore without one.
         data_.power.saved_state = saved_power;
         state_dirty_ = true;
