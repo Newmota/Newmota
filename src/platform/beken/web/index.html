@@ -37,7 +37,7 @@
 </section>
 <section id="onboarding" class="screen" hidden>
 <h1>Wi-Fi setup</h1><p id="setupIntro" class="muted">Connect this device to Wi-Fi.</p>
-<form id="setupForm"><label for="setupNetworks">Nearby Wi-Fi networks</label><select id="setupNetworks"><option value="">Scan to list networks</option></select><button id="setupScan" type="button">Scan Wi-Fi</button><label for="setupSsid">Wi-Fi SSID</label><input id="setupSsid" type="text" maxlength="32" required><label for="setupPassword">Wi-Fi password</label><input id="setupPassword" type="password" maxlength="64" autocomplete="new-password"><label for="setupWebPassword">Web password (optional)</label><input id="setupWebPassword" type="password" maxlength="64" autocomplete="new-password"><p class="muted">Leave empty to keep browser access open. Otherwise use 8–64 bytes.</p><button id="setupApply" class="primary">Test and apply</button></form><p id="setupStatus" role="status" aria-live="polite"></p>
+<form id="setupForm"><label for="setupNetworks">Nearby Wi-Fi networks</label><select id="setupNetworks"><option value="">Scan to list networks</option></select><button id="setupScan" type="button">Scan Wi-Fi</button><label for="setupSsid">Wi-Fi SSID</label><input id="setupSsid" type="text" maxlength="32" required><label for="setupPassword">Wi-Fi password</label><input id="setupPassword" type="password" maxlength="64" autocomplete="new-password"><div id="setupWeb"><label for="setupWebPassword">Web password (optional)</label><input id="setupWebPassword" type="password" maxlength="64" autocomplete="new-password"><p class="muted">Leave empty to keep browser access open. Otherwise use 8–64 bytes.</p></div><button id="setupApply" class="primary">Test and apply</button></form><p id="setupStatus" role="status" aria-live="polite"></p>
 </section>
 <section id="manager" class="screen" hidden>
 <h1>Newmota</h1><p class="muted">The saved Wi-Fi networks are unavailable. Restart the device, or reset its configuration.</p>
@@ -251,6 +251,8 @@ async function connect(){
    byId("setupIntro").textContent=boot.mode==="recovery"
     ?(apStaysOnline?"The configured Wi-Fi network is unavailable. Test a new network while this recovery access point stays online.":"The configured Wi-Fi network is unavailable. Testing a new network will disconnect this recovery access point. Reconnect here if the test fails.")
     :(apStaysOnline?"Connect this device to Wi-Fi. The setup access point stays open while you configure it.":"Connect this device to Wi-Fi. Testing will disconnect the setup access point; reconnect here if the test fails, or to your Wi-Fi network if it succeeds.");
+   byId("setupWeb").hidden=boot.auth_required;
+   if(boot.auth_required)byId("setupWebPassword").value="";
    byId("setupApply").disabled=false;
    byId("setupStatus").textContent=apStaysOnline?"":"The setup access point may disconnect during the Wi-Fi test.";
    pollSetup();return;

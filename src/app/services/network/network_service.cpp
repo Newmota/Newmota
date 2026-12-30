@@ -520,8 +520,8 @@ void NetworkService::connect(const std::uint32_t now) {
 /** @brief Starts a browser candidate test from onboarding or recovery AP. */
 platform::NetworkResult NetworkService::start_provisioning_test(const std::string_view ssid,
     const std::string_view password, const std::string_view web_password, const std::uint32_t now) {
-    return begin_provisioning_test(ssid, password, web_password, 0U, true, true, true, true,
-        CredentialTestOwner::onboarding, now);
+    return begin_provisioning_test(
+        ssid, password, web_password, 0U, true, true, true, CredentialTestOwner::onboarding, now);
 }
 
 /** @brief Starts a Tasmota-style indexed credential test independently of AP. */
@@ -533,8 +533,8 @@ platform::NetworkResult NetworkService::start_wifi_test(const std::string_view s
     const bool persist = index != 3U;
     const bool select = index == 0U;
     const bool restart = index == 0U;
-    const auto result = begin_provisioning_test(ssid, password, {}, slot, persist, select, restart,
-        false, CredentialTestOwner::command, now);
+    const auto result = begin_provisioning_test(
+        ssid, password, {}, slot, persist, select, restart, CredentialTestOwner::command, now);
     if (result != platform::NetworkResult::success && result != platform::NetworkResult::busy) {
         wifi_test_state_ = ProvisioningState::failed;
         wifi_test_failure_ = ProvisioningFailure::connect_failed;
@@ -663,8 +663,8 @@ void NetworkService::acknowledge_wifi_scan_announcement(const WifiScanDelivery d
 /** @brief Begins one candidate connection while preserving unrelated settings. */
 platform::NetworkResult NetworkService::begin_provisioning_test(const std::string_view ssid,
     const std::string_view password, const std::string_view web_password, const std::uint8_t slot,
-    const bool persist, const bool select, const bool restart, const bool update_web_password,
-    const CredentialTestOwner owner, const std::uint32_t now) {
+    const bool persist, const bool select, const bool restart, const CredentialTestOwner owner,
+    const std::uint32_t now) {
     if (active_test_owner_ != CredentialTestOwner::none ||
         (owner == CredentialTestOwner::onboarding &&
             provisioning_state_ == ProvisioningState::succeeded) ||
@@ -692,11 +692,11 @@ platform::NetworkResult NetworkService::begin_provisioning_test(const std::strin
     if (slot >= Settings::kWifiSlotCount || ssid.empty() ||
         ssid.size() > candidate_ssid_.size() - 1U ||
         password.size() > candidate_password_.size() - 1U ||
-        (update_web_password && (web_password.size() > candidate_web_password_.size() - 1U ||
-                                    (!web_password.empty() && web_password.size() < 8U))) ||
+        web_password.size() > candidate_web_password_.size() - 1U ||
+        (!web_password.empty() && web_password.size() < 8U) ||
         ssid.find('\0') != std::string_view::npos ||
         password.find('\0') != std::string_view::npos ||
-        (update_web_password && web_password.find('\0') != std::string_view::npos)) {
+        web_password.find('\0') != std::string_view::npos) {
         if (owner == CredentialTestOwner::command) {
             wifi_test_state_ = ProvisioningState::failed;
             wifi_test_failure_ = ProvisioningFailure::connect_failed;
@@ -709,16 +709,11 @@ platform::NetworkResult NetworkService::begin_provisioning_test(const std::strin
 
     copy_candidate(candidate_ssid_, ssid);
     copy_candidate(candidate_password_, password);
-    if (update_web_password) {
-        copy_candidate(candidate_web_password_, web_password);
-    } else {
-        candidate_web_password_.fill('\0');
-    }
+    copy_candidate(candidate_web_password_, web_password);
     candidate_slot_ = slot;
     candidate_persist_ = persist;
     candidate_select_ = select;
     candidate_restart_ = restart;
-    candidate_update_web_password_ = update_web_password;
     const bool defer_connect =
         owner == CredentialTestOwner::onboarding && !station_access_point_supported_;
     // The WifiTest command joins the first matching access point within Tasmota's 9 s. Web
@@ -750,7 +745,6 @@ platform::NetworkResult NetworkService::begin_provisioning_test(const std::strin
         candidate_persist_ = false;
         candidate_select_ = false;
         candidate_restart_ = false;
-        candidate_update_web_password_ = false;
         if (result != platform::NetworkResult::busy) {
             if (owner == CredentialTestOwner::command) {
                 wifi_test_state_ = ProvisioningState::failed;
@@ -888,7 +882,6 @@ void NetworkService::fail_provisioning(const ProvisioningFailure failure, const 
     candidate_persist_ = false;
     candidate_select_ = false;
     candidate_restart_ = false;
-    candidate_update_web_password_ = false;
     connected_ = false;
     begin_round(now);
     // The next connect clears platform::wifi_auth_failed(), so its reader gets a moment.
@@ -902,7 +895,7 @@ void NetworkService::finish_provisioning(const std::uint32_t now) {
     const bool restart_requested = candidate_restart_;
     const bool idle_restart_requested = candidate_persist_ && !candidate_restart_;
     if (candidate_persist_) {
-        const auto web_password = candidate_update_web_password_
+        const auto web_password = candidate_web_password_[0] != '\0'
                                       ? std::string_view{candidate_web_password_.data()}
                                       : settings_.web_password();
         const auto result = settings_.set_wifi_configuration(candidate_slot_,
@@ -954,7 +947,6 @@ void NetworkService::finish_provisioning(const std::uint32_t now) {
     candidate_persist_ = false;
     candidate_select_ = false;
     candidate_restart_ = false;
-    candidate_update_web_password_ = false;
     AddLog(LogLevel::info, restart_requested ? "WIF: station credentials accepted; restarting"
                                              : "WIF: station credentials accepted");
 }

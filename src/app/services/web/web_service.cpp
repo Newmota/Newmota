@@ -836,7 +836,7 @@ bool write_console_batch(CommandOutput& output, const bool berry, const std::uin
 
 /** @brief Serializes the shared provisioning state for the browser poller. */
 bool write_provisioning_state(CommandOutput& output, const NetworkService& network,
-    const Settings& settings, const platform::WebRequest& request) {
+    const bool auth_required, const platform::WebRequest& request) {
     const auto info =
         network.access_point() ? platform::access_point_info() : platform::network_info();
     const char* state = "idle";
@@ -864,8 +864,7 @@ bool write_provisioning_state(CommandOutput& output, const NetworkService& netwo
     (void)output.write(",\"address\":");
     (void)output.json_string(info.address);
     (void)output.write(",\"auth_required\":");
-    (void)output.write(
-        network.onboarding() ? "false" : (settings.web_password().empty() ? "false" : "true"));
+    (void)output.write(auth_required ? "true" : "false");
     (void)output.write(",\"restart_pending\":");
     (void)output.write(network.restart_scheduled() ? "true" : "false");
     (void)output.write(",\"secure\":");
@@ -901,6 +900,10 @@ WebService::~WebService() {
 void WebService::refresh_credential() {
     const auto password = settings_.web_password();
     if (equal_secret(password, {credential_.data(), credential_size_}))
+        return;
+    // A first password from the setup page counts from the restart, so that page sees the result.
+    if (credential_size_ == 0U && network_ != nullptr && network_->restart_scheduled() &&
+        network_->provisioning_state() == ProvisioningState::succeeded)
         return;
     sessions_ = {};
     clear_berry_upload();
@@ -1078,7 +1081,7 @@ void WebService::handle(platform::WebExchange& exchange, const std::uint32_t now
     const bool onboarding = network_ != nullptr && network_->onboarding();
     const bool reset_only = network_ != nullptr && network_->reset_only();
     const bool recovery = network_ != nullptr && network_->recovery() && !reset_only;
-    const bool auth_required = credential_size_ != 0U && !onboarding && !reset_only;
+    const bool auth_required = credential_size_ != 0U && !reset_only;
     CommandOutput output{append, &response};
 
     if (!post && path == "/api/bootstrap") {
@@ -1122,56 +1125,14 @@ void WebService::handle(platform::WebExchange& exchange, const std::uint32_t now
         return;
     }
 
-    const bool provisioning_apply = post && path == "/api/onboarding/apply";
-    const bool provisioning_status = !post && path == "/api/onboarding/status";
-    if (provisioning_apply && onboarding) {
-        if (!content_type_is(request.content_type.data(), "application/x-www-form-urlencoded")) {
-            error(response, 415, "Use form encoding");
-            return;
-        }
-        if (network_ == nullptr) {
-            error(response, 503, "Wi-Fi service unavailable");
-            return;
-        }
-        ProvisioningForm form{};
-        if (!parse_provisioning_form({request.body.data(), request.body_size}, form)) {
-            error(response, 400, "Invalid Wi-Fi form");
-            return;
-        }
-        const auto result = network_->start_provisioning_test({form.ssid.data(), form.ssid_size},
-            {form.password.data(), form.password_size},
-            {form.web_password.data(), form.web_password_size}, now);
-        if (result == platform::NetworkResult::success) {
-            response.status = 202;
-            (void)output.write("{\"state\":\"testing\"}");
-        } else if (result == platform::NetworkResult::busy) {
-            error(response, 409,
-                network_->wifi_scan_pending() ? "Wi-Fi scan is still running"
-                                              : "Wi-Fi test already running");
-        } else if (result == platform::NetworkResult::unavailable) {
-            error(response, 503, "Wi-Fi test unavailable");
-        } else {
-            error(response, 400, "Invalid Wi-Fi credentials");
-        }
-        return;
-    }
-
-    if (provisioning_status && onboarding) {
-        if (network_ == nullptr) {
-            error(response, 404, "Endpoint not found");
-            return;
-        }
-        (void)write_provisioning_state(output, *network_, settings_, request);
-        return;
-    }
-
     const bool update_chunk_request = post && path == "/api/update/chunk";
 #if USE_BERRY && USE_WEB_CONSOLE
     const bool berry_upload_begin_request = post && path == "/api/berry/console/begin";
     const bool berry_upload_control_request =
         post && (path == "/api/berry/console/run" || path == "/api/berry/console/abort");
 #endif
-    if (post && (provisioning_apply || path == "/api/mqtt" || path == "/api/mqtt/preview")) {
+    if (post &&
+        (path == "/api/onboarding/apply" || path == "/api/mqtt" || path == "/api/mqtt/preview")) {
         if (!content_type_is(request.content_type.data(), "application/x-www-form-urlencoded")) {
             error(response, 415, "Use form encoding");
             return;
@@ -1875,7 +1836,7 @@ void WebService::handle(platform::WebExchange& exchange, const std::uint32_t now
             error(response, 404, "Endpoint not found");
             return;
         }
-        (void)write_provisioning_state(output, *network_, settings_, request);
+        (void)write_provisioning_state(output, *network_, auth_required, request);
     } else if (post && path == "/api/onboarding/apply") {
         if (network_ == nullptr || (!onboarding && !recovery)) {
             error(response, 404, "Endpoint not found");

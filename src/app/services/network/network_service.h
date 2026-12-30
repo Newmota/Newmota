@@ -233,7 +233,9 @@ class NetworkService final {
 
     /** @brief Resets Tasmota's saved-test inactivity restart deadline. */
     void note_command_activity(std::uint32_t now);
-    /** @brief Starts a temporary STA test without changing persistent settings. */
+    /** @brief Starts a temporary STA test without changing persistent settings.
+     * Success stores the network; an empty web password keeps the stored one.
+     */
     [[nodiscard]] platform::NetworkResult start_provisioning_test(std::string_view ssid,
         std::string_view password, std::string_view web_password, std::uint32_t now);
 
@@ -278,8 +280,7 @@ class NetworkService final {
     /** @brief Starts one candidate exchange and snapshots its persistence policy. */
     [[nodiscard]] platform::NetworkResult begin_provisioning_test(std::string_view ssid,
         std::string_view password, std::string_view web_password, std::uint8_t slot, bool persist,
-        bool select, bool restart, bool update_web_password, CredentialTestOwner owner,
-        std::uint32_t now);
+        bool select, bool restart, CredentialTestOwner owner, std::uint32_t now);
 
     Settings& settings_;
     RestartController* restart_{};
@@ -370,7 +371,6 @@ class NetworkService final {
     bool candidate_persist_{};
     bool candidate_select_{};
     bool candidate_restart_{};
-    bool candidate_update_web_password_{};
     bool candidate_connect_started_{};
     CredentialTestOwner active_test_owner_{CredentialTestOwner::none};
     ProvisioningState wifi_test_state_{ProvisioningState::idle};

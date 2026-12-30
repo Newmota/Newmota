@@ -847,7 +847,7 @@
     <label for="onboarding-web-password">{{i18n.web.setup_web_password}}
       <input id="onboarding-web-password" type="password" autocomplete="new-password" maxlength="64">
     </label>
-    <p>{{i18n.web.setup_web_password_hint}}</p>
+    <p id="onboarding-web-password-hint">{{i18n.web.setup_web_password_hint}}</p>
     <button class="btn btn-primary" id="onboarding-apply" type="submit">{{i18n.web.setup_apply}}</button>
     <p id="onboarding-message" role="status" aria-live="polite" style="margin:12px 0 0;"></p>
   </form>
@@ -3752,6 +3752,10 @@ function showOnboarding(info) {
     : (info.mode === "recovery"
         ? NEWMOTA_I18N.setupRecovery
         : NEWMOTA_I18N.setupIntro);
+  // The setup keeps a stored web password; WebPassword changes it.
+  eb("onboarding-web-password").parentElement.hidden =
+    eb("onboarding-web-password-hint").hidden = info.auth_required;
+  if (info.auth_required) eb("onboarding-web-password").value = "";
   const apply = eb("onboarding-apply");
   apply.disabled = false;
   eb("onboarding-message").textContent = info.station_access_point === false

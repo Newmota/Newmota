@@ -265,7 +265,10 @@ Newmota/MAC-derived hostname as its SSID. The shared identity resolver bounds th
 Tasmota's fixed hostname formatting. If a configured station
 cannot connect, [`WifiConfig`](../network/README.md#saved-networks-and-wificonfig) decides whether
 the same AP opens for recovery. With `WifiConfig 7` the page has only two buttons, which restart the
-device or reset its configuration without a password; every other endpoint answers 403. The onboarding form can test candidate
+device or reset its configuration without a password; every other endpoint answers 403. With a stored
+`WebPassword` the access point asks for the login first in every other case, also for the Wi-Fi
+form, its status and the scan. The form keeps a stored password, so both pages hide that field
+then. The onboarding form can test candidate
 credentials while keeping the AP available; credentials are committed only after association
 and DHCP succeed. The setup page is `http://192.168.4.1`, or `https://192.168.4.1` when
 `USE_WEB_HTTPS` is enabled. Captive-portal DNS
