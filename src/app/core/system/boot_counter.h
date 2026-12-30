@@ -11,7 +11,6 @@
 
 #pragma once
 
-#include "core/storage/record_slots.h"
 #include "newmota/platform/platform.h"
 
 #include <cstdint>
@@ -26,9 +25,8 @@ struct BootStatus final {
 /**
  * @brief Owns the persistent count of normal application starts.
  *
- * The counter is separate from fast-restart protection and from the settings
- * record generation.  A failed or unavailable filesystem leaves the status
- * unavailable rather than inventing a value.
+ * The counter is separate from fast-restart protection. A failed or unavailable filesystem leaves
+ * the status unavailable rather than inventing a value; a damaged record starts at 1 again.
  */
 class BootCounter final {
   public:
@@ -49,6 +47,8 @@ class BootCounter final {
     [[nodiscard]] BootStatus status() const { return {count_, available_}; }
 
   private:
+    [[nodiscard]] bool store(std::uint32_t count);
+
     std::uint32_t count_{};
     bool available_{};
 };
@@ -82,15 +82,10 @@ class QuickRestartRecord final {
     void clear() { store(0U); }
 
   private:
-    /** @brief Reads the newest record; false when the filesystem cannot be read. */
-    [[nodiscard]] bool load();
-    /** @brief Stores @p count in the slot not holding the newest record, unless it is stored. */
+    /** @brief Stores @p count unless it is stored already. */
     void store(std::uint8_t count);
 
-    std::uint32_t generation_{};
-    std::uint8_t slot_{kNoRecordSlot};
     std::uint8_t count_{};
-    bool available_{};
 };
 
 } // namespace newmota

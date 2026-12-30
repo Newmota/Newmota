@@ -9,6 +9,7 @@
   (at your option) any later version.
 */
 
+#include "core/storage/record_file.h"
 #include "core/system/boot_counter.h"
 #include "fake_filesystem.h"
 
@@ -22,24 +23,11 @@ namespace {
 using newmota::test_support::fake_filesystem;
 using newmota::test_support::FakeSlot;
 
-/** @brief Returns the count stored in a slot, or UINT32_MAX for a missing slot. */
-[[nodiscard]] std::uint32_t count_of(const FakeSlot& file) {
-    if (!file.present || file.size < 12U)
+/** @brief Returns the count stored in the file, or UINT32_MAX without a record. */
+[[nodiscard]] std::uint32_t count_of(const FakeSlot& file, const std::size_t bytes = 4U) {
+    if (!file.present || file.size != newmota::kRecordHeaderSize + bytes)
         return UINT32_MAX;
-    std::uint32_t value = 0U;
-    for (unsigned byte = 0U; byte < 4U; ++byte)
-        value |= static_cast<std::uint32_t>(file.bytes[8U + byte]) << (8U * byte);
-    return value;
-}
-
-/** @brief Returns the quick-restart count stored in a slot, or 0xFF for a missing slot. */
-[[nodiscard]] unsigned quick_count_of(const FakeSlot& file) {
-    return file.present && file.size == 16U ? file.bytes[6] : 0xFFU;
-}
-
-/** @brief Clears the fixed filesystem fixture. */
-void clear_files() {
-    fake_filesystem().reset("/.newmota/boot.a", "/.newmota/boot.b");
+    return newmota::get_le(file.bytes.data() + newmota::kRecordHeaderSize, bytes);
 }
 
 /** @brief Records one failed expectation. */
@@ -55,88 +43,82 @@ void expect(const bool condition, const char* const message, int& failures) {
 int main() {
     using namespace newmota;
     int failures = 0;
-    auto& files = fake_filesystem().slots;
-
-    clear_files();
+    auto& boot = fake_filesystem().slots[0];
+    auto& quick_file = fake_filesystem().slots[1];
+    fake_filesystem().reset("/.newmota/boot", "/.newmota/quick");
     BootCounter first;
     expect(first.initialize() && first.status().available && first.status().count == 1U &&
-               count_of(files[0]) == 1U && !files[1].present,
-        "first boot creates count one in slot A", failures);
-
+               count_of(boot) == 1U,
+        "the first boot stores one", failures);
     BootCounter second;
-    expect(second.initialize() && second.status().count == 2U && count_of(files[0]) == 1U &&
-               count_of(files[1]) == 2U,
-        "second boot writes the incremented count into slot B", failures);
-
-    BootCounter third;
-    expect(third.initialize() && third.status().count == 3U && count_of(files[0]) == 3U &&
-               count_of(files[1]) == 2U,
-        "third boot replaces the older slot A and keeps the previous count in B", failures);
-
+    expect(second.initialize() && second.status().count == 2U && count_of(boot) == 2U,
+        "the second boot stores two", failures);
     BootCounter peek;
-    expect(peek.initialize(false) && peek.status().count == 3U && count_of(files[0]) == 3U &&
-               count_of(files[1]) == 2U,
-        "a load without increment reads the newest count and writes nothing", failures);
+    expect(peek.initialize(false) && peek.status().count == 2U && boot.writes == 2U,
+        "a load without increment reads the count and writes nothing", failures);
 
-    expect(third.reset() && third.status().available && third.status().count == 0U &&
-               count_of(files[0]) == 0U && !files[1].present,
-        "explicit reset removes both slots and persists zero in slot A", failures);
+    boot.read_failure = filesystem::ReadResult::failed;
+    BootCounter unreadable;
+    expect(!unreadable.initialize() && !unreadable.status().available && boot.writes == 2U,
+        "a file that cannot be read keeps its count", failures);
+    boot.read_failure = filesystem::ReadResult::succeeded;
+    boot.write_failure = true;
+    BootCounter full;
+    expect(!full.initialize() && !full.status().available && count_of(boot) == 2U,
+        "a failed write leaves no count", failures);
+    boot.write_failure = false;
+
+    expect(second.reset() && second.status().available && second.status().count == 0U &&
+               count_of(boot) == 0U,
+        "an explicit reset stores zero", failures);
     BootCounter after_reset;
-    expect(after_reset.initialize() && after_reset.status().count == 1U && count_of(files[1]) == 1U,
-        "next boot starts at one after reset", failures);
-
-    clear_files();
-    BootCounter corrupted;
-    expect(corrupted.initialize(), "corruption fixture has an initial record", failures);
-    files[0].bytes[0] ^= 0x01U;
-    BootCounter rejected;
-    expect(!rejected.initialize() && !rejected.status().available,
-        "corrupt sole record is rejected without inventing a count", failures);
+    expect(after_reset.initialize() && after_reset.status().count == 1U,
+        "the next boot starts at one after a reset", failures);
+    boot.bytes[0] ^= 0x01U;
+    BootCounter damaged_boot;
+    expect(damaged_boot.initialize() && damaged_boot.status().count == 1U && count_of(boot) == 1U,
+        "a damaged file starts a new count", failures);
 
     // The quick-restart record: one write per counted boot, one when the boot is stable.
     using platform::FastRestartInfo;
     using platform::RestartReason;
     constexpr FastRestartInfo kNone{};          // no retained count (Beken, Bouffalo, ...)
     constexpr FastRestartInfo kFresh{1U, true}; // retained count after a power-on reset
-    const auto total_writes = [&files] { return files[0].writes + files[1].writes; };
-    fake_filesystem().reset("/.newmota/quick.a", "/.newmota/quick.b");
+    const auto quick_count = [&quick_file] { return count_of(quick_file, 1U); };
     QuickRestartRecord quick;
     auto info = quick.begin(kFresh, RestartReason::power_on, true);
-    expect(
-        info.count == 1U && info.available && quick_count_of(files[0]) == 1U && !files[1].present,
-        "first power-on stores one in slot A", failures);
+    expect(info.count == 1U && info.available && quick_count() == 1U, "first power-on stores one",
+        failures);
     QuickRestartRecord power_loss;
     info = power_loss.begin(kFresh, RestartReason::brownout, true);
-    expect(info.count == 2U && info.available && quick_count_of(files[1]) == 2U,
+    expect(info.count == 2U && info.available && quick_count() == 2U,
         "a brownout before the stable window counts on over the retained one", failures);
     power_loss.clear();
-    expect(quick_count_of(files[0]) == 0U && files[0].writes == 2U,
-        "the stable boot stores zero in the older slot", failures);
+    expect(quick_count() == 0U && quick_file.writes == 3U, "the stable boot stores zero", failures);
     power_loss.clear();
-    expect(
-        files[0].writes == 2U && files[1].writes == 1U, "a second clear writes nothing", failures);
+    expect(quick_file.writes == 3U, "a second clear writes nothing", failures);
 
     QuickRestartRecord unknown;
     info = unknown.begin(kNone, RestartReason::unknown, true);
-    expect(info.count == 1U && info.available && quick_count_of(files[1]) == 1U,
+    expect(info.count == 1U && info.available && quick_count() == 1U,
         "without a retained count every boot counts", failures);
     QuickRestartRecord warm;
     info = warm.begin({3U, true}, RestartReason::software, true);
-    expect(info.count == 3U && quick_count_of(files[0]) == 3U,
+    expect(info.count == 3U && quick_count() == 3U,
         "a warm restart keeps the retained count and stores it", failures);
     QuickRestartRecord after_safeboot;
     info = after_safeboot.begin(kFresh, RestartReason::software, true);
-    expect(info.count == 1U && quick_count_of(files[1]) == 1U,
+    expect(info.count == 1U && quick_count() == 1U,
         "a warm restart out of Safeboot overrides a stale record", failures);
     QuickRestartRecord same;
-    auto writes = total_writes();
+    auto writes = quick_file.writes;
     info = same.begin(kFresh, RestartReason::panic, true);
-    expect(info.count == 1U && total_writes() == writes, "storing the stored count writes nothing",
-        failures);
+    expect(info.count == 1U && quick_file.writes == writes,
+        "storing the stored count writes nothing", failures);
 
     QuickRestartRecord disabled;
     info = disabled.begin(kFresh, RestartReason::power_on, false);
-    expect(info.count == 1U && quick_count_of(files[0]) == 0U,
+    expect(info.count == 1U && quick_count() == 0U,
         "SetOption65 1: a power-on reset is not counted and clears the record", failures);
     QuickRestartRecord disabled_unretained;
     info = disabled_unretained.begin(kNone, RestartReason::power_on, false);
@@ -147,19 +129,18 @@ int main() {
     (void)counted.begin(kNone, RestartReason::unknown, true);
     QuickRestartRecord wake;
     info = wake.begin(kFresh, RestartReason::deep_sleep, true);
-    expect(info.count == 1U && info.available && quick_count_of(files[0]) == 0U,
+    expect(info.count == 1U && info.available && quick_count() == 0U,
         "a deep-sleep wake keeps the retained count and clears the record", failures);
     QuickRestartRecord wake_unretained;
-    writes = total_writes();
+    writes = quick_file.writes;
     info = wake_unretained.begin(kNone, RestartReason::deep_sleep, true);
-    expect(!info.available && total_writes() == writes,
+    expect(!info.available && quick_file.writes == writes,
         "a wake without a retained count reports none and writes nothing", failures);
 
-    files[0].bytes[0] ^= 0x01U;
-    files[1].bytes[0] ^= 0x01U;
+    quick_file.bytes[0] ^= 0x01U;
     QuickRestartRecord damaged;
     info = damaged.begin(kNone, RestartReason::unknown, true);
-    expect(info.count == 1U && info.available, "damaged records count from zero", failures);
+    expect(info.count == 1U && info.available, "a damaged record counts from zero", failures);
     fake_filesystem().available = false;
     QuickRestartRecord unmounted;
     info = unmounted.begin({2U, true}, RestartReason::power_on, true);
