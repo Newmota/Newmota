@@ -12,44 +12,42 @@
 /** @file shutter_settings.cpp
  * @brief Loads and saves `/.newmota/shutter.a`/`.b`.
  *
- * Record: magic (4), version (1), generation (4), mode (1), motor stop (2), frequency (2),
- * shutter count (1), button count (1), shutters, buttons and CRC-32 of everything before it,
- * all little endian. Its length follows the counts, so an unused shutter costs nothing.
+ * Payload: mode (1), motor stop (2), frequency (2), shutter count (1), button count (1), shutters
+ * and buttons, all little endian. Its length follows the counts, so an unused shutter costs
+ * nothing.
  */
 #include "drivers/shutter/shutter_internal.h"
 
-#include "core/storage/filesystem.h"
-#include "core/storage/record_slots.h"
+#include "core/storage/record_file.h"
 #include "newmota/log.h"
-#include "support/crc32.h"
 
-#include <cstring>
 #include <new>
 #include <utility>
 
 namespace newmota::shutter {
 namespace {
-constexpr RecordSlots kSlots{"/.newmota/shutter.a", "/.newmota/shutter.b"};
-constexpr std::uint8_t kMagic[4]{'N', 'M', 'S', 'H'};
-constexpr std::uint8_t kVersion = 1U;
-constexpr std::size_t kGenerationAt = 5U;
-constexpr std::size_t kHeaderSize = 16U;
+constexpr std::size_t kFixedSize = 7U;
 constexpr std::size_t kShutterSize = 30U;
 constexpr std::size_t kButtonSize = 18U;
-constexpr std::size_t kCrcSize = 4U;
-constexpr std::size_t kMaximumSize =
-    kHeaderSize + kMaximumShutters * kShutterSize + kMaximumButtons * kButtonSize + kCrcSize;
 
-std::uint8_t loaded_slot = kNoRecordSlot;
-std::uint32_t loaded_generation;
-std::uint32_t saved_crc; ///< Of the saved record without its generation.
+[[nodiscard]] constexpr std::size_t payload_size(
+    const std::uint8_t shutters, const std::uint8_t buttons) {
+    return kFixedSize + shutters * kShutterSize + buttons * kButtonSize;
+}
+
+constexpr RecordSpec kSpec{"/.newmota/shutter.a", {'N', 'M', 'S', 'H'}, 1, RecordClass::config, 0,
+    [](const std::uint8_t* const payload, const std::size_t size, void*) {
+        return size >= kFixedSize && payload[5] <= kMaximumShutters &&
+               payload[6] <= kMaximumButtons && size == payload_size(payload[5], payload[6]);
+    }};
+RecordFile file{kSpec};
 
 /** @brief Writes little-endian fields. */
 class Writer final {
   public:
     explicit Writer(std::uint8_t* const data) : data_(data) {}
 
-    void u8(const std::uint32_t value) { data_[size_++] = static_cast<std::uint8_t>(value); }
+    void u8(const std::uint32_t value) { *data_++ = static_cast<std::uint8_t>(value); }
 
     void u16(const std::uint32_t value) {
         u8(value);
@@ -61,11 +59,8 @@ class Writer final {
         u16(value >> 16U);
     }
 
-    [[nodiscard]] std::size_t size() const { return size_; }
-
   private:
     std::uint8_t* data_;
-    std::size_t size_{};
 };
 
 /** @brief Reads little-endian fields of a record whose length was checked. */
@@ -90,14 +85,6 @@ class Reader final {
   private:
     const std::uint8_t* data_;
 };
-
-[[nodiscard]] std::size_t record_size(const std::uint8_t shutters, const std::uint8_t buttons) {
-    return kHeaderSize + shutters * kShutterSize + buttons * kButtonSize + kCrcSize;
-}
-
-[[nodiscard]] std::uint32_t crc(const std::uint8_t* const data, const std::size_t size) {
-    return support::crc32_finalize(support::crc32_update(support::kCrc32InitialState, data, size));
-}
 
 void encode(Writer& out, const Config& config) {
     for (const auto value : config.calibration)
@@ -163,51 +150,6 @@ void decode(Reader& in, Button& button) {
     }
 }
 
-/** @brief Accepts records of this version and keeps the newest one. */
-class Loader final : public RecordSlotReader {
-  public:
-    [[nodiscard]] bool check(const std::uint8_t, const std::uint8_t* const bytes,
-        const std::size_t size, std::uint32_t& generation) override {
-        if (size < kHeaderSize + kCrcSize || std::memcmp(bytes, kMagic, sizeof(kMagic)) != 0 ||
-            bytes[4] != kVersion || bytes[14] > kMaximumShutters || bytes[15] > kMaximumButtons ||
-            size != record_size(bytes[14], bytes[15]))
-            return false;
-        Reader stored(bytes + size - kCrcSize);
-        if (stored.u32() != crc(bytes, size - kCrcSize))
-            return false;
-        Reader field(bytes + kGenerationAt);
-        generation = field.u32();
-        return true;
-    }
-
-    void keep(
-        const std::uint8_t, const std::uint8_t* const bytes, const std::size_t size) override {
-        // As save_settings() calculates it, with generation 0.
-        constexpr std::uint8_t kNoGeneration[4]{};
-        constexpr auto kContentAt = kGenerationAt + sizeof(kNoGeneration);
-        auto sum = support::crc32_update(support::kCrc32InitialState, bytes, kGenerationAt);
-        sum = support::crc32_update(sum, kNoGeneration, sizeof(kNoGeneration));
-        sum = support::crc32_update(sum, bytes + kContentAt, size - kCrcSize - kContentAt);
-        saved_crc = support::crc32_finalize(sum);
-        Reader in(bytes + kContentAt);
-        state.mode = static_cast<Mode>(in.u8());
-        state.motor_stop = in.u16();
-        state.frequency = in.u16();
-        const auto shutters = in.u8();
-        const auto buttons = in.u8();
-        state.shutters.reset();
-        state.buttons.reset();
-        state.stored_shutters = state.stored_buttons = 0U;
-        if ((shutters != 0U && !reserve_shutter(shutters)) ||
-            (buttons != 0U && !reserve_button(buttons)))
-            return;
-        for (std::uint8_t i = 0U; i < shutters; ++i)
-            decode(in, state.shutters[i].config);
-        for (std::uint8_t i = 0U; i < buttons; ++i)
-            decode(in, state.buttons[i]);
-    }
-};
-
 /** @brief Replaces @p items by a longer array with the same first entries. */
 template <typename Item>
 [[nodiscard]] bool grow(
@@ -236,31 +178,39 @@ bool reserve_button(const std::uint8_t number) {
 }
 
 bool load_settings() {
-    std::unique_ptr<std::uint8_t[]> buffer{new (std::nothrow) std::uint8_t[kMaximumSize]};
-    if (!buffer) {
-        AddLog(LogLevel::error, "SHT: Out of memory");
+    const auto loaded = file.load();
+    if (loaded.state != RecordState::loaded && loaded.state != RecordState::absent)
+        AddLog(LogLevel::error, "SHT: Settings file damaged or unreadable");
+    if (loaded.payload() == nullptr)
         return false;
-    }
-    Loader loader;
-    const auto loaded = kSlots.load(buffer.get(), kMaximumSize, loader);
-    loaded_slot = loaded.slot;
-    loaded_generation = loaded.generation;
-    if (!loaded.clean() || !loaded.readable())
-        AddLog(LogLevel::error, "SHT: Settings file unreadable");
-    return loaded.loaded();
+    Reader in(loaded.payload());
+    state.mode = static_cast<Mode>(in.u8());
+    state.motor_stop = in.u16();
+    state.frequency = in.u16();
+    const auto shutters = in.u8();
+    const auto buttons = in.u8();
+    state.shutters.reset();
+    state.buttons.reset();
+    state.stored_shutters = state.stored_buttons = 0U;
+    if ((shutters != 0U && !reserve_shutter(shutters)) ||
+        (buttons != 0U && !reserve_button(buttons)))
+        return false;
+    for (std::uint8_t i = 0U; i < shutters; ++i)
+        decode(in, state.shutters[i].config);
+    for (std::uint8_t i = 0U; i < buttons; ++i)
+        decode(in, state.buttons[i]);
+    return true;
 }
 
 bool save_settings() {
-    const auto size = record_size(state.stored_shutters, state.stored_buttons);
-    std::unique_ptr<std::uint8_t[]> buffer{new (std::nothrow) std::uint8_t[size]};
-    if (!buffer) {
+    const auto size = payload_size(state.stored_shutters, state.stored_buttons);
+    std::unique_ptr<std::uint8_t[]> record{
+        new (std::nothrow) std::uint8_t[kRecordHeaderSize + size]};
+    if (!record) {
         AddLog(LogLevel::error, "SHT: Out of memory");
         return false;
     }
-    std::memcpy(buffer.get(), kMagic, sizeof(kMagic));
-    Writer out(buffer.get() + sizeof(kMagic));
-    out.u8(kVersion);
-    out.u32(0U);
+    Writer out(record.get() + kRecordHeaderSize);
     out.u8(static_cast<std::uint8_t>(state.mode));
     out.u16(state.motor_stop);
     out.u16(state.frequency);
@@ -270,21 +220,10 @@ bool save_settings() {
         encode(out, state.shutters[i].config);
     for (std::uint8_t i = 0U; i < state.stored_buttons; ++i)
         encode(out, state.buttons[i]);
-    const auto content = crc(buffer.get(), size - kCrcSize);
-    if (loaded_slot != kNoRecordSlot && content == saved_crc)
+    if (file.save(record.get(), size))
         return true;
-    const auto generation = next_generation(loaded_generation);
-    Writer(buffer.get() + kGenerationAt).u32(generation);
-    Writer(buffer.get() + size - kCrcSize).u32(crc(buffer.get(), size - kCrcSize));
-    if (filesystem::ensure_directory("/.newmota") != filesystem::MutationResult::succeeded ||
-        kSlots.write(loaded_slot, buffer.get(), size) != filesystem::MutationResult::succeeded) {
-        AddLog(LogLevel::error, "SHT: Settings not saved");
-        return false;
-    }
-    loaded_slot = RecordSlots::target(loaded_slot);
-    loaded_generation = generation;
-    saved_crc = content;
-    return true;
+    AddLog(LogLevel::error, "SHT: Settings not saved");
+    return false;
 }
 
 } // namespace newmota::shutter
