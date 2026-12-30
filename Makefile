@@ -104,7 +104,7 @@ test: validate-catalog test-host
 # layout, update sessions, and MQTT wire parsing. The native matrix covers the rest.
 # jpeg-fill-bytes guards the one local change to the vendored JPEGDEC. camera-h264 guards the frame
 # order, where a mistake only shows as a broken picture now and then. web-backup unpacks backups with
-# the system's tar, as a wrong one shows only when it is needed.
+# the system's tar and restores their settings, as a mistake shows only when a backup is needed.
 COMMA := ,
 HOST_TEST_FLAGS := -std=c++17 -fno-exceptions -fno-rtti -Wall -Wextra -Wconversion -Werror
 HOST_APP_INC := -Isrc/app -Isrc/app/include -Isrc/platform/include
@@ -142,7 +142,7 @@ test-host:
 	@$(call host_test,led-strip-power,-fsanitize=address$(COMMA)undefined -fno-omit-frame-pointer $(HOST_APP_INC) src/platform/led_strip_encoding.cpp tools/tests/led_strip_power.cpp)
 	@$(call host_test,led-strip-service,-fsanitize=address$(COMMA)undefined -fno-omit-frame-pointer $(HOST_APP_INC) -Itools/tests/hardware src/platform/led_strip_encoding.cpp src/app/drivers/led_strip/led_strip_service.cpp tools/tests/led_strip_service.cpp)
 	@$(call host_test,camera-h264,-fsanitize=address$(COMMA)undefined -fno-omit-frame-pointer $(HOST_APP_INC) tools/tests/camera_h264.cpp)
-	@$(call host_test,record-slots,-fsanitize=address$(COMMA)undefined -fno-omit-frame-pointer $(HOST_APP_INC) src/app/core/storage/record_slots.cpp tools/tests/record_slots.cpp)
+	@$(call host_test,record-slots,-fsanitize=address$(COMMA)undefined -fno-omit-frame-pointer $(HOST_APP_INC) -Itools/tests/hardware src/app/core/storage/record_slots.cpp tools/tests/record_slots.cpp)
 	@$(call host_test,mqtt-wire,$(HOST_APP_INC) src/app/services/mqtt/mqtt_wire.cpp tools/tests/mqtt_wire.cpp)
 	@$(HOST_CC) -std=c11 -DMQTT_DO_NOT_USE_CUSTOM_CONFIG=1 -Wall -Wextra -Wconversion -Werror \
 		-I$(COREMQTT)/include -I$(COREMQTT)/interface \

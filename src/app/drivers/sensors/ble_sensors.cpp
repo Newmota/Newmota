@@ -24,6 +24,7 @@
 #include "drivers/sensors/ble_sensors.h"
 #include "drivers/sensors/sensor_service.h"
 #include "core/storage/filesystem.h"
+#include "core/storage/record_slots.h"
 #include "newmota/log.h"
 #include "newmota/platform/platform.h"
 #include "services/ble/ble_advertisements.h"
@@ -1652,6 +1653,8 @@ CommandStatus option_command(const CommandRequest& request, CommandOutput& outpu
 }
 
 CommandStatus config_command(const CommandRequest&, CommandOutput& output) {
+    if (RecordSlots::locked())
+        return CommandStatus::failed; // A restore may have replaced the file.
     const bool saved = save_configuration();
     return output.format("{\"MI32Cfg\":\"%s\"}", saved ? "Done" : "Failed") && saved
                ? CommandStatus::handled

@@ -73,6 +73,7 @@
 #include "core/message/message.h"
 #include "core/scheduler.h"
 #include "core/storage/filesystem.h"
+#include "core/storage/record_slots.h"
 #if USE_SDCARD
 #include "core/storage/sd_card_mount.h"
 #endif
@@ -288,8 +289,8 @@ void ApplyWifiPowerSave(const Settings& settings) {
 #endif
 
 #if USE_BERRY || USE_ENERGY || USE_COUNTER || USE_SDCARD || USE_SHUTTER
-/** @brief Flushes application-owned persisted values before a controlled restart. */
-void save_application_state_before_restart(void* const context) {
+/** @brief Flushes application-owned persisted values. */
+void save_application_state(void* const context) {
 #if USE_BERRY
     auto* const service = static_cast<BerryService*>(context);
     if (service != nullptr) {
@@ -309,6 +310,16 @@ void save_application_state_before_restart(void* const context) {
     counter::save();
 #endif
     filesystem::sync_flash_writers(); // LittleFS commits an open file only at flush or close.
+}
+
+/** @brief Saves everything before a controlled restart, except after a restore, which did so. */
+void save_application_state_before_restart(void* const context) {
+    if (!RecordSlots::locked())
+        save_application_state(context);
+#if USE_SHUTTER
+    else
+        shutter::stop_and_save(); // Ends a move that a button started meanwhile.
+#endif
 #if USE_SDCARD
     filesystem::unmount_sd(); // Last: Berry may still have written to the card above.
 #endif
@@ -567,6 +578,37 @@ WebService web{settings, command_processor, messages, &network
 #endif
     ,
     &boot_counter};
+#endif
+#if USE_WEB_BACKUP
+/**
+ * @brief Refuses a restore while an update or a restart is on its way. Before one that writes it
+ * saves the state, stops the scripts and locks the records until the restart.
+ */
+bool prepare_restore(const bool write) {
+    if (restart.pending()
+#if USE_OTA_PULL
+        || url_update.state() == UrlUpdateState::waiting_network ||
+        url_update.state() == UrlUpdateState::handoff
+#endif
+#if USE_ESP_HOSTED
+        || hosted::busy()
+#endif
+    )
+        return false;
+    if (!write)
+        return true;
+    if (settings.flush_power_state(power.saved_state()) == SettingsUpdateResult::failed)
+        AddLog(LogLevel::error, "CFG: power state save before restore failed");
+#if USE_BERRY
+    save_application_state(&berry);
+    berry.stop();
+#elif USE_ENERGY || USE_COUNTER || USE_SDCARD || USE_SHUTTER
+    save_application_state(nullptr);
+#endif
+    RecordSlots::lock(true);
+    (void)settings.flush_power_state(power.saved_state()); // In memory, also if the save failed.
+    return true;
+}
 #endif
 
 #ifndef NEWMOTA_IMAGE_SAFEBOOT
@@ -2289,6 +2331,10 @@ void EnterSafebootOnBootLoop() {
     restart.set_before_restart_callback(save_application_state_before_restart, nullptr);
 #endif
 
+#if USE_WEB_BACKUP
+    web.set_restore_callback(prepare_restore);
+#endif
+
 #if USE_TASMOTA_STATE
     commands::set_state_writer(WriteStateFields);
 #endif
@@ -2668,13 +2714,16 @@ void EnterSafebootOnBootLoop() {
                 AddLog(LogLevel::error, "CFG: periodic power state save failed");
             }
 #if USE_DEEPSLEEP
-            deep_sleep::poll_second(settings, time_service, restart,
+#if USE_WEB
+            if (!web.filesystem_upload_active()) // No sleep in the middle of a restore.
+#endif
+                deep_sleep::poll_second(settings, time_service, restart,
 #if USE_WIFI
-                network.online(),
+                    network.online(),
 #else
                 false,
 #endif
-                now);
+                    now);
 #endif
             if (!scheduler_announced) {
                 AddLog(LogLevel::info, "RTM: scheduler active");

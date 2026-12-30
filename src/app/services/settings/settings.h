@@ -81,6 +81,16 @@ enum class SettingsUpdateResult : std::uint8_t {
     failed,
 };
 
+/** @brief The outcome of Settings::restore_record(). */
+enum class SettingsRestoreResult : std::uint8_t {
+    accepted,
+    invalid,        /**< Damaged, or not a record of this firmware. */
+    other_chip,     /**< Its pins belong to another chip. */
+    invalid_wiring, /**< A pin function that this firmware cannot use. */
+    no_memory,
+    failed, /**< The file could not be read, or the settings could not be written. */
+};
+
 struct TimeRule final {
     std::uint8_t hemisphere;
     std::uint8_t week;
@@ -699,6 +709,20 @@ class Settings final {
      */
     [[nodiscard]] std::size_t export_record(void* output) const;
 
+#if USE_WEB_BACKUP
+    /**
+     * @brief Checks the settings record of a backup and stores it with @p write.
+     *
+     * The state of the device and, when the record has no web password, the live one are kept. The
+     * stored record gets the next generation; the live settings stay in use until the restart.
+     * RecordSlots stays locked after a write.
+     * @param path The file that holds the record.
+     * @param defaults A check sets the bit of each tag that is missing and gets its default.
+     */
+    [[nodiscard]] SettingsRestoreResult restore_record(
+        std::string_view path, bool write, std::uint64_t& defaults);
+#endif
+
     /**
      * @brief Records the settings that the current runtime has applied.
      *
@@ -754,7 +778,7 @@ class Settings final {
     std::uint32_t telemetry_request_generation_{};
     /** @brief runtime_fingerprint() when the running image applied the settings. */
     std::uint64_t applied_fingerprint_{};
-    bool light_dirty_{};
+    bool state_dirty_{};
     bool pwm_restart_required_{};
     bool runtime_applied_{false};
 };

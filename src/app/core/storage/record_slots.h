@@ -24,6 +24,7 @@
  */
 #pragma once
 #include "core/storage/filesystem.h"
+#include "newmota_features.h"
 
 #include <array>
 #include <cstddef>
@@ -126,6 +127,14 @@ class RecordSlots final {
     }
 
     [[nodiscard]] const char* path(const std::uint8_t slot) const { return paths_[slot]; }
+
+    /** @brief Refuses every write() while @p locked, so that no save replaces restored records. */
+#if USE_WEB_BACKUP
+    static void lock(bool locked);
+    [[nodiscard]] static bool locked();
+#else
+    [[nodiscard]] static constexpr bool locked() { return false; }
+#endif
 
     /**
      * @brief Reads both slots into @p buffer and selects the newest valid record.

@@ -22,4 +22,5 @@
 #define USE_SENSORS 0
 #define USE_TIME 0
 #define USE_UDP 0
+#define USE_WEB_BACKUP 1
 #define USE_WIFI 0

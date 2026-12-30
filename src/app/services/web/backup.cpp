@@ -120,6 +120,10 @@ bool visit(void* const context, const filesystem::DirectoryEntry& entry) {
 
 } // namespace
 
+bool backup_leaves_out(const std::string_view path) {
+    return left_out(path.substr(1U, path.find('/', 1U) - 1U));
+}
+
 /** @brief Resets the stream and names the download as Tasmota does, apart from the ending. */
 void BackupStream::begin(const bool files, platform::WebResponse& response) {
     stage_ = Stage::description;
@@ -225,7 +229,7 @@ BackupStream::Step BackupStream::add_description(
         return fail("no room");
     response.size += padded(size);
     if (size_ != 0U)
-        (void)add_header(response, "records/settings", size_, now);
+        (void)add_header(response, kBackupSettingsRecord, size_, now);
     stage_ = Stage::settings;
     return Step::done;
 }

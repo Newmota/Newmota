@@ -383,6 +383,36 @@ int main() {
                after_no_memory.time_format() == 3U && after_no_memory.ssid(0U) == "kept",
         "the next load with memory reads the preserved settings", failures);
 
+    clear_state();
+    Settings restoring;
+    (void)restoring.load();
+    std::array<std::uint8_t, Settings::kMaximumExportSize> backup{};
+    expect(restoring.set_ssid(0U, "of-backup") == SettingsUpdateResult::saved &&
+               restoring.set_time_format(2U) == SettingsUpdateResult::saved,
+        "settings of a backup", failures);
+    const auto backup_size = restoring.export_record(backup.data());
+    expect(restoring.set_ssid(0U, "newer") == SettingsUpdateResult::saved &&
+               restoring.set_web_password("live-password") == SettingsUpdateResult::saved &&
+               restoring.set_time_format(1U) == SettingsUpdateResult::saved,
+        "newer settings", failures);
+    // The fake file system has only the two slots, so the backup lies in the older one.
+    auto& staged = &only_newest() == &fake_filesystem().slots[0] ? fake_filesystem().slots[1]
+                                                                 : fake_filesystem().slots[0];
+    std::memcpy(staged.bytes.data(), backup.data(), backup_size);
+    staged.size = backup_size;
+    staged.present = true;
+    std::uint64_t missing = 0U;
+    expect(restoring.restore_record(&staged == &fake_filesystem().slots[0] ? "/.newmota/settings.a"
+                                                                           : "/.newmota/settings.b",
+               true, missing) == SettingsRestoreResult::accepted,
+        "a restore with the critical store", failures);
+    RecordSlots::lock(false);
+    Settings restored;
+    expect(restored.load() == SettingsLoadResult::loaded && restored.ssid(0U) == "of-backup" &&
+               restored.time_format() == 2U && restored.web_password() == "live-password" &&
+               !has_tag(only_newest(), kWifiTag),
+        "a restore replaces the critical record and keeps the password", failures);
+
     if (failures == 0) {
         std::puts("Critical settings tests passed");
     }

@@ -302,6 +302,34 @@ During the download all other requests wait. The page asks for `/api/bootstrap` 
 answer, which means that the device is free again. After about 3 minutes without one it goes on by
 itself.
 
+The same card, and the setup page of the access point, restore a backup on the same device or on
+another one with the same chip. The page unpacks the archive itself, so the device never holds it.
+It refuses an archive without its end blocks and with unsafe or double names, and does not offer the
+names that `/dl` leaves out; the device refuses them too.
+
+- `POST /api/restore/begin` with `check` or `write` answers `restore_id`, `chip`, the `free` bytes
+  of the file system and whether the settings of the device are `damaged`. It answers 409 during an
+  update, a `wget`, an upload or another restore, and all of these are refused during a restore.
+- `POST /api/filesystem/upload/begin` takes the ID as third line after size and path. Then
+  `records/settings` is a path too. In a check a file is not stored: the answer tells whether it
+  exists, and its size. `upload/chunk` and `upload/finish` work as for other uploads, also without
+  `USE_WEB_FILESYSTEM`. For the settings `upload/finish` answers `defaults`, the numbers of the items
+  that are not in the record. A begin replaces an upload of the restore that is still open.
+- `POST /api/restore/end` with the ID ends a check and restarts the device after a write. Without a
+  request for 30 seconds the device does the same by itself.
+
+With `write` the device saves its state, ends all scripts and locks the records in
+`RecordSlots::write()`, so that no save replaces what was restored. Commands that change a setting
+then answer `Restore active`. Restored settings stay locked until the restart; without them the end
+of the restore unlocks the records, and the restart saves the state as always. The page sends files
+that start by themselves last (`autoexec.be`, `preinit.be`, `<id>.next`) and the settings after
+them. `<id>.next` and `<id>.next_` remove each other.
+
+The settings are restored as a whole, except relay and light state and a pending update, which stay
+those of the device; with other wiring the relays and lights get their defaults. A record without a
+web password keeps the one of the device. A file or the settings are replaced only when they have
+arrived complete, so a power cut leaves the old or the new ones; repeat the restore then.
+
 The browser and serial command paths share the application command processor. The web page
 uses the same canonical relay `STATE` payload that feeds the MQTT telemetry path, so the
 firmware does not maintain a second dashboard-only device model.
@@ -314,7 +342,7 @@ off removes both its routes and, on Beken, its part of the page:
 - `USE_WEB_FILESYSTEM`: the file browser and editor, `/api/filesystem/*`.
 - `USE_WEB_GPIO`: the Module and Template editors and `/api/gpio*`; it needs
   `USE_HARDWARE_COMMANDS`.
-- `USE_WEB_BACKUP`: the backup download, `/dl`.
+- `USE_WEB_BACKUP`: the backup download, `/dl`, and the restore, `/api/restore/*`.
 
 The generic page is filtered only for the backup and still contains the other three panels.
 

@@ -17,10 +17,17 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
 
 namespace newmota {
 
 class Settings;
+
+/** @brief The name of the settings record in the archive. */
+inline constexpr std::string_view kBackupSettingsRecord{"records/settings"};
+
+/** @brief Whether a backup leaves out the file @p path: internal files, keys and the SD card. */
+[[nodiscard]] bool backup_leaves_out(std::string_view path);
 
 /**
  * @brief Writes the backup of the device as a plain ustar archive, one web response at a time.

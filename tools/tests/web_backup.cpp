@@ -12,9 +12,12 @@
 /** @file web_backup.cpp
  * @brief Streams backups from the real LittleFS and settings code and unpacks them with tar.
  *
- * A wrong archive shows only when the user needs it. The argument is an empty folder.
+ * A wrong archive shows only when the user needs it. The restore tests give the settings record of
+ * such an archive back, with damage and with a power cut at every flash access. The argument is an
+ * empty folder.
  */
 #include "core/storage/filesystem.h"
+#include "core/storage/record_slots.h"
 #include "lfs.h"
 #include "newmota/log.h"
 #include "newmota/platform/block_device.h"
@@ -23,6 +26,7 @@
 #include "newmota/platform/web.h"
 #include "services/settings/settings.h"
 #include "services/web/backup.h"
+#include "support/crc32.h"
 
 #include <algorithm>
 #include <array>
@@ -49,6 +53,8 @@ constexpr std::uint32_t kPageSize = 128U;
 constexpr const char* kPassword = "a-stored-password";
 
 std::array<std::uint8_t, kBlockSize * kBlockCount> flash{};
+/** @brief How many flash accesses that change it still work, or -1 without a power cut. */
+int power_budget = -1;
 std::string log_text;
 std::string folder;
 int failures = 0;
@@ -60,6 +66,15 @@ void check(const bool condition, const std::string& what) {
     }
 }
 
+/** @brief Counts one flash change; false after the power cut. */
+bool powered() {
+    if (power_budget == 0)
+        return false;
+    if (power_budget > 0)
+        --power_budget;
+    return true;
+}
+
 bool flash_read(
     const void*, const std::uint32_t offset, void* const buffer, const std::size_t size) {
     std::memcpy(buffer, flash.data() + offset, size);
@@ -68,11 +83,15 @@ bool flash_read(
 
 bool flash_program(
     const void*, const std::uint32_t offset, const void* const buffer, const std::size_t size) {
+    if (!powered())
+        return false;
     std::memcpy(flash.data() + offset, buffer, size);
     return true;
 }
 
 bool flash_erase(const void*, const std::uint32_t offset, const std::size_t size) {
+    if (!powered())
+        return false;
     std::memset(flash.data() + offset, 0xFF, size);
     return true;
 }
@@ -442,6 +461,242 @@ void test_refused(newmota::Settings& settings) {
         "defaults do not pass for settings");
 }
 
+constexpr const char* kStaging = "/.newmota/web-upload.tmp";
+constexpr std::size_t kRecordHeader = 20U;
+using Restored = newmota::SettingsRestoreResult;
+
+/** @brief Gives an edited record the length and checksum of an intact one. */
+void seal(std::string& record) {
+    const auto put = [&record](const std::size_t offset, const std::uint32_t value,
+                         const unsigned bytes) {
+        for (unsigned byte = 0U; byte < bytes; ++byte)
+            record[offset + byte] = static_cast<char>(value >> (8U * byte));
+    };
+    put(12U, static_cast<std::uint32_t>(record.size() - kRecordHeader), 2U);
+    auto crc =
+        newmota::support::crc32_update(newmota::support::kCrc32InitialState, record.data(), 16U);
+    crc = newmota::support::crc32_update(
+        crc, record.data() + kRecordHeader, record.size() - kRecordHeader);
+    put(16U, newmota::support::crc32_finalize(crc), 4U);
+}
+
+/** @brief Removes the item with @p tag from a record. */
+std::string without_item(std::string record, const unsigned tag) {
+    const auto number = [&record](const std::size_t offset) {
+        return static_cast<std::uint8_t>(record[offset]) +
+               256U * static_cast<std::uint8_t>(record[offset + 1U]);
+    };
+    for (std::size_t offset = kRecordHeader; offset < record.size();) {
+        const std::size_t size = 4U + number(offset + 2U);
+        if (number(offset) == tag) {
+            record.erase(offset, size);
+            seal(record);
+            return record;
+        }
+        offset += size;
+    }
+    check(false, "the record has item " + std::to_string(tag));
+    return record;
+}
+
+/** @brief Gives @p record to @p settings as the web service does after an upload. */
+Restored give(newmota::Settings& settings, const std::string& record, const bool write,
+    std::uint64_t& defaults) {
+    write_test_file(kStaging, record);
+    newmota::RecordSlots::lock(write);
+    const auto result = settings.restore_record(kStaging, write, defaults);
+    check(newmota::RecordSlots::locked() == write, "the lock stays until the restart");
+    return result;
+}
+
+/** @brief Starts again from the flash, as after a restart. */
+std::unique_ptr<newmota::Settings> restart() {
+    newmota::RecordSlots::lock(false);
+    power_budget = -1;
+    filesystem::unmount();
+    check(filesystem::mount() == filesystem::MountResult::mounted, "mount after a restart");
+    auto settings = std::make_unique<newmota::Settings>();
+    (void)settings->load();
+    return settings;
+}
+
+/** @brief A restore keeps the state and the password of the device and all of a bad record out. */
+void test_restore() {
+    using newmota::SettingsUpdateResult;
+    filesystem::unmount();
+    check(format_flash() && filesystem::mount() == filesystem::MountResult::mounted, "remount");
+    auto settings = std::make_unique<newmota::Settings>();
+    check(settings->set_wifi_configuration(0U, "old-net", "wifi-password", kPassword, true) ==
+                  SettingsUpdateResult::saved &&
+              settings->set_time_format(2U) == SettingsUpdateResult::saved,
+        "settings for the backup");
+    const auto record = unpack(stream(*settings, false), "restore")["records/settings"];
+
+    // The device has changed since the backup.
+    check(settings->set_wifi_configuration(0U, "new-net", "wifi-password", kPassword, true) ==
+                  SettingsUpdateResult::saved &&
+              settings->set_time_format(1U) == SettingsUpdateResult::saved &&
+              settings->flush_power_state(5U) == SettingsUpdateResult::saved,
+        "newer settings");
+    const auto generation = settings->generation();
+    std::uint64_t defaults = 0U;
+    check(give(*settings, record, false, defaults) == Restored::accepted && defaults == 0U,
+        "a complete record passes the check");
+
+    const auto unchanged = [&](const std::string& bad, const Restored expected,
+                               const std::string& what) {
+        for (const bool write : {false, true})
+            check(give(*settings, bad, write, defaults) == expected, what);
+        const auto loaded = restart();
+        check(loaded->generation() == generation && loaded->ssid(0U) == "new-net" &&
+                  loaded->web_password() == kPassword,
+            what + " changes nothing");
+    };
+    for (std::size_t size = 0U; size < record.size(); size += 7U)
+        unchanged(record.substr(0U, size), Restored::invalid, "a short record");
+    unchanged(record + "x", Restored::invalid, "a record with a tail");
+    unchanged(record + std::string(4096U, 'x'), Restored::invalid, "a long record");
+    for (std::size_t offset = 0U; offset < record.size(); offset += 5U) {
+        auto damaged = record;
+        damaged[offset] = static_cast<char>(damaged[offset] ^ 0x10);
+        unchanged(damaged, Restored::invalid, "a damaged record");
+    }
+    auto other = record;
+    const auto chip = other.find("test-arch");
+    check(chip != std::string::npos, "the record names its chip");
+    if (chip != std::string::npos)
+        other.replace(chip, 9U, "best-arch");
+    seal(other);
+    unchanged(other, Restored::other_chip, "another chip");
+
+    // A missing item is reported and gets its default; a missing password stays the live one.
+    constexpr unsigned time_tag = 3U;
+    constexpr unsigned password_tag = 7U;
+    check(give(*settings, without_item(without_item(record, time_tag), password_tag), false,
+              defaults) == Restored::accepted &&
+              defaults == std::uint64_t{1U} << time_tag,
+        "the missing item is named");
+    check(give(*settings, without_item(record, password_tag), true, defaults) == Restored::accepted,
+        "a record without a password");
+    check(settings->ssid(0U) == "new-net" && settings->generation() == generation + 1U,
+        "the live settings stay until the restart");
+    check(settings->set_time_format(3U) == SettingsUpdateResult::failed &&
+              settings->flush_power_state(9U) == SettingsUpdateResult::unchanged &&
+              settings->reset_to_defaults(true, false) == SettingsUpdateResult::failed,
+        "no other save while a restore is active");
+    settings = restart();
+    check(settings->generation() == generation + 1U && settings->ssid(0U) == "old-net" &&
+              settings->time_format() == 2U && settings->web_password() == kPassword &&
+              settings->power_settings().saved_state == 5U && !settings->read_only(),
+        "the settings of the backup with the state and password of the device");
+
+    // Other wiring: the relay bits would switch other pins.
+    {
+        newmota::Settings::Transaction transaction;
+        auto* const hardware = settings->begin_hardware_configuration(transaction);
+        check(hardware != nullptr, "a transaction for the wiring");
+        if (hardware != nullptr)
+            hardware->overrides[hardware->override_count++] = {newmota::PinId{4U}, 224U}; // Relay
+        check(settings->commit_hardware_configuration(transaction) == SettingsUpdateResult::saved,
+            "other wiring");
+    }
+    check(give(*settings, record, true, defaults) == Restored::accepted, "restore the wiring");
+    settings = restart();
+    check(settings->power_settings().saved_state == 0U && settings->ssid(0U) == "old-net",
+        "no relay state for other wiring");
+
+    // The backup has the stored wiring, but the relays still run with the one before.
+    settings->mark_runtime_applied();
+    check(settings->flush_power_state(5U) == SettingsUpdateResult::saved, "a new state");
+    settings->require_pwm_restart();
+    check(give(*settings, record, true, defaults) == Restored::accepted, "restore while waiting");
+    settings = restart();
+    check(settings->power_settings().saved_state == 0U, "no relay state while wiring waits");
+
+    // One damaged slot refuses saves, so the state only gets into the memory.
+    check(settings->flush_power_state(5U) == SettingsUpdateResult::saved, "a state to replace");
+    const auto kept = settings->generation();
+    write_test_file(kept % 2U == 0U ? "/.newmota/settings.a" : "/.newmota/settings.b", "damaged");
+    settings = restart();
+    check(settings->read_only() && settings->generation() == kept, "one damaged slot");
+    check(settings->flush_power_state(9U) == SettingsUpdateResult::failed, "no save");
+    newmota::RecordSlots::lock(true);
+    (void)settings->flush_power_state(9U);
+    check(give(*settings, record, true, defaults) == Restored::accepted, "restore a damaged slot");
+    settings = restart();
+    check(!settings->read_only() && settings->power_settings().saved_state == 9U,
+        "the live state although it could not be saved");
+
+    // A restore without settings: what changed under the lock is saved after it.
+    check(settings->flush_power_state(1U) == SettingsUpdateResult::saved, "a relay is on");
+    const auto before = settings->generation();
+    newmota::RecordSlots::lock(true);
+    (void)settings->flush_power_state(0U);
+    (void)settings->flush_power_state(0U);
+    check(settings->generation() == before, "nothing is saved under the lock");
+    newmota::RecordSlots::lock(false);
+    check(settings->flush_power_state(0U) == SettingsUpdateResult::saved, "the save after it");
+    settings = restart();
+    check(settings->power_settings().saved_state == 0U, "the relay stays off");
+
+    // Two damaged slots lock the settings; a restore opens them again.
+    write_test_file("/.newmota/settings.a", "damaged");
+    write_test_file("/.newmota/settings.b", "damaged");
+    settings = restart();
+    check(settings->read_only() && settings->generation() == 0U, "damaged settings");
+    check(give(*settings, record, true, defaults) == Restored::accepted, "restore after damage");
+    settings = restart();
+    check(!settings->read_only() && settings->ssid(0U) == "old-net", "the damage is gone");
+}
+
+/** @brief A power cut at any flash access leaves the old or the restored content. */
+void test_restore_power_cut() {
+    using newmota::SettingsUpdateResult;
+    const auto staged_file = [](const std::string& content) {
+        return filesystem::write_file(kStaging, content.data(), content.size()) ==
+                   filesystem::MutationResult::succeeded &&
+               filesystem::rename(kStaging, "/script") == filesystem::MutationResult::succeeded;
+    };
+    auto settings = restart();
+    const auto old_file = pattern(9000U, 1U);
+    const auto new_file = pattern(7000U, 2U);
+    const auto record = unpack(stream(*settings, false), "cut")["records/settings"];
+    check(settings->set_wifi_configuration(0U, "new-net", "wifi-password", kPassword, true) ==
+                  SettingsUpdateResult::saved &&
+              staged_file(old_file),
+        "content before the power cut");
+    filesystem::unmount();
+    const auto before = std::make_unique<decltype(flash)>(flash);
+    unsigned kept = 0U, restored = 0U;
+    for (int budget = 0; budget < 2000 && restored < 3U; ++budget) {
+        flash = *before;
+        settings = restart();
+        power_budget = budget;
+        std::uint64_t defaults = 0U;
+        newmota::RecordSlots::lock(true);
+        (void)(staged_file(new_file) &&
+               filesystem::write_file(kStaging, record.data(), record.size()) ==
+                   filesystem::MutationResult::succeeded &&
+               settings->restore_record(kStaging, true, defaults) == Restored::accepted);
+        settings = restart();
+        std::string content(old_file.size(), '\0');
+        std::size_t size = 0U;
+        check(filesystem::read_file("/script", content.data(), content.size(), size) ==
+                  filesystem::ReadResult::succeeded,
+            "the file is there after a power cut");
+        content.resize(size);
+        const bool new_settings = settings->ssid(0U) == "old-net";
+        check(content == new_file || (content == old_file && !new_settings),
+            "old or new content, and the settings after the files");
+        check(!settings->read_only() && settings->web_password() == kPassword &&
+                  (new_settings || settings->ssid(0U) == "new-net"),
+            "old or restored settings after a power cut");
+        ++(new_settings ? restored : kept);
+    }
+    std::printf("web backup: %u power cuts kept the old settings\n", kept);
+    check(kept > 10U && restored == 3U, "power cuts before and after the settings");
+}
+
 } // namespace
 
 namespace newmota {
@@ -492,6 +747,8 @@ int main(const int count, const char* const* const arguments) {
     test_changes(*settings);
     test_reused_block();
     test_refused(*settings);
+    test_restore();
+    test_restore_power_cut();
     if (failures != 0)
         return 1;
     std::puts("web backup: ok");

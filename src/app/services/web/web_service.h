@@ -76,8 +76,21 @@ class WebService final {
      */
     void set_filesystem_access_allowed(bool allowed) { filesystem_access_allowed_ = allowed; }
 
+#if USE_WEB_BACKUP
+    /**
+     * @brief Sets what runs at the start of a restore, with true when it writes. It answers false
+     * when the restore must wait; otherwise it saves the state, stops the scripts and locks.
+     */
+    void set_restore_callback(bool (*callback)(bool write)) { prepare_restore_ = callback; }
+#endif
+
+    /** @brief Whether an upload or a restore uses the flash volume, which excludes updates. */
     [[nodiscard]] bool filesystem_upload_active() const {
-        return filesystem_upload_.writer.native != nullptr;
+        return filesystem_upload_.writer.native != nullptr
+#if USE_WEB_BACKUP
+               || restore_.id[0] != '\0'
+#endif
+            ;
     }
 
   private:
@@ -96,9 +109,29 @@ class WebService final {
     };
 
     void clear_filesystem_upload();
+    /** @brief Ends an upload or a restore that got no request for 30 seconds. */
     void expire_filesystem_upload(std::uint32_t now);
     bool filesystem_access_allowed_{true};
     FilesystemUpload filesystem_upload_{};
+
+#if USE_WEB_BACKUP
+    /** @brief A restore that a page has begun; the ID is empty without one. */
+    struct Restore final {
+        std::array<char, 33> id{};
+        bool write{}; ///< Whether it stores what it gets; a check stores nothing.
+        std::uint32_t last_activity{};
+        std::uint32_t generation{}; ///< Of the settings at the start; restored ones have another.
+    };
+
+    void begin_restore(std::string_view mode, platform::WebResponse& response, std::uint32_t now);
+    [[nodiscard]] bool is_restore(std::string_view id) const;
+    /** @brief Ends a check, or restarts the device after a write. */
+    void end_restore();
+    /** @brief Gives the uploaded settings record to the settings and answers. */
+    void finish_restored_record(const char* staging, platform::WebResponse& response);
+    Restore restore_{};
+    bool (*prepare_restore_)(bool write){};
+#endif
 
     struct BerryConsoleUpload final {
         char* source{};

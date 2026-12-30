@@ -135,7 +135,7 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
     "USE_WEB_GPIO": ("Network and time", "Module and template editors in the web interface."),
     "USE_WEB_BACKUP": (
         "Network and time",
-        "Download of settings and user files as a tar archive (/dl).",
+        "Download of settings and user files as a tar archive (/dl), and its restore.",
     ),
     "USE_RECOVERY_WEB": ("Network and time", "Safeboot recovery page."),
     "USE_BEKEN_UPDATE_WEB": ("Network and time", "Firmware upload page on Beken."),
