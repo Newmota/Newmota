@@ -53,6 +53,7 @@ constexpr std::size_t kReceiveCapacity = kHeaderLimit + WebRequest{}.body.size()
 constexpr std::uint32_t kIdleReceiveTimeoutMilliseconds = 2000;
 constexpr std::uint32_t kRequestReceiveTimeoutMilliseconds = 5000;
 constexpr std::uint32_t kApplicationTimeoutMilliseconds = 6000;
+constexpr std::uint32_t kSendTimeoutMilliseconds = 6000;
 constexpr std::uint16_t kHttpPort = 80;
 constexpr std::uint16_t kHttpsPort = 443;
 constexpr std::uint32_t kServerStackSize = USE_WEB_HTTPS ? 4096U : 2048U;
@@ -96,12 +97,17 @@ ParseResult parse_request(const std::size_t headers_end, unsigned int& rejection
     return result;
 }
 
-/** @brief Sends all bytes or reports a disconnected client. */
-bool send_all(const int client, const void* data, const std::size_t size) {
+/**
+ * @brief Sends all bytes or reports a disconnected client.
+ * @param piece Whether the client may pause until the deadline, as with HTTPS. Otherwise one send
+ *              timeout of the socket ends the response.
+ */
+bool send_all(const int client, const void* data, const std::size_t size,
+    const std::uint32_t deadline = static_cast<std::uint32_t>(bflb_mtimer_get_time_ms()) +
+                                   kSendTimeoutMilliseconds,
+    [[maybe_unused]] const bool piece = false) {
     const auto* bytes = static_cast<const char*>(data);
     std::size_t offset = 0;
-    const auto deadline =
-        static_cast<std::uint32_t>(bflb_mtimer_get_time_ms()) + kApplicationTimeoutMilliseconds;
     while (offset < size) {
         if (kPersistence &&
             deadline_reached(static_cast<std::uint32_t>(bflb_mtimer_get_time_ms()), deadline))
@@ -110,6 +116,8 @@ bool send_all(const int client, const void* data, const std::size_t size) {
         const auto sent = web_tls_socket::write_tls(*session, bytes + offset, size - offset);
 #else
         const auto sent = send(client, bytes + offset, size - offset, 0);
+        if (piece && sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+            continue;
 #endif
 #if USE_WEB_HTTPS
         if (sent == web_tls_socket::retry_read || sent == web_tls_socket::retry_write) {
@@ -124,7 +132,21 @@ bool send_all(const int client, const void* data, const std::size_t size) {
     return true;
 }
 
-/** @brief Sends one complete fixed-length response, reporting partial writes. */
+#ifndef NEWMOTA_IMAGE_SAFEBOOT
+/** @brief Sends one piece as a chunk within its own time; false also for a broken body. */
+bool send_piece(const int client, const WebResponseView& response) {
+    if (response.outcome == WebOutcome::broken)
+        return false;
+    const auto frame = web_http::chunk_frame(response);
+    const auto deadline =
+        static_cast<std::uint32_t>(bflb_mtimer_get_time_ms()) + kSendTimeoutMilliseconds;
+    return send_all(client, frame.head.data(), std::strlen(frame.head.data()), deadline, true) &&
+           send_all(client, response.body, response.size, deadline, true) &&
+           send_all(client, frame.tail, std::strlen(frame.tail), deadline, true);
+}
+#endif
+
+/** @brief Sends one complete response or the first piece of one, reporting partial writes. */
 bool send_response(const int client, const WebResponseView& response) {
     std::array<char, 768> header{};
     const auto* content_type =
@@ -132,7 +154,11 @@ bool send_response(const int client, const WebResponseView& response) {
     int written = std::snprintf(header.data(), header.size(),
         "HTTP/1.1 %s\r\n"
         "Content-Type: %s\r\n"
+#ifdef NEWMOTA_IMAGE_SAFEBOOT
         "Content-Length: %lu\r\n"
+#else
+        "%s\r\n"
+#endif
         "Connection: %s\r\n"
         "Cache-Control: no-store\r\n"
         "X-Content-Type-Options: nosniff\r\n"
@@ -141,7 +167,12 @@ bool send_response(const int client, const WebResponseView& response) {
         "Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; "
         "style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; "
         "form-action 'self'; frame-ancestors 'none'\r\n",
-        web_status_line(response.status), content_type, static_cast<unsigned long>(response.size),
+        web_status_line(response.status), content_type,
+#ifdef NEWMOTA_IMAGE_SAFEBOOT
+        static_cast<unsigned long>(response.size),
+#else
+        web_http::framing_field(response).data(),
+#endif
         request_close ? "close" : "keep-alive");
     if (written < 0 || static_cast<std::size_t>(written) >= header.size())
         return false;
@@ -160,12 +191,25 @@ bool send_response(const int client, const WebResponseView& response) {
             return false;
         header_size += static_cast<std::size_t>(written);
     }
+#ifndef NEWMOTA_IMAGE_SAFEBOOT
+    if (response.disposition != nullptr) {
+        written = std::snprintf(header.data() + header_size, header.size() - header_size,
+            "Content-Disposition: %s\r\n", response.disposition);
+        if (written < 0 || static_cast<std::size_t>(written) >= header.size() - header_size)
+            return false;
+        header_size += static_cast<std::size_t>(written);
+    }
+#endif
     if (header_size + 2 >= header.size())
         return false;
     header[header_size++] = '\r';
     header[header_size++] = '\n';
     if (!send_all(client, header.data(), header_size))
         return false;
+#ifndef NEWMOTA_IMAGE_SAFEBOOT
+    if (response.outcome != WebOutcome::last)
+        return send_piece(client, response);
+#endif
     return send_all(client, response.body, response.size);
 }
 
@@ -283,6 +327,26 @@ bool receive_request(const int client, unsigned int& rejection_status) {
 
 #endif
 
+/** @brief Publishes the request and waits for the application; false when its time is up. */
+bool application_answers() {
+    cancelled.store(false);
+    phase.store(Phase::pending);
+    const auto deadline =
+        static_cast<std::uint32_t>(bflb_mtimer_get_time_ms()) + kApplicationTimeoutMilliseconds;
+    while (phase.load() != Phase::ready) {
+        if (deadline_reached(static_cast<std::uint32_t>(bflb_mtimer_get_time_ms()), deadline)) {
+            // Keep the mailbox occupied until web_request() or web_complete()
+            // drains the timed-out exchange.  This mirrors the ownership contract
+            // used by the other native adapters and prevents a late completion
+            // from corrupting a newer request.
+            cancelled.store(true);
+            return false;
+        }
+        vTaskDelay(pdMS_TO_TICKS(1));
+    }
+    return true;
+}
+
 /** @brief Handles one accepted client in the dedicated Bouffalo HTTP task. */
 void handle_client(const int client) {
     // This lwIP port uses the POSIX timeval form for socket timeouts (the
@@ -321,24 +385,20 @@ void handle_client(const int client) {
             return;
         }
 
-        cancelled.store(false);
-        phase.store(Phase::pending);
-        const auto deadline =
-            static_cast<std::uint32_t>(bflb_mtimer_get_time_ms()) + kApplicationTimeoutMilliseconds;
-        while (phase.load() != Phase::ready &&
-               !deadline_reached(static_cast<std::uint32_t>(bflb_mtimer_get_time_ms()), deadline)) {
-            vTaskDelay(pdMS_TO_TICKS(1));
-        }
-        if (phase.load() != Phase::ready || cancelled.load()) {
-            // Keep the mailbox occupied until web_request() or web_complete()
-            // drains the timed-out exchange.  This mirrors the ownership contract
-            // used by the other native adapters and prevents a late completion
-            // from corrupting a newer request.
-            cancelled.store(true);
+        if (!application_answers()) {
             reject(client, 504, "Application timeout");
             return;
         }
-        const bool sent = send_response(client, view(exchange.response));
+        bool sent = send_response(client, view(exchange.response));
+#ifndef NEWMOTA_IMAGE_SAFEBOOT
+        while (sent && exchange.response.outcome == WebOutcome::more) {
+            ++exchange.request.piece;
+            // The application still owns the exchange then; a 504 would land inside the body.
+            if (!application_answers())
+                return;
+            sent = send_piece(client, view(exchange.response));
+        }
+#endif
         if constexpr (kPersistence) {
             exchange.request.reset();
             exchange.response.reset();
@@ -426,8 +486,8 @@ WebExchange* web_request() {
     if (phase.load() != Phase::pending)
         return nullptr;
     if (cancelled.load()) {
+        exchange.request.body.fill(0); // Before idle, or it could wipe the body of a new request.
         phase.store(Phase::idle);
-        exchange.request.body.fill(0);
         return nullptr;
     }
     phase.store(Phase::processing);

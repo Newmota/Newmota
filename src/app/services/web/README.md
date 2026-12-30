@@ -278,8 +278,8 @@ redirection is not provided.
 The authenticated `/api/info` result reports the persisted `DeviceName` separately from the
 runtime network hostname.
 
-`GET /dl`, Tasmota's address, downloads a backup as a plain ustar archive; so far on ESP and
-Beken (`USE_WEB_BACKUP`). It needs the login cookie, but no CSRF token. `/dl?files=0` leaves out the user
+`GET /dl`, Tasmota's address, downloads a backup as a plain ustar archive; so far on ESP, Beken
+and Bouffalo (`USE_WEB_BACKUP`). It needs the login cookie, but no CSRF token. `/dl?files=0` leaves out the user
 files, any other option answers 400, and an active update or `wget` 409. The archive holds
 `newmota-backup.txt` (firmware, chip, MAC, host name, date and what is missing),
 `records/settings` with all passwords in readable form, and the files in flash below `files/`.
@@ -313,8 +313,8 @@ The generic page is not filtered yet and still contains these panels.
 ESP-IDF uses its HTTP server and Beken and Bouffalo use their lwIP socket APIs, all three with
 BearSSL for HTTPS. AmebaD uses the native HTTPD library, and Pico uses raw lwIP or its altcp TLS layer
 with the CYW43 lwIP lock. Native callbacks only perform bounded request handoff; settings, filesystem, relay, and command
-work runs in the application loop. A response is one buffer or a firmware asset; on ESP and
-Beken the application can also answer `more`, and gets the same request again for the next piece.
+work runs in the application loop. A response is one buffer or a firmware asset; on ESP,
+Beken and Bouffalo the application can also answer `more`, and gets the same request again for the next piece.
 
 The normal application web slice is compile-tested across all five current platform
 families. ESP32-S3, XH-CB3S/BK7238, BW16, and Pico 2 W have browser smoke evidence; those
