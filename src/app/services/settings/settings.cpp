@@ -34,6 +34,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <new>
 #include <string_view>
 
@@ -175,6 +176,7 @@ static_assert(generated::hardware::kTemplateSlotCount <= kMaximumTemplateSlots);
 // larger slot cannot hold a valid record of this image.
 static_assert(kEncodedSize <= kMaximumSettingsFileSize);
 static_assert(kEncodedSizeWithoutWifi < kEncodedSize);
+static_assert(kEncodedSize <= Settings::kMaximumExportSize);
 static_assert(kCriticalEncodedSize <= platform::kCriticalSettingsCapacity);
 
 // Settings work is serialized on the application task. Each update owns its candidate and
@@ -2307,6 +2309,39 @@ bool Settings::begin_transaction(Transaction& transaction) const {
     }
     transaction.candidate() = data_;
     return true;
+}
+
+namespace {
+
+/** @brief Replaces the device state in @p data, which a backup leaves out. */
+void copy_state(Settings::Data& data, const PowerSettings& power, const LightSettings& light,
+    const bool ota_update_pending) {
+    data.power.saved_state = power.saved_state;
+    data.ota_update_pending = ota_update_pending;
+    data.light.raw = light.raw;
+    data.light.channels = light.channels;
+    data.light.color_temperature = light.color_temperature;
+    data.light.dimmer = light.dimmer;
+    data.light.white_dimmer = light.white_dimmer;
+    data.light.desired_power = light.desired_power;
+    data.light.scheme = light.scheme;
+    data.light.palette_index = light.palette_index;
+    data.light.fixed_color_index = light.fixed_color_index;
+}
+
+} // namespace
+
+/** @brief Encodes the live settings with the default state. */
+std::size_t Settings::export_record(void* const output) const {
+    Transaction transaction;
+    if (!begin_transaction(transaction))
+        return 0U;
+    copy_state(transaction.candidate(), kDefaultPowerSettings, LightSettings{}, false);
+    auto& record = transaction.workspace_->record;
+    const auto size = encode(transaction.candidate(), generation_, true, record);
+    if (output != nullptr)
+        std::memcpy(output, record.data(), size);
+    return size;
 }
 
 /**

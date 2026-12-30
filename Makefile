@@ -103,7 +103,8 @@ test: validate-catalog test-host
 # persistent data without a visible runtime symptom: flash/image/OTA bounds, settings
 # layout, update sessions, and MQTT wire parsing. The native matrix covers the rest.
 # jpeg-fill-bytes guards the one local change to the vendored JPEGDEC. camera-h264 guards the frame
-# order, where a mistake only shows as a broken picture now and then.
+# order, where a mistake only shows as a broken picture now and then. web-backup unpacks backups with
+# the system's tar, as a wrong one shows only when it is needed.
 COMMA := ,
 HOST_TEST_FLAGS := -std=c++17 -fno-exceptions -fno-rtti -Wall -Wextra -Wconversion -Werror
 HOST_APP_INC := -Isrc/app -Isrc/app/include -Isrc/platform/include
@@ -151,6 +152,8 @@ test-host:
 	@$(HOST_CC) -std=c99 -DTAMP_LAZY_MATCHING=0 -Isrc/app -Isrc/third_party -c src/app/support/tamp.c -o build/host/tamp.o
 	@$(HOST_CC) -std=c99 -w -DTAMP_LAZY_MATCHING=0 -c src/third_party/tamp/compressor.c -o build/host/tamp-compressor.o
 	@$(call host_test,berry-file-port,-fsanitize=address$(COMMA)undefined -fno-omit-frame-pointer $(HOST_LFS_DEFS) -DTAMP_LAZY_MATCHING=0 $(HOST_APP_INC) -Itools/tests/berry -isystem src/third_party/littlefs -isystem src/third_party -Isrc/third_party/berry/src -Isrc/third_party/berry/default src/app/core/storage/filesystem.cpp src/app/services/berry/berry_port.cpp tools/tests/berry_file_port.cpp build/host/lfs.o build/host/lfs-util.o build/host/tamp.o build/host/tamp-compressor.o)
+	@rm -rf build/host/web-backup && mkdir -p build/host/web-backup
+	@$(call host_test,web-backup,-fsanitize=address$(COMMA)undefined -fno-omit-frame-pointer $(HOST_LFS_DEFS) -DNEWMOTA_FILESYSTEM_ENABLED=1 $(HOST_APP_INC) -Itools/tests/hardware -isystem src/third_party/littlefs src/app/services/web/backup.cpp src/app/services/settings/settings.cpp src/app/services/mqtt/mqtt_settings.cpp src/app/core/hardware/hardware.cpp src/app/core/storage/filesystem.cpp src/app/core/storage/record_slots.cpp src/app/support/crc32_portable.cpp src/platform/web_response.cpp tools/tests/web_backup.cpp build/host/lfs.o build/host/lfs-util.o) build/host/web-backup
 	@$(call host_test,mqtt-codec,$(HOST_APP_INC) -I$(COREMQTT)/include -I$(COREMQTT)/interface -Itools/tests/mqtt src/app/services/mqtt/mqtt_wire.cpp src/app/services/mqtt/mqtt_codec.cpp tools/tests/mqtt_codec.cpp build/host/core-mqtt-serializer.o)
 	@$(HOST_CXX) -std=c++17 -w $(HOST_JPEGDEC_INC) -c $(JPEGDEC)/src/JPEGDEC.cpp -o build/host/jpegdec.o
 	@$(call host_test,jpeg-fill-bytes,$(HOST_JPEGDEC_INC) tools/tests/jpeg_fill_bytes.cpp build/host/jpegdec.o)

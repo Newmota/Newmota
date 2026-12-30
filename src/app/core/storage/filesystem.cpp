@@ -617,6 +617,16 @@ class FilesystemState final {
         return ReadResult::succeeded;
     }
 
+    [[nodiscard]] ReadResult last_block(FileReader& reader, std::uint32_t& block) {
+        if (!mounted_)
+            return ReadResult::unavailable;
+        auto* native = static_cast<NativeFile*>(reader.native);
+        if (!native)
+            return ReadResult::invalid_path;
+        block = native->file.ctz.head;
+        return ReadResult::succeeded;
+    }
+
     [[nodiscard]] MutationResult open_file(
         std::string_view path, const WriteMode mode, const bool exclusive, FileWriter& writer) {
         if (!mounted_)
@@ -1187,6 +1197,16 @@ ReadResult file_size(FileReader& reader, std::uint32_t& size) {
     return state.file_size(reader, size);
 }
 
+/** @brief Reports the last block of an open flash file. */
+ReadResult last_block(FileReader& reader, std::uint32_t& block) {
+#if USE_SDCARD
+    if (reader.native != nullptr && sd::handle_volume(reader.native) == Volume::sd)
+        return ReadResult::unavailable;
+    last_volume = Volume::flash;
+#endif
+    return state.last_block(reader, block);
+}
+
 /** @brief Reports one entry on the volume that owns @p path. */
 ReadResult stat(const std::string_view path, EntryType& type, std::uint32_t& size) {
 #if USE_SDCARD
@@ -1406,6 +1426,10 @@ ReadResult tell(FileReader&, std::uint32_t&) {
 }
 
 ReadResult file_size(FileReader&, std::uint32_t&) {
+    return ReadResult::unavailable;
+}
+
+ReadResult last_block(FileReader&, std::uint32_t&) {
     return ReadResult::unavailable;
 }
 

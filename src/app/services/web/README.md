@@ -276,6 +276,19 @@ redirection is not provided.
 The authenticated `/api/info` result reports the persisted `DeviceName` separately from the
 runtime network hostname.
 
+`GET /dl`, Tasmota's address, downloads a backup as a plain ustar archive; so far only on ESP
+(`USE_WEB_BACKUP`). It needs the login cookie, but no CSRF token. `/dl?files=0` leaves out the user
+files, any other option answers 400, and an active update or `wget` 409. The archive holds
+`newmota-backup.txt` (firmware, chip, MAC, host name, date and what is missing),
+`records/settings` with all passwords in readable form, and the files in flash below `files/`.
+Relay and light state and a pending update are not in the record, unlike in Tasmota. Names in the
+root that start with a dot or with `_matter_`, `/tlskey`, the SD card and empty folders are left out;
+sensor policy and driver records are not yet included. File times are local time.
+The body is chunked and written piece by piece into the response buffer, while the application goes
+on between two pieces. A file that changes while it is sent, a path part above 100 characters, a new
+`WebPassword` or a starting update ends the connection without the end mark, so the client sees an
+incomplete download.
+
 The browser and serial command paths share the application command processor. The web page
 uses the same canonical relay `STATE` payload that feeds the MQTT telemetry path, so the
 firmware does not maintain a second dashboard-only device model.
@@ -289,6 +302,8 @@ off removes both its routes and, on Beken, its part of the page:
 - `USE_WEB_GPIO`: the Module and Template editors and `/api/gpio*`; it needs
   `USE_HARDWARE_COMMANDS`.
 
+`USE_WEB_BACKUP` can be turned off in the same way on ESP; it has no panel yet.
+
 The generic page is not filtered yet and still contains these panels.
 
 ## Platform handoff
@@ -296,7 +311,8 @@ The generic page is not filtered yet and still contains these panels.
 ESP-IDF uses its HTTP server and Beken and Bouffalo use their lwIP socket APIs, all three with
 BearSSL for HTTPS. AmebaD uses the native HTTPD library, and Pico uses raw lwIP or its altcp TLS layer
 with the CYW43 lwIP lock. Native callbacks only perform bounded request handoff; settings, filesystem, relay, and command
-work runs in the application loop.
+work runs in the application loop. A response is one buffer or a firmware asset; on ESP the
+application can also answer `more`, and gets the same request again for the next piece.
 
 The normal application web slice is compile-tested across all five current platform
 families. ESP32-S3, XH-CB3S/BK7238, BW16, and Pico 2 W have browser smoke evidence; those

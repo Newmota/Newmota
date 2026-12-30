@@ -209,6 +209,13 @@ void error(platform::WebResponse& response, unsigned int status, const char* mes
     (void)output.format("{\"error\":\"%s\"}", message);
 }
 
+#if USE_WEB_BACKUP
+/** @brief Whether @p path is the backup, with or without a query. */
+bool backup_path(const std::string_view path) {
+    return path == "/dl" || path.substr(0, 4) == "/dl?";
+}
+#endif
+
 /** @brief Accepts only the device address or assigned hostname, preventing DNS rebinding. */
 bool local_host(std::string_view host, const bool secure) {
     const auto port = host.find(':');
@@ -908,6 +915,9 @@ void WebService::refresh_credential() {
     sessions_ = {};
     clear_berry_upload();
     clear_filesystem_upload();
+#if USE_WEB_BACKUP
+    backup_.end();
+#endif
     credential_.fill(0);
     credential_size_ = password.size();
     std::memcpy(credential_.data(), password.data(), password.size());
@@ -1021,7 +1031,7 @@ bool WebService::poll(const std::uint32_t now, const bool network_ready) {
 }
 
 /**
- * @brief Extends an active WifiConfig mode for accepted page loads, actions and uploads. An open
+ * @brief Extends an active WifiConfig mode for accepted page loads, actions and transfers. An open
  * page reads the device by itself with GET requests and the console poll, so these do not count.
  */
 void WebService::note_page_use(
@@ -1029,7 +1039,11 @@ void WebService::note_page_use(
     const std::string_view path{exchange.request.path.data()};
     const bool post = exchange.request.method == platform::WebMethod::post;
     if (network_ != nullptr && exchange.response.status < 400U &&
-        (path == "/" || (post && path != "/api/console/poll")))
+        (path == "/" ||
+#if USE_WEB_BACKUP
+            backup_path(path) ||
+#endif
+            (post && path != "/api/console/poll")))
         network_->note_web_activity(now);
 }
 
@@ -1040,6 +1054,15 @@ void WebService::handle(platform::WebExchange& exchange, const std::uint32_t now
     expire_filesystem_upload(now);
     const auto& request = exchange.request;
     auto& response = exchange.response;
+#if USE_WEB_BACKUP
+    // The first piece passed all checks below. A new WebPassword or an update ends the backup.
+    if (request.piece != 0U) {
+        if (!filesystem_access_allowed_)
+            backup_.end();
+        backup_.next(settings_, response);
+        return;
+    }
+#endif
     if (!local_host(request.host.data(), request.secure)) {
         error(response, 403, "Host rejected");
         return;
@@ -1229,6 +1252,31 @@ void WebService::handle(platform::WebExchange& exchange, const std::uint32_t now
         }
         current->last_used = now;
     }
+#if USE_WEB_BACKUP
+    if (!post && backup_path(path)) {
+        const bool files = path == "/dl";
+        // An unknown choice must not send more than the client asked for.
+        if (!files && path != "/dl?files=0") {
+            error(response, 400, "Unknown backup option");
+            return;
+        }
+        if (!filesystem_access_allowed_) {
+            error(response, 409, "Firmware update is active");
+            return;
+        }
+#if USE_BERRY
+        if (files && berry_ != nullptr)
+            berry_->save_persist();
+#endif
+        backup_.begin(files, response);
+        backup_.next(settings_, response);
+        if (response.outcome == platform::WebOutcome::broken) {
+            response.reset();
+            error(response, 500, "Backup failed, see the log");
+        }
+        return;
+    }
+#endif
 #if USE_TIMERS
     if (!post && path == "/api/timers") {
         if (!commands::write_timers_overview(

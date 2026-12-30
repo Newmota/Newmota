@@ -133,6 +133,10 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
     "USE_WEB_CONSOLE": ("Network and time", "Web and Berry consoles in the web interface."),
     "USE_WEB_FILESYSTEM": ("Network and time", "File browser and editor in the web interface."),
     "USE_WEB_GPIO": ("Network and time", "Module and template editors in the web interface."),
+    "USE_WEB_BACKUP": (
+        "Network and time",
+        "Download of settings and user files as a tar archive (/dl).",
+    ),
     "USE_RECOVERY_WEB": ("Network and time", "Safeboot recovery page."),
     "USE_BEKEN_UPDATE_WEB": ("Network and time", "Firmware upload page on Beken."),
     "USE_OTA_PULL": ("Network and time", "Firmware update from a URL."),
@@ -475,6 +479,7 @@ UNAVAILABLE_REASONS = {
     "USE_WIFI_POWER": "only ESP-IDF has the native adapter and chip limits",
     "USE_ESP_HOSTED": "needs an ESP32-P4 board with a Wi-Fi companion",
     "USE_OTA_PULL": "needs a paired Safeboot image or Beken's native update writer",
+    "USE_WEB_BACKUP": "only the ESP-IDF web adapter sends long responses in pieces",
     "USE_RECOVERY_WEB": "the recovery page belongs to Safeboot images",
     "USE_BEKEN_UPDATE_WEB": "writes Beken's native update format",
     "USE_ESP_TASMOTA_SETTINGS_IMPORT": "reads the settings format of Tasmota on ESP",

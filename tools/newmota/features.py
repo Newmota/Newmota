@@ -106,6 +106,7 @@ FEATURE_SOURCES = {
     "USE_WEB_CONSOLE": ("app/core/console_history.cpp",),
     "USE_WEB_FILESYSTEM": (),
     "USE_WEB_GPIO": (),
+    "USE_WEB_BACKUP": ("app/services/web/backup.cpp",),
     "USE_RECOVERY_WEB": (
         "app/services/web/recovery_web_service.cpp",
         "app/services/web/update_web_service.cpp",
@@ -184,6 +185,7 @@ CORE_FEATURES = (
     "USE_WEB_CONSOLE",
     "USE_WEB_FILESYSTEM",
     "USE_WEB_GPIO",
+    "USE_WEB_BACKUP",
     "USE_RECOVERY_WEB",
     "USE_BEKEN_UPDATE_WEB",
     "USE_TIME",
@@ -212,6 +214,7 @@ FEATURE_DEPENDENCIES = {
     "USE_WEB_CONSOLE": ("USE_WEB",),
     "USE_WEB_FILESYSTEM": ("USE_WEB",),
     "USE_WEB_GPIO": ("USE_WEB", "USE_HARDWARE_COMMANDS"),
+    "USE_WEB_BACKUP": ("USE_WEB",),
     "USE_RECOVERY_WEB": ("USE_WIFI",),
     "USE_BEKEN_UPDATE_WEB": ("USE_WEB",),
     "USE_MQTT": ("USE_MESSAGE_ROUTING", "USE_WIFI"),
@@ -2187,6 +2190,8 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
         ("USE_WEB_CONSOLE", use_web),
         ("USE_WEB_FILESYSTEM", use_web),
         ("USE_WEB_GPIO", use_web),
+        # Only the ESP adapter sends a response in pieces so far.
+        ("USE_WEB_BACKUP", use_web and environment.platform == "esp"),
         (
             "USE_RECOVERY_WEB",
             use_wifi

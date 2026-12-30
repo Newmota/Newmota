@@ -9,6 +9,7 @@ import subprocess
 import threading
 import time
 import unittest
+from collections.abc import Iterator
 
 from newmota.model import ROOT
 
@@ -235,6 +236,68 @@ class EspServerTests(TlsServerTests):
         client.sendall(request("/echo", bytes(2049)))
         self.assertEqual(self.response(client)[0], 413)
         self.assertEqual(client.recv(1), b"")
+
+    def chunks(self, client: ssl.SSLSocket) -> Iterator[bytes]:
+        """Reads a chunked response up to its end mark."""
+        with client.makefile("rb") as stream:
+            self.assertEqual(stream.readline(), b"HTTP/1.1 200 OK\r\n")
+            headers = dict(line.rstrip().split(b": ", 1) for line in iter(stream.readline, b"\r\n"))
+            self.assertEqual(headers[b"Transfer-Encoding"], b"chunked")
+            self.assertEqual(headers[b"Content-Disposition"], b'attachment; filename="pieces"')
+            self.assertNotIn(b"Content-Length", headers)
+            while size := int(stream.readline() or self.fail("no end mark"), 16):
+                yield stream.read(size)
+                self.assertEqual(stream.readline(), b"\r\n")
+            self.assertEqual(stream.readline(), b"\r\n")
+
+    def assert_incomplete(self, client: ssl.SSLSocket, pieces: int) -> None:
+        """The connection closes after whole pieces: no end mark and no error in the body."""
+        body = []
+        with self.assertRaisesRegex(AssertionError, "no end mark"):
+            body.extend(self.chunks(client))
+        self.assertEqual(body, [bytes([97 + piece]) * 4096 for piece in range(pieces)])
+
+    def test_response_in_pieces(self):
+        client = self.connect()
+        for _ in range(2):
+            client.sendall(request("/pieces"))
+            expected = [bytes([97 + piece % 26]) * 4096 for piece in range(50)]
+            self.assertEqual(list(self.chunks(client)), [*expected, b"yyy"])
+        self.assert_echo(client)  # The connection stays usable.
+        client.sendall(request("/pieces", b"", "Connection: close"))
+        self.assertEqual(len(list(self.chunks(client))), 51)
+        self.assertEqual(client.recv(1), b"")
+
+    def test_broken_pieces_end_without_the_end_mark(self):
+        client = self.connect()
+        client.sendall(request("/broken"))
+        started = time.monotonic()
+        self.assert_incomplete(client, 2)
+        self.assertLess(time.monotonic() - started, 2)
+        self.assert_ended()
+
+    def test_late_piece_ends_without_the_end_mark(self):
+        self.start_fast()
+        client = self.connect()
+        client.sendall(request("/late"))
+        self.assert_incomplete(client, 1)
+        with self.connect() as other:  # The application still works on the piece.
+            other.sendall(request("/echo", b"hello"))
+            self.assertEqual(self.response(other), (503, b""))
+        time.sleep(1.5)  # The late answer comes in and must not reach the next request.
+        self.assert_ended()
+
+    def test_client_lost_between_pieces(self):
+        for _ in range(3):
+            client = self.connect()
+            client.sendall(request("/endless"))
+            received = 0
+            while received < 10000:
+                received += len(client.recv(1000))
+            client.close()
+            started = time.monotonic()
+            self.assert_ended()
+            self.assertLess(time.monotonic() - started, 3)
 
     def test_two_requests_in_one_record(self):
         client = self.connect()

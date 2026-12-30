@@ -687,6 +687,18 @@ class Settings final {
      */
     [[nodiscard]] std::uint32_t generation() const { return generation_; }
 
+    /** @brief The largest record that export_record() writes. */
+    static constexpr std::size_t kMaximumExportSize = 4096U;
+
+    /**
+     * @brief Encodes a copy of the live settings for a backup, without the state of the device.
+     *
+     * Relay and light state and the pending update get their defaults. Wi-Fi is always included.
+     * @param output Room for kMaximumExportSize bytes, or null to learn only the size.
+     * @return The record's size, or 0 when no memory is available.
+     */
+    [[nodiscard]] std::size_t export_record(void* output) const;
+
     /**
      * @brief Records the settings that the current runtime has applied.
      *

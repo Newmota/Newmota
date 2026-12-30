@@ -11,8 +11,12 @@
 
 #pragma once
 
+#include "newmota_features.h"
 #include "newmota/platform/web.h"
 #include "core/storage/filesystem.h"
+#if USE_WEB_BACKUP
+#include "services/web/backup.h"
+#endif
 
 #include <array>
 #include <cstdint>
@@ -107,7 +111,7 @@ class WebService final {
     void note_page_use(const platform::WebExchange& exchange, std::uint32_t now) const;
     /** @brief Finds an unexpired session cookie; expired slots are released. */
     Session* session(std::string_view cookie, std::uint32_t now);
-    /** @brief Clears all sessions whenever the provisioned credential changes. */
+    /** @brief Clears all sessions and transfers whenever the provisioned credential changes. */
     void refresh_credential();
     /** @brief Releases any pending in-memory Berry source upload. */
     void clear_berry_upload();
@@ -128,6 +132,9 @@ class WebService final {
     const TimeService* time_{};
     std::array<Session, 2> sessions_{};
     BerryConsoleUpload berry_upload_{};
+#if USE_WEB_BACKUP
+    BackupStream backup_{};
+#endif
     std::array<char, 64> credential_{};
     std::size_t credential_size_{};
     std::array<char, 33> console_history_generation_{};
