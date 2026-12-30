@@ -682,7 +682,9 @@
   .panel-config:has(#cfg-module:checked) .subpanel-module,
   .panel-config:has(#cfg-template:checked) .subpanel-template,
   .panel-config:has(#cfg-timers:checked) .subpanel-timers,
+/*#if USE_WEB_BACKUP*/
   .panel-config:has(#cfg-backup:checked) .subpanel-backup,
+/*#endif*/
 /*#if USE_BERRY_EXTENSIONS*/
   .panel-tools:has(#tools-ext:checked) .subpanel-ext,
 /*#endif*/
@@ -1005,8 +1007,10 @@
         <input type="radio" name="confignav" id="cfg-timers" class="subtab-input visually-hidden-input">
         <label for="cfg-timers" class="subtab-label">{{i18n.web.tab_timer}}</label>
 
+<!--#if USE_WEB_BACKUP-->
         <input type="radio" name="confignav" id="cfg-backup" class="subtab-input visually-hidden-input">
         <label for="cfg-backup" class="subtab-label">{{i18n.web.tab_backup}}</label>
+<!--#endif-->
 
       </div>
 
@@ -1160,29 +1164,19 @@
         </div>
       </div>
 
-      <!-- Mock-up only: backup, restore, and reset have no browser backend yet; the format,
-           secret handling, and restore rules are open decisions in the plan. -->
-      <div class="subpanel subpanel-backup api-pending">
+<!--#if USE_WEB_BACKUP-->
+      <div class="subpanel subpanel-backup">
         <div class="card">
           <h3>{{i18n.web.backup_configuration}}</h3>
-          <p class="desc">Download the device settings as one file.</p>
-          <div class="check-row"><input type="checkbox" id="backup-secrets"><label for="backup-secrets">Include passwords and keys</label></div>
-          <div class="check-row" style="margin-top:8px;"><input type="checkbox" id="backup-files"><label for="backup-files">Include filesystem files</label></div>
-          <div style="margin-top:16px;"><button class="btn btn-sm" type="button">{{i18n.web.backup_configuration}}</button></div>
-        </div>
-        <div class="card">
-          <h3>{{i18n.web.restore_configuration}}</h3>
-          <p class="desc">Restore settings from a backup file of this device or a compatible one.</p>
-          <div class="field"><label for="restore-file">Backup file</label><input type="file" id="restore-file"></div>
-          <div style="margin-top:16px;"><button class="btn btn-sm" type="button">{{i18n.web.restore_configuration}}</button></div>
-        </div>
-        <div class="card">
-          <h3>Reset</h3>
-          <div class="field"><label for="reset-mode">Reset mode</label>
-            <select id="reset-mode"><option>Factory defaults</option><option>Defaults, keep Wi-Fi</option><option>Erase settings, keep Wi-Fi</option></select></div>
-          <div style="margin-top:16px;"><button class="btn btn-danger btn-sm" type="button">Reset to Factory Defaults</button></div>
+          <p class="desc">{{i18n.web.backup_hint}}</p>
+          <div class="check-row"><input type="checkbox" id="backup-files" checked><label for="backup-files">{{i18n.web.backup_files}}</label></div>
+          <p class="desc" style="margin-top:14px; color:var(--warn);">{{i18n.web.backup_warning}}</p>
+          <button class="btn btn-sm" id="backup-download" type="button">{{i18n.web.backup_download}}</button>
+          <p class="field-hint" id="backup-message" role="status" aria-live="polite" style="margin-top:14px;"></p>
+          <p class="field-hint">{{i18n.web.backup_no_restore}}</p>
         </div>
       </div>
+<!--#endif-->
     </section>
 
     <!-- FIRMWARE -->
@@ -1507,7 +1501,9 @@ const NEWMOTA_I18N = Object.freeze({
   timerClearConfirm: {{i18n.js.timer_clear_confirm}},
   timerSaved: {{i18n.js.timer_saved}},
   timerCoordinateInvalid: {{i18n.js.timer_coordinate_invalid}},
-  widgetTooLong: {{i18n.js.widget_too_long}}
+  widgetTooLong: {{i18n.js.widget_too_long}},
+  backupRunning: {{i18n.js.backup_running}},
+  backupEnded: {{i18n.js.backup_ended}}
 });
 const eb = id => document.getElementById(id);
 /* Poll budget: state once a second; Home data only on Home, MQTT status only on Configuration,
@@ -2645,6 +2641,52 @@ eb("tpl-reload").addEventListener("click", () => reloadGpio("template", "tpl-mes
 document.querySelectorAll("input[name='confignav']").forEach(input => input.addEventListener("change", () => {
   if (input.checked && (input.id === "cfg-module" || input.id === "cfg-template") && !gpioState) loadGpio();
 }));
+/*#if USE_WEB_BACKUP*/
+/* ---------- backup ----------
+   A link lets the browser write the stream straight to disk, under the name the device sends. It
+   does not tell when it ends. The device answers one request at a time, so the download holds the
+   request queue, and with it all polling, until a small request gets an answer again: most
+   platforms let it wait until the stream has ended or failed, Pico refuses it until then. */
+async function streamBackup(files) {
+  deviceAnswerAt = Infinity; // The device is busy, not offline.
+  setStatus(NEWMOTA_I18N.backupRunning);
+  const link = document.createElement("a");
+  link.href = files ? "/dl" : "/dl?files=0";
+  link.download = ""; // An error answer then does not replace the page.
+  link.click();
+  const end = Date.now() + 180000; // The device may be gone for good.
+  let answered = false;
+  do {
+    // The download must reach the device first. It may use a new connection, while Beken and Bouffalo
+    // serve one client and keep an idle connection for 2 seconds; a request on that one would go first.
+    await new Promise(resolve => setTimeout(resolve, 3000));
+    answered = await fetch("/api/bootstrap", {cache: "no-store", signal: AbortSignal.timeout(30000)})
+      .then(response => response.ok, () => false);
+  } while (!answered && Date.now() < end);
+  deviceAnswerAt = Date.now();
+  setStatus("");
+  if (answered) eb("backup-message").textContent = NEWMOTA_I18N.backupEnded;
+}
+eb("backup-download").addEventListener("click", async () => {
+  if (busy) return;
+  const files = eb("backup-files").checked;
+  eb("backup-download").disabled = true;
+  eb("backup-message").textContent = "";
+  try {
+    // The link has no way to report an error. An expired session shows here, a running update only
+    // when files are included: the file list is refused then, the state is not.
+/*#if USE_WEB_FILESYSTEM*/
+    if (files) await api("/api/filesystem/list", "0\n/"); else
+/*#endif*/
+    await api("/api/state");
+    await queueRequest(() => streamBackup(files), true);
+  } catch (error) {
+    eb("backup-message").textContent = error.message;
+  } finally {
+    eb("backup-download").disabled = false;
+  }
+});
+/*#endif*/
 /* ---------- firmware update ----------
    URL updates use OtaUrl and Upgrade 1 and report through Upgrade queries; some platforms
    hand the download to Safeboot. File uploads happen on the Safeboot recovery page, which

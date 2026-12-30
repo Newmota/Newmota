@@ -291,11 +291,22 @@ on between two pieces. A file that changes while it is sent, a path part above 1
 `WebPassword` or a starting update ends the connection without the end mark, so the client sees an
 incomplete download.
 
+Both pages offer this download under Configuration, Backup. A link starts it, so the browser writes
+the file straight to disk and shows whether it is complete; the page itself cannot see that. The page
+first asks for the file list, or for the state when files are left out. An expired session therefore
+shows the login. An active update shows as a message only when files are included, because only the
+file list is refused then. Without files `/dl` itself answers 409: the page stays, and the browser
+shows a failed download or, as WebKit does, saves the answer as `dl.json`.
+
+During the download all other requests wait. The page asks for `/api/bootstrap` until it gets an
+answer, which means that the device is free again. After about 3 minutes without one it goes on by
+itself.
+
 The browser and serial command paths share the application command processor. The web page
 uses the same canonical relay `STATE` payload that feeds the MQTT telemetry path, so the
 firmware does not maintain a second dashboard-only device model.
 
-Three panels are optional for small images; each is on by default with `USE_WEB`, and turning it
+Four panels are optional for small images; each is on by default with `USE_WEB`, and turning it
 off removes both its routes and, on Beken, its part of the page:
 
 - `USE_WEB_CONSOLE`: the Web and Berry consoles, `/api/console/*`, `/api/berry/console*` and the
@@ -303,10 +314,9 @@ off removes both its routes and, on Beken, its part of the page:
 - `USE_WEB_FILESYSTEM`: the file browser and editor, `/api/filesystem/*`.
 - `USE_WEB_GPIO`: the Module and Template editors and `/api/gpio*`; it needs
   `USE_HARDWARE_COMMANDS`.
+- `USE_WEB_BACKUP`: the backup download, `/dl`.
 
-`USE_WEB_BACKUP` can be turned off in the same way; it has no panel yet.
-
-The generic page is not filtered yet and still contains these panels.
+The generic page is filtered only for the backup and still contains the other three panels.
 
 ## Platform handoff
 
