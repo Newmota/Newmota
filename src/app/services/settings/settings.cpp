@@ -24,7 +24,6 @@
 #endif
 #include "core/storage/filesystem.h"
 #include "core/storage/record_file.h"
-#include "core/storage/record_slots.h"
 #include "gpio_ids.h"
 #include "newmota/log.h"
 #include "newmota/platform/critical_settings.h"
@@ -42,15 +41,6 @@
 namespace newmota {
 namespace {
 
-constexpr char kSettingsDirectory[] = "/.newmota";
-/**
- * The two settings slots. A save rewrites the slot that does not hold the loaded generation,
- * and load() selects the newest valid generation, so either slot can hold the newer record.
- */
-constexpr RecordSlots kSlots{"/.newmota/settings.a", "/.newmota/settings.b"};
-constexpr std::array<std::uint8_t, 4> kMagic{'N', 'M', 'S', 'T'};
-constexpr std::uint16_t kFormatVersion = 1;
-constexpr std::uint16_t kHeaderSize = 20;
 constexpr std::uint16_t kSetOptionsTag = 1;
 constexpr std::uint16_t kSetOptionsSize = 38;
 constexpr std::uint16_t kWifiTag = 2;
@@ -140,10 +130,10 @@ constexpr std::uint16_t kPowerSize =
     7 + (kMaximumPowerOutputs * 2) + 2 + 2 + 1 + (kMaximumInterlockGroups * 4) + 3 + 3;
 // Maximum encoded size; V1 Light records omit the strip extension.
 constexpr std::size_t kEncodedSize =
-    kHeaderSize + 4 + kSetOptionsSize + 4 + kWifiSize + 4 + kWifiPreferenceSize + 4 + kTimeSize +
-    4 + kHardwareSize + 4 + kPowerSize + 4 + kLoggingSize + 4 + kWebPasswordSize + 4 + kMqttSize +
-    4 + kTelemetrySize + 4 + kDeviceNameSize + 4 + kHostnameSize + 4 + kOtaUpdateSize + 4 +
-    kLightSize + 4 + kMqttExtensionSize + 4 + kTimersSize + 4 + kEnergyOutputSize + 4 +
+    kRecordHeaderSize + 4 + kSetOptionsSize + 4 + kWifiSize + 4 + kWifiPreferenceSize + 4 +
+    kTimeSize + 4 + kHardwareSize + 4 + kPowerSize + 4 + kLoggingSize + 4 + kWebPasswordSize + 4 +
+    kMqttSize + 4 + kTelemetrySize + 4 + kDeviceNameSize + 4 + kHostnameSize + 4 + kOtaUpdateSize +
+    4 + kLightSize + 4 + kMqttExtensionSize + 4 + kTimersSize + 4 + kEnergyOutputSize + 4 +
     kGlobalTemperatureSize + 4 + kStateTextSize + 4 + kNtpServersSize + 4 + kSleepSize + 4 +
     kWifiPowerSize + 4 + kButtonDebounceSize + 4 + kButtonMqttSize + 4 + kRgbwwTableSize + 4 +
     kLedCurrentSize + 4 + kSwitchSize + 4 + kSwitchMqttSize + 4 + kSwitchTextSize + 4 + kTuyaSize +
@@ -153,17 +143,19 @@ constexpr std::size_t kEncodedSizeWithoutWifi =
 constexpr std::size_t kMaximumSettingsFileSize = 4096;
 constexpr std::array<std::uint8_t, 4> kCriticalMagic{'N', 'M', 'C', 'R'};
 constexpr std::uint16_t kCriticalFormatVersion = 1;
+constexpr std::uint16_t kCriticalHeaderSize = 20;
 constexpr std::uint16_t kCriticalWifiTag = 1;
 constexpr std::uint16_t kCriticalWifiPreferenceTag = 2;
 constexpr std::uint16_t kCriticalWifiPreferenceSize = 1;
 constexpr std::uint16_t kCriticalWebPasswordTag = 3;
 constexpr std::uint16_t kCriticalWebPasswordSize = 1 + Settings::kPasswordCapacity;
-constexpr std::size_t kCriticalEncodedSize =
-    kHeaderSize + 4 + kWifiSize + 4 + kCriticalWifiPreferenceSize + 4 + kCriticalWebPasswordSize;
+constexpr std::size_t kCriticalEncodedSize = kCriticalHeaderSize + 4 + kWifiSize + 4 +
+                                             kCriticalWifiPreferenceSize + 4 +
+                                             kCriticalWebPasswordSize;
 
 static_assert(generated::hardware::kTemplateSlotCount <= kMaximumTemplateSlots);
-// Slot reads use a kEncodedSize buffer: decode() rejects unknown and repeated tags, so a
-// larger slot cannot hold a valid record of this image.
+// Reads use a kEncodedSize buffer: decode() rejects unknown and repeated tags, so a larger file
+// cannot hold a valid record of this image.
 static_assert(kEncodedSize <= kMaximumSettingsFileSize);
 static_assert(kEncodedSizeWithoutWifi < kEncodedSize);
 static_assert(kEncodedSize <= Settings::kMaximumExportSize);
@@ -320,12 +312,12 @@ void write_u32(std::uint8_t* const destination, const std::uint32_t value) {
 }
 
 /**
- * @brief Computes the settings-file CRC while excluding its stored CRC field.
+ * @brief Computes the CRC of a critical record while excluding its stored CRC field.
  */
-[[nodiscard]] std::uint32_t file_crc(const std::uint8_t* const data, const std::size_t size) {
+[[nodiscard]] std::uint32_t critical_crc(const std::uint8_t* const data, const std::size_t size) {
     std::uint32_t crc = support::kCrc32InitialState;
     crc = support::crc32_update(crc, data, 16);
-    crc = support::crc32_update(crc, data + kHeaderSize, size - kHeaderSize);
+    crc = support::crc32_update(crc, data + kCriticalHeaderSize, size - kCriticalHeaderSize);
     return support::crc32_finalize(crc);
 }
 
@@ -414,21 +406,13 @@ RecordFile sensor_file{kSensorSpec};
 }
 
 /**
- * @brief Serializes a settings record into the versioned tagged format.
+ * @brief Writes the tagged settings behind the room for the header of @p output.
+ * @return The size of the payload.
  */
-[[nodiscard]] std::size_t encode(const Settings::Data& data, const std::uint32_t generation,
-    const bool include_wifi, std::array<std::uint8_t, kEncodedSize>& output) {
+[[nodiscard]] std::size_t encode(const Settings::Data& data, const bool include_wifi,
+    std::array<std::uint8_t, kEncodedSize>& output) {
     output.fill(std::uint8_t{0});
-    for (std::size_t index = 0; index < kMagic.size(); ++index) {
-        output[index] = kMagic[index];
-    }
-    write_u16(output.data() + 4, kFormatVersion);
-    write_u16(output.data() + 6, kHeaderSize);
-    write_u32(output.data() + 8, generation);
-    write_u16(output.data() + 12, 0);
-    write_u16(output.data() + 14, 0);
-
-    std::size_t position = kHeaderSize;
+    std::size_t position = kRecordHeaderSize;
     write_u16(output.data() + position, kSetOptionsTag);
     write_u16(output.data() + position + 2, kSetOptionsSize);
     position += 4;
@@ -829,9 +813,7 @@ RecordFile sensor_file{kSensorSpec};
     output[position++] = data.tuya.temp_set_res;
     for (const auto maximum : data.tuya.enum_max)
         output[position++] = maximum;
-    write_u16(output.data() + 12, static_cast<std::uint16_t>(position - kHeaderSize));
-    write_u32(output.data() + 16, file_crc(output.data(), position));
-    return position;
+    return position - kRecordHeaderSize;
 }
 
 struct WifiFields final {
@@ -868,12 +850,12 @@ void encode_critical_wifi(const Settings::Data& data, const std::uint32_t genera
         output[index] = kCriticalMagic[index];
     }
     write_u16(output.data() + 4, kCriticalFormatVersion);
-    write_u16(output.data() + 6, kHeaderSize);
+    write_u16(output.data() + 6, kCriticalHeaderSize);
     write_u32(output.data() + 8, generation);
-    write_u16(output.data() + 12, static_cast<std::uint16_t>(output.size() - kHeaderSize));
+    write_u16(output.data() + 12, static_cast<std::uint16_t>(output.size() - kCriticalHeaderSize));
     write_u16(output.data() + 14, 0U);
 
-    std::size_t position = kHeaderSize;
+    std::size_t position = kCriticalHeaderSize;
     write_u16(output.data() + position, kCriticalWifiTag);
     write_u16(output.data() + position + 2U, kWifiSize);
     position += 4U;
@@ -898,25 +880,26 @@ void encode_critical_wifi(const Settings::Data& data, const std::uint32_t genera
     for (const auto character : data.web_password) {
         output[position++] = static_cast<std::uint8_t>(character);
     }
-    write_u32(output.data() + 16, file_crc(output.data(), output.size()));
+    write_u32(output.data() + 16, critical_crc(output.data(), output.size()));
 }
 
 /** @brief Validates and decodes one common OTA-critical settings record. */
 [[nodiscard]] bool decode_critical_wifi(const std::uint8_t* const input, const std::size_t size,
     WifiFields& wifi, std::uint32_t& generation) {
     wifi = {};
-    if (size < kHeaderSize || input[0] != kCriticalMagic[0] || input[1] != kCriticalMagic[1] ||
-        input[2] != kCriticalMagic[2] || input[3] != kCriticalMagic[3] ||
-        read_u16(input + 4) != kCriticalFormatVersion || read_u16(input + 6) != kHeaderSize ||
-        read_u16(input + 14) != 0U || read_u16(input + 12) != size - kHeaderSize ||
-        read_u32(input + 16) != file_crc(input, size)) {
+    if (size < kCriticalHeaderSize || input[0] != kCriticalMagic[0] ||
+        input[1] != kCriticalMagic[1] || input[2] != kCriticalMagic[2] ||
+        input[3] != kCriticalMagic[3] || read_u16(input + 4) != kCriticalFormatVersion ||
+        read_u16(input + 6) != kCriticalHeaderSize || read_u16(input + 14) != 0U ||
+        read_u16(input + 12) != size - kCriticalHeaderSize ||
+        read_u32(input + 16) != critical_crc(input, size)) {
         return false;
     }
 
     bool found_wifi = false;
     bool found_wifi_preference = false;
     bool found_web_password = false;
-    std::size_t position = kHeaderSize;
+    std::size_t position = kCriticalHeaderSize;
     while (position < size) {
         if (size - position < 4U) {
             return false;
@@ -1137,20 +1120,11 @@ void canonicalize_hardware(HardwareConfiguration& configuration) {
 }
 
 /**
- * @brief Validates and decodes one versioned settings record.
- * @return true when @p data and @p generation were populated.
+ * @brief Validates and decodes the payload of a settings record into @p data.
  */
 [[nodiscard]] bool decode(const std::uint8_t* const input, const std::size_t size,
-    Settings::Data& data, std::uint32_t& generation, bool& wifi_present) {
+    Settings::Data& data, bool& wifi_present) {
     wifi_present = false;
-    if (size < kHeaderSize || input[0] != kMagic[0] || input[1] != kMagic[1] ||
-        input[2] != kMagic[2] || input[3] != kMagic[3] || read_u16(input + 4) != kFormatVersion ||
-        read_u16(input + 6) != kHeaderSize || read_u16(input + 14) != 0 ||
-        read_u16(input + 12) != size - kHeaderSize ||
-        read_u32(input + 16) != file_crc(input, size)) {
-        return false;
-    }
-
     initialize_default_data(data);
     auto& decoded = data;
     bool found_mqtt_extension = false;
@@ -1184,7 +1158,7 @@ void canonicalize_hardware(HardwareConfiguration& configuration) {
     bool found_tuya = false;
     bool found_hardware = false;
     bool found_power = false;
-    std::size_t position = kHeaderSize;
+    std::size_t position = 0;
     while (position < size) {
         if (size - position < 4) {
             return false;
@@ -1894,43 +1868,24 @@ void canonicalize_hardware(HardwareConfiguration& configuration) {
     if (!found_set_options) {
         return false;
     }
-    generation = read_u32(input + 8);
     wifi_present = found_wifi;
     return true;
 }
 
-/**
- * @brief Decodes settings slots into the transaction buffer and keeps the newest record.
- */
-class SettingsRecordReader final : public RecordSlotReader {
-  public:
-    SettingsRecordReader(Settings::Data& candidate, Settings::Data& newest)
-        : candidate_(candidate), newest_(newest) {}
-
-    bool check(const std::uint8_t slot, const std::uint8_t* const bytes, const std::size_t size,
-        std::uint32_t& generation) override {
-        writable_[slot] = decode(bytes, size, candidate_, generation, wifi_present_[slot]);
-        return writable_[slot];
-    }
-
-    void keep(const std::uint8_t slot, const std::uint8_t* const, const std::size_t) override {
-        newest_ = candidate_;
-        newest_wifi_present_ = wifi_present_[slot];
-    }
-
-    /** @brief Whether a slot decoded; any other stored slot may hold a newer record. */
-    [[nodiscard]] bool writable(const std::uint8_t slot) const { return writable_[slot]; }
-
-    /** @brief Whether the kept record carried Wi-Fi fields. */
-    [[nodiscard]] bool newest_wifi_present() const { return newest_wifi_present_; }
-
-  private:
-    Settings::Data& candidate_;
-    Settings::Data& newest_;
-    std::array<bool, 2> writable_{};
-    std::array<bool, 2> wifi_present_{};
-    bool newest_wifi_present_{false};
+/** @brief What Settings::load() reads. */
+struct LoadTarget final {
+    Settings::Data& data;
+    bool wifi_present{};
 };
+
+/** @brief A tag that decode() does not know comes from newer firmware, so the record is kept. */
+constexpr RecordSpec kSettingsSpec{"/.newmota/settings.a", {'N', 'M', 'S', 'T'}, 1,
+    RecordClass::config, 0,
+    [](const std::uint8_t* const payload, const std::size_t size, void* const context) {
+        auto& target = *static_cast<LoadTarget*>(context);
+        return decode(payload, size, target.data, target.wifi_present);
+    },
+    true};
 
 /** @brief Reads back and validates the exact critical record just written. */
 [[nodiscard]] bool verify_critical_encoded(
@@ -1969,9 +1924,9 @@ class Fingerprint final {
 } // namespace
 
 /**
- * @brief One update's candidate record and the buffer that encodes it or reads a slot.
+ * @brief One update's candidate record and the buffer that encodes it or reads a file.
  *
- * A save does not read its record back, so encoding and slot reads share the buffer.
+ * A save does not read its record back, so encoding and reads share the buffer.
  */
 struct Settings::Transaction::Workspace final {
     Settings::Data candidate;
@@ -2017,7 +1972,7 @@ Settings::Data& Settings::Transaction::candidate() {
 }
 
 /** @brief Constructs settings with the current target's Generic Template. */
-Settings::Settings() {
+Settings::Settings() : file_(kSettingsSpec) {
     initialize_default_data(data_);
 }
 
@@ -2028,48 +1983,47 @@ SettingsLoadResult Settings::load() {
 }
 
 /**
- * @brief Loads the valid settings slot with the newest generation.
+ * @brief Loads the newest usable settings record.
  */
 SettingsLoadResult Settings::load(Transaction& transaction) {
     initialize_default_data(data_);
     telemetry_request_generation_ = 0U;
     state_dirty_ = false;
-    generation_ = 0;
     critical_generation_ = 0;
     runtime_applied_ = false;
     pwm_restart_required_ = false;
     critical_read_only_ = false;
     suppress_power_save_until_restart_ = false;
 
-    read_only_ = false;
-    RecordSlotsLoad stored{};
-    bool selected_wifi_present = false;
+    LoadTarget target{data_};
+    auto state = RecordState::unavailable;
     const bool workspace = transaction.acquire();
     if (workspace) {
-        SettingsRecordReader reader(transaction.candidate(), data_);
         auto& record = transaction.workspace_->record;
-        stored = kSlots.load(record.data(), record.size(), reader);
-        // Never replace an unreadable newer generation with recovered/default data.
-        // Protect both slots: either may hold a record this image cannot read.
-        for (std::uint8_t slot = 0U; slot < stored.states.size(); ++slot) {
-            if (stored.states[slot] != RecordSlotState::absent && !reader.writable(slot))
-                read_only_ = true;
-        }
-        selected_wifi_present = reader.newest_wifi_present();
+        state = file_.load(record.data(), record.size(), &target);
     }
-    active_slot_ = stored.slot;
-    generation_ = stored.generation;
+    lost_ = state != RecordState::absent && state < RecordState::recovered;
+    if (lost_) // decode() can stop halfway.
+        initialize_default_data(data_);
 
-    SettingsLoadResult result = SettingsLoadResult::defaults;
-    if (stored.loaded()) {
-        // An unreadable other slot may hold a newer generation than the one loaded.
-        result = stored.clean() ? SettingsLoadResult::loaded : SettingsLoadResult::recovered;
-    } else if (stored.any(RecordSlotState::unavailable)) {
-        result = SettingsLoadResult::unavailable;
-    } else if (stored.any(RecordSlotState::failed)) {
-        result = SettingsLoadResult::failed;
-    } else if (stored.any(RecordSlotState::invalid)) {
-        result = SettingsLoadResult::corrupt;
+    auto result = SettingsLoadResult::corrupt;
+    switch (state) {
+    case RecordState::loaded:
+        result = SettingsLoadResult::loaded;
+        break;
+    case RecordState::recovered:
+        result = SettingsLoadResult::recovered;
+        break;
+    case RecordState::absent:
+        result = SettingsLoadResult::defaults;
+        break;
+    case RecordState::unavailable:
+        result =
+            filesystem::is_mounted() ? SettingsLoadResult::failed : SettingsLoadResult::unavailable;
+        break;
+    case RecordState::damaged:
+    case RecordState::newer:
+        break;
     }
 
     if (platform::critical_settings_store_enabled()) {
@@ -2088,7 +2042,7 @@ SettingsLoadResult Settings::load(Transaction& transaction) {
             install_wifi(critical_wifi_candidate, data_);
             break;
         case platform::CriticalSettingsResult::not_found:
-            if (selected_wifi_present && !save_critical_wifi(data_, true)) {
+            if (target.wifi_present && !save_critical_wifi(data_, true)) {
                 result = SettingsLoadResult::failed;
             }
             break;
@@ -2116,9 +2070,8 @@ SettingsLoadResult Settings::load(Transaction& transaction) {
 #endif
 
     if (!workspace) {
-        // The settings slots were not read, so a write could replace newer settings: keep
-        // both stores closed. The application restarts to read them again.
-        read_only_ = true;
+        // The settings were not read, so a write could replace newer ones: keep both stores
+        // closed. The application restarts to read them again.
         critical_read_only_ = true;
         result = SettingsLoadResult::no_memory;
     }
@@ -2275,21 +2228,22 @@ std::size_t Settings::export_record(void* const output) const {
         return 0U;
     copy_state(transaction.candidate(), kDefaultPowerSettings, LightSettings{}, false);
     auto& record = transaction.workspace_->record;
-    const auto size = encode(transaction.candidate(), generation_, true, record);
+    const auto size = encode(transaction.candidate(), true, record);
+    seal_record(kSettingsSpec, file_.generation(), record.data(), size);
     if (output != nullptr)
-        std::memcpy(output, record.data(), size);
-    return size;
+        std::memcpy(output, record.data(), kRecordHeaderSize + size);
+    return kRecordHeaderSize + size;
 }
 
 #if USE_WEB_BACKUP
 namespace {
 
-/** @brief Returns the tags of a record that decode() accepted as bits. */
-std::uint64_t record_tags(const std::uint8_t* const record, const std::size_t size) {
+/** @brief Returns the tags of a payload that decode() accepted as bits. */
+std::uint64_t record_tags(const std::uint8_t* const payload, const std::size_t size) {
     std::uint64_t tags = 0U;
-    for (std::size_t position = kHeaderSize; position < size;) {
-        const auto tag = read_u16(record + position);
-        const auto length = read_u16(record + position + 2U);
+    for (std::size_t position = 0U; position < size;) {
+        const auto tag = read_u16(payload + position);
+        const auto length = read_u16(payload + position + 2U);
         // decode() skips these two when they have another size.
         if ((tag != kEnergyOutputTag || length == kEnergyOutputSize) &&
             (tag != kPowerTag || length == kPowerSize))
@@ -2309,16 +2263,18 @@ SettingsRestoreResult Settings::restore_record(
         return Result::no_memory;
     auto& candidate = transaction.candidate();
     auto& record = transaction.workspace_->record;
+    auto* const payload = record.data() + kRecordHeaderSize;
     std::size_t size = 0U;
-    std::uint32_t generation = 0U;
+    RecordHeader header;
     bool wifi_present = false;
     const auto read = filesystem::read_file(path, record.data(), record.size(), size);
     if (read != filesystem::ReadResult::succeeded && read != filesystem::ReadResult::too_large)
         return Result::failed;
-    if (read == filesystem::ReadResult::too_large ||
-        !decode(record.data(), size, candidate, generation, wifi_present))
+    if (read == filesystem::ReadResult::too_large || !intact_record(record.data(), size, header) ||
+        header.magic != kSettingsSpec.magic || header.version != kSettingsSpec.version ||
+        !decode(payload, header.size, candidate, wifi_present))
         return Result::invalid;
-    const auto tags = record_tags(record.data(), size);
+    const auto tags = record_tags(payload, header.size);
 
     auto& hardware = candidate.hardware;
     if (hardware.architecture() != generated::hardware::kArchitecture)
@@ -2342,19 +2298,13 @@ SettingsRestoreResult Settings::restore_record(
         copy_state(candidate, candidate.power, LightSettings{}, pending);
 
     if (!write) {
-        size = encode(candidate, generation_, true, record);
-        defaults =
-            record_tags(record.data(), size) & ~tags & ~(std::uint64_t{1U} << kWebPasswordTag);
+        size = encode(candidate, true, record);
+        defaults = record_tags(payload, size) & ~tags & ~(std::uint64_t{1U} << kWebPasswordTag);
         return Result::accepted;
     }
 
-    const bool nothing_loaded = generation_ == 0U;
     lock_records(false);
     bool saved = save(transaction, true);
-    // Damage in the other slot would lock the settings at the next start.
-    if (saved && nothing_loaded)
-        saved = kSlots.remove(RecordSlots::target(active_slot_)) ==
-                filesystem::MutationResult::succeeded;
     if (saved && platform::critical_settings_store_enabled())
         saved = save_critical_wifi(candidate, true);
     lock_records(true);
@@ -3591,29 +3541,19 @@ SettingsUpdateResult Settings::reset_to_defaults(const bool preserve_wifi, const
     }
 
     if (erase_first) {
-        // The older slot goes first, so a power cut in between keeps the newest record.
-        if (kSlots.remove_both(active_slot_) != filesystem::MutationResult::succeeded) {
+        if (!file_.remove()) {
             (void)load(transaction);
             return SettingsUpdateResult::failed;
         }
-        active_slot_ = kNoRecordSlot;
-        generation_ = 0;
     }
 
     if (!save(transaction, true)) {
-        if (erase_first) {
+        if (erase_first)
             data_ = candidate;
-            generation_ = 0;
-        }
         return SettingsUpdateResult::failed;
     }
     data_ = candidate;
     save_data_counter_ = data_.power.save_data_seconds;
-
-    // Keep only the reset record. The slot holding the replaced settings goes first, so a
-    // failure while removing the sensor policy cannot leave it behind.
-    if (kSlots.remove(RecordSlots::target(active_slot_)) != filesystem::MutationResult::succeeded)
-        return SettingsUpdateResult::failed;
 #if USE_SENSOR_SETTINGS
     if (!sensor_file.remove())
         return SettingsUpdateResult::failed;
@@ -3623,45 +3563,26 @@ SettingsUpdateResult Settings::reset_to_defaults(const bool preserve_wifi, const
 }
 
 /**
- * @brief Writes a candidate settings record into the slot not holding the loaded generation.
- *
- * That slot holds the older generation, or is absent or invalid. LittleFS commits the whole
- * file on sync and validates every program, so the loaded record stays intact until the new
- * one is complete, and neither a temporary file nor a read-back is needed.
+ * @brief Stores the candidate; an explicit reset also replaces a record that load() kept.
  * @return true when the candidate became active.
  */
 bool Settings::save(Transaction& transaction, const bool explicit_reset) {
     if (read_only() && !explicit_reset)
         return false;
-    if (filesystem::ensure_directory(kSettingsDirectory) != filesystem::MutationResult::succeeded) {
-        return false;
-    }
-
-    const std::uint32_t generation = next_generation(generation_);
     const auto& candidate = transaction.candidate();
-    auto& encoded = transaction.workspace_->record;
-    const auto encoded_size =
-        encode(candidate, generation, !platform::critical_settings_store_enabled(), encoded);
+    auto& record = transaction.workspace_->record;
+    const auto size = encode(candidate, !platform::critical_settings_store_enabled(), record);
     const auto expected_size =
         (platform::critical_settings_store_enabled() ? kEncodedSizeWithoutWifi : kEncodedSize) -
-        (kLightSize - light_encoded_size(candidate.light))
+        kRecordHeaderSize - (kLightSize - light_encoded_size(candidate.light))
 #if !USE_TIMERS
         - (candidate.timer_record_present ? 0U : 4U + kTimersSize)
 #endif
         ;
-    if (encoded_size != expected_size) {
+    if (size != expected_size ||
+        !(explicit_reset ? file_.replace(record.data(), size) : file_.save(record.data(), size)))
         return false;
-    }
-
-    if (kSlots.write(active_slot_, encoded.data(), encoded_size) !=
-        filesystem::MutationResult::succeeded) {
-        // The target holds its old content or the complete candidate; the loaded slot is
-        // untouched either way, and the next save rewrites the same target.
-        return false;
-    }
-    active_slot_ = RecordSlots::target(active_slot_);
-    generation_ = generation;
-    read_only_ = false;
+    lost_ = false;
     state_dirty_ = false;
     return true;
 }

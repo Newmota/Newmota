@@ -114,6 +114,13 @@ struct RecordSpec final {
     bool refused_is_newer{};
 };
 
+/**
+ * @brief Fills in the header of the record whose payload follows it in @p record.
+ * @return Its checksum.
+ */
+std::uint32_t seal_record(const RecordSpec& spec, std::uint32_t generation, std::uint8_t* record,
+    std::size_t payload_size);
+
 /** @brief The outcome of RecordFile::load(). */
 enum class RecordState : std::uint8_t {
     unavailable, /**< No file system, or a file could not be read. */
@@ -188,14 +195,15 @@ class RecordFile final {
     /** @brief Whether the last load() allows saves. */
     [[nodiscard]] bool writable() const { return writable_; }
 
-    /** @brief The generation of the newest intact record, or 0. */
-    [[nodiscard]] std::uint32_t generation() const { return generation_; }
+    /** @brief The number of the last save, or 0 when no record was loaded or saved. */
+    [[nodiscard]] std::uint32_t generation() const { return loaded_ ? generation_ : 0U; }
 
   private:
     const RecordSpec& spec_;
-    std::uint32_t generation_{};
+    std::uint32_t generation_{}; ///< Of the newest intact record, loaded or not.
     std::uint32_t crc_{};
     std::uint8_t slot_{1U}; ///< The file of the loaded record; a save writes the other one.
+    bool loaded_{};
     bool writable_{};
 };
 

@@ -135,11 +135,21 @@ bool intact_record(const std::uint8_t* const record, const std::size_t size, Rec
     return true;
 }
 
+std::uint32_t seal_record(const RecordSpec& spec, const std::uint32_t generation,
+    std::uint8_t* const record, const std::size_t payload_size) {
+    const RecordHeader header{spec.magic, spec.version, spec.record_class,
+        static_cast<std::uint16_t>(payload_size), generation, 0U};
+    std::memcpy(record, &header, sizeof(header));
+    const auto crc = checksum(record, payload_size);
+    std::memcpy(record + kCrcOffset, &crc, sizeof(crc));
+    return crc;
+}
+
 RecordState RecordFile::load(std::uint8_t* const record, const std::size_t capacity,
     void* const context, std::size_t* const size) {
     generation_ = 0U;
-    crc_ = 0U;
     slot_ = 1U;
+    loaded_ = false;
     std::array<Slot, 2> slots{};
     std::uint8_t held = 0U; // The file whose content is in the buffer.
     for (std::uint8_t index = 0U; index < file_count(spec_); ++index) {
@@ -148,8 +158,7 @@ RecordState RecordFile::load(std::uint8_t* const record, const std::size_t capac
         if (generation_ == 0U || newer_generation(slots[index].generation, generation_))
             generation_ = slots[index].generation;
     }
-    bool loaded = false;
-    while (!loaded) {
+    while (!loaded_) {
         const bool first = slots[0].state == RecordState::loaded;
         const bool second = slots[1].state == RecordState::loaded;
         if (!first && !second)
@@ -163,9 +172,9 @@ RecordState RecordFile::load(std::uint8_t* const record, const std::size_t capac
             slot = read_slot(spec_, newest, record, capacity);
             continue;
         }
-        loaded =
+        loaded_ =
             spec_.valid == nullptr || spec_.valid(record + kRecordHeaderSize, slot.size, context);
-        if (loaded) {
+        if (loaded_) {
             slot_ = newest;
             crc_ = slot.crc;
             if (size != nullptr)
@@ -178,7 +187,7 @@ RecordState RecordFile::load(std::uint8_t* const record, const std::size_t capac
         return slots[0].state == state || slots[1].state == state;
     };
     writable_ = !any(RecordState::unavailable) && !any(RecordState::newer);
-    if (loaded)
+    if (loaded_)
         return writable_ && !any(RecordState::damaged) ? RecordState::loaded
                                                        : RecordState::recovered;
     for (const auto state : {RecordState::unavailable, RecordState::newer, RecordState::damaged}) {
@@ -209,28 +218,19 @@ LoadedRecord RecordFile::load(void* const context) {
 bool RecordFile::save(std::uint8_t* const record, const std::size_t payload_size) {
     if (!writable_ || records_locked() || payload_size > UINT16_MAX)
         return false;
-    RecordHeader header{spec_.magic, spec_.version, spec_.record_class,
-        static_cast<std::uint16_t>(payload_size), generation_, 0U};
-    const auto seal = [&header, record] {
-        std::memcpy(record, &header, sizeof(header));
-        header.crc = checksum(record, header.size);
-        std::memcpy(record + kCrcOffset, &header.crc, sizeof(header.crc));
-    };
-    if (generation_ != 0U) {
-        seal();
-        if (header.crc == crc_)
-            return true;
-    }
-    header.generation = next_generation(generation_);
-    seal();
+    if (loaded_ && seal_record(spec_, generation_, record, payload_size) == crc_)
+        return true;
+    const auto generation = next_generation(generation_);
+    const auto crc = seal_record(spec_, generation, record, payload_size);
     const std::uint8_t target = file_count(spec_) == 1U ? 0U : slot_ ^ 1U;
     if (filesystem::ensure_directory("/.newmota") != filesystem::MutationResult::succeeded ||
         filesystem::write_file(Path{spec_, target}.get(), record,
             kRecordHeaderSize + payload_size) != filesystem::MutationResult::succeeded)
         return false;
-    generation_ = header.generation;
-    crc_ = header.crc;
+    generation_ = generation;
+    crc_ = crc;
     slot_ = target;
+    loaded_ = true;
     return true;
 }
 
@@ -255,8 +255,9 @@ bool RecordFile::remove() {
             filesystem::MutationResult::succeeded)
             return false;
     }
-    generation_ = crc_ = 0U;
+    generation_ = 0U;
     slot_ = 1U;
+    loaded_ = false;
     writable_ = true;
     return true;
 }

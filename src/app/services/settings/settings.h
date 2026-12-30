@@ -34,7 +34,7 @@
 #endif
 
 #include "core/hardware/hardware.h"
-#include "core/storage/record_slots.h"
+#include "core/storage/record_file.h"
 #include "services/mqtt/mqtt_settings.h"
 #include "services/power/power_settings.h"
 #include "services/telemetry/telemetry_settings.h"
@@ -261,7 +261,7 @@ class Settings final {
 
     /**
      * @brief Owns the workspace of one settings update: its candidate record and the buffer
-     * that encodes it or reads a settings slot.
+     * that encodes it or reads a settings file.
      *
      * The application allocates the workspace from the heap when the update begins and frees
      * it with the transaction; Safeboot keeps one static workspace. Saves and reloads nested
@@ -695,7 +695,7 @@ class Settings final {
     /**
      * @brief Returns the generation of the active settings record.
      */
-    [[nodiscard]] std::uint32_t generation() const { return generation_; }
+    [[nodiscard]] std::uint32_t generation() const { return file_.generation(); }
 
     /** @brief The largest record that export_record() writes. */
     static constexpr std::size_t kMaximumExportSize = 4096U;
@@ -715,7 +715,7 @@ class Settings final {
      *
      * The state of the device and, when the record has no web password, the live one are kept. The
      * stored record gets the next generation; the live settings stay in use until the restart.
-     * RecordSlots stays locked after a write.
+     * The records stay locked after a write.
      * @param path The file that holds the record.
      * @param defaults A check sets the bit of each tag that is missing and gets its default.
      */
@@ -737,7 +737,10 @@ class Settings final {
     [[nodiscard]] bool restart_required() const;
 
     /** @brief Reports that ordinary writes would discard unreadable settings. */
-    [[nodiscard]] bool read_only() const { return read_only_ || critical_read_only_; }
+    [[nodiscard]] bool read_only() const { return !file_.writable() || critical_read_only_; }
+
+    /** @brief Whether stored settings could not be loaded and nothing was saved since. */
+    [[nodiscard]] bool lost() const { return lost_; }
 
   private:
 #ifndef NEWMOTA_IMAGE_SAFEBOOT
@@ -752,7 +755,7 @@ class Settings final {
     /** @brief Loads the settings with the workspace of @p transaction. */
     [[nodiscard]] SettingsLoadResult load(Transaction& transaction);
     /**
-     * @brief Writes the transaction's candidate into the slot not holding generation_.
+     * @brief Stores the transaction's candidate.
      * @return true when the candidate became the active record.
      */
     [[nodiscard]] bool save(Transaction& transaction, bool explicit_reset = false);
@@ -767,12 +770,10 @@ class Settings final {
     [[nodiscard]] std::uint64_t runtime_fingerprint() const;
 
     Data data_{};
-    std::uint32_t generation_{0};
+    RecordFile file_;
     std::uint32_t critical_generation_{0};
     std::uint16_t save_data_counter_{1};
-    /** @brief Index of the settings slot holding generation_, or kNoRecordSlot. */
-    std::uint8_t active_slot_{kNoRecordSlot};
-    bool read_only_{false};
+    bool lost_{false};
     bool critical_read_only_{false};
     bool suppress_power_save_until_restart_{false};
     std::uint32_t telemetry_request_generation_{};

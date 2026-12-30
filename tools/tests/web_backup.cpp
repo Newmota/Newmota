@@ -388,22 +388,15 @@ void test_refused(newmota::Settings& settings) {
 }
 
 constexpr const char* kStaging = "/.newmota/web-upload.tmp";
-constexpr std::size_t kRecordHeader = 20U;
+constexpr std::size_t kRecordHeader = newmota::kRecordHeaderSize;
 using Restored = newmota::SettingsRestoreResult;
 
 /** @brief Gives an edited record the length and checksum of an intact one. */
 void seal(std::string& record) {
-    const auto put = [&record](const std::size_t offset, const std::uint32_t value,
-                         const unsigned bytes) {
-        for (unsigned byte = 0U; byte < bytes; ++byte)
-            record[offset + byte] = static_cast<char>(value >> (8U * byte));
-    };
-    put(12U, static_cast<std::uint32_t>(record.size() - kRecordHeader), 2U);
-    auto crc =
-        newmota::support::crc32_update(newmota::support::kCrc32InitialState, record.data(), 16U);
-    crc = newmota::support::crc32_update(
-        crc, record.data() + kRecordHeader, record.size() - kRecordHeader);
-    put(16U, newmota::support::crc32_finalize(crc), 4U);
+    constexpr newmota::RecordSpec spec{"", {'N', 'M', 'S', 'T'}, 1, newmota::RecordClass::config};
+    auto* const bytes = reinterpret_cast<std::uint8_t*>(record.data());
+    newmota::seal_record(
+        spec, newmota::get_le(bytes + 8U, 4U), bytes, record.size() - kRecordHeader);
 }
 
 /** @brief Removes the item with @p tag from a record. */
@@ -452,6 +445,7 @@ void test_restore() {
     filesystem::unmount();
     check(format_flash() && filesystem::mount() == filesystem::MountResult::mounted, "remount");
     auto settings = std::make_unique<newmota::Settings>();
+    check(settings->load() == newmota::SettingsLoadResult::defaults, "nothing stored");
     check(settings->set_wifi_configuration(0U, "old-net", "wifi-password", kPassword, true) ==
                   SettingsUpdateResult::saved &&
               settings->set_time_format(2U) == SettingsUpdateResult::saved,
@@ -539,16 +533,34 @@ void test_restore() {
     settings = restart();
     check(settings->power_settings().saved_state == 0U, "no relay state while wiring waits");
 
-    // One damaged slot refuses saves, so the state only gets into the memory.
+    // One damaged file loses nothing, and the next save replaces it.
     check(settings->flush_power_state(5U) == SettingsUpdateResult::saved, "a state to replace");
     const auto kept = settings->generation();
-    write_test_file(kept % 2U == 0U ? "/.newmota/settings.a" : "/.newmota/settings.b", "damaged");
+    const std::string older = kept % 2U == 0U ? "/.newmota/settings.a" : "/.newmota/settings.b";
+    write_test_file(older, "damaged");
     settings = restart();
-    check(settings->read_only() && settings->generation() == kept, "one damaged slot");
+    check(!settings->read_only() && !settings->lost() && settings->generation() == kept,
+        "one damaged file");
+    check(settings->flush_power_state(6U) == SettingsUpdateResult::saved, "a save over it");
+    settings = restart();
+    check(settings->power_settings().saved_state == 6U && settings->generation() == kept + 1U,
+        "the settings after the damage");
+    check(settings->flush_power_state(5U) == SettingsUpdateResult::saved, "a state to replace");
+
+    // A record of newer firmware refuses saves, so the state only gets into the memory.
+    auto newer = record;
+    newer.append("\xFF\x7F\x01\x00\x00", 5U);
+    newmota::put_le(reinterpret_cast<std::uint8_t*>(newer.data()) + 8U, kept + 3U, 4U);
+    seal(newer);
+    write_test_file(older, newer);
+    settings = restart();
+    check(
+        settings->read_only() && !settings->lost() && settings->power_settings().saved_state == 5U,
+        "a record of newer firmware");
     check(settings->flush_power_state(9U) == SettingsUpdateResult::failed, "no save");
     newmota::lock_records(true);
     (void)settings->flush_power_state(9U);
-    check(give(*settings, record, true, defaults) == Restored::accepted, "restore a damaged slot");
+    check(give(*settings, record, true, defaults) == Restored::accepted, "restore over it");
     settings = restart();
     check(!settings->read_only() && settings->power_settings().saved_state == 9U,
         "the live state although it could not be saved");
@@ -565,14 +577,26 @@ void test_restore() {
     settings = restart();
     check(settings->power_settings().saved_state == 0U, "the relay stays off");
 
-    // Two damaged slots lock the settings; a restore opens them again.
-    write_test_file("/.newmota/settings.a", "damaged");
-    write_test_file("/.newmota/settings.b", "damaged");
-    settings = restart();
-    check(settings->read_only() && settings->generation() == 0U, "damaged settings");
-    check(give(*settings, record, true, defaults) == Restored::accepted, "restore after damage");
-    settings = restart();
-    check(!settings->read_only() && settings->ssid(0U) == "old-net", "the damage is gone");
+    // Two damaged files lose the settings, but stop no save and no restore.
+    for (const bool restore : {false, true}) {
+        write_test_file("/.newmota/settings.a", "damaged");
+        write_test_file("/.newmota/settings.b", "damaged");
+        settings = restart();
+        check(!settings->read_only() && settings->lost() && settings->generation() == 0U &&
+                  settings->ssid(0U).empty(),
+            "damaged settings");
+        if (restore)
+            check(give(*settings, record, true, defaults) == Restored::accepted,
+                "restore after damage");
+        else
+            check(settings->set_time_format(1U) == SettingsUpdateResult::saved && !settings->lost(),
+                "save after damage");
+        settings = restart();
+        check(!settings->read_only() && !settings->lost() &&
+                  settings->time_format() == (restore ? 2U : 1U) &&
+                  settings->ssid(0U) == (restore ? "old-net" : ""),
+            "the damage is gone");
+    }
 }
 
 /** @brief A power cut at any flash access leaves the old or the restored content. */
@@ -659,6 +683,7 @@ int main(const int count, const char* const* const arguments) {
     check(format_flash(), "format");
     check(filesystem::mount() == filesystem::MountResult::mounted, "mount");
     const auto settings = std::make_unique<newmota::Settings>();
+    check(settings->load() == newmota::SettingsLoadResult::defaults, "nothing stored");
     check(settings->set_wifi_configuration(0U, "home", "wifi-password", kPassword, true) ==
               newmota::SettingsUpdateResult::saved,
         "store settings");

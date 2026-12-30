@@ -135,6 +135,10 @@ void test_common(const RecordSpec& spec) {
                   again.generation() == file.generation(),
             name + ": " + std::to_string(size) + " bytes come back");
     }
+    const auto own = file.load();
+    check(own.state == RecordState::loaded && own.size == 3U && own.payload() != nullptr &&
+              own.payload()[2] == static_cast<std::uint8_t>('a' + 3U),
+        name + ": memory of the right size");
     const auto generation = file.generation();
     check(save(file, "aaa") == true && file.generation() == generation + 1U, name + ": a change");
     check(save(file, "aaa") && file.generation() == generation + 1U, name + ": no equal write");
@@ -150,7 +154,8 @@ void test_common(const RecordSpec& spec) {
         name + ": no file system");
     check(filesystem::mount() == filesystem::MountResult::mounted, "mount");
     check(load(file).payload == "aaa" && file.remove() && file.generation() == 0U &&
-              load(file).state == RecordState::absent && save(file, "new"),
+              load(file).state == RecordState::absent && file.load().payload() == nullptr &&
+              save(file, "new"),
         name + ": removed");
 }
 

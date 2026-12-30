@@ -997,7 +997,7 @@ void WebService::begin_restore(
     CommandOutput output{append, &response};
     (void)output.format("{\"restore_id\":\"%s\",\"free\":%lu,\"damaged\":%s,\"chip\":",
         restore_.id.data(), static_cast<unsigned long>(space.total_bytes - space.used_bytes),
-        settings_.read_only() && settings_.generation() == 0U ? "true" : "false");
+        settings_.lost() ? "true" : "false");
     (void)output.json_string(platform::info().chip());
     (void)output.write("}");
 }

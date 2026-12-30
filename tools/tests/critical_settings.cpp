@@ -10,7 +10,6 @@
 */
 
 #include "core/storage/record_file.h"
-#include "core/storage/record_slots.h"
 #include "fake_filesystem.h"
 #include "newmota/log.h"
 #include "newmota/platform/critical_settings.h"
@@ -56,7 +55,7 @@ void operator delete(void* const memory, std::size_t) noexcept {
 
 namespace {
 
-constexpr std::size_t kHeaderSize = 20U;
+constexpr std::size_t kCriticalHeaderSize = 20U;
 constexpr std::uint16_t kWifiTag = 2U;
 
 using newmota::test_support::fake_filesystem;
@@ -83,7 +82,7 @@ void clear_state() {
 }
 
 [[nodiscard]] bool has_tag(const FakeSlot& file, const std::uint16_t wanted) {
-    std::size_t position = kHeaderSize;
+    std::size_t position = newmota::kRecordHeaderSize;
     while (position + 4U <= file.size) {
         const auto tag = read_u16(file.bytes.data() + position);
         const auto size = read_u16(file.bytes.data() + position + 2U);
@@ -104,12 +103,9 @@ void write_u16(std::uint8_t* const target, const std::uint16_t value) {
 
 /** @brief Returns the generation stored in a slot's header, or 0 for an empty slot. */
 [[nodiscard]] std::uint32_t generation_of(const FakeSlot& file) {
-    if (!file.present || file.size < kHeaderSize)
+    if (!file.present || file.size < newmota::kRecordHeaderSize)
         return 0U;
-    std::uint32_t value = 0U;
-    for (unsigned byte = 0U; byte < 4U; ++byte)
-        value |= static_cast<std::uint32_t>(file.bytes[8U + byte]) << (8U * byte);
-    return value;
+    return newmota::get_le(file.bytes.data() + 8U, 4U);
 }
 
 /** @brief Returns the slot holding the newest saved record and empties the other one. */
@@ -126,14 +122,9 @@ FakeSlot& only_newest() {
 
 /** @brief Seals a deliberately edited settings fixture as a structurally intact record. */
 void seal_file(FakeSlot& file) {
-    write_u16(file.bytes.data() + 12U, static_cast<std::uint16_t>(file.size - kHeaderSize));
-    auto crc = newmota::support::crc32_update(
-        newmota::support::kCrc32InitialState, file.bytes.data(), 16U);
-    crc = newmota::support::crc32_update(
-        crc, file.bytes.data() + kHeaderSize, file.size - kHeaderSize);
-    crc = newmota::support::crc32_finalize(crc);
-    for (unsigned byte = 0U; byte < 4U; ++byte)
-        file.bytes[16U + byte] = static_cast<std::uint8_t>(crc >> (8U * byte));
+    constexpr newmota::RecordSpec spec{"", {'N', 'M', 'S', 'T'}, 1, newmota::RecordClass::config};
+    newmota::seal_record(
+        spec, generation_of(file), file.bytes.data(), file.size - newmota::kRecordHeaderSize);
 }
 
 /** @brief Reports whether both settings slots and the critical record still hold @p slots and
@@ -310,7 +301,7 @@ int main() {
                unknown_tag.time_format() == 0U &&
                unknown_tag.set_time_format(3U) == SettingsUpdateResult::failed &&
                stores_unchanged(unknown_slots, critical_record, critical_size),
-        "a settings record with an unknown tag is invalid and locks writes", failures);
+        "a settings record with an unknown tag is kept and locks writes", failures);
     expect(unknown_tag.reset_to_defaults(true, false) == SettingsUpdateResult::saved &&
                !unknown_tag.read_only() && unknown_tag.ssid(0U) == "known",
         "an explicit reset still replaces a record with an unknown tag", failures);
@@ -318,12 +309,12 @@ int main() {
     write_u16(critical_record.data() + critical_size + 2U, 1U);
     critical_record[critical_size + 4U] = 0U;
     critical_size += 5U;
-    write_u16(
-        critical_record.data() + 12U, static_cast<std::uint16_t>(critical_size - kHeaderSize));
+    write_u16(critical_record.data() + 12U,
+        static_cast<std::uint16_t>(critical_size - kCriticalHeaderSize));
     {
         auto crc = support::crc32_update(support::kCrc32InitialState, critical_record.data(), 16U);
         crc = support::crc32_update(
-            crc, critical_record.data() + kHeaderSize, critical_size - kHeaderSize);
+            crc, critical_record.data() + kCriticalHeaderSize, critical_size - kCriticalHeaderSize);
         crc = support::crc32_finalize(crc);
         for (unsigned byte = 0U; byte < 4U; ++byte)
             critical_record[16U + byte] = static_cast<std::uint8_t>(crc >> (8U * byte));
