@@ -208,6 +208,8 @@ void set_clock(LocalClock clock, void* context);
 [[nodiscard]] DirectoryResult list(std::string_view path, DirectoryVisitor visitor, void* context);
 /**
  * @brief Reads a complete file into caller-owned bounded storage.
+ *
+ * Of a file that is too large, the buffer gets the first bytes; not from the SD card.
  * @return The read outcome and sets @p size on success.
  */
 [[nodiscard]] ReadResult read_file(

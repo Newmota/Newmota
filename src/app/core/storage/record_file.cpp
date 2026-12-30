@@ -72,13 +72,18 @@ Slot read_slot(const RecordSpec& spec, const std::uint8_t index, std::uint8_t* c
     const std::size_t capacity) {
     Slot slot;
     std::size_t size{};
+    RecordHeader header;
     switch (filesystem::read_file(Path{spec, index}.get(), record, capacity, size)) {
     case filesystem::ReadResult::succeeded:
         break;
     case filesystem::ReadResult::not_found:
         return slot;
-    case filesystem::ReadResult::too_large: // No record of this firmware is as large.
-        slot.state = RecordState::newer;
+    case filesystem::ReadResult::too_large:
+        // No record of this firmware is as large; one that says so is from newer firmware.
+        std::memcpy(static_cast<void*>(&header), record, sizeof(header));
+        slot.state = header.magic == spec.magic && header.size > capacity - kRecordHeaderSize
+                         ? RecordState::newer
+                         : RecordState::damaged;
         return slot;
     default:
         slot.state = RecordState::unavailable;
@@ -87,7 +92,6 @@ Slot read_slot(const RecordSpec& spec, const std::uint8_t index, std::uint8_t* c
     if (size == 0U)
         return slot;
     slot.state = RecordState::damaged;
-    RecordHeader header;
     if (!intact_record(record, size, header) || header.magic != spec.magic)
         return slot;
     slot.generation = header.generation;
@@ -154,8 +158,10 @@ RecordState RecordFile::load(std::uint8_t* const record, const std::size_t capac
     std::uint8_t held = 0U; // The file whose content is in the buffer.
     for (std::uint8_t index = 0U; index < file_count(spec_); ++index) {
         slots[index] = read_slot(spec_, index, record, capacity);
-        held = index;
-        if (generation_ == 0U || newer_generation(slots[index].generation, generation_))
+        if (slots[index].state != RecordState::absent)
+            held = index;
+        if (slots[index].generation != 0U &&
+            (generation_ == 0U || newer_generation(slots[index].generation, generation_)))
             generation_ = slots[index].generation;
     }
     while (!loaded_) {
@@ -199,7 +205,7 @@ RecordState RecordFile::load(std::uint8_t* const record, const std::size_t capac
 
 LoadedRecord RecordFile::load(void* const context) {
     LoadedRecord loaded;
-    std::size_t capacity = 0U;
+    std::size_t capacity = kRecordHeaderSize;
     for (std::uint8_t index = 0U; index < file_count(spec_); ++index) {
         filesystem::EntryType type{};
         std::uint32_t size{};
@@ -236,13 +242,17 @@ bool RecordFile::save(std::uint8_t* const record, const std::size_t payload_size
 
 bool RecordFile::replace(std::uint8_t* const record, const std::size_t payload_size) {
     const bool writable = std::exchange(writable_, true);
-    if (!save(record, payload_size)) {
-        writable_ = writable;
-        return false;
-    }
+    const bool saved = save(record, payload_size);
+    // The other file can be the one that closed the saves.
+    writable_ = writable || (saved && remove_other());
+    return saved;
+}
+
+bool RecordFile::remove_other() {
     return file_count(spec_) == 1U ||
-           filesystem::remove_if_exists(Path{spec_, std::uint8_t(slot_ ^ 1U)}.get()) ==
-               filesystem::MutationResult::succeeded;
+           (!records_locked() &&
+               filesystem::remove_if_exists(Path{spec_, std::uint8_t(slot_ ^ 1U)}.get()) ==
+                   filesystem::MutationResult::succeeded);
 }
 
 bool RecordFile::remove() {

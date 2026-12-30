@@ -16,5 +16,7 @@
 #define USE_MODBUS_ENERGY 0
 #define USE_WEB_BACKUP 1
 
-#define NEWMOTA_ENERGY_DRIVER_COUNT 1
-#define NEWMOTA_ENERGY_DRIVERS(X) X(create_test_meter, 42, "Test", 3, 0, 128)
+#define NEWMOTA_ENERGY_DRIVER_COUNT 2
+#define NEWMOTA_ENERGY_DRIVERS(X)                                                                  \
+    X(create_test_meter, 42, "Test", 3, 0, 128)                                                    \
+    X(create_test_meter, 43, "Other", 3, 0, 128)

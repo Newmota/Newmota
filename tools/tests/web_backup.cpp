@@ -578,9 +578,12 @@ void test_restore() {
     check(settings->power_settings().saved_state == 0U, "the relay stays off");
 
     // Two damaged files lose the settings, but stop no save and no restore.
+    // Those of the second round are larger than any record, with the header of older images.
     for (const bool restore : {false, true}) {
-        write_test_file("/.newmota/settings.a", "damaged");
-        write_test_file("/.newmota/settings.b", "damaged");
+        const auto damaged = restore ? std::string("NMST\x01\x00\x14\x00", 8U) + pattern(4000U, 1U)
+                                     : std::string("damaged");
+        write_test_file("/.newmota/settings.a", damaged);
+        write_test_file("/.newmota/settings.b", damaged);
         settings = restart();
         check(!settings->read_only() && settings->lost() && settings->generation() == 0U &&
                   settings->ssid(0U).empty(),

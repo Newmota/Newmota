@@ -233,6 +233,14 @@ struct ServiceTest final {
         Service service;
         service.initialize(1U);
         check(!service.storage_fault_ && !service.dirty_, "both records load");
+        // The fixture counts its fields up from 1: total time, 11 of the usage, and so on.
+        const auto& first = service.provider_.channels[0].account;
+        check(first.imported.wh < first.exported.wh &&
+                  first.exported.wh < first.import_baseline.wh &&
+                  first.import_baseline.wh < first.export_baseline.wh &&
+                  first.import_remainder < first.export_remainder &&
+                  first.import_resets < first.export_resets && first.baseline_fields == 1U,
+            "the directions are not exchanged");
         service.dirty_ = true;
         check(service.save() && service.save_configuration(), "save");
         check(!exists("/.newmota/energy.b") && !exists("/.newmota/energy-total.b"),
@@ -265,6 +273,81 @@ struct ServiceTest final {
         check(channels[1].account.imported.wh != 0U && channels[1].calendar && channels[1].tariff &&
                   channels[1].account.baseline_fields == 0U && !channels[2].calendar,
             "the totals survive a lost configuration, without the old baselines");
+
+        // Without a meter nothing replaces them, and the next one goes on with them.
+        const auto imported = channels[1].account.imported;
+        service.dirty_ = true;
+        check(service.configure(Configuration{}, true) && service.save(), "no meter");
+        check(service.configure(meter, true) && channels[1].account.imported == imported,
+            "the totals wait for a meter");
+    }
+
+    /** @brief A power cut while another meter is set up leaves one of the two with its totals. */
+    static void another_meter() {
+        fresh(true);
+        filesystem::unmount();
+        const auto before = std::make_unique<decltype(flash)>(flash);
+        unsigned kept = 0U, replaced = 0U;
+        for (int budget = 0; budget < 1000 && replaced < 3U; ++budget) {
+            flash = *before;
+            check(filesystem::mount() == filesystem::MountResult::mounted, "mount");
+            Service service;
+            service.initialize(1U);
+            const auto first = service.provider_.channels[0].account.imported;
+            const auto second = service.provider_.channels[1].account.imported;
+            Configuration meter{};
+            meter.identity.driver = 43U;
+            meter.channels = 1U;
+            power_budget = budget;
+            const bool configured = service.configure(meter, true);
+            check(service.provider_.configuration.channels == (configured ? 1U : 2U) &&
+                      service.provider_.channels[0].account.imported == first,
+                "the live totals stay");
+            power_budget = -1;
+            filesystem::unmount();
+            check(filesystem::mount() == filesystem::MountResult::mounted, "mount after a cut");
+            Service after;
+            after.initialize(1U);
+            const auto& provider = after.provider_;
+            const bool done = provider.configuration.identity.driver == 43U;
+            check(!after.storage_fault_ && provider.channels[0].account.imported == first &&
+                      (done ? provider.channels[0].account.baseline_fields == 0U
+                            : provider.channels[1].account.imported == second),
+                "all totals of the meter after a cut");
+            ++(done ? replaced : kept);
+            filesystem::unmount();
+        }
+        check(kept > 5U && replaced == 3U, "cuts before and after the change");
+        check(filesystem::mount() == filesystem::MountResult::mounted, "mount");
+    }
+
+    static void damaged_totals() {
+        fresh(true);
+        Service service;
+        service.initialize(1U);
+        service.provider_.channels[0].account.imported = {500U, 0U};
+        service.dirty_ = true;
+        check(service.save() && filesystem::write_file("/.newmota/energy-total.b", "damaged", 7U) ==
+                                    filesystem::MutationResult::succeeded,
+            "damage");
+        Service again;
+        again.initialize(1U);
+        const auto& account = again.provider_.channels[0].account;
+        check(!again.storage_fault_ && account.imported.wh != 0U && account.imported.wh != 500U &&
+                  account.baseline_fields == 0U,
+            "older totals come without the readings of the counters");
+
+        check(filesystem::remove("/.newmota/energy-total.a") ==
+                      filesystem::MutationResult::succeeded &&
+                  filesystem::remove("/.newmota/energy-total.b") ==
+                      filesystem::MutationResult::succeeded &&
+                  filesystem::ensure_directory("/.newmota/energy-total.a") ==
+                      filesystem::MutationResult::succeeded,
+            "totals that cannot be read");
+        Service unreadable;
+        unreadable.initialize(1U);
+        check(unreadable.storage_fault_ && !unreadable.provider_.channels,
+            "no zeros in place of unread totals");
     }
 };
 } // namespace newmota::energy
@@ -272,6 +355,8 @@ struct ServiceTest final {
 int main() {
     newmota::energy::ServiceTest::round_trip();
     newmota::energy::ServiceTest::lost_configuration();
+    newmota::energy::ServiceTest::another_meter();
+    newmota::energy::ServiceTest::damaged_totals();
     if (failures != 0)
         return 1;
     std::puts("energy records: ok");

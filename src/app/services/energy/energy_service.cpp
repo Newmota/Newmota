@@ -91,6 +91,8 @@ void Service::initialize(std::uint32_t now) {
     now_ = now;
     // Without all that is stored the meter must not write over it.
     storage_fault_ = !load_configuration() || (provider_.channels && !load_totals(provider_));
+    if (storage_fault_)
+        provider_ = {}; // No zeros in place of totals that could not be read.
 }
 
 bool Service::load_configuration() {
@@ -229,6 +231,9 @@ bool Service::load_totals(Provider& instance) {
 #endif
         signed_energy(channel.yesterday);
         channel.yesterday_present = get(cursor, 1);
+        // An older file can hold the reading of a counter with another configuration.
+        if (loaded.state == RecordState::recovered)
+            account.baseline_fields = 0;
     }
     return true;
 }
@@ -304,7 +309,7 @@ bool Service::save_configuration(const bool totals_changed) {
 bool Service::save() {
     if (storage_fault_)
         return false;
-    if (!dirty_)
+    if (!dirty_ || !provider_.channels) // Totals wait in the file for the next meter.
         return true;
     std::size_t capacity = 11 + (provider_.tariff_usage ? 68 : 0);
     for (std::size_t c = 0; c < provider_.configuration.channels; ++c)
@@ -497,6 +502,26 @@ bool Service::configure(const Configuration& config, bool apply_driver_defaults)
      * Swapping the kept state makes a second call undo the first.
      */
     const bool same_driver = current_driver == resolved.identity.driver;
+    // The totals go first, with all channels and without the readings of the old meter, so a
+    // power cut before the new configuration loses nothing.
+    std::array<std::uint8_t, kMaximumChannels> baselines{};
+    const auto restore_baselines = [&] {
+        if (same_driver)
+            return;
+        for (std::size_t c = 0; c < current.configuration.channels; ++c)
+            current.channels[c].account.baseline_fields = baselines[c];
+        dirty_ = true;
+    };
+    if (!same_driver && current.channels) {
+        for (std::size_t c = 0; c < current.configuration.channels; ++c)
+            baselines[c] =
+                std::exchange(current.channels[c].account.baseline_fields, std::uint8_t{});
+        dirty_ = true;
+        if (!save()) {
+            restore_baselines();
+            return false;
+        }
+    }
     const auto swap_kept = [&](Provider& a, Provider& b) {
         using std::swap;
         if (!a.channels || !b.channels)
@@ -550,7 +575,7 @@ bool Service::configure(const Configuration& config, bool apply_driver_defaults)
             }
     auto previous = std::move(current);
     current = std::move(replacement);
-    if (save_configuration(true)) {
+    if (save_configuration()) {
 #if USE_CSE7766
         primary_invalid_initialized_ = false;
 #endif
@@ -560,6 +585,7 @@ bool Service::configure(const Configuration& config, bool apply_driver_defaults)
     }
     swap_kept(previous, current);
     current = std::move(previous);
+    restore_baselines();
     return false;
 }
 

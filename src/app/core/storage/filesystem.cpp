@@ -448,15 +448,11 @@ class FilesystemState final {
             (void)lfs_file_close(&filesystem_, &file);
             return ReadResult::failed;
         }
-        if (static_cast<std::size_t>(file_size) > capacity) {
-            error_ = LFS_ERR_FBIG;
-            (void)lfs_file_close(&filesystem_, &file);
-            return ReadResult::too_large;
-        }
-
+        const bool too_large = static_cast<std::size_t>(file_size) > capacity;
+        const auto wanted = too_large ? static_cast<lfs_soff_t>(capacity) : file_size;
         const lfs_ssize_t read =
-            lfs_file_read(&filesystem_, &file, data, static_cast<lfs_size_t>(file_size));
-        if (read != file_size) {
+            lfs_file_read(&filesystem_, &file, data, static_cast<lfs_size_t>(wanted));
+        if (read != wanted) {
             error_ = read < 0 ? static_cast<int>(read) : LFS_ERR_IO;
             (void)lfs_file_close(&filesystem_, &file);
             return ReadResult::failed;
@@ -464,6 +460,10 @@ class FilesystemState final {
         error_ = lfs_file_close(&filesystem_, &file);
         if (error_ != LFS_ERR_OK) {
             return ReadResult::failed;
+        }
+        if (too_large) {
+            error_ = LFS_ERR_FBIG;
+            return ReadResult::too_large;
         }
         size = static_cast<std::size_t>(file_size);
         return ReadResult::succeeded;

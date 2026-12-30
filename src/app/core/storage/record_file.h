@@ -186,8 +186,11 @@ class RecordFile final {
         return save(buffer.record.data(), kSize);
     }
 
-    /** @brief As save(), but also over a record that load() keeps, and as the only file. */
+    /** @brief As save(), but also over a record that load() keeps. */
     [[nodiscard]] bool replace(std::uint8_t* record, std::size_t payload_size);
+
+    /** @brief Removes the file with the content before the last save. */
+    [[nodiscard]] bool remove_other();
 
     /** @brief Removes the record. */
     [[nodiscard]] bool remove();

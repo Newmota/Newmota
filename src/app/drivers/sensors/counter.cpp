@@ -97,9 +97,9 @@ constexpr RecordSpec kPolicySpec{"/.newmota/counter", {'N', 'M', 'C', 'T'}, 1, R
                get_le(payload + 3, 2) <= kMaximumDebounceMs &&
                get_le(payload + 5, 2) <= kMaximumDebounceMs;
     }};
-/** @brief One value of 4 bytes for each counter. */
+/** @brief The types of the values (1), then one value of 4 bytes for each counter. */
 constexpr RecordSpec kTotalSpec{
-    "/.newmota/counter-total", {'N', 'M', 'C', 'V'}, 1, RecordClass::values, 4 * kCounters};
+    "/.newmota/counter-total", {'N', 'M', 'C', 'V'}, 1, RecordClass::values, 1 + 4 * kCounters};
 RecordFile policy_file{kPolicySpec};
 RecordFile total_file{kTotalSpec};
 
@@ -113,9 +113,13 @@ void load() {
         policy.high_ms = static_cast<std::uint16_t>(get_le(payload + 5, 2));
     }
     RecordBuffer<kTotalSpec.payload_size> totals;
-    if (total_file.load(totals))
+    if (total_file.load(totals)) {
+        // Pulses are no microseconds: a value counts only for the type it was saved with.
+        const auto changed = totals.payload()[0] ^ policy.period_mask;
         for (std::size_t i = 0; i < kCounters; ++i)
-            channels()[i].value = get_le(totals.payload() + 4 * i, 4);
+            if (((changed >> i) & 1U) == 0)
+                channels()[i].value = get_le(totals.payload() + 1 + 4 * i, 4);
+    }
     loaded = true;
 }
 
@@ -132,8 +136,9 @@ void store_policy() {
 
 void store_values() {
     RecordBuffer<kTotalSpec.payload_size> buffer;
+    buffer.payload()[0] = policy.period_mask;
     for (std::size_t i = 0; i < kCounters; ++i)
-        put_le(buffer.payload() + 4 * i, channels()[i].value, 4);
+        put_le(buffer.payload() + 1 + 4 * i, channels()[i].value, 4);
     if (total_file.save(buffer))
         dirty = false;
     else
@@ -358,7 +363,6 @@ bool visit_readings(const SensorReadingVisitor visitor, void* context) {
         policy.period_mask =
             static_cast<std::uint8_t>((policy.period_mask & ~(1U << index)) | (type << index));
         channels()[index].value = channels()[index].shown = 0;
-        // The value first: the other unit must not get the old one after a power cut.
         store_values();
         store_policy();
     }

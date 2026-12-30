@@ -212,6 +212,9 @@ void test_one_file() {
     put(kOne.path, sealed(kOne, 2U, 1U, "less"));
     check(!sized.load(buffer) && sized.writable(), "a payload of another size");
 
+    put(kOne.path, std::string(100U, 'x'));
+    check(!sized.load(buffer) && sized.writable() && sized.save(buffer), "a large damaged file");
+
     check(filesystem::remove(kOne.path) == filesystem::MutationResult::succeeded &&
               filesystem::ensure_directory(kOne.path) == filesystem::MutationResult::succeeded,
         "a folder with the name");
@@ -246,6 +249,12 @@ void test_pair() {
     check(load(file).payload == "b" && save(file, "c") && file.generation() == 2U &&
               load(file).payload == "c",
         "1 follows the largest generation");
+    a(0x80000001U, "a");
+    for (const char* const other : {"", "damaged"}) {
+        put(kSecond, other);
+        check(load(file).payload == "a" && file.generation() == 0x80000001U,
+            "a missing file has no generation");
+    }
 
     a(4U, "a");
     b(5U, "!b");
@@ -274,8 +283,14 @@ void test_pair() {
         "an older record next to one of newer firmware is only read");
     check(save(file, "x", true) && file.generation() == 6U &&
               read(kPair.path).empty() != read(kSecond).empty(),
-        "a replacement is the only file");
+        "a replacement removes what closed the saves");
     check(load(file).payload == "x" && file.writable(), "and opens the saves");
+    check(save(file, "y") && save(file, "z", true) && !read(kPair.path).empty() &&
+              !read(kSecond).empty(),
+        "otherwise the older record stays");
+    check(file.remove_other() && read(kPair.path).empty() != read(kSecond).empty() &&
+              load(file).payload == "z",
+        "until the owner removes it");
 
     constexpr RecordSpec tagged{
         "/.newmota/pair.a", {'T', 'P', 'A', 'R'}, 2, RecordClass::config, 0, acceptable, true};

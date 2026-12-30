@@ -137,8 +137,8 @@ unless it makes the last reading of a hardware counter useless. As in
 Tasmota, a template that names another meter keeps the stored totals, calendar, tariff and
 limit settings; calibration and options return to the new driver's defaults. The same driver
 on other pins keeps everything. A damaged file falls back to the older one of the pair; without
-an intact one that record starts empty. The totals wait for a meter when only its configuration
-is lost. A build without the stored driver keeps
+an intact one that record starts empty. The totals stay stored without a meter, as after a
+template without one or when only the configuration is lost, and the next meter goes on with them. A build without the stored driver keeps
 its data. Safeboot does not read or write this file.
 
 There are no periodic flash writes. Changed values are saved at local midnight, after the day has

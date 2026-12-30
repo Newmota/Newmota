@@ -3554,6 +3554,8 @@ SettingsUpdateResult Settings::reset_to_defaults(const bool preserve_wifi, const
     }
     data_ = candidate;
     save_data_counter_ = data_.power.save_data_seconds;
+    if (!file_.remove_other())
+        return SettingsUpdateResult::failed;
 #if USE_SENSOR_SETTINGS
     if (!sensor_file.remove())
         return SettingsUpdateResult::failed;

@@ -1025,6 +1025,8 @@ void WebService::finish_restored_record(
     std::uint64_t defaults = 0U;
     switch (settings_.restore_record(staging, restore_.write, defaults)) {
     case SettingsRestoreResult::accepted:
+        if (restore_.write)
+            restore_.generation = 0U; // Equal settings keep their number.
         break;
     case SettingsRestoreResult::invalid:
         error(response, 400, "The settings are damaged or do not fit this firmware");

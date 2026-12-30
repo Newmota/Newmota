@@ -112,9 +112,9 @@ ReadResult read_file(
         return file->read_failure;
     if (!file->present)
         return ReadResult::not_found;
+    std::memcpy(data, file->bytes.data(), file->size < capacity ? file->size : capacity);
     if (file->size > capacity)
         return ReadResult::too_large;
-    std::memcpy(data, file->bytes.data(), file->size);
     size = file->size;
     return ReadResult::succeeded;
 }

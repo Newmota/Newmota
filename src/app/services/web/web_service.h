@@ -120,7 +120,7 @@ class WebService final {
         std::array<char, 33> id{};
         bool write{}; ///< Whether it stores what it gets; a check stores nothing.
         std::uint32_t last_activity{};
-        std::uint32_t generation{}; ///< Of the settings at the start; restored ones have another.
+        std::uint32_t generation{}; ///< Of the settings at the start; 0 after a restore of them.
     };
 
     void begin_restore(std::string_view mode, platform::WebResponse& response, std::uint32_t now);

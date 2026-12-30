@@ -193,8 +193,11 @@ bool load_settings() {
     state.buttons.reset();
     state.stored_shutters = state.stored_buttons = 0U;
     if ((shutters != 0U && !reserve_shutter(shutters)) ||
-        (buttons != 0U && !reserve_button(buttons)))
+        (buttons != 0U && !reserve_button(buttons))) {
+        state.shutters.reset(); // Nothing to save over the stored settings.
+        state.stored_shutters = 0U;
         return false;
+    }
     for (std::uint8_t i = 0U; i < shutters; ++i)
         decode(in, state.shutters[i].config);
     for (std::uint8_t i = 0U; i < buttons; ++i)
