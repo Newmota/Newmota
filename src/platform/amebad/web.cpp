@@ -36,9 +36,7 @@ namespace {
 // Ameba's vendor HTTPD can block when one write exceeds its internal send
 // buffer (the SDK example uses 2 KiB chunks for files larger than 6 KiB).
 constexpr std::size_t kResponseChunkSize = 2000;
-#ifndef NEWMOTA_IMAGE_SAFEBOOT
 constexpr TickType_t kSendTimeout = pdMS_TO_TICKS(6000);
-#endif
 
 enum class Phase { idle, pending, processing, ready };
 std::atomic<Phase> phase{Phase::idle};
@@ -137,44 +135,55 @@ bool request_framing(httpd_conn* connection, bool& close) {
     return content_length == request.content_len;
 }
 
-#ifndef NEWMOTA_IMAGE_SAFEBOOT
-/** @brief Limits one blocking write to the client; 0 waits without a limit, as the SDK does. */
-void set_send_timeout(httpd_conn* connection, const int milliseconds) {
+/** @brief Limits every following blocking write; the SDK sets no limit. */
+void set_send_timeout(httpd_conn* connection, const TickType_t ticks) {
+    const auto milliseconds = static_cast<int>(ticks * portTICK_PERIOD_MS);
     lwip_setsockopt(connection->sock, SOL_SOCKET, SO_SNDTIMEO, &milliseconds, sizeof(milliseconds));
 }
 
+/** @brief Sends all bytes, unless the time since the start is up or the client is lost. */
+bool send_bytes(
+    httpd_conn* connection, const char* data, std::size_t size, const TickType_t start) {
+    while (size != 0) {
+        const auto elapsed = xTaskGetTickCount() - start;
+        if (elapsed >= kSendTimeout)
+            return false;
+        set_send_timeout(connection, kSendTimeout - elapsed);
+        const auto chunk = size < kResponseChunkSize ? size : kResponseChunkSize;
+        const auto written = httpd_response_write_data(
+            connection, reinterpret_cast<uint8_t*>(const_cast<char*>(data)), chunk);
+        if (written <= 0 || static_cast<std::size_t>(written) > chunk)
+            return false;
+        data += written;
+        size -= static_cast<std::size_t>(written);
+    }
+    return true;
+}
+
+/** @brief Closes the connection if asked to or if the response failed. */
+void finish_response(httpd_conn* connection, const bool sent, const bool close) {
+    // The rest of the last limit may be too short for the close; a lost client gets no more time.
+    set_send_timeout(connection, sent ? kSendTimeout : 1);
+    if (close || !sent)
+        httpd_conn_close(connection);
+}
+
+#ifndef NEWMOTA_IMAGE_SAFEBOOT
 /** @brief Sends one piece as a chunk within its own time; false also for a broken body. */
 bool send_piece(httpd_conn* connection, const WebResponseView& response) {
     if (response.outcome == WebOutcome::broken)
         return false;
     const auto frame = web_http::chunk_frame(response);
     const auto start = xTaskGetTickCount();
-    const auto send_bytes = [&](const char* data, std::size_t size) {
-        while (size != 0) {
-            const auto elapsed = xTaskGetTickCount() - start;
-            if (elapsed >= kSendTimeout)
-                return false;
-            set_send_timeout(
-                connection, static_cast<int>((kSendTimeout - elapsed) * portTICK_PERIOD_MS));
-            const auto chunk = size < kResponseChunkSize ? size : kResponseChunkSize;
-            const auto written = httpd_response_write_data(
-                connection, reinterpret_cast<uint8_t*>(const_cast<char*>(data)), chunk);
-            if (written <= 0 || static_cast<std::size_t>(written) > chunk)
-                return false;
-            data += written;
-            size -= static_cast<std::size_t>(written);
-        }
-        return true;
-    };
-    return send_bytes(frame.head.data(), std::strlen(frame.head.data())) &&
-           send_bytes(response.body, response.size) &&
-           send_bytes(frame.tail, std::strlen(frame.tail));
+    return send_bytes(connection, frame.head.data(), std::strlen(frame.head.data()), start) &&
+           send_bytes(connection, response.body, response.size, start) &&
+           send_bytes(connection, frame.tail, std::strlen(frame.tail), start);
 }
 #endif
 
 /**
  * @brief Writes a fully framed response and retains only successfully sent sessions.
- * @return Whether the first piece of a response in pieces was sent; its caller then closes.
+ * @return Whether the first piece of a response in pieces was sent; its caller then finishes it.
  */
 bool send_response(
     httpd_conn* connection, const WebResponseView& response, const bool close = true) {
@@ -184,6 +193,8 @@ bool send_response(
     const bool pieces = response.outcome != WebOutcome::last;
 #endif
     const auto content_length = pieces ? 0 : response.size;
+    const auto start = xTaskGetTickCount();
+    set_send_timeout(connection, kSendTimeout);
     bool success = httpd_response_write_header_start(connection,
                        const_cast<char*>(web_status_line(response.status)),
                        const_cast<char*>(response.content_type), content_length) == 0;
@@ -240,26 +251,8 @@ bool send_response(
     if (pieces)
         return success && send_piece(connection, response);
 #endif
-    const auto* body = reinterpret_cast<const uint8_t*>(response.body);
-    std::size_t offset = 0;
-    const auto start = xTaskGetTickCount();
-    while (success && offset < response.size) {
-        if (xTaskGetTickCount() - start > pdMS_TO_TICKS(6000)) {
-            success = false;
-            break;
-        }
-        const auto remaining = response.size - offset;
-        const auto chunk = remaining < kResponseChunkSize ? remaining : kResponseChunkSize;
-        const auto written =
-            httpd_response_write_data(connection, const_cast<uint8_t*>(body + offset), chunk);
-        if (written <= 0 || static_cast<std::size_t>(written) > chunk) {
-            success = false;
-            break;
-        }
-        offset += static_cast<std::size_t>(written);
-    }
-    if (close || !success)
-        httpd_conn_close(connection);
+    finish_response(
+        connection, success && send_bytes(connection, response.body, response.size, start), close);
     return false;
 }
 
@@ -376,7 +369,6 @@ void callback(httpd_conn* connection) {
     }
 #ifndef NEWMOTA_IMAGE_SAFEBOOT
     if (exchange.response.outcome != WebOutcome::last) {
-        set_send_timeout(connection, 6000);
         bool sent = send_response(connection, view(exchange.response), close);
         while (sent && exchange.response.outcome == WebOutcome::more) {
             ++input.piece;
@@ -387,10 +379,7 @@ void callback(httpd_conn* connection) {
             }
             sent = send_piece(connection, view(exchange.response));
         }
-        // A lost client gets no more time for the close.
-        set_send_timeout(connection, sent ? 0 : 1);
-        if (close || !sent)
-            httpd_conn_close(connection);
+        finish_response(connection, sent, close);
     } else
 #endif
         send_response(connection, view(exchange.response), close);
