@@ -19,7 +19,7 @@
 
 #include "core/hardware/hardware.h"
 #include "core/hardware/runtime_pin_claims.h"
-#include "core/storage/driver_settings_file.h"
+#include "core/storage/record_file.h"
 #include "drivers/adc/adc_service.h"
 #include "drivers/sensors/sensor_service.h"
 #include "newmota/log.h"
@@ -133,52 +133,39 @@ std::size_t input_count{};
 // Payload per input: kind (1), pin (1), parameters (4 each).
 constexpr std::size_t kRecordSize = 18;
 constexpr std::size_t kPayloadSize = kRecordSize * kInputs;
-static_assert(kPayloadSize <= kDriverSettingsMaximumPayload);
-using Payload = std::array<std::uint8_t, kPayloadSize>;
-
-constexpr DriverSettingsSpec kSpec{{"/.newmota/adc.a", "/.newmota/adc.b"}, {'N', 'M', 'A', 'D'}, 1,
-    kPayloadSize, [](const std::uint8_t* payload) {
-        for (std::size_t i = 0; i < kInputs; ++i)
-            if (payload[i * kRecordSize] >= static_cast<std::uint8_t>(Kind::count_))
-                return false;
-        return true;
-    }};
+constexpr RecordSpec kSpec{
+    "/.newmota/adc", {'N', 'M', 'A', 'D'}, 1, RecordClass::board, kPayloadSize};
+RecordFile stored{kSpec};
 
 /** @brief Takes the stored parameters of each pin that still has the same function. */
 void load() {
-    Payload payload{};
-    (void)load_driver_settings(kSpec, payload.data());
+    RecordBuffer<kPayloadSize> buffer;
+    const bool loaded = stored.load(buffer);
     for (std::size_t i = 0; i < input_count; ++i) {
         auto& input = (*inputs)[i];
         input.parameters = info(input.kind).defaults;
-        for (std::size_t r = 0; r < kInputs; ++r) {
-            const auto* const record = &payload[r * kRecordSize];
+        for (std::size_t r = 0; loaded && r < kInputs; ++r) {
+            const auto* const record = buffer.payload() + r * kRecordSize;
             if (record[0] != static_cast<std::uint8_t>(input.kind) ||
                 record[1] != input.pin.value())
                 continue;
-            for (std::size_t p = 0; p < input.parameters.size(); ++p) {
-                std::uint32_t value{};
-                for (std::size_t b = 0; b < 4; ++b)
-                    value |= static_cast<std::uint32_t>(record[2 + 4 * p + b]) << (8U * b);
-                input.parameters[p] = static_cast<std::int32_t>(value);
-            }
+            for (std::size_t p = 0; p < input.parameters.size(); ++p)
+                input.parameters[p] = static_cast<std::int32_t>(get_le(record + 2 + 4 * p, 4));
         }
     }
 }
 
 [[nodiscard]] bool store() {
-    Payload payload{};
+    RecordBuffer<kPayloadSize> buffer;
     for (std::size_t i = 0; i < input_count; ++i) {
         const auto& input = (*inputs)[i];
-        auto* const record = &payload[i * kRecordSize];
+        auto* const record = buffer.payload() + i * kRecordSize;
         record[0] = static_cast<std::uint8_t>(input.kind);
         record[1] = static_cast<std::uint8_t>(input.pin.value());
         for (std::size_t p = 0; p < input.parameters.size(); ++p)
-            for (std::size_t b = 0; b < 4; ++b)
-                record[2 + 4 * p + b] = static_cast<std::uint8_t>(
-                    static_cast<std::uint32_t>(input.parameters[p]) >> (8U * b));
+            put_le(record + 2 + 4 * p, static_cast<std::uint32_t>(input.parameters[p]), 4);
     }
-    if (save_driver_settings(kSpec, payload.data()))
+    if (stored.save(buffer))
         return true;
     AddLog(LogLevel::error, "ADC: save failed");
     return false;

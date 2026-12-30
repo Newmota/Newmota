@@ -10,7 +10,7 @@
 */
 #include "services/network/ethernet_service.h"
 
-#include "core/storage/driver_settings_file.h"
+#include "core/storage/record_file.h"
 #include "core/system/restart.h"
 #include "gpio_ids.h"
 #include "newmota/log.h"
@@ -31,7 +31,6 @@ namespace eth = platform::ethernet;
 constexpr std::size_t kIpv4Count = 5;
 constexpr std::size_t kIpv4Offset = 5;
 constexpr std::size_t kPayloadSize = kIpv4Offset + kIpv4Count * 4;
-static_assert(kPayloadSize <= kDriverSettingsMaximumPayload);
 constexpr std::uint8_t kMaximumSpiMhz = 63; // Tasmota's ETH_SPI_FREQ_MAX
 
 struct Stored final {
@@ -44,24 +43,26 @@ struct Stored final {
                                                   // netmask, DNS 1, DNS 2
 };
 
-bool valid_payload(const std::uint8_t* payload) {
+bool valid_payload(const std::uint8_t* const payload, std::size_t, void*) {
     const auto address = static_cast<std::int8_t>(payload[2]);
     return payload[0] <= 1U && payload[1] < eth::kPhyCount && address >= -1 && address <= 31 &&
            payload[3] <= 3U && payload[4] <= kMaximumSpiMhz;
 }
 
-constexpr DriverSettingsSpec kSpec{{"/.newmota/ethernet.a", "/.newmota/ethernet.b"},
-    {'N', 'M', 'E', 'T'}, 2, kPayloadSize, valid_payload};
+constexpr RecordSpec kSpec{
+    "/.newmota/ethernet", {'N', 'M', 'E', 'T'}, 1, RecordClass::board, kPayloadSize, valid_payload};
+RecordFile file{kSpec};
 
-std::array<std::uint8_t, kPayloadSize> encode(const Stored& value) {
-    std::array<std::uint8_t, kPayloadSize> payload{};
+RecordBuffer<kPayloadSize> encode(const Stored& value) {
+    RecordBuffer<kPayloadSize> buffer;
+    auto* const payload = buffer.payload();
     payload[0] = value.enabled ? 1U : 0U;
     payload[1] = value.type;
     payload[2] = static_cast<std::uint8_t>(value.address);
     payload[3] = value.clock_mode;
     payload[4] = value.spi_mhz;
-    std::memcpy(payload.data() + kIpv4Offset, value.ipv4.data(), kIpv4Count * 4);
-    return payload;
+    std::memcpy(payload + kIpv4Offset, value.ipv4.data(), kIpv4Count * 4);
+    return buffer;
 }
 
 Stored decode(const std::uint8_t* payload) {
@@ -113,7 +114,8 @@ bool parse_ipv4(const std::string_view text, std::uint32_t& value) {
 
 /** @brief Saves and, like Tasmota's restart_flag 2, restarts for hardware settings. */
 bool save(const bool restart) {
-    if (!save_driver_settings(kSpec, encode(stored).data()))
+    auto buffer = encode(stored);
+    if (!file.save(buffer))
         return false;
     if (restart && restarter != nullptr)
         (void)restarter->schedule(RestartTarget::current, platform::monotonic_milliseconds());
@@ -163,9 +165,9 @@ CommandStatus ip_command(
 void initialize(
     const Hardware& hardware, const std::string_view hostname, RestartController& restart) {
     restarter = &restart;
-    auto payload = encode(Stored{});
-    (void)load_driver_settings(kSpec, payload.data());
-    stored = decode(payload.data());
+    RecordBuffer<kPayloadSize> buffer;
+    if (file.load(buffer))
+        stored = decode(buffer.payload());
     if (!stored.enabled)
         return;
     eth::Config config{};

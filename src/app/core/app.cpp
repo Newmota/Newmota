@@ -2153,7 +2153,7 @@ void EnterSafebootOnBootLoop() {
     (void)i2s::configured_config(audio::command_config().input, platform::i2s::Direction::receive);
     (void)i2s::configured_config(
         audio::command_config().output, platform::i2s::Direction::transmit);
-    (void)audio::initialize_store();
+    audio::initialize_store();
     commands::apply_audio_settings(audio::stored_settings());
 #if USE_WIFI && (USE_AUDIO_MP3 || USE_AUDIO_AAC || USE_AUDIO_OPUS)
     audio::initialize_network();

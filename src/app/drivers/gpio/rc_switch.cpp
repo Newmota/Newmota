@@ -18,7 +18,7 @@
 
 #include "drivers/gpio/rc_switch.h"
 #include "core/hardware/runtime_pin_claims.h"
-#include "core/storage/driver_settings_file.h"
+#include "core/storage/record_file.h"
 #include "drivers/gpio/edge_capture_service.h"
 #include "drivers/gpio/rc_protocol.h"
 #include "newmota/log.h"
@@ -49,8 +49,9 @@ constexpr auto kIdleUs = [] {
 }();
 /** @brief Longest usual loop pass: a 10 ms tick on ESP plus the work of the other services. */
 constexpr unsigned kLoopPassUs = 15000;
-constexpr DriverSettingsSpec kSpec{{"/.newmota/rf.a", "/.newmota/rf.b"}, {'N', 'M', 'R', 'F'}, 1,
-    10, [](const std::uint8_t* p) { return p[9] != 0 || p[8] >= 10; }};
+/** @brief The mask of enabled protocols (8), then the timeout (2). */
+constexpr RecordSpec kSpec{"/.newmota/rf", {'N', 'M', 'R', 'F'}, 1, RecordClass::config, 10};
+RecordFile stored{kSpec};
 
 std::uint64_t enabled{kSupported};
 unsigned timeout_ms{1000};
@@ -68,13 +69,6 @@ struct Transmission {
 };
 
 Transmission pending;
-
-void encode(std::uint8_t* payload, std::uint64_t mask, unsigned timeout) {
-    for (unsigned i = 0; i < 8; ++i)
-        payload[i] = static_cast<std::uint8_t>(mask >> (8 * i));
-    payload[8] = static_cast<std::uint8_t>(timeout);
-    payload[9] = static_cast<std::uint8_t>(timeout >> 8);
-}
 
 const Protocol* protocol(std::uint64_t id) {
     for (const auto& row : protocols)
@@ -248,14 +242,12 @@ void initialize(const Hardware& hardware) {
             result == edges::Result::unsupported ? "unsupported" : "busy or failed");
         return;
     }
-    std::uint8_t payload[10]{};
-    encode(payload, enabled, timeout_ms);
-    (void)load_driver_settings(kSpec, payload);
-    enabled = 0;
-    for (unsigned i = 0; i < 8; ++i)
-        enabled |= std::uint64_t(payload[i]) << (8 * i);
-    enabled &= kSupported;
-    timeout_ms = payload[8] | (unsigned(payload[9]) << 8);
+    RecordBuffer<10> buffer;
+    if (stored.load(buffer)) {
+        const auto* const payload = buffer.payload();
+        enabled = (get_le(payload, 4) | std::uint64_t{get_le(payload + 4, 4)} << 32U) & kSupported;
+        timeout_ms = get_le(payload + 8, 2);
+    }
 }
 
 const char* poll(std::uint32_t now, const Settings& settings) {
@@ -329,9 +321,11 @@ CommandStatus command(const CommandRequest& request, CommandOutput& output) {
             mask = value & kSupported;
     }
     if (mask != enabled || timeout != timeout_ms) {
-        std::uint8_t payload[10]{};
-        encode(payload, mask, timeout);
-        if (!save_driver_settings(kSpec, payload))
+        RecordBuffer<10> buffer;
+        put_le(buffer.payload(), static_cast<std::uint32_t>(mask), 4);
+        put_le(buffer.payload() + 4, static_cast<std::uint32_t>(mask >> 32U), 4);
+        put_le(buffer.payload() + 8, timeout, 2);
+        if (!stored.save(buffer))
             return CommandStatus::failed;
         enabled = mask;
         timeout_ms = timeout;

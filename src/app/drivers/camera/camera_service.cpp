@@ -14,7 +14,7 @@
  */
 #include "drivers/camera/camera_service.h"
 
-#include "core/storage/driver_settings_file.h"
+#include "core/storage/record_file.h"
 #include "newmota/log.h"
 #include "newmota/platform/gpio.h"
 #include "newmota/platform/platform.h"
@@ -43,11 +43,9 @@
 namespace newmota::camera {
 namespace {
 constexpr std::size_t kPayloadSize = 3U + kSettings.size() * 2U;
-static_assert(kPayloadSize <= kDriverSettingsMaximumPayload);
-
-bool valid_payload(const std::uint8_t* payload);
-constexpr DriverSettingsSpec kSpec{{"/.newmota/webcam.a", "/.newmota/webcam.b"},
-    {'N', 'M', 'W', 'C'}, 2, kPayloadSize, valid_payload};
+constexpr RecordSpec kSpec{
+    "/.newmota/webcam", {'N', 'M', 'W', 'C'}, 1, RecordClass::board, kPayloadSize};
+RecordFile file{kSpec};
 
 Status state{};
 Stored saved{};
@@ -63,8 +61,9 @@ bool in_range(const Stored& value) {
     return true;
 }
 
-std::array<std::uint8_t, kPayloadSize> encode(const Stored& value) {
-    std::array<std::uint8_t, kPayloadSize> payload{};
+RecordBuffer<kPayloadSize> encode(const Stored& value) {
+    RecordBuffer<kPayloadSize> buffer;
+    auto* const payload = buffer.payload();
     payload[0] = value.resolution;
     payload[1] = value.stream ? 1U : 0U;
     payload[2] = value.session;
@@ -73,7 +72,7 @@ std::array<std::uint8_t, kPayloadSize> encode(const Stored& value) {
         payload[3U + i * 2U] = static_cast<std::uint8_t>(bits & 0xffU);
         payload[4U + i * 2U] = static_cast<std::uint8_t>(bits >> 8U);
     }
-    return payload;
+    return buffer;
 }
 
 Stored decode(const std::uint8_t* payload) {
@@ -85,10 +84,6 @@ Stored decode(const std::uint8_t* payload) {
         value.values[i] = static_cast<std::int16_t>(
             static_cast<std::uint16_t>(payload[3U + i * 2U] | (payload[4U + i * 2U] << 8U)));
     return value;
-}
-
-bool valid_payload(const std::uint8_t* payload) {
-    return payload[1] <= 1U && in_range(decode(payload));
 }
 
 const char* result_text(const platform::camera::Result result) {
@@ -143,9 +138,11 @@ std::size_t read_isp_json(std::unique_ptr<char[]>& buffer) {
 } // namespace
 
 void initialize(const Hardware& hardware) {
-    auto payload = encode(defaults(Stored{}));
-    (void)load_driver_settings(kSpec, payload.data());
-    saved = decode(payload.data());
+    RecordBuffer<kPayloadSize> buffer;
+    const bool loaded = file.load(buffer);
+    saved = decode(buffer.payload());
+    if (!loaded || !in_range(saved))
+        saved = defaults(Stored{});
 #if USE_WEBCAM
     pins.xclk = hardware.assigned_pin(generated::gpio::kGpioWebcamXclk);
     pins.pclk = hardware.assigned_pin(generated::gpio::kGpioWebcamPclk);
@@ -434,7 +431,8 @@ Viewport viewport_at(const Capture& mode, const Position& target) {
 #endif
 
 bool store(const Stored& value) {
-    if (!in_range(value) || !save_driver_settings(kSpec, encode(value).data()))
+    auto buffer = encode(value);
+    if (!in_range(value) || !file.save(buffer))
         return false;
     saved = value;
     return true;

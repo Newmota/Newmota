@@ -587,7 +587,6 @@ OPTIONAL_FEATURES = {
         (
             "app/drivers/adc/adc_service.cpp",
             "app/drivers/adc/analog_inputs.cpp",
-            "app/core/storage/driver_settings_file.cpp",
         ),
         sensor=SensorSpec(
             25,
@@ -1055,7 +1054,6 @@ OPTIONAL_FEATURES = {
             "app/drivers/audio/audio_commands.cpp",
             "app/drivers/audio/audio_codecs.cpp",
             "app/drivers/audio/audio_store.cpp",
-            "app/core/storage/driver_settings_file.cpp",
         ),
         platforms=("esp", "beken", "amebad", "pico"),
         profiles=AV_PROFILES,
@@ -1108,7 +1106,6 @@ OPTIONAL_FEATURES = {
     "USE_ETHERNET": FeatureSpec(
         (
             "app/services/network/ethernet_service.cpp",
-            "app/core/storage/driver_settings_file.cpp",
         ),
         dependencies=("USE_WIFI",),
         platforms=("esp",),
@@ -1146,7 +1143,6 @@ OPTIONAL_FEATURES = {
     "USE_DEEPSLEEP": FeatureSpec(
         (
             "app/core/system/deep_sleep_service.cpp",
-            "app/core/storage/driver_settings_file.cpp",
         ),
         dependencies=("USE_TIME",),
         platforms=("esp", "beken", "bouffalo", "amebad", "pico"),
@@ -1156,7 +1152,6 @@ OPTIONAL_FEATURES = {
         (
             "app/drivers/camera/camera_service.cpp",
             "app/services/berry/modules/cam/cam_module.cpp",
-            "app/core/storage/driver_settings_file.cpp",
         ),
         dependencies=("USE_BERRY", "USE_I2C", "USE_WIFI"),
         platforms=("esp", "beken"),
@@ -1166,7 +1161,6 @@ OPTIONAL_FEATURES = {
             "app/drivers/camera/camera_service.cpp",
             "app/drivers/audio/audio_webrtc.cpp",
             "app/services/berry/modules/cam/cam_module.cpp",
-            "app/core/storage/driver_settings_file.cpp",
         ),
         dependencies=("USE_BERRY", "USE_I2C"),
         platforms=("esp",),
@@ -1312,7 +1306,6 @@ OPTIONAL_FEATURES = {
         (
             "app/drivers/gpio/rc_switch.cpp",
             "app/drivers/gpio/rc_protocol.cpp",
-            "app/core/storage/driver_settings_file.cpp",
         ),
         dependencies=("USE_EDGE_CAPTURE",),
         profiles=STANDARD_PROFILES,
@@ -1354,7 +1347,6 @@ OPTIONAL_FEATURES = {
     "USE_COUNTER": FeatureSpec(
         (
             "app/drivers/sensors/counter.cpp",
-            "app/core/storage/driver_settings_file.cpp",
         ),
         sensor=SensorSpec(
             24,

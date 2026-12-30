@@ -18,7 +18,7 @@
 #include "drivers/sensors/counter.h"
 
 #include "core/hardware/hardware.h"
-#include "core/storage/driver_settings_file.h"
+#include "core/storage/record_file.h"
 #include "drivers/gpio/edge_capture_service.h"
 #include "drivers/sensors/sensor_service.h"
 #include "newmota/log.h"
@@ -90,51 +90,51 @@ bool loaded{}, dirty{}, rising{};
     return ((policy.period_mask >> index) & 1U) != 0;
 }
 
-// Payload: types (1), debounce, low and high milliseconds (2 each), values (4 each).
-constexpr std::size_t kValuesOffset = 7;
-constexpr std::size_t kPayloadSize = kValuesOffset + 4 * kCounters;
-using Payload = std::array<std::uint8_t, kPayloadSize>;
-
-void put(std::uint8_t* target, const std::uint32_t value, const std::size_t bytes) {
-    for (std::size_t i = 0; i < bytes; ++i)
-        target[i] = static_cast<std::uint8_t>(value >> (8U * i));
-}
-
-[[nodiscard]] std::uint32_t get(const std::uint8_t* source, const std::size_t bytes) {
-    std::uint32_t value{};
-    for (std::size_t i = 0; i < bytes; ++i)
-        value |= static_cast<std::uint32_t>(source[i]) << (8U * i);
-    return value;
-}
-
-constexpr DriverSettingsSpec kSpec{{"/.newmota/counter.a", "/.newmota/counter.b"},
-    {'N', 'M', 'C', 'T'}, 1, kPayloadSize, [](const std::uint8_t* payload) {
-        return payload[0] < (1U << kCounters) && get(payload + 1, 2) <= kMaximumDebounceMs &&
-               get(payload + 3, 2) <= kMaximumDebounceMs &&
-               get(payload + 5, 2) <= kMaximumDebounceMs;
+/** @brief Types (1), then debounce, low and high milliseconds (2 each). */
+constexpr RecordSpec kPolicySpec{"/.newmota/counter", {'N', 'M', 'C', 'T'}, 1, RecordClass::config,
+    7, [](const std::uint8_t* const payload, std::size_t, void*) {
+        return payload[0] < (1U << kCounters) && get_le(payload + 1, 2) <= kMaximumDebounceMs &&
+               get_le(payload + 3, 2) <= kMaximumDebounceMs &&
+               get_le(payload + 5, 2) <= kMaximumDebounceMs;
     }};
+/** @brief One value of 4 bytes for each counter. */
+constexpr RecordSpec kTotalSpec{
+    "/.newmota/counter-total", {'N', 'M', 'C', 'V'}, 1, RecordClass::values, 4 * kCounters};
+RecordFile policy_file{kPolicySpec};
+RecordFile total_file{kTotalSpec};
 
 void load() {
-    Payload payload{};
-    (void)load_driver_settings(kSpec, payload.data());
-    policy.period_mask = payload[0];
-    policy.debounce_ms = static_cast<std::uint16_t>(get(&payload[1], 2));
-    policy.low_ms = static_cast<std::uint16_t>(get(&payload[3], 2));
-    policy.high_ms = static_cast<std::uint16_t>(get(&payload[5], 2));
-    for (std::size_t i = 0; i < kCounters; ++i)
-        channels()[i].value = get(&payload[kValuesOffset + 4 * i], 4);
+    RecordBuffer<kPolicySpec.payload_size> settings;
+    if (policy_file.load(settings)) {
+        const auto* const payload = settings.payload();
+        policy.period_mask = payload[0];
+        policy.debounce_ms = static_cast<std::uint16_t>(get_le(payload + 1, 2));
+        policy.low_ms = static_cast<std::uint16_t>(get_le(payload + 3, 2));
+        policy.high_ms = static_cast<std::uint16_t>(get_le(payload + 5, 2));
+    }
+    RecordBuffer<kTotalSpec.payload_size> totals;
+    if (total_file.load(totals))
+        for (std::size_t i = 0; i < kCounters; ++i)
+            channels()[i].value = get_le(totals.payload() + 4 * i, 4);
     loaded = true;
 }
 
-void store() {
-    Payload payload{};
+void store_policy() {
+    RecordBuffer<kPolicySpec.payload_size> buffer;
+    auto* const payload = buffer.payload();
     payload[0] = policy.period_mask;
-    put(&payload[1], policy.debounce_ms, 2);
-    put(&payload[3], policy.low_ms, 2);
-    put(&payload[5], policy.high_ms, 2);
+    put_le(payload + 1, policy.debounce_ms, 2);
+    put_le(payload + 3, policy.low_ms, 2);
+    put_le(payload + 5, policy.high_ms, 2);
+    if (!policy_file.save(buffer))
+        AddLog(LogLevel::error, "CNT: save failed");
+}
+
+void store_values() {
+    RecordBuffer<kTotalSpec.payload_size> buffer;
     for (std::size_t i = 0; i < kCounters; ++i)
-        put(&payload[kValuesOffset + 4 * i], channels()[i].value, 4);
-    if (save_driver_settings(kSpec, payload.data()))
+        put_le(buffer.payload() + 4 * i, channels()[i].value, 4);
+    if (total_file.save(buffer))
         dirty = false;
     else
         AddLog(LogLevel::error, "CNT: save failed");
@@ -253,7 +253,7 @@ void initialize(std::uint32_t, const Hardware* hardware) {
         channels()[i].used = true;
     }
     if (!any_used())
-        return; // Without a counter pin there is no settings file either.
+        return;
     if (!loaded)
         load();
     for (auto& channel : channels())
@@ -318,7 +318,7 @@ bool visit_readings(const SensorReadingVisitor visitor, void* context) {
                            ? CommandStatus::handled
                            : CommandStatus::failed;
             }
-            store();
+            store_policy();
         }
     }
     return output.format("{\"%s\":%u}", name, unsigned(setting)) ? CommandStatus::handled
@@ -339,7 +339,7 @@ bool visit_readings(const SensorReadingVisitor visitor, void* context) {
         if (minus)
             value = 0U - value;
         (void)write(index, add, value);
-        store();
+        store_values();
     }
     sync(index);
     return output.format("{\"Counter%u\":%lu}", unsigned(index + 1),
@@ -358,7 +358,9 @@ bool visit_readings(const SensorReadingVisitor visitor, void* context) {
         policy.period_mask =
             static_cast<std::uint8_t>((policy.period_mask & ~(1U << index)) | (type << index));
         channels()[index].value = channels()[index].shown = 0;
-        store();
+        // The value first: the other unit must not get the old one after a power cut.
+        store_values();
+        store_policy();
     }
     return output.format(
                "{\"CounterType%u\":%u}", unsigned(index + 1), unsigned(measures_period(index)))
@@ -415,7 +417,7 @@ void save() {
     for (std::size_t i = 0; i < kCounters; ++i)
         sync(i);
     if (dirty)
-        store();
+        store_values();
 }
 
 #define NEWMOTA_COUNTER_COMMANDS(X)                                                                \

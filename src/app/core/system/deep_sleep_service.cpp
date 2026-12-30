@@ -14,7 +14,7 @@
 
 #include "core/system/deep_sleep_service.h"
 
-#include "core/storage/driver_settings_file.h"
+#include "core/storage/record_file.h"
 #include "core/system/restart.h"
 #include "core/system/uptime.h"
 #include "gpio_ids.h"
@@ -47,10 +47,8 @@ constexpr std::uint32_t kNetworkTimeout = 15U;     // Sleep when no network afte
 constexpr std::uint32_t kExactSlip = 10000U;
 constexpr std::uint32_t kTelePeriodIdle = 9999U; // Tasmota: waiting for the network
 
-constexpr std::size_t kPayloadSize = 4U;
-
-constexpr DriverSettingsSpec kSpec{{"/.newmota/deepsleep.a", "/.newmota/deepsleep.b"},
-    {'N', 'M', 'D', 'S'}, 1, kPayloadSize, nullptr};
+constexpr RecordSpec kSpec{"/.newmota/deepsleep", {'N', 'M', 'D', 'S'}, 1, RecordClass::config, 4};
+RecordFile stored{kSpec};
 
 std::uint32_t deepsleep{}; // Settings->deepsleep
 retained::Retained rtc{};  // RtcSettings.nextwakeup, deepsleep_slip, ultradeepsleep
@@ -60,19 +58,11 @@ std::uint8_t flag{};                        // deepsleep_flag
 Publisher publisher{};
 void* publisher_context{};
 
-/** @brief Reads one little-endian 32-bit value. */
-[[nodiscard]] std::uint32_t read_u32(const std::uint8_t* const source) {
-    return static_cast<std::uint32_t>(source[0]) | static_cast<std::uint32_t>(source[1]) << 8U |
-           static_cast<std::uint32_t>(source[2]) << 16U |
-           static_cast<std::uint32_t>(source[3]) << 24U;
-}
-
 /** @brief Persists DeepSleepTime; the value applies even when the write fails. */
 void save(const std::uint32_t value) {
-    const std::array<std::uint8_t, kPayloadSize> payload{static_cast<std::uint8_t>(value),
-        static_cast<std::uint8_t>(value >> 8U), static_cast<std::uint8_t>(value >> 16U),
-        static_cast<std::uint8_t>(value >> 24U)};
-    if (!save_driver_settings(kSpec, payload.data()))
+    RecordBuffer<4> buffer;
+    put_le(buffer.payload(), value, 4);
+    if (!stored.save(buffer))
         AddLog(LogLevel::error, "DSL: settings save failed");
 }
 
@@ -199,9 +189,9 @@ void start(const Settings& settings, const TimeService& time, RestartController&
 } // namespace
 
 void initialize(const Hardware& hardware) {
-    std::array<std::uint8_t, kPayloadSize> payload{};
-    (void)load_driver_settings(kSpec, payload.data());
-    deepsleep = read_u32(payload.data());
+    RecordBuffer<4> buffer;
+    if (stored.load(buffer))
+        deepsleep = get_le(buffer.payload(), 4);
     pin = assigned(hardware);
     if (!retained::load(rtc))
         rtc = {};

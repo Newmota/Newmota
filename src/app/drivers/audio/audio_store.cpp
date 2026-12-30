@@ -13,20 +13,14 @@
  * 32-byte HTTPS stream fingerprints.
  */
 #include "drivers/audio/audio_store.h"
+
+#include "core/storage/record_file.h"
+
 #include <algorithm>
 
 namespace newmota::audio {
 namespace {
 AudioSettings cached;
-
-void write_u16(std::uint8_t* out, std::uint16_t value) {
-    out[0] = static_cast<std::uint8_t>(value);
-    out[1] = static_cast<std::uint8_t>(value >> 8U);
-}
-
-std::uint16_t read_u16(const std::uint8_t* in) {
-    return static_cast<std::uint16_t>(in[0] | in[1] << 8U);
-}
 
 void encode_profile(std::uint8_t* out, const I2sProfileSettings& p) {
     out[0] = p.present ? 1U : 0U;
@@ -36,13 +30,12 @@ void encode_profile(std::uint8_t* out, const I2sProfileSettings& p) {
     out[4] = p.pdm_pcm ? 1U : 0U;
     out[5] = p.sample_bits;
     out[6] = p.slot_bits;
-    write_u16(out + 7, static_cast<std::uint16_t>(p.sample_rate));
-    write_u16(out + 9, static_cast<std::uint16_t>(p.sample_rate >> 16U));
-    write_u16(out + 11, p.slot_mask);
-    write_u16(out + 13, p.dma_frames);
-    write_u16(out + 15, p.pdm_clock);
+    put_le(out + 7, p.sample_rate, 4);
+    put_le(out + 11, p.slot_mask, 2);
+    put_le(out + 13, p.dma_frames, 2);
+    put_le(out + 15, p.pdm_clock, 2);
     out[17] = p.framing;
-    write_u16(out + 18, p.gain);
+    put_le(out + 18, p.gain, 2);
     out[20] = p.ws_width;
     out[21] = p.tuning_flags;
     out[22] = p.dma_descriptors;
@@ -59,20 +52,17 @@ bool decode_profile(const std::uint8_t* in, I2sProfileSettings& p) {
     p.pdm_pcm = in[4] != 0U;
     p.sample_bits = in[5];
     p.slot_bits = in[6];
-    p.sample_rate = static_cast<std::uint32_t>(read_u16(in + 7)) |
-                    static_cast<std::uint32_t>(read_u16(in + 9)) << 16U;
-    p.slot_mask = read_u16(in + 11);
-    p.dma_frames = read_u16(in + 13);
-    p.pdm_clock = read_u16(in + 15);
+    p.sample_rate = get_le(in + 7, 4);
+    p.slot_mask = static_cast<std::uint16_t>(get_le(in + 11, 2));
+    p.dma_frames = static_cast<std::uint16_t>(get_le(in + 13, 2));
+    p.pdm_clock = static_cast<std::uint16_t>(get_le(in + 15, 2));
     p.framing = in[17];
-    p.gain = read_u16(in + 18);
+    p.gain = static_cast<std::uint16_t>(get_le(in + 18, 2));
     p.ws_width = in[20];
     p.tuning_flags = in[21];
     p.dma_descriptors = in[22];
     return !p.present || p.valid();
 }
-
-using Payload = std::array<std::uint8_t, AudioSettings::kRecordSize>;
 
 bool decode(const std::uint8_t* payload, AudioSettings& settings) {
     AudioSettings decoded;
@@ -89,35 +79,28 @@ bool decode(const std::uint8_t* payload, AudioSettings& settings) {
     return true;
 }
 
-/** @brief A CRC-clean payload with out-of-range values is treated as corrupt. */
-bool valid_payload(const std::uint8_t* payload) {
-    AudioSettings scratch;
-    return decode(payload, scratch);
-}
+using Buffer = RecordBuffer<AudioSettings::kRecordSize>;
 
-constexpr DriverSettingsSpec kSpec{{"/.newmota/audio.a", "/.newmota/audio.b"}, {'N', 'M', 'A', 'U'},
-    3, AudioSettings::kRecordSize, valid_payload};
+constexpr RecordSpec kSpec{
+    "/.newmota/audio", {'N', 'M', 'A', 'U'}, 1, RecordClass::config, AudioSettings::kRecordSize};
+RecordFile stored{kSpec};
 
-Payload encode(const AudioSettings& settings) {
-    Payload payload{};
-    encode_profile(payload.data(), settings.transmit);
-    encode_profile(payload.data() + AudioSettings::kProfileEncodedSize, settings.receive);
-    auto* pins = payload.data() + 2 * AudioSettings::kProfileEncodedSize;
+void encode(std::uint8_t* const payload, const AudioSettings& settings) {
+    encode_profile(payload, settings.transmit);
+    encode_profile(payload + AudioSettings::kProfileEncodedSize, settings.receive);
+    auto* pins = payload + 2 * AudioSettings::kProfileEncodedSize;
     for (const auto& slot : settings.tls_fingerprints) {
         std::copy_n(slot.begin(), slot.size(), pins);
         pins += slot.size();
     }
-    return payload;
 }
 
 } // namespace
 
-DriverSettingsState initialize_store() {
-    auto payload = encode({});
-    const auto state = load_driver_settings(kSpec, payload.data());
-    if (!decode(payload.data(), cached))
-        cached = {};
-    return state;
+void initialize_store() {
+    Buffer buffer;
+    if (stored.load(buffer))
+        (void)decode(buffer.payload(), cached);
 }
 
 const AudioSettings& stored_settings() {
@@ -125,7 +108,11 @@ const AudioSettings& stored_settings() {
 }
 
 bool store_settings(const AudioSettings& settings) {
-    if (!settings.valid() || !save_driver_settings(kSpec, encode(settings).data()))
+    if (!settings.valid())
+        return false;
+    Buffer buffer;
+    encode(buffer.payload(), settings);
+    if (!stored.save(buffer))
         return false;
     cached = settings;
     return true;

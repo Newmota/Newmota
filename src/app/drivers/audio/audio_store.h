@@ -15,15 +15,11 @@
  * sees them. Pins are never stored; they always come from the hardware template.
  */
 #pragma once
-#include "core/storage/driver_settings_file.h"
 #include "drivers/audio/audio_settings.h"
 
 namespace newmota::audio {
-/** @brief Reads the audio settings file, writing a default one when it is missing.
- * Call once at startup. The profiles stay readable through stored_settings() whatever the
- * outcome; a failed filesystem leaves the defaults in effect for this boot.
- */
-DriverSettingsState initialize_store();
+/** @brief Reads the audio settings once at startup; without a usable record the defaults apply. */
+void initialize_store();
 /** @brief Returns the profiles read at startup or last saved. */
 const AudioSettings& stored_settings();
 /** @brief Persists @p settings; the cached copy changes only after a successful write. */
