@@ -79,7 +79,8 @@ void NetworkService::initialize(const std::uint32_t now) {
 #endif
     const auto capabilities = platform::wifi_capabilities();
     station_access_point_supported_ = capabilities.station_access_point;
-    wifi_test_timeout_ms_ = capabilities.credential_test_timeout_ms;
+    wifi_test_timeout_ms_ =
+        std::max(kConnectTimeoutMilliseconds, capabilities.credential_test_timeout_ms);
     command_test_timeout_ms_ = capabilities.command_test_timeout_ms;
     // As in Tasmota, 0..15 s from the device ID keep many devices from joining in step.
     connect_timeout_ms_ =
@@ -251,8 +252,7 @@ void NetworkService::poll_link(const std::uint32_t now) {
             return;
         }
         candidate_connect_started_ = true;
-        provisioning_deadline_ = now + (candidate_update_web_password_ ? kConnectTimeoutMilliseconds
-                                                                       : wifi_test_timeout_ms_);
+        provisioning_deadline_ = now + wifi_test_timeout_ms_;
     }
     const auto snapshot = platform::wifi_snapshot();
     access_point_ = snapshot.access_point == platform::AccessPointState::active;
@@ -739,11 +739,9 @@ platform::NetworkResult NetworkService::begin_provisioning_test(const std::strin
             provisioning_failure_ = ProvisioningFailure::none;
         }
         candidate_connect_started_ = !defer_connect;
-        provisioning_deadline_ = defer_connect
-                                     ? now + kReplyHandoffMilliseconds
-                                     : now + (update_web_password ? kConnectTimeoutMilliseconds
-                                                 : command        ? command_test_timeout_ms_
-                                                                  : wifi_test_timeout_ms_);
+        provisioning_deadline_ = now + (defer_connect ? kReplyHandoffMilliseconds
+                                           : command  ? command_test_timeout_ms_
+                                                      : wifi_test_timeout_ms_);
         restart_scheduled_ = false;
     } else {
         candidate_ssid_.fill('\0');
