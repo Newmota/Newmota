@@ -2190,8 +2190,8 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
         ("USE_WEB_CONSOLE", use_web),
         ("USE_WEB_FILESYSTEM", use_web),
         ("USE_WEB_GPIO", use_web),
-        # Only the ESP adapter sends a response in pieces so far.
-        ("USE_WEB_BACKUP", use_web and environment.platform == "esp"),
+        # Needs an adapter that sends a response in pieces.
+        ("USE_WEB_BACKUP", use_web and environment.platform in {"esp", "beken"}),
         (
             "USE_RECOVERY_WEB",
             use_wifi
