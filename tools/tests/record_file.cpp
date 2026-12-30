@@ -271,9 +271,11 @@ void test_pair() {
         "a damaged file gets replaced");
     put(kPair.path, "damaged");
     put(kSecond, "damaged");
-    check(load(file).state == RecordState::damaged && file.writable() && save(file, "n") &&
-              load(file).payload == "n",
+    check(load(file).state == RecordState::damaged && file.writable() && save(file, "n"),
         "two damaged files stop nothing");
+    loaded = load(file);
+    check(loaded.state == RecordState::loaded && loaded.payload == "n",
+        "the first save removes both");
 
     a(4U, "a");
     put(kSecond, sealed(kPair, 3U, 5U, "new"));

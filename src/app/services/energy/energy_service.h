@@ -1176,11 +1176,13 @@ class Service {
      */
     bool save_configuration(bool totals_changed = false);
 
-    /** @brief Loads the stored meter; false when it cannot be read as a whole. */
-    bool load_configuration();
+    /** @brief Loads the stored meter; false when it cannot be read as a whole.
+     * @param older Set when only one of the two files is usable, which may be the older one.
+     */
+    bool load_configuration(bool& older);
     struct Provider;
     /** @brief Loads the stored totals into the channels of @p instance; false as above. */
-    bool load_totals(Provider& instance);
+    bool load_totals(Provider& instance, bool older_configuration);
 
     /** @brief Saves changed totals at once, without a flash write for an unchanged state.
      * @param changed Whether the command changed any total.

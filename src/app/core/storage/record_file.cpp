@@ -236,7 +236,9 @@ bool RecordFile::save(std::uint8_t* const record, const std::size_t payload_size
     generation_ = generation;
     crc_ = crc;
     slot_ = target;
-    loaded_ = true;
+    // What load() could not use would be reported as damaged at every start.
+    if (!std::exchange(loaded_, true))
+        (void)remove_other();
     return true;
 }
 

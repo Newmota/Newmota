@@ -90,15 +90,18 @@ void Service::initialize(std::uint32_t now) {
 #endif
     now_ = now;
     // Without all that is stored the meter must not write over it.
-    storage_fault_ = !load_configuration() || (provider_.channels && !load_totals(provider_));
+    bool older = false;
+    storage_fault_ =
+        !load_configuration(older) || (provider_.channels && !load_totals(provider_, older));
     if (storage_fault_)
         provider_ = {}; // No zeros in place of totals that could not be read.
 }
 
-bool Service::load_configuration() {
+bool Service::load_configuration(bool& older) {
     LoadedRecord loaded;
     if (!load_record(configuration_file, "configuration", loaded))
         return false;
+    older = loaded.state == RecordState::recovered;
     if (!loaded.payload())
         return true;
     auto& instance = provider_;
@@ -141,7 +144,7 @@ bool Service::load_configuration() {
     return true;
 }
 
-bool Service::load_totals(Provider& instance) {
+bool Service::load_totals(Provider& instance, const bool older_configuration) {
     LoadedRecord loaded;
     if (!load_record(totals_file, "totals", loaded))
         return false;
@@ -231,8 +234,9 @@ bool Service::load_totals(Provider& instance) {
 #endif
         signed_energy(channel.yesterday);
         channel.yesterday_present = get(cursor, 1);
-        // An older file can hold the reading of a counter with another configuration.
-        if (loaded.state == RecordState::recovered)
+        // The older file of either record can belong to another meter or other settings, and the
+        // reading of a hardware counter only means something with those it was taken with.
+        if (older_configuration || loaded.state == RecordState::recovered)
             account.baseline_fields = 0;
     }
     return true;
@@ -487,7 +491,7 @@ bool Service::configure(const Configuration& config, bool apply_driver_defaults)
             replacement.configuration.calibration = resolved.calibration;
         }
         // Totals can be stored without a meter, as when its configuration was damaged.
-        if (!current.channels && !load_totals(replacement))
+        if (!current.channels && !load_totals(replacement, false))
             return false;
         for (std::size_t c = 0; c < resolved.channels; ++c) {
             replacement.channels[c].calibration = resolved.calibration;

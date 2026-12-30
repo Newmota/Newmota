@@ -321,6 +321,48 @@ struct ServiceTest final {
         check(filesystem::mount() == filesystem::MountResult::mounted, "mount");
     }
 
+    /** @brief The meter before the last change comes back, but not with the reading of the new one.
+     */
+    static void damaged_configuration() {
+        fresh(true);
+        Service service;
+        service.initialize(1U);
+        Configuration meter{};
+        meter.identity.driver = 43U;
+        meter.channels = 1U;
+        check(service.configure(meter, true), "another meter");
+        auto& account = service.provider_.channels[0].account;
+        const auto imported = account.imported;
+        (void)account.observe_absolute({5U, 0U}, false, false, nullptr);
+        service.dirty_ = true;
+        check(account.baseline_fields != 0U && service.save() &&
+                  filesystem::write_file("/.newmota/energy.b", "damaged", 7U) ==
+                      filesystem::MutationResult::succeeded,
+            "a reading, then damage");
+        Service older;
+        older.initialize(1U);
+        auto& loaded = older.provider_.channels[0].account;
+        check(older.provider_.configuration.identity.driver == 42U && loaded.baseline_fields == 0U,
+            "the older meter without a reading");
+        (void)loaded.observe_absolute({900000U, 0U}, false, false, nullptr);
+        check(loaded.imported == imported, "its counter adds nothing");
+
+        // Two damaged files: the first save leaves none, so the next start keeps the readings.
+        for (const char* const path : {"/.newmota/energy.a", "/.newmota/energy.b"})
+            check(filesystem::write_file(path, "damaged", 7U) ==
+                      filesystem::MutationResult::succeeded,
+                path);
+        Service lost;
+        lost.initialize(1U);
+        check(!lost.storage_fault_ && lost.configure(meter, true), "a meter after the damage");
+        (void)lost.provider_.channels[0].account.observe_absolute({7U, 0U}, false, false, nullptr);
+        lost.dirty_ = true;
+        check(lost.save(), "save its reading");
+        Service again;
+        again.initialize(1U);
+        check(again.provider_.channels[0].account.baseline_fields != 0U, "the reading comes back");
+    }
+
     static void damaged_totals() {
         fresh(true);
         Service service;
@@ -356,6 +398,7 @@ int main() {
     newmota::energy::ServiceTest::round_trip();
     newmota::energy::ServiceTest::lost_configuration();
     newmota::energy::ServiceTest::another_meter();
+    newmota::energy::ServiceTest::damaged_configuration();
     newmota::energy::ServiceTest::damaged_totals();
     if (failures != 0)
         return 1;
