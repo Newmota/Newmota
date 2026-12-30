@@ -10,14 +10,12 @@
 */
 
 /** @file rtu_configuration.cpp
- * @brief Fixed-size bus storage in two A/B slots, and native restoration.
+ * @brief Fixed-size bus storage, and native restoration.
  */
 #include "drivers/modbus/rtu_service.h"
-#include "core/storage/filesystem.h"
-#include "core/storage/record_slots.h"
+#include "core/storage/record_file.h"
 #include "newmota/log.h"
 #include <array>
-#include <cstring>
 
 namespace newmota::modbus {
 // Native lifecycle stays in the transport; this layer commits configuration intent.
@@ -31,14 +29,7 @@ struct Retained {
 };
 
 std::array<Retained, kMaximumBuses> retained{};
-bool initialized{}, storage_fault{};
-constexpr RecordSlots record_slots{"/.newmota/modbus.a", "/.newmota/modbus.b"};
-/** @brief The slot holding the loaded record and its generation. */
-std::uint8_t loaded_slot{kNoRecordSlot};
-std::uint32_t loaded_generation{};
-// NMRB, version, slot count, generation (4), four fixed 16-byte records, CRC16 little endian.
-constexpr std::size_t kFileSize = 10 + kMaximumBuses * 16 + 2;
-using File = std::array<std::uint8_t, kFileSize>;
+bool initialized{};
 
 void put(std::uint8_t*& p, std::uint32_t value, unsigned count) {
     while (count--) {
@@ -69,37 +60,7 @@ bool valid(const BusConfiguration& c) {
     return true;
 }
 
-File encode(const std::uint32_t generation) {
-    File file{};
-    auto* p = file.data();
-    std::memcpy(p, "NMRB", 4);
-    p += 4;
-    *p++ = 1;
-    *p++ = kMaximumBuses;
-    put(p, generation, 4);
-    for (const auto& slot : retained) {
-        const auto& c = slot.configuration;
-        put(p, c.uart.rx.value(), 2);
-        put(p, c.uart.tx.value(), 2);
-        put(p, c.transmit_enable.value(), 2);
-        put(p, c.receive_enable.value(), 2);
-        put(p, c.uart.baud, 4);
-        put(p, unsigned(c.uart.parity), 1);
-        put(p, c.uart.stop_bits, 1);
-        put(p, c.receive_active_level, 1);
-        put(p, slot.enabled, 1);
-    }
-    put(p, crc16(file.data(), file.size() - 2), 2);
-    return file;
-}
-
-bool decode(const std::uint8_t* file, std::size_t size, std::array<Retained, kMaximumBuses>& slots,
-    std::uint32_t& generation) {
-    if (size != kFileSize || std::memcmp(file, "NMRB", 4) || file[4] != 1 ||
-        file[5] != kMaximumBuses || crc16(file, size) != 0)
-        return false;
-    const auto* p = file + 6;
-    generation = get(p, 4);
+bool decode(const std::uint8_t* p, std::array<Retained, kMaximumBuses>& slots) {
     for (auto& slot : slots) {
         auto& c = slot.configuration;
         c.uart.rx = PinId{std::uint16_t(get(p, 2))};
@@ -120,37 +81,31 @@ bool decode(const std::uint8_t* file, std::size_t size, std::array<Retained, kMa
     return true;
 }
 
-/** @brief Decodes bus records and keeps the newest one. */
-class BusRecordReader final : public RecordSlotReader {
-  public:
-    bool check(const std::uint8_t, const std::uint8_t* const bytes, const std::size_t size,
-        std::uint32_t& generation) override {
-        return decode(bytes, size, parsed_, generation);
-    }
+/** @brief Four fixed entries of 16 bytes, little endian. */
+constexpr RecordSpec kSpec{"/.newmota/modbus", {'N', 'M', 'R', 'B'}, 1, RecordClass::board,
+    kMaximumBuses * 16, [](const std::uint8_t* const payload, std::size_t, void*) {
+        std::array<Retained, kMaximumBuses> slots{};
+        return decode(payload, slots);
+    }};
+RecordFile stored{kSpec};
+using Buffer = RecordBuffer<kSpec.payload_size>;
 
-    void keep(const std::uint8_t, const std::uint8_t* const, const std::size_t) override {
-        newest = parsed_;
-    }
-
-    std::array<Retained, kMaximumBuses> newest{};
-
-  private:
-    std::array<Retained, kMaximumBuses> parsed_{};
-};
-
-/** @brief Writes the retained configuration into the slot not holding the loaded record. */
 bool save() {
-    if (storage_fault)
-        return false;
-    const auto generation = next_generation(loaded_generation);
-    const auto file = encode(generation);
-    using M = filesystem::MutationResult;
-    if (filesystem::ensure_directory("/.newmota") != M::succeeded ||
-        record_slots.write(loaded_slot, file.data(), file.size()) != M::succeeded)
-        return false;
-    loaded_slot = RecordSlots::target(loaded_slot);
-    loaded_generation = generation;
-    return true;
+    Buffer buffer;
+    auto* p = buffer.payload();
+    for (const auto& slot : retained) {
+        const auto& c = slot.configuration;
+        put(p, c.uart.rx.value(), 2);
+        put(p, c.uart.tx.value(), 2);
+        put(p, c.transmit_enable.value(), 2);
+        put(p, c.receive_enable.value(), 2);
+        put(p, c.uart.baud, 4);
+        put(p, unsigned(c.uart.parity), 1);
+        put(p, c.uart.stop_bits, 1);
+        put(p, c.receive_active_level, 1);
+        put(p, slot.enabled, 1);
+    }
+    return stored.save(buffer);
 }
 } // namespace
 
@@ -158,29 +113,24 @@ void initialize() {
     if (initialized)
         return;
     initialized = true;
-    File file{};
-    BusRecordReader reader;
-    const auto stored = record_slots.load(file.data(), file.size(), reader);
-    const bool loaded = stored.loaded();
-    loaded_slot = stored.slot;
-    loaded_generation = stored.generation;
-    retained = reader.newest;
-    // Without a valid record, anything but two absent slots may be unreadable newer intent.
-    storage_fault = !loaded && !stored.clean();
-    if (storage_fault)
-        AddLog(LogLevel::error, "MBS: invalid or unreadable bus storage; writes blocked");
-    if (loaded)
-        for (std::size_t i = 0; i < retained.size(); ++i)
-            if (retained[i].enabled) {
-                const auto result = open_bus(i, retained[i].configuration);
-                if (result != Result::success)
-                    AddLog(LogLevel::error, "MBS: bus %u restore failed (%u)", unsigned(i + 1),
-                        unsigned(result));
-            }
+    Buffer buffer;
+    const bool loaded = stored.load(buffer);
+    if (!stored.writable())
+        AddLog(LogLevel::error, "MBS: unreadable or newer bus storage; writes blocked");
+    if (!loaded)
+        return;
+    (void)decode(buffer.payload(), retained);
+    for (std::size_t i = 0; i < retained.size(); ++i)
+        if (retained[i].enabled) {
+            const auto result = open_bus(i, retained[i].configuration);
+            if (result != Result::success)
+                AddLog(LogLevel::error, "MBS: bus %u restore failed (%u)", unsigned(i + 1),
+                    unsigned(result));
+        }
 }
 
 bool storage_available() {
-    return initialized && !storage_fault;
+    return initialized && stored.writable();
 }
 
 bool configuration(std::uint8_t index, BusConfiguration& output) {
@@ -191,7 +141,7 @@ bool configuration(std::uint8_t index, BusConfiguration& output) {
 }
 
 Result configure_bus(std::uint8_t index, const BusConfiguration& config) {
-    if (!initialized || storage_fault)
+    if (!initialized || !stored.writable())
         return Result::storage_error;
     if (index >= retained.size() || !valid(config))
         return Result::invalid_argument;
@@ -223,7 +173,7 @@ Result configure_bus(std::uint8_t index, const BusConfiguration& config) {
 }
 
 Result close_bus(std::uint8_t index) {
-    if (!initialized || storage_fault)
+    if (!initialized || !stored.writable())
         return Result::storage_error;
     if (index >= retained.size())
         return Result::invalid_argument;
