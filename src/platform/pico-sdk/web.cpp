@@ -105,6 +105,10 @@ std::array<char, 768> response_header{};
 std::size_t response_header_size{};
 std::size_t response_header_offset{};
 std::size_t response_body_offset{};
+#ifndef NEWMOTA_IMAGE_SAFEBOOT
+const char* response_tail{}; ///< Ends the chunk of a piece, else empty.
+std::size_t response_tail_offset{};
+#endif
 bool close_pending{};
 bool request_close{true};
 std::size_t response_acknowledged{};
@@ -223,48 +227,58 @@ void close_after_send(TcpPcb* pcb) {
     return ERR_OK;
 }
 
+/** @brief Queues what fits of the rest of one part; false after a connection error. */
+[[nodiscard]] bool queue_part(
+    TcpPcb* pcb, const char* data, const std::size_t size, std::size_t& offset) {
+    while (offset < size) {
+        const auto available = static_cast<std::size_t>(tcp_sndbuf(pcb));
+        if (available == 0)
+            break;
+        const auto amount = std::min({kTransmitChunk, available, size - offset});
+        const auto result =
+            tcp_write(pcb, data + offset, static_cast<u16_t>(amount), TCP_WRITE_FLAG_COPY);
+        if (result == ERR_MEM)
+            break;
+        if (result != ERR_OK) {
+            abort_connection(pcb);
+            return false;
+        }
+        offset += amount;
+    }
+    return true;
+}
+
 /** @brief Queues bounded HTTP header and body chunks without blocking. */
 void send_pending(TcpPcb* pcb) {
     if (pcb == nullptr || client.load() != pcb || response_in_flight == nullptr)
         return;
-    while (response_header_offset < response_header_size) {
-        const auto available = static_cast<std::size_t>(tcp_sndbuf(pcb));
-        if (available == 0)
-            break;
-        const auto remaining = response_header_size - response_header_offset;
-        const auto amount = std::min({kTransmitChunk, available, remaining});
-        const auto result = tcp_write(pcb, response_header.data() + response_header_offset,
-            static_cast<u16_t>(amount), TCP_WRITE_FLAG_COPY);
-        if (result == ERR_MEM)
-            break;
-        if (result != ERR_OK) {
-            abort_connection(pcb);
-            return;
-        }
-        response_header_offset += amount;
-    }
-    const auto* body = response_in_flight->body;
-    while (response_header_offset == response_header_size &&
-           response_body_offset < response_in_flight->size) {
-        const auto available = static_cast<std::size_t>(tcp_sndbuf(pcb));
-        if (available == 0)
-            break;
-        const auto remaining = response_in_flight->size - response_body_offset;
-        const auto amount = std::min({kTransmitChunk, available, remaining});
-        const auto result = tcp_write(
-            pcb, body + response_body_offset, static_cast<u16_t>(amount), TCP_WRITE_FLAG_COPY);
-        if (result == ERR_MEM)
-            break;
-        if (result != ERR_OK) {
-            abort_connection(pcb);
-            return;
-        }
-        response_body_offset += amount;
-    }
-    (void)tcp_output(pcb);
+    const auto body_size = response_in_flight->size;
+    auto total = response_header_size + body_size;
+    if (!queue_part(pcb, response_header.data(), response_header_size, response_header_offset))
+        return;
     if (response_header_offset == response_header_size &&
-        response_body_offset == response_in_flight->size &&
-        response_acknowledged == response_header_size + response_in_flight->size) {
+        !queue_part(pcb, response_in_flight->body, body_size, response_body_offset))
+        return;
+#ifndef NEWMOTA_IMAGE_SAFEBOOT
+    const auto tail_size = std::strlen(response_tail);
+    total += tail_size;
+    if (response_header_offset == response_header_size && response_body_offset == body_size &&
+        !queue_part(pcb, response_tail, tail_size, response_tail_offset))
+        return;
+#endif
+    (void)tcp_output(pcb);
+    // Acknowledged in full means queued in full.
+    if (response_acknowledged == total) {
+#ifndef NEWMOTA_IMAGE_SAFEBOOT
+        if (response_in_flight->outcome == WebOutcome::more) {
+            // The same request goes back to the application, which then owns the exchange.
+            response_in_flight = nullptr;
+            ++exchange.request.piece;
+            connection_deadline = now_milliseconds() + kConnectionTimeoutMilliseconds;
+            phase.store(Phase::pending);
+            return;
+        }
+#endif
         if (request_close) {
             close_after_send(pcb);
         } else {
@@ -282,11 +296,14 @@ void send_pending(TcpPcb* pcb) {
 [[nodiscard]] bool build_response_header(const WebResponseView& response) {
     const auto* content_type =
         response.content_type != nullptr ? response.content_type : "application/octet-stream";
-    const auto length = static_cast<unsigned long>(response.size);
     int written = std::snprintf(response_header.data(), response_header.size(),
         "HTTP/1.1 %s\r\n"
         "Content-Type: %s\r\n"
+#ifdef NEWMOTA_IMAGE_SAFEBOOT
         "Content-Length: %lu\r\n"
+#else
+        "%s\r\n"
+#endif
         "Connection: %s\r\n"
         "Cache-Control: no-store\r\n"
         "X-Content-Type-Options: nosniff\r\n"
@@ -295,7 +312,12 @@ void send_pending(TcpPcb* pcb) {
         "Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; "
         "style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; "
         "form-action 'self'; frame-ancestors 'none'\r\n",
-        web_status_line(response.status), content_type, length,
+        web_status_line(response.status), content_type,
+#ifdef NEWMOTA_IMAGE_SAFEBOOT
+        static_cast<unsigned long>(response.size),
+#else
+        web_http::framing_field(response).data(),
+#endif
         request_close ? "close" : "keep-alive");
     if (written < 0 || static_cast<std::size_t>(written) >= response_header.size()) {
         return false;
@@ -320,6 +342,18 @@ void send_pending(TcpPcb* pcb) {
         }
         response_header_size += static_cast<std::size_t>(suffix);
     }
+#ifndef NEWMOTA_IMAGE_SAFEBOOT
+    if (response.disposition != nullptr) {
+        const auto suffix = std::snprintf(response_header.data() + response_header_size,
+            response_header.size() - response_header_size, "Content-Disposition: %s\r\n",
+            response.disposition);
+        if (suffix < 0 ||
+            static_cast<std::size_t>(suffix) >= response_header.size() - response_header_size) {
+            return false;
+        }
+        response_header_size += static_cast<std::size_t>(suffix);
+    }
+#endif
     if (response_header_size + 2 >= response_header.size())
         return false;
     response_header[response_header_size++] = '\r';
@@ -327,9 +361,32 @@ void send_pending(TcpPcb* pcb) {
     return true;
 }
 
+#ifndef NEWMOTA_IMAGE_SAFEBOOT
+/** @brief Puts the chunk around a piece: its size behind the header, which only the first has. */
+[[nodiscard]] bool frame_piece(const WebResponseView& piece) {
+    const auto frame = web_http::chunk_frame(piece);
+    const auto size = std::strlen(frame.head.data());
+    if (size > response_header.size() - response_header_size)
+        return false;
+    std::memcpy(response_header.data() + response_header_size, frame.head.data(), size);
+    response_header_size += size;
+    response_tail = frame.tail;
+    return true;
+}
+#endif
+
 /** @brief Starts a response from either the application or a parser rejection. */
 void queue_response(TcpPcb* pcb, const WebResponseView& response) {
+#ifdef NEWMOTA_IMAGE_SAFEBOOT
     if (pcb == nullptr || client.load() != pcb || !build_response_header(response)) {
+#else
+    const bool later = exchange.request.piece != 0;
+    response_header_size = 0;
+    response_tail = "";
+    response_tail_offset = 0;
+    if (pcb == nullptr || client.load() != pcb || (!later && !build_response_header(response)) ||
+        ((later || response.outcome != WebOutcome::last) && !frame_piece(response))) {
+#endif
         if (pcb != nullptr)
             abort_connection(pcb);
         return;
@@ -606,6 +663,10 @@ void web_complete() {
         exchange.request.body.fill(0);
         exchange.response.body.fill(0);
         phase.store(Phase::idle);
+#ifndef NEWMOTA_IMAGE_SAFEBOOT
+    } else if (exchange.response.outcome == WebOutcome::broken) {
+        close_after_send(pcb); // Without the end mark.
+#endif
     } else {
         queue_response(pcb, view(exchange.response));
     }

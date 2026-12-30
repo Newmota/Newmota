@@ -479,7 +479,6 @@ UNAVAILABLE_REASONS = {
     "USE_WIFI_POWER": "only ESP-IDF has the native adapter and chip limits",
     "USE_ESP_HOSTED": "needs an ESP32-P4 board with a Wi-Fi companion",
     "USE_OTA_PULL": "needs a paired Safeboot image or Beken's native update writer",
-    "USE_WEB_BACKUP": "the platform's web adapter cannot send a response in pieces yet",
     "USE_RECOVERY_WEB": "the recovery page belongs to Safeboot images",
     "USE_BEKEN_UPDATE_WEB": "writes Beken's native update format",
     "USE_ESP_TASMOTA_SETTINGS_IMPORT": "reads the settings format of Tasmota on ESP",
