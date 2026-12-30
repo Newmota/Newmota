@@ -32,13 +32,12 @@ void Service::capture_calibration(Provider& instance) {
     /** The device already applies this exact snapshot. Capturing it never recalibrates,
      * emits measured energy, clears CF/counter baselines or changes existing account totals.
      * The comparison above limits this to one save per learned value; a failed save is not
-     * retried here and the value goes into the next regular save.
+     * retried here and the value goes into the next save of a setting.
      */
     previous = value;
     for (std::size_t c = 0; c < instance.configuration.channels; ++c)
         instance.channels[c].calibration = value;
-    dirty_ = true;
-    if (!save())
+    if (!save_configuration())
         AddLog(LogLevel::error, "NRG: learned calibration save failed");
 }
 } // namespace newmota::energy

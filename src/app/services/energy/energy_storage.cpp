@@ -14,8 +14,6 @@
  */
 
 #include "services/energy/energy_storage.h"
-#include "support/crc32.h"
-#include <cstring>
 
 namespace newmota::energy::storage {
 /** @brief Encodes integers explicitly; never persists C++ padding or machine endianness. */
@@ -31,10 +29,6 @@ std::uint64_t get(const std::uint8_t*& cursor, std::size_t bytes) {
     for (std::size_t i = 0; i < bytes; ++i)
         value |= std::uint64_t(*cursor++) << (8 * i);
     return value;
-}
-
-std::uint32_t crc(const std::uint8_t* bytes, std::size_t size) {
-    return support::crc32_finalize(support::crc32_update(support::kCrc32InitialState, bytes, size));
 }
 
 /** @brief Reads the optional dated state with bounds checked before every variable record. */
@@ -201,36 +195,55 @@ bool read_tariff_usage(const std::uint8_t*& cursor, const std::uint8_t* end, Tar
     return values.pending_export.micro_wh < 1000000;
 }
 
-bool has_magic(const std::uint8_t* bytes, std::size_t size) {
-    return size >= kHeaderSize && !std::memcmp(bytes, "NMEG", 4);
-}
-
-/** @brief Checks the complete record before any runtime allocation or resource claim. */
-bool validate(const std::uint8_t* bytes, std::size_t size) {
-    if (size < kHeaderSize + 4 || !has_magic(bytes, size) || bytes[4] != kFormat)
-        return false;
-    const auto* tail = bytes + size - 4;
-    const auto* checksum = tail;
-    if (get(checksum, 4) != crc(bytes, size - 4))
-        return false;
-    const auto* cursor = bytes + kHeaderSize;
+bool valid_configuration(const std::uint8_t* cursor, const std::size_t size, void*) {
+    const auto* const end = cursor + size;
     Configuration config{};
     TariffSchedule schedule{};
+    if (!read_configuration(cursor, end, config) ||
+        (config.identity.driver == 0) != (config.channels == 0) ||
+        config.channels > kMaximumChannels || !read_schedule(cursor, end, schedule) ||
+        std::size_t(end - cursor) != config.channels * kChannelConfigurationSize)
+        return false;
+    for (std::size_t c = 0; c < config.channels; ++c) {
+        cursor += 16; // Channel calibration.
+        if (get(cursor, 2) > 32000)
+            return false;
+        for (unsigned m = 0; m < 6; ++m)
+            if (get(cursor, 2) > (m < 2 ? 6000U : m < 4 ? 500U : 25000U))
+                return false;
+        for (unsigned f = 0; f < 3; ++f)
+            if (get(cursor, 2) > 6000)
+                return false;
+        if (get(cursor, 2) > 6000 || get(cursor, 2) > 23)
+            return false;
+    }
+    return true;
+}
+
+bool valid_totals(const std::uint8_t* cursor, const std::size_t size, void*) {
+    const auto* const end = cursor + size;
+    if (size < 5)
+        return false;
+    const auto channels = get(cursor, 1);
+    (void)get(cursor, 4); // Total start time.
     TariffUsage tariffs{};
     std::uint8_t tariff_flags{};
-    if (!read_configuration(cursor, tail, config) ||
-        (config.identity.driver == 0) != (config.channels == 0) ||
-        config.channels > kMaximumChannels || !read_schedule(cursor, tail, schedule) ||
-        tail - cursor < 4)
-        return false;
-    (void)get(cursor, 4); // Total start time.
-    if (!read_tariff_usage(cursor, tail, tariffs, tariff_flags) || tail - cursor < 5)
+    if (channels > kMaximumChannels || !read_tariff_usage(cursor, end, tariffs, tariff_flags) ||
+        end - cursor < 5)
         return false;
     const auto day = get(cursor, 4), day_flags = get(cursor, 1);
     if (day_flags > 3 || day > UINT32_MAX / 86400 || (!(day_flags & 1) && day))
         return false;
-    for (std::size_t c = 0; c < config.channels; ++c) {
-        if (tail - cursor < 97)
+    // Reads a signed energy; a negative zero is no value the firmware writes.
+    std::uint64_t wh{}, micro{}, negative{};
+    const auto signed_energy = [&] {
+        wh = get(cursor, 8);
+        micro = get(cursor, 4);
+        negative = get(cursor, 1);
+        return micro < 1000000 && negative <= 1 && (!negative || wh || micro);
+    };
+    for (std::size_t c = 0; c < channels; ++c) {
+        if (end - cursor < 81)
             return false;
         const auto energy = [&] {
             (void)get(cursor, 8);
@@ -251,41 +264,23 @@ bool validate(const std::uint8_t* bytes, std::size_t size) {
             if (!denominator || remainder >= denominator)
                 return false;
         }
-        for (unsigned f = 0; f < 4; ++f)
-            (void)get(cursor, 4); // Channel calibration.
         CalendarData calendar{};
         TariffData tariff{};
         std::uint8_t flags{};
-        if (!read_calendar(cursor, tail, calendar, flags) ||
-            !read_tariff(cursor, tail, tariff, flags) || tail - cursor < 105)
+        if (!read_calendar(cursor, end, calendar, flags) ||
+            !read_tariff(cursor, end, tariff, flags) || end - cursor < 81)
             return false;
-        const auto signed_energy = [&](bool fault) {
-            const auto wh = get(cursor, 8), micro = get(cursor, 4), negative = get(cursor, 1);
-            const auto faulted = fault ? get(cursor, 1) : 0;
-            return micro < 1000000 && negative <= 1 && faulted <= 1 && (!negative || wh || micro);
-        };
-        if (!signed_energy(true) || !signed_energy(false) || get(cursor, 2) > 32000)
+        if (!signed_energy() || get(cursor, 1) > 1 || !signed_energy())
             return false;
-        for (unsigned m = 0; m < 6; ++m)
-            if (get(cursor, 2) > (m < 2 ? 6000U : m < 4 ? 500U : 25000U))
+        for (unsigned v = 0; v < 3; ++v)
+            if (!signed_energy() || (v == 1 && (wh || micro > 10009)))
                 return false;
-        for (unsigned f = 0; f < 3; ++f)
-            if (get(cursor, 2) > 6000)
-                return false;
-        for (unsigned v = 0; v < 3; ++v) {
-            const auto wh = get(cursor, 8), micro = get(cursor, 4), negative = get(cursor, 1);
-            if (micro >= 1000000 || negative > 1 || (negative && !wh && !micro) ||
-                (v == 1 && (wh || micro > 10009)))
-                return false;
-        }
-        if (get(cursor, 1) > 7 || get(cursor, 2) > 6000 || get(cursor, 2) > 23)
+        if (get(cursor, 1) > 7 || !signed_energy())
             return false;
-        const auto wh = get(cursor, 8), micro = get(cursor, 4), negative = get(cursor, 1),
-                   present = get(cursor, 1);
-        if (micro >= 1000000 || negative > 1 || present > 1 || (negative && !wh && !micro) ||
-            (!present && (wh || micro || negative)))
+        const auto present = get(cursor, 1);
+        if (present > 1 || (!present && (wh || micro)))
             return false;
     }
-    return cursor == tail;
+    return cursor == end;
 }
 } // namespace newmota::energy::storage

@@ -35,6 +35,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 
 namespace newmota {
 
@@ -131,6 +132,18 @@ template <std::size_t kPayloadSize> struct RecordBuffer final {
     [[nodiscard]] std::uint8_t* payload() { return record.data() + kRecordHeaderSize; }
 };
 
+/** @brief A record in memory of its own. */
+struct LoadedRecord final {
+    RecordState state{RecordState::unavailable};
+    std::unique_ptr<std::uint8_t[]> record;
+    std::size_t size{}; ///< Of the payload.
+
+    /** @brief The payload, or nullptr when none was loaded. */
+    [[nodiscard]] const std::uint8_t* payload() const {
+        return state >= RecordState::recovered ? record.get() + kRecordHeaderSize : nullptr;
+    }
+};
+
 /** @brief The stored record of one owner. */
 class RecordFile final {
   public:
@@ -144,6 +157,10 @@ class RecordFile final {
      */
     RecordState load(std::uint8_t* record, std::size_t capacity, void* context = nullptr,
         std::size_t* size = nullptr);
+
+    /** @brief Loads a payload of any size; unavailable, with closed saves, without memory for it.
+     */
+    [[nodiscard]] LoadedRecord load(void* context = nullptr);
 
     /** @brief Loads a payload of fixed size; false when none was loaded. */
     template <std::size_t kSize> [[nodiscard]] bool load(RecordBuffer<kSize>& buffer) {

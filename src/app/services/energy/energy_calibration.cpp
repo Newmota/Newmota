@@ -67,17 +67,16 @@ bool Service::calibrate(
         }
         instance.channels[c].calibration = value;
     }
-    bool changed = updated != old;
+    bool totals_changed = false;
     for (std::size_t c = 0; c < instance.configuration.channels; ++c) {
         auto& account = instance.channels[c].account;
         previous_baselines[c] = account.baseline_fields;
         account.baseline_fields &= ~instance.device->calibration_counter_fields(
             previous[c], instance.channels[c].calibration);
-        changed |= instance.channels[c].calibration != previous[c] ||
-                   account.baseline_fields != previous_baselines[c];
+        totals_changed |= account.baseline_fields != previous_baselines[c];
     }
     instance.configuration.calibration = updated;
-    if (save_if_changed(changed))
+    if (save_configuration(totals_changed))
         return true;
     instance.configuration.calibration = old;
     (void)instance.device->calibrate(old);
@@ -119,8 +118,7 @@ bool Service::calibrate_channel(std::size_t channel, const Calibration& calibrat
     instance.channels[channel - 1].calibration = resolved;
     instance.channels[channel - 1].account.baseline_fields &=
         ~instance.device->calibration_counter_fields(old, resolved);
-    if (save_if_changed(resolved != old ||
-                        instance.channels[channel - 1].account.baseline_fields != old_baselines))
+    if (save_configuration(instance.channels[channel - 1].account.baseline_fields != old_baselines))
         return true;
     instance.channels[channel - 1].calibration = old;
     instance.channels[channel - 1].account.baseline_fields = old_baselines;
@@ -243,15 +241,15 @@ bool Service::apply_channel_calibrations(const Calibration* values, std::size_t 
                 (void)instance.device->calibrate_channel(rollback, old[rollback]);
             return false;
         }
-    bool changed = false;
+    bool totals_changed = false;
     for (std::size_t c = 0; c < count; ++c) {
         instance.channels[c].calibration = values[c];
         auto& baseline = instance.channels[c].account.baseline_fields;
         old_baselines[c] = baseline;
         baseline &= ~instance.device->calibration_counter_fields(old[c], values[c]);
-        changed |= values[c] != old[c] || baseline != old_baselines[c];
+        totals_changed |= baseline != old_baselines[c];
     }
-    if (save_if_changed(changed))
+    if (save_configuration(totals_changed))
         return true;
     for (std::size_t c = 0; c < count; ++c) {
         instance.channels[c].calibration = old[c];

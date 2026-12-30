@@ -1,0 +1,279 @@
+/*
+  energy_records.cpp - host tests for the two records of the energy service
+
+  Copyright (C) 2026 Christian Baars and Newmota contributors
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+*/
+
+/** @file energy_records.cpp
+ * @brief Loads and saves the configuration and the totals of a meter.
+ *
+ * A field that is written and read in another order would only show as wrong totals after a
+ * restart. Every field has a value of its own here; an unchanged record is not written again, so a
+ * second file means that a field got lost.
+ */
+#include "core/storage/filesystem.h"
+#include "core/command/command.h"
+#include "core/hardware/runtime_pin_claims.h"
+#include "core/storage/record_file.h"
+#include "newmota/log.h"
+#include "newmota/platform/platform.h"
+#include "ram_flash.h"
+#include "services/energy/energy_service.h"
+#include "services/energy/energy_storage.h"
+
+#include <cstdio>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace {
+namespace filesystem = newmota::filesystem;
+namespace energy = newmota::energy;
+
+int failures = 0;
+
+void check(const bool condition, const char* const what) {
+    if (!condition) {
+        std::fprintf(stderr, "energy records: %s\n", what);
+        ++failures;
+    }
+}
+
+/** @brief Payload fields with rising values, so that each differs from its neighbours. */
+class Fields final {
+  public:
+    explicit Fields(std::vector<std::uint8_t>& bytes) : bytes_(bytes) {}
+
+    void put(const std::uint64_t value, const unsigned width) {
+        for (unsigned i = 0U; i < width; ++i)
+            bytes_.push_back(static_cast<std::uint8_t>(value >> (8U * i)));
+    }
+
+    void next(const unsigned width) { put(++value_, width); }
+
+    void energy() {
+        next(8U);
+        next(4U);
+    }
+
+    void signed_energy(const bool negative) {
+        energy();
+        put(negative ? 1U : 0U, 1U);
+    }
+
+  private:
+    std::vector<std::uint8_t>& bytes_;
+    std::uint32_t value_{};
+};
+
+constexpr unsigned kChannels = 2U;
+
+std::vector<std::uint8_t> configuration() {
+    std::vector<std::uint8_t> bytes(newmota::kRecordHeaderSize);
+    Fields fields{bytes};
+    fields.put(42U, 2U);
+    fields.put(1U, 1U);
+    fields.put(8U, 1U);
+    fields.put(kChannels, 1U);
+    fields.put(7U, 1U);
+    fields.put(129U, 2U);
+    for (unsigned i = 0U; i < 4U; ++i)
+        fields.next(4U);
+    for (unsigned i = 0U; i < 8U; ++i) {
+        fields.put(i < 2U ? i + 1U : 0U, 1U);
+        fields.put(i < 2U ? i + 6U : 65535U, 2U);
+    }
+    fields.put(3U, 2U);
+    for (const char character : {'{', '1', '}'})
+        fields.put(static_cast<std::uint8_t>(character), 1U);
+    for (unsigned i = 0U; i < 4U; ++i)
+        fields.next(2U);
+    fields.put(2U, 1U);
+    fields.put(1U, 1U);
+    for (unsigned channel = 0U; channel < kChannels; ++channel) {
+        for (unsigned i = 0U; i < 4U; ++i)
+            fields.next(4U);
+        for (unsigned i = 0U; i < 11U; ++i)
+            fields.next(2U);
+        fields.put(3U + channel, 2U);
+    }
+    return bytes;
+}
+
+std::vector<std::uint8_t> totals() {
+    std::vector<std::uint8_t> bytes(newmota::kRecordHeaderSize);
+    Fields fields{bytes};
+    fields.put(kChannels, 1U);
+    fields.next(4U);
+    fields.put(5U, 1U); // tariff usage, incomplete
+    for (unsigned i = 0U; i < 4U; ++i)
+        fields.signed_energy(i % 2U == 0U);
+    fields.energy();
+    fields.next(4U);
+    fields.put(20000U, 4U);
+    fields.put(1U, 1U);
+    for (unsigned channel = 0U; channel < kChannels; ++channel) {
+        fields.energy();
+        fields.energy();
+        fields.next(2U);
+        fields.next(2U);
+        fields.next(4U);
+        fields.energy();
+        fields.energy();
+        fields.next(4U);
+        fields.next(4U);
+        fields.put(1U + channel, 1U);
+        fields.next(4U);
+        fields.next(4U);
+        fields.next(4U);
+        fields.next(4U);
+        fields.put(1U, 1U); // calendar
+        for (const std::uint32_t day : {20000U, 19999U}) {
+            fields.put(1U, 1U);
+            fields.put(day, 4U);
+            fields.put(day * 86400U + 5U, 4U);
+            fields.energy();
+            fields.energy();
+            fields.signed_energy(day == 20000U);
+            fields.put(1U, 1U);
+            fields.next(4U);
+        }
+        fields.energy();
+        fields.energy();
+        fields.put(1U, 1U); // tariff
+        for (unsigned i = 0U; i < 6U; ++i)
+            fields.energy();
+        fields.signed_energy(true);
+        fields.put(0U, 1U);
+        fields.signed_energy(false);
+        fields.signed_energy(true);
+        fields.put(0U, 8U); // the carry is less than one step
+        fields.next(4U);
+        fields.put(1U, 1U);
+        fields.signed_energy(false);
+        fields.put(5U, 1U);
+        fields.signed_energy(true);
+        fields.put(1U, 1U);
+    }
+    return bytes;
+}
+
+void store(const newmota::RecordSpec& spec, std::vector<std::uint8_t> record) {
+    newmota::RecordFile file{spec};
+    (void)file.load();
+    const auto size = record.size() - newmota::kRecordHeaderSize;
+    check(spec.valid(record.data() + newmota::kRecordHeaderSize, size, nullptr), "a valid fixture");
+    check(file.save(record.data(), size), "store the fixture");
+}
+
+bool exists(const char* const path) {
+    filesystem::EntryType type{};
+    std::uint32_t size{};
+    return filesystem::stat(path, type, size) == filesystem::ReadResult::succeeded;
+}
+
+void fresh(const bool with_configuration) {
+    filesystem::unmount();
+    check(format_flash() && filesystem::mount() == filesystem::MountResult::mounted, "format");
+    if (with_configuration)
+        store(energy::storage::kConfigurationSpec, configuration());
+    store(energy::storage::kTotalsSpec, totals());
+}
+
+} // namespace
+
+namespace newmota {
+void AddLog(const LogLevel, const char*, ...) {}
+
+bool CommandOutput::write(std::string_view) {
+    return false;
+}
+
+bool CommandOutput::format(const char*, ...) {
+    return false;
+}
+} // namespace newmota
+
+namespace newmota::platform {
+std::uint32_t monotonic_milliseconds() {
+    return 0U;
+}
+} // namespace newmota::platform
+
+namespace newmota::runtime_pins {
+EnergyClaimScope::EnergyClaimScope() = default;
+
+EnergyClaimScope::~EnergyClaimScope() {
+    (void)previous_;
+}
+} // namespace newmota::runtime_pins
+
+namespace newmota::energy {
+bool Service::write_energy_object(CommandOutput&, bool) const {
+    return false;
+}
+
+class TestMeter final : public Device {
+  public:
+    void poll(std::uint32_t, Sample*, std::size_t) override {}
+};
+
+std::unique_ptr<Device> create_test_meter(const Configuration&) {
+    return std::make_unique<TestMeter>();
+}
+
+struct ServiceTest final {
+    static void round_trip() {
+        fresh(true);
+        Service service;
+        service.initialize(1U);
+        check(!service.storage_fault_ && !service.dirty_, "both records load");
+        service.dirty_ = true;
+        check(service.save() && service.save_configuration(), "save");
+        check(!exists("/.newmota/energy.b") && !exists("/.newmota/energy-total.b"),
+            "every field comes back as it was");
+
+        service.provider_.channels[1].max_power[0] = 4000U;
+        check(service.save_configuration() && exists("/.newmota/energy.b") &&
+                  !exists("/.newmota/energy-total.b"),
+            "a setting does not write the totals");
+        service.provider_.channels[1].account.imported = {77U, 5U};
+        service.dirty_ = true;
+        check(service.save() && exists("/.newmota/energy-total.b"), "totals");
+        Service again;
+        again.initialize(1U);
+        check(again.provider_.channels[1].max_power[0] == 4000U &&
+                  again.provider_.channels[1].account.imported == EnergyValue{77U, 5U},
+            "the newer files load");
+    }
+
+    static void lost_configuration() {
+        fresh(false);
+        Service service;
+        service.initialize(1U);
+        check(!service.storage_fault_ && !service.provider_.channels, "no meter");
+        Configuration meter{};
+        meter.identity.driver = 42U;
+        meter.channels = 3U;
+        check(service.configure(meter, true), "configure");
+        const auto& channels = service.provider_.channels;
+        check(channels[1].account.imported.wh != 0U && channels[1].calendar && channels[1].tariff &&
+                  channels[1].account.baseline_fields == 0U && !channels[2].calendar,
+            "the totals survive a lost configuration, without the old baselines");
+    }
+};
+} // namespace newmota::energy
+
+int main() {
+    newmota::energy::ServiceTest::round_trip();
+    newmota::energy::ServiceTest::lost_configuration();
+    if (failures != 0)
+        return 1;
+    std::puts("energy records: ok");
+    return 0;
+}

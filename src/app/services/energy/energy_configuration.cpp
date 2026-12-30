@@ -297,9 +297,10 @@ void Service::select_hardware(const Hardware& hardware, const Settings& settings
             const auto* sel = hardware.find_function(PinRole::energy_sel, 1);
             selected.options.flags = sel && (sel->modifiers & 1) ? 1 : 0;
         }
-        if (retained.configuration.options.flags != selected.options.flags)
-            dirty_ = true;
+        const bool changed = retained.configuration.options.flags != selected.options.flags;
         retained.configuration.options = selected.options;
+        if (changed && !save_configuration())
+            AddLog(LogLevel::error, "NRG: options save failed");
     }
     if (rtu) {
 #if USE_MODBUS_RTU

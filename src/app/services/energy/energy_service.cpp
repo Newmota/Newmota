@@ -22,7 +22,7 @@
 #include "newmota/platform/platform.h"
 #include "core/command/command.h"
 #include "core/storage/filesystem.h"
-#include "core/storage/record_slots.h"
+#include "core/storage/record_file.h"
 #include "newmota/log.h"
 #include "newmota_features.h"
 #include "core/hardware/runtime_pin_claims.h"
@@ -49,52 +49,26 @@ constexpr std::array<Driver, NEWMOTA_ENERGY_DRIVER_COUNT> drivers{
     NEWMOTA_ENERGY_DRIVERS(ENERGY_ENTRY)};
 #undef ENERGY_ENTRY
 Service owner;
-constexpr std::size_t kMaximumChannels = Service::kMaximumChannels;
 using namespace storage;
-constexpr std::size_t kFileCapacity = kHeaderSize + 4 + 50 + 14 + 69 + 5 +
-                                      Configuration::kMaximumModbusProfile + 402 * kMaximumChannels;
-constexpr RecordSlots kSlots{"/.newmota/energy.a", "/.newmota/energy.b"};
+RecordFile configuration_file{kConfigurationSpec};
+RecordFile totals_file{kTotalsSpec};
 #if USE_MODBUS_ENERGY
 constexpr char kModbusMapPath[] = "/modbus.json";
 #endif
 
-/** @brief Validates energy records and notes the ones written in another record format. */
-class EnergyRecordReader final : public RecordSlotReader {
-  public:
-    bool check(const std::uint8_t slot, const std::uint8_t* const bytes, const std::size_t size,
-        std::uint32_t& generation) override {
-        last_checked = slot;
-        foreign[slot] = has_magic(bytes, size) && bytes[4] != kFormat;
-        if (!validate(bytes, size))
-            return false;
-        const auto* cursor = bytes + kGenerationOffset;
-        generation = static_cast<std::uint32_t>(get(cursor, 4));
-        return true;
-    }
+/** @brief Loads one record and logs damage; false when the saves must stay closed. */
+bool load_record(RecordFile& file, const char* const name, LoadedRecord& loaded) {
+    loaded = file.load();
+    if (loaded.state != RecordState::loaded && loaded.state != RecordState::absent)
+        AddLog(LogLevel::error, "NRG: %s record damaged or unreadable; %s", name,
+            loaded.payload() ? "the older one is used" : "starting empty");
+    return file.writable();
+}
 
-    void keep(const std::uint8_t, const std::uint8_t* const, const std::size_t size) override {
-        newest_size = size;
-    }
-
-    std::array<bool, 2> foreign{};
-    /** @brief The slot whose bytes the load buffer holds, or kNoRecordSlot. */
-    std::uint8_t last_checked{kNoRecordSlot};
-    std::size_t newest_size{};
-};
-
-/** @brief The larger stored slot length, bounded by the record capacity; sparse configurations
- * do not reserve the maximum state. */
-std::size_t stored_capacity() {
-    std::size_t capacity{};
-    for (std::uint8_t slot = 0; slot < 2; ++slot) {
-        filesystem::EntryType type{};
-        std::uint32_t length{};
-        if (filesystem::stat(kSlots.path(slot), type, length) ==
-                filesystem::ReadResult::succeeded &&
-            type == filesystem::EntryType::file)
-            capacity = std::max(capacity, std::min<std::size_t>(length, kFileCapacity));
-    }
-    return capacity;
+/** @brief Memory for a record with its header and a payload of @p size bytes. */
+std::unique_ptr<std::uint8_t[]> allocate_record(const std::size_t size) {
+    return std::unique_ptr<std::uint8_t[]>(
+        new (std::nothrow) std::uint8_t[kRecordHeaderSize + size]);
 }
 
 } // namespace
@@ -115,49 +89,66 @@ void Service::initialize(std::uint32_t now) {
     primary_invalid_initialized_ = false;
 #endif
     now_ = now;
-    const auto fault = [this] {
-        storage_fault_ = true;
-        AddLog(LogLevel::error, "NRG: invalid or unreadable energy storage; writes blocked");
-    };
-    const auto capacity = stored_capacity();
-    std::unique_ptr<std::uint8_t[]> bytes;
-    if (capacity) {
-        bytes.reset(new (std::nothrow) std::uint8_t[capacity]);
-        if (!bytes)
-            return fault();
-    }
-    EnergyRecordReader reader;
-    const auto stored = kSlots.load(bytes.get(), capacity, reader);
-    record_slot_ = stored.slot;
-    record_generation_ = stored.generation;
-    if (!stored.loaded()) {
-        // Another record format is not energy data for this firmware; start empty.
-        bool foreign = false, unusable = false;
-        for (std::uint8_t slot = 0; slot < 2; ++slot) {
-            if (stored.states[slot] == RecordSlotState::invalid && reader.foreign[slot])
-                foreign = true;
-            else if (stored.states[slot] != RecordSlotState::absent)
-                unusable = true;
-        }
-        if (unusable)
-            return fault();
-        if (foreign)
-            AddLog(LogLevel::info, "NRG: unsupported energy record format; starting empty");
-        return;
-    }
-    auto size = reader.newest_size;
-    // The other slot was read after the selected one; read the selected record again.
-    if (reader.last_checked != stored.slot &&
-        (filesystem::read_file(kSlots.path(stored.slot), bytes.get(), capacity, size) !=
-                filesystem::ReadResult::succeeded ||
-            !validate(bytes.get(), size)))
-        return fault();
-    const auto* cursor = bytes.get() + kHeaderSize;
-    const auto* end = bytes.get() + size - 4;
+    // Without all that is stored the meter must not write over it.
+    storage_fault_ = !load_configuration() || (provider_.channels && !load_totals(provider_));
+}
+
+bool Service::load_configuration() {
+    LoadedRecord loaded;
+    if (!load_record(configuration_file, "configuration", loaded))
+        return false;
+    if (!loaded.payload())
+        return true;
     auto& instance = provider_;
     auto& config = instance.configuration;
+    const auto* cursor = loaded.payload();
+    const auto* end = cursor + loaded.size;
     (void)read_configuration(cursor, end, config);
     (void)read_schedule(cursor, end, instance.tariff_schedule);
+    if (!config.modbus_profile.empty()) {
+        auto profile =
+            std::unique_ptr<char[]>(new (std::nothrow) char[config.modbus_profile.size()]);
+        if (!profile)
+            return false;
+        std::memcpy(profile.get(), config.modbus_profile.data(), config.modbus_profile.size());
+        modbus_profile_ = std::move(profile);
+        config.modbus_profile =
+            std::string_view(modbus_profile_.get(), config.modbus_profile.size());
+    }
+    if (!config.identity.driver)
+        return true;
+    instance.channels.reset(new (std::nothrow) Channel[config.channels]);
+    instance.samples.reset(new (std::nothrow) Sample[config.channels]);
+    if (!instance.channels || !instance.samples)
+        return false;
+    for (std::size_t c = 0; c < config.channels; ++c) {
+        auto& channel = instance.channels[c];
+        channel.calibration = {std::uint32_t(get(cursor, 4)), std::uint32_t(get(cursor, 4)),
+            std::uint32_t(get(cursor, 4)), std::uint32_t(get(cursor, 4))};
+        channel.power_delta = get(cursor, 2);
+        for (auto& margin : channel.margins)
+            margin = get(cursor, 2);
+        for (auto& setting : channel.max_power)
+            setting = get(cursor, 2);
+        for (auto& setting : channel.max_energy)
+            setting = get(cursor, 2);
+    }
+    // Opening is deferred until the normal GPIO resolver selects this identity.
+    instance.sampled_at = now_;
+    instance.generation = ++generation_;
+    return true;
+}
+
+bool Service::load_totals(Provider& instance) {
+    LoadedRecord loaded;
+    if (!load_record(totals_file, "totals", loaded))
+        return false;
+    if (!loaded.payload())
+        return true;
+    const auto* cursor = loaded.payload();
+    const auto* const end = cursor + loaded.size;
+    const auto channels =
+        std::min(instance.configuration.channels, static_cast<std::uint8_t>(get(cursor, 1)));
     instance.total_time = get(cursor, 4);
     TariffUsage values{};
     std::uint8_t flags{};
@@ -165,10 +156,8 @@ void Service::initialize(std::uint32_t now) {
     instance.tariff_usage_fault = flags & 2;
     if (flags & 1) {
         instance.tariff_usage.reset(new (std::nothrow) TariffUsage(values));
-        if (!instance.tariff_usage) {
-            storage_fault_ = true;
-            return;
-        }
+        if (!instance.tariff_usage)
+            return false;
 #if !USE_ENERGY_TARIFF_COMPAT
         if (!instance.tariff_usage->incomplete) {
             instance.tariff_usage->incomplete = true;
@@ -180,32 +169,12 @@ void Service::initialize(std::uint32_t now) {
     flags = static_cast<std::uint8_t>(get(cursor, 1));
     instance.live_daily_day_known = flags & 1;
     instance.live_daily_collected = flags & 2;
-    if (!config.modbus_profile.empty()) {
-        auto profile =
-            std::unique_ptr<char[]>(new (std::nothrow) char[config.modbus_profile.size()]);
-        if (!profile) {
-            storage_fault_ = true;
-            return;
-        }
-        std::memcpy(profile.get(), config.modbus_profile.data(), config.modbus_profile.size());
-        modbus_profile_ = std::move(profile);
-        config.modbus_profile =
-            std::string_view(modbus_profile_.get(), config.modbus_profile.size());
-    }
-    if (!config.identity.driver)
-        return;
-    instance.channels.reset(new (std::nothrow) Channel[config.channels]);
-    instance.samples.reset(new (std::nothrow) Sample[config.channels]);
-    if (!instance.channels || !instance.samples) {
-        storage_fault_ = true;
-        return;
-    }
     const auto energy = [&] { return EnergyValue{get(cursor, 8), std::uint32_t(get(cursor, 4))}; };
     const auto signed_energy = [&](SignedEnergy& value) {
         value.magnitude = energy();
         value.negative = get(cursor, 1);
     };
-    for (std::size_t c = 0; c < config.channels; ++c) {
+    for (std::size_t c = 0; c < channels; ++c) {
         auto& channel = instance.channels[c];
         auto& account = channel.account;
         account.imported = energy();
@@ -222,36 +191,25 @@ void Service::initialize(std::uint32_t now) {
         account.import_increment_denominator = get(cursor, 4);
         account.export_increment_remainder = get(cursor, 4);
         account.export_increment_denominator = get(cursor, 4);
-        channel.calibration = {std::uint32_t(get(cursor, 4)), std::uint32_t(get(cursor, 4)),
-            std::uint32_t(get(cursor, 4)), std::uint32_t(get(cursor, 4))};
         CalendarData calendar{};
         (void)read_calendar(cursor, end, calendar, flags);
         channel.calendar_fault = flags & 2;
         if (flags & 1) {
             channel.calendar.reset(new (std::nothrow) CalendarData(calendar));
-            if (!channel.calendar) {
-                storage_fault_ = true;
-                return;
-            }
+            if (!channel.calendar)
+                return false;
         }
         TariffData tariff{};
         (void)read_tariff(cursor, end, tariff, flags);
         channel.tariff_fault = flags & 2;
         if (flags & 1) {
             channel.tariff.reset(new (std::nothrow) TariffData(tariff));
-            if (!channel.tariff) {
-                storage_fault_ = true;
-                return;
-            }
+            if (!channel.tariff)
+                return false;
         }
         signed_energy(account.total_adjustment);
         account.total_fault = get(cursor, 1);
         signed_energy(account.export_adjustment);
-        channel.power_delta = get(cursor, 2);
-        for (auto& margin : channel.margins)
-            margin = get(cursor, 2);
-        for (auto& setting : channel.max_power)
-            setting = get(cursor, 2);
         auto& live = channel.live_daily;
         for (auto* value : {&live.value, &live.carry, &live.offset})
             signed_energy(*value);
@@ -269,14 +227,10 @@ void Service::initialize(std::uint32_t now) {
             dirty_ = true;
         }
 #endif
-        for (auto& setting : channel.max_energy)
-            setting = get(cursor, 2);
         signed_energy(channel.yesterday);
         channel.yesterday_present = get(cursor, 1);
     }
-    // Opening is deferred until the normal GPIO resolver selects this identity.
-    instance.sampled_at = now;
-    instance.generation = ++generation_;
+    return true;
 }
 
 bool Service::prepare_restart() {
@@ -286,57 +240,84 @@ bool Service::prepare_restart() {
     return save() && ready;
 }
 
+bool Service::save_configuration(const bool totals_changed) {
+    if (totals_changed) {
+        dirty_ = true;
+        if (!save())
+            return false;
+        dirty_ = true; // Until the configuration that belongs to them is stored.
+    }
+    if (storage_fault_)
+        return false;
+    const auto& instance = provider_;
+    const auto& config = instance.configuration;
+    const auto record = allocate_record(
+        50 + config.modbus_profile.size() + 10 + config.channels * kChannelConfigurationSize);
+    if (!record)
+        return false;
+    auto* cursor = record.get() + kRecordHeaderSize;
+    put(cursor, config.identity.driver, 2);
+    put(cursor, config.identity.bus, 1);
+    put(cursor, config.identity.address, 1);
+    put(cursor, config.channels, 1);
+    put(cursor, config.options.flags, 1);
+    put(cursor, config.options.invalid_power_frames, 2);
+    const auto put_calibration = [&cursor](const Calibration& value) {
+        put(cursor, value.power, 4);
+        put(cursor, value.voltage, 4);
+        put(cursor, value.current, 4);
+        put(cursor, value.frequency, 4);
+    };
+    put_calibration(config.calibration);
+    for (const auto& binding : config.identity.pins) {
+        put(cursor, unsigned(binding.function), 1);
+        put(cursor, binding.pin.value(), 2);
+    }
+    put(cursor, config.modbus_profile.size(), 2);
+    if (!config.modbus_profile.empty())
+        std::memcpy(cursor, config.modbus_profile.data(), config.modbus_profile.size());
+    cursor += config.modbus_profile.size();
+    for (const auto& boundary : instance.tariff_schedule.minutes)
+        for (const auto minute : boundary)
+            put(cursor, minute, 2);
+    put(cursor, instance.tariff_schedule.forced, 1);
+    put(cursor, instance.tariff_schedule.weekend, 1);
+    for (std::size_t c = 0; c < config.channels; ++c) {
+        const auto& channel = instance.channels[c];
+        put_calibration(channel.calibration);
+        put(cursor, channel.power_delta, 2);
+        for (const auto margin : channel.margins)
+            put(cursor, margin, 2);
+        for (const auto setting : channel.max_power)
+            put(cursor, setting, 2);
+        for (const auto setting : channel.max_energy)
+            put(cursor, setting, 2);
+    }
+    if (!configuration_file.save(
+            record.get(), std::size_t(cursor - record.get()) - kRecordHeaderSize))
+        return false;
+    if (totals_changed)
+        dirty_ = false;
+    return true;
+}
+
 bool Service::save() {
     if (storage_fault_)
         return false;
     if (!dirty_)
         return true;
-    std::size_t capacity = kHeaderSize + 4;
-    {
-        const auto& instance = provider_;
-        capacity +=
-            70 + instance.configuration.modbus_profile.size() + (instance.tariff_usage ? 68 : 0);
-        for (std::size_t c = 0; c < instance.configuration.channels; ++c)
-            capacity += 204 + (instance.channels[c].calendar ? 126 : 0) +
-                        (instance.channels[c].tariff ? 72 : 0);
-    }
-    if (capacity > kFileCapacity)
+    std::size_t capacity = 11 + (provider_.tariff_usage ? 68 : 0);
+    for (std::size_t c = 0; c < provider_.configuration.channels; ++c)
+        capacity += 164 + (provider_.channels[c].calendar ? 126 : 0) +
+                    (provider_.channels[c].tariff ? 72 : 0);
+    const auto record = allocate_record(capacity);
+    if (!record)
         return false;
-    auto bytes = std::unique_ptr<std::uint8_t[]>(new (std::nothrow) std::uint8_t[capacity]);
-    if (!bytes)
-        return false;
-    const auto generation = next_generation(record_generation_);
-    auto* cursor = bytes.get();
-    std::memcpy(cursor, "NMEG", 4);
-    cursor += 4;
-    put(cursor, kFormat, 1);
-    put(cursor, generation, 4);
+    auto* cursor = record.get() + kRecordHeaderSize;
     {
         const auto& instance = provider_;
         const auto& config = instance.configuration;
-        put(cursor, config.identity.driver, 2);
-        put(cursor, config.identity.bus, 1);
-        put(cursor, config.identity.address, 1);
         put(cursor, config.channels, 1);
-        put(cursor, config.options.flags, 1);
-        put(cursor, config.options.invalid_power_frames, 2);
-        put(cursor, config.calibration.power, 4);
-        put(cursor, config.calibration.voltage, 4);
-        put(cursor, config.calibration.current, 4);
-        put(cursor, config.calibration.frequency, 4);
-        for (const auto& binding : config.identity.pins) {
-            put(cursor, unsigned(binding.function), 1);
-            put(cursor, binding.pin.value(), 2);
-        }
-        put(cursor, config.modbus_profile.size(), 2);
-        if (!config.modbus_profile.empty())
-            std::memcpy(cursor, config.modbus_profile.data(), config.modbus_profile.size());
-        cursor += config.modbus_profile.size();
-        for (const auto& boundary : instance.tariff_schedule.minutes)
-            for (const auto minute : boundary)
-                put(cursor, minute, 2);
-        put(cursor, instance.tariff_schedule.forced, 1);
-        put(cursor, instance.tariff_schedule.weekend, 1);
         put(cursor, instance.total_time, 4);
         put(cursor,
             (instance.tariff_usage ? 1 : 0) | (instance.tariff_usage_fault ? 2 : 0) |
@@ -381,11 +362,6 @@ bool Service::save() {
             put(cursor, account.import_increment_denominator, 4);
             put(cursor, account.export_increment_remainder, 4);
             put(cursor, account.export_increment_denominator, 4);
-            const auto& calibration = instance.channels[c].calibration;
-            put(cursor, calibration.power, 4);
-            put(cursor, calibration.voltage, 4);
-            put(cursor, calibration.current, 4);
-            put(cursor, calibration.frequency, 4);
             put_calendar(
                 cursor, instance.channels[c].calendar.get(), instance.channels[c].calendar_fault);
             const auto& channel = instance.channels[c];
@@ -404,11 +380,6 @@ bool Service::save() {
             put(cursor, account.export_adjustment.magnitude.wh, 8);
             put(cursor, account.export_adjustment.magnitude.micro_wh, 4);
             put(cursor, account.export_adjustment.negative, 1);
-            put(cursor, instance.channels[c].power_delta, 2);
-            for (const auto margin : instance.channels[c].margins)
-                put(cursor, margin, 2);
-            for (const auto setting : instance.channels[c].max_power)
-                put(cursor, setting, 2);
             const auto& live = instance.channels[c].live_daily;
             for (const auto* value : {&live.value, &live.carry, &live.offset}) {
                 put(cursor, value->magnitude.wh, 8);
@@ -419,8 +390,6 @@ bool Service::save() {
                 live.present | (live.fault ? 2 : 0) |
                     ((live.incomplete || (!USE_ENERGY_LIVE_DAILY && live.present)) ? 4 : 0),
                 1);
-            for (const auto setting : instance.channels[c].max_energy)
-                put(cursor, setting, 2);
             const auto& yesterday = instance.channels[c].yesterday;
             put(cursor, yesterday.magnitude.wh, 8);
             put(cursor, yesterday.magnitude.micro_wh, 4);
@@ -428,16 +397,8 @@ bool Service::save() {
             put(cursor, instance.channels[c].yesterday_present, 1);
         }
     }
-    const auto payload = std::size_t(cursor - bytes.get());
-    put(cursor, crc(bytes.get(), payload), 4);
-    const auto size = std::size_t(cursor - bytes.get());
-    using M = filesystem::MutationResult;
-    // The loaded slot stays intact; the write replaces the older, unusable or absent one.
-    if (filesystem::ensure_directory("/.newmota") != M::succeeded ||
-        kSlots.write(record_slot_, bytes.get(), size) != M::succeeded)
+    if (!totals_file.save(record.get(), std::size_t(cursor - record.get()) - kRecordHeaderSize))
         return false;
-    record_slot_ = RecordSlots::target(record_slot_);
-    record_generation_ = generation;
 #if USE_ENERGY_LIVE_DAILY
     if (!calendar_valid_) {
         auto& instance = provider_;
@@ -520,8 +481,13 @@ bool Service::configure(const Configuration& config, bool apply_driver_defaults)
                 return false;
             replacement.configuration.calibration = resolved.calibration;
         }
-        for (std::size_t c = 0; c < resolved.channels; ++c)
+        // Totals can be stored without a meter, as when its configuration was damaged.
+        if (!current.channels && !load_totals(replacement))
+            return false;
+        for (std::size_t c = 0; c < resolved.channels; ++c) {
             replacement.channels[c].calibration = resolved.calibration;
+            replacement.channels[c].account.baseline_fields = 0;
+        }
     }
     if (generation_ == INT32_MAX)
         return false;
@@ -584,8 +550,7 @@ bool Service::configure(const Configuration& config, bool apply_driver_defaults)
             }
     auto previous = std::move(current);
     current = std::move(replacement);
-    dirty_ = true;
-    if (save()) {
+    if (save_configuration(true)) {
 #if USE_CSE7766
         primary_invalid_initialized_ = false;
 #endif
@@ -955,12 +920,10 @@ void Service::poll(std::uint32_t now) {
             expected.address = changed.address;
             bool committed = false;
             if (changed.valid() && changed == expected) {
-                const bool was_dirty = dirty_;
                 instance.configuration.identity = changed;
-                committed = save_if_changed(changed.address != old.address);
+                committed = save_configuration();
                 if (!committed) {
                     instance.configuration.identity = old;
-                    dirty_ = was_dirty;
                     AddLog(
                         LogLevel::error, "NRG: address storage failed; requesting device rollback");
                 }
@@ -1019,14 +982,15 @@ bool Service::set_options(const Options& options) {
         return true;
     std::array<std::uint8_t, 32> baselines{};
     const auto reset = instance.device->options_counter_fields(previous, options);
+    bool totals_changed = false;
     for (std::size_t c = 0; c < instance.configuration.channels; ++c) {
         auto& fields = instance.channels[c].account.baseline_fields;
         baselines[c] = fields;
         fields &= ~reset;
+        totals_changed |= fields != baselines[c];
     }
     instance.configuration.options = options;
-    dirty_ = true;
-    if (save())
+    if (save_configuration(totals_changed))
         return true;
     instance.configuration.options = previous;
     (void)instance.device->set_options(previous);
@@ -1105,8 +1069,8 @@ bool Service::set_modbus_profile(std::string_view profile) {
             return false;
     }
     /** @brief Map replacement keeps physical accounts but invalidates counter interpretation.
-     * Stage baseline validity in the same save as the new map so reboot cannot apply a
-     * previous register/unit baseline. Numeric baselines are inert while their bits are clear.
+     * Save baseline validity before the new map so reboot cannot apply a previous
+     * register/unit baseline. Numeric baselines are inert while their bits are clear.
      * No poll/callback runs during save; failure restores the old map, device and validity.
      */
     std::array<std::uint8_t, kMaximumChannels> baselines{};
@@ -1115,15 +1079,12 @@ bool Service::set_modbus_profile(std::string_view profile) {
             baselines[c] = instance.channels[c].account.baseline_fields;
             instance.channels[c].account.baseline_fields = 0;
         }
-    const auto was_dirty = dirty_;
     instance.configuration = updated;
-    dirty_ = true;
-    if (!save()) {
+    if (!save_configuration(replacement != nullptr)) {
         instance.configuration = previous;
         if (replacement)
             for (std::size_t c = 0; c < previous.channels; ++c)
                 instance.channels[c].account.baseline_fields = baselines[c];
-        dirty_ = was_dirty;
         return false;
     }
     modbus_profile_ = std::move(profile_storage);
@@ -1300,16 +1261,14 @@ bool Service::configure_registers(std::string_view payload) {
         if (!profile.empty())
             std::memcpy(retained.get(), profile.data(), profile.size());
         const auto previous = instance.configuration.modbus_profile;
-        const auto was_dirty = dirty_;
         const std::string_view updated(retained.get(), profile.size());
         if (!instance.device->apply_profile(updated))
             return false;
         instance.configuration.modbus_profile = updated;
-        if (!save_if_changed(updated != previous)) {
+        if (!save_configuration()) {
             instance.configuration.modbus_profile = previous;
             if (!instance.device->apply_profile(previous))
                 instance.device.reset();
-            dirty_ = was_dirty;
             return false;
         }
         modbus_profile_ = std::move(retained);

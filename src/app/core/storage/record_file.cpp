@@ -16,13 +16,16 @@
 #include "core/storage/filesystem.h"
 #include "support/crc32.h"
 
+#include <algorithm>
 #include <cstring>
 #include <initializer_list>
+#include <new>
 #include <utility>
 
 namespace newmota {
 namespace {
 constexpr std::size_t kCrcOffset = offsetof(RecordHeader, crc);
+constexpr std::size_t kLargestRecord = kRecordHeaderSize + UINT16_MAX;
 
 #if USE_WEB_BACKUP
 bool locked{};
@@ -183,6 +186,24 @@ RecordState RecordFile::load(std::uint8_t* const record, const std::size_t capac
             return state;
     }
     return RecordState::absent;
+}
+
+LoadedRecord RecordFile::load(void* const context) {
+    LoadedRecord loaded;
+    std::size_t capacity = 0U;
+    for (std::uint8_t index = 0U; index < file_count(spec_); ++index) {
+        filesystem::EntryType type{};
+        std::uint32_t size{};
+        if (filesystem::stat(Path{spec_, index}.get(), type, size) ==
+            filesystem::ReadResult::succeeded)
+            capacity = std::max(capacity, std::min<std::size_t>(size, kLargestRecord));
+    }
+    loaded.record.reset(new (std::nothrow) std::uint8_t[capacity]);
+    if (loaded.record)
+        loaded.state = load(loaded.record.get(), capacity, context, &loaded.size);
+    else
+        writable_ = false;
+    return loaded;
 }
 
 bool RecordFile::save(std::uint8_t* const record, const std::size_t payload_size) {

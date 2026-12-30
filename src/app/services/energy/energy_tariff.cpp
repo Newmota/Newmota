@@ -121,11 +121,9 @@ bool Service::configure_tariff(unsigned index, std::string_view payload) {
     auto& current = provider_.tariff_schedule;
     const auto previous = current;
     current = next;
-    if (save_if_changed(next.minutes != previous.minutes || next.forced != previous.forced ||
-                        next.weekend != previous.weekend))
+    if (save_configuration())
         return true;
     current = previous;
-    dirty_ = true;
     return false;
 }
 

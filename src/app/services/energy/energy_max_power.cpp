@@ -43,18 +43,14 @@ CommandStatus Service::max_power_command(
         if (value == 1)
             value = defaults[field];
         std::array<std::uint16_t, kMaximumChannels> previous{};
-        bool changed = false;
         for (std::size_t c = 0; c < count; ++c) {
             previous[c] = primary.channels[c].max_power[field];
             if (!index || index == c + 1)
                 primary.channels[c].max_power[field] = value;
-            changed |= primary.channels[c].max_power[field] != previous[c];
         }
-        const auto was_dirty = dirty_;
-        if (!save_if_changed(changed)) {
+        if (!save_configuration()) {
             for (std::size_t c = 0; c < count; ++c)
                 primary.channels[c].max_power[field] = previous[c];
-            dirty_ = was_dirty;
             return CommandStatus::failed;
         }
         /** Source setters do not clear pending hold/retry/window counters. */

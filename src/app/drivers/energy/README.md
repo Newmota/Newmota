@@ -130,13 +130,15 @@ Software protection and reported relay intent do not establish physical cutoff.
 
 ## Retained data
 
-Energy data lives in the two slots `/.newmota/energy.a` and `energy.b`, separate from
-ordinary settings; a save writes the slot not holding the loaded record. It holds the
-selected provider's identity, calibration, options, accounts and calendar state. As in
+Energy data lives in two records of `/.newmota`, each with the files `.a` and `.b` that take turns:
+`energy` holds the selected provider's identity, calibration, options, tariff schedule and limits,
+`energy-total` the accounts and the calendar state. A changed setting does not write the totals,
+unless it makes the last reading of a hardware counter useless. As in
 Tasmota, a template that names another meter keeps the stored totals, calendar, tariff and
 limit settings; calibration and options return to the new driver's defaults. The same driver
-on other pins keeps everything. A file in another
-record format is not read, and energy starts empty. A build without the stored driver keeps
+on other pins keeps everything. A damaged file falls back to the older one of the pair; without
+an intact one that record starts empty. The totals wait for a meter when only its configuration
+is lost. A build without the stored driver keeps
 its data. Safeboot does not read or write this file.
 
 There are no periodic flash writes. Changed values are saved at local midnight, after the day has

@@ -14,24 +14,30 @@
  */
 
 #pragma once
+#include "core/storage/record_file.h"
 #include "services/energy/energy_types.h"
 
 namespace newmota::energy::storage {
-/** @brief Record format byte; a file with any other value is not an energy record. */
-inline constexpr std::uint8_t kFormat = 27;
-/** @brief Header: magic (4), format (1), A/B slot generation (4). */
-inline constexpr std::size_t kGenerationOffset = 5, kHeaderSize = 9, kMaximumChannels = 32;
+inline constexpr std::size_t kMaximumChannels = 32;
 
-/** @brief Reports whether bytes carry the energy magic, independently of format and checksum. */
-bool has_magic(const std::uint8_t* bytes, std::size_t size);
-/** @brief Checks the entire CRC-protected record before any field is used. */
-bool validate(const std::uint8_t* bytes, std::size_t size);
+/** @brief Checks the whole payload of a configuration record before any field is used. */
+bool valid_configuration(const std::uint8_t* payload, std::size_t size, void*);
+/** @brief Checks the whole payload of a totals record before any field is used. */
+bool valid_totals(const std::uint8_t* payload, std::size_t size, void*);
+
+/** @brief The meter with its options, calibration, tariff schedule and limits. */
+inline constexpr RecordSpec kConfigurationSpec{
+    "/.newmota/energy.a", {'N', 'M', 'E', 'G'}, 1, RecordClass::board, 0, valid_configuration};
+/** @brief What was measured; it keeps its own number of channels. */
+inline constexpr RecordSpec kTotalsSpec{
+    "/.newmota/energy-total.a", {'N', 'M', 'E', 'V'}, 1, RecordClass::values, 0, valid_totals};
+/** @brief Bytes of one channel in the configuration record. */
+inline constexpr std::size_t kChannelConfigurationSize = 40;
+
 /** @brief Writes one little-endian field to a pre-sized output buffer. */
 void put(std::uint8_t*& cursor, std::uint64_t value, std::size_t bytes);
 /** @brief Reads one field after complete-record validation or a caller bounds check. */
 std::uint64_t get(const std::uint8_t*& cursor, std::size_t bytes);
-/** @brief Computes the record's IEEE CRC32. */
-std::uint32_t crc(const std::uint8_t* bytes, std::size_t size);
 /** @brief Decodes a bounded physical identity, calibration and operating options. */
 bool read_configuration(
     const std::uint8_t*& cursor, const std::uint8_t* end, Configuration& config);

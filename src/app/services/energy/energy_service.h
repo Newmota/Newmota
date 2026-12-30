@@ -19,7 +19,6 @@
 
 #pragma once
 #include "newmota_features.h"
-#include "core/storage/record_slots.h"
 #include "services/energy/energy_presentation.h"
 #include "services/energy/energy_types.h"
 #include <array>
@@ -670,7 +669,7 @@ class Service {
     void select_hardware(const Hardware& hardware, const Settings& settings);
     /** @brief Polls the meter, expires samples, and saves changed state at local midnight. */
     void poll(std::uint32_t now);
-    /** @brief Atomically checkpoints explicit wire-format records, retaining the previous copy. */
+    /** @brief Stores the totals when they changed. */
     bool save();
     /** @brief Quiesces every configured device and saves accounts before application restart. */
     bool prepare_restart();
@@ -1171,8 +1170,20 @@ class Service {
     std::uint32_t calendar_local_{};
     bool calendar_valid_{}, calendar_daylight_{};
 
-    /** @brief Saves a command's result at once, without a flash write for an unchanged state.
-     * @param changed Whether the command changed any saved field.
+    /** @brief Stores the meter with its settings, without a flash write when they are unchanged.
+     * @param totals_changed Stores the totals first, as after a reset of counter baselines: a
+     * power cut in between must not leave a baseline that belongs to other settings.
+     */
+    bool save_configuration(bool totals_changed = false);
+
+    /** @brief Loads the stored meter; false when it cannot be read as a whole. */
+    bool load_configuration();
+    struct Provider;
+    /** @brief Loads the stored totals into the channels of @p instance; false as above. */
+    bool load_totals(Provider& instance);
+
+    /** @brief Saves changed totals at once, without a flash write for an unchanged state.
+     * @param changed Whether the command changed any total.
      * @return false with faulted storage or after a failed save.
      */
     bool save_if_changed(bool changed) {
@@ -1330,9 +1341,6 @@ class Service {
 #endif
     std::uint32_t now_{}, generation_{};
     std::uint32_t save_day_{}; /**< Local day of the last poll with a valid clock, 0 before one. */
-    /** @brief The energy slot holding the loaded record, and that record's generation. */
-    std::uint8_t record_slot_{kNoRecordSlot};
-    std::uint32_t record_generation_{};
     bool dirty_{}, storage_fault_{};
 };
 

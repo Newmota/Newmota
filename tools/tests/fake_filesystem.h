@@ -89,6 +89,16 @@ MutationResult ensure_directory(const std::string_view path) {
     return path == fs.directory ? MutationResult::succeeded : MutationResult::invalid_path;
 }
 
+ReadResult stat(const std::string_view path, EntryType& type, std::uint32_t& size) {
+    auto& fs = test_support::fake_filesystem();
+    const auto* const file = fs.available ? fs.slot_for(path) : nullptr;
+    if (file == nullptr || !file->present)
+        return ReadResult::not_found;
+    type = EntryType::file;
+    size = static_cast<std::uint32_t>(file->size);
+    return ReadResult::succeeded;
+}
+
 ReadResult read_file(
     const std::string_view path, void* const data, const std::size_t capacity, std::size_t& size) {
     size = 0U;
