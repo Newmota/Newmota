@@ -268,7 +268,9 @@ the same AP opens for recovery. With `WifiConfig 7` the page has only two button
 device or reset its configuration without a password; every other endpoint answers 403. With a stored
 `WebPassword` the access point asks for the login first in every other case, also for the Wi-Fi
 form, its status and the scan. The form keeps a stored password, so both pages hide that field
-then. The onboarding form can test candidate
+then. A first password from the form counts as soon as it is saved. Only the status then stays
+readable without a login until the restart, so that the page can show the result. The onboarding
+form can test candidate
 credentials while keeping the AP available; credentials are committed only after association
 and DHCP succeed. The setup page is `http://192.168.4.1`, or `https://192.168.4.1` when
 `USE_WEB_HTTPS` is enabled. Captive-portal DNS

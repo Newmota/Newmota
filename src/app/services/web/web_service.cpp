@@ -908,10 +908,6 @@ void WebService::refresh_credential() {
     const auto password = settings_.web_password();
     if (equal_secret(password, {credential_.data(), credential_size_}))
         return;
-    // A first password from the setup page counts from the restart, so that page sees the result.
-    if (credential_size_ == 0U && network_ != nullptr && network_->restart_scheduled() &&
-        network_->provisioning_state() == ProvisioningState::succeeded)
-        return;
     sessions_ = {};
     clear_berry_upload();
     clear_filesystem_upload();
@@ -1225,7 +1221,11 @@ void WebService::handle(platform::WebExchange& exchange, const std::uint32_t now
         (void)output.format("{\"csrf\":\"%s\"}", current->csrf.data());
         return;
     }
-    if (auth_required) {
+    // The setup page may have just set the first WebPassword; it still reads the result, which
+    // holds no secrets, until the restart.
+    const bool setup_result = !post && path == "/api/onboarding/status" && network_ != nullptr &&
+                              network_->provisioning_state() == ProvisioningState::succeeded;
+    if (auth_required && !setup_result) {
         if (current == nullptr) {
             error(response, 401, "Login required");
             return;

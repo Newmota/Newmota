@@ -79,7 +79,8 @@ bool add_header(platform::WebResponse& response, const std::string_view path,
     std::memset(block + 148, ' ', 8U); // The checksum counts itself as spaces.
     block[156] = '0';                  // A normal file.
     std::memcpy(block + 257, "ustar\00000", 8U);
-    std::memcpy(block + 345, prefix.data(), prefix.size());
+    if (!prefix.empty())
+        std::memcpy(block + 345, prefix.data(), prefix.size());
     unsigned int checksum = 0U;
     for (std::size_t index = 0U; index < kBlockSize; ++index)
         checksum += static_cast<unsigned char>(block[index]);
