@@ -585,8 +585,8 @@ WebExchange* web_request() {
     if (phase.load() != Phase::pending)
         return nullptr;
     if (cancelled.load()) {
-        phase.store(Phase::idle);
         exchange.request.body.fill(0);
+        phase.store(Phase::idle);
         return nullptr;
     }
     phase.store(Phase::processing);
@@ -599,15 +599,14 @@ WebExchange* web_request() {
 void web_complete() {
     if (phase.load() != Phase::processing)
         return;
+    // Under the lock the client cannot disconnect between this check and the queued response.
+    cyw43_arch_lwip_begin();
     auto* pcb = client.load();
     if (cancelled.load() || pcb == nullptr) {
-        phase.store(Phase::idle);
         exchange.request.body.fill(0);
         exchange.response.body.fill(0);
-        return;
-    }
-    cyw43_arch_lwip_begin();
-    if (!cancelled.load() && client.load() == pcb && phase.load() == Phase::processing) {
+        phase.store(Phase::idle);
+    } else {
         queue_response(pcb, view(exchange.response));
     }
     cyw43_arch_lwip_end();
