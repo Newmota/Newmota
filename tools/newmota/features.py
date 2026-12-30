@@ -2191,7 +2191,7 @@ def feature_values(environment: Environment, layout: LayoutFacts | None = None) 
         ("USE_WEB_FILESYSTEM", use_web),
         ("USE_WEB_GPIO", use_web),
         # Needs an adapter that sends a response in pieces.
-        ("USE_WEB_BACKUP", use_web and environment.platform in {"esp", "beken", "bouffalo"}),
+        ("USE_WEB_BACKUP", use_web and environment.platform != "pico"),
         (
             "USE_RECOVERY_WEB",
             use_wifi
