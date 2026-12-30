@@ -95,8 +95,8 @@ energy.seed(1, '1500', 250000, '20', 0)
 
 Account seeds are durable changes, not consumption. Seeds, total writes and options save at
 once; setting the current value again succeeds without a flash write. Coefficients, totals and exact
-fractional carry survive ordinary restart through the energy sidecar. Invalid storage
-blocks writes. Replacing the physical identity is not an implicit reset operation.
+fractional carry survive ordinary restart in the energy files. A file from newer firmware, or one
+that cannot be read, blocks writes. Replacing the physical identity is not an implicit reset operation.
 
 ## Compatibility boundary
 

@@ -13,7 +13,7 @@
  *
  * The configured pins are sampled by the shared ADC owner. The sensor service shows their values
  * as `ANALOG`; ADC buttons act as ordinary buttons. The parameters of each pin live in
- * `/.newmota/adc.a`/`.b`, created at the first start with an analog pin and then written only by
+ * `/.newmota/adc`, created at the first start with an analog pin and then written only by
  * AdcParam and AdcGpio.
  */
 #pragma once

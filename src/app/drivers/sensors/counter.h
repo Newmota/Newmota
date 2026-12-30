@@ -11,10 +11,10 @@
 /** @file counter.h
  * @brief Up to four pulse counters on GPIO_CNTR1 and GPIO_CNTR1_NP pins.
  *
- * The sensor service polls the driver and shows its values as `COUNTER`. Debounce times, types
- * and values live in `/.newmota/counter.a`/`.b`. Changed values are saved at local midnight,
- * before a restart or deep sleep and by the Counter commands; a power cut or crash loses the
- * pulses since the last save.
+ * The sensor service polls the driver and shows its values as `COUNTER`. Debounce times and
+ * types live in `/.newmota/counter`, the values in `/.newmota/counter-total`. Changed values are
+ * saved at local midnight, before a restart or deep sleep and by the Counter commands; a power cut
+ * or crash loses the pulses since the last save.
  */
 #pragma once
 #include "core/command/command.h"

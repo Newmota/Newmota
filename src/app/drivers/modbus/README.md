@@ -39,7 +39,7 @@ configuration, logs the bus/result and reports `Available:false`; reapplying its
 identical configuration retries opening it. Faulted native leases require explicit
 close and cleanup first. A file that is unreadable or from newer firmware blocks
 writes, reported by `StorageAvailable:false`; a damaged one is replaced. Safeboot and builds without this feature do
-not modify the sidecar.
+not modify the file.
 
 The file uses the shared record format of `core/storage/record_file.h` with four fixed entries of
 16 bytes. Each entry stores RX/TX/DE/RE as 16-bit pin

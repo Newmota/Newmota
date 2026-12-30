@@ -27,7 +27,7 @@ same for the x-th analog pin, counted from GPIO0. `1` alone restores the default
 shows the parameters. An MQ type of 2, 4, 7 or 131 followed by `0,0,0` takes that sensor's
 regression values. CT Power parameters starting with `1`, as in `1,2146,0.23`, use `0` and clear
 the energy of every CT input, which counts from startup. The commands exist only while an analog
-pin is configured. Parameters are kept per pin and function in `/.newmota/adc.a` and `/.newmota/adc.b`, created at the first start with an analog
+pin is configured. Parameters are kept per pin and function in `/.newmota/adc`, created at the first start with an analog
 pin and then written only by these commands; a write drops the parameters of pins no longer used.
 
 An ADC Button is pressed at or below its threshold, an ADC Button_i at or above it. Both behave

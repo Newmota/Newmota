@@ -40,7 +40,7 @@ SENSOR messages for a reconnect, a switch change, an energy event or discovery d
 `SetOption159 1` also counts rising edges; as in Tasmota, it only has an effect with a low or
 high debounce time.
 
-Types, debounce times and values are kept in `/.newmota/counter.a` and `/.newmota/counter.b`.
+Types and debounce times are kept in `/.newmota/counter`, the values in `/.newmota/counter-total`.
 Changed values are saved at local midnight and before a restart or deep sleep, and the commands
 above save at once. Without a valid clock there is no midnight save. A power cut or crash loses
 the pulses since the last save. Pulses during a restart or deep sleep are not counted.
@@ -349,7 +349,7 @@ airtime. The application waits for the whole send before `Done`, about half a se
 with the defaults. A sync gap of 15 ms or more leaves time for other work: then only
 the first frame runs before `Done`, repeats run one per application pass and another
 send returns `Busy` until the last one. Local RC reception resumes with a fresh
-baseline. The mask and timeout persist in `/.newmota/rf.a` and `/.newmota/rf.b`,
+baseline. The mask and timeout persist in `/.newmota/rf`,
 including an empty mask. They have no effect on transmission. After a firmware
 update, use `RfProtocol A` to include new protocols in a previously saved mask.
 
