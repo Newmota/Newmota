@@ -25,6 +25,11 @@
 #include "ram_flash.h"
 #include "services/energy/energy_service.h"
 #include "services/energy/energy_storage.h"
+#if USE_ENERGY_LIVE_DAILY
+#include "services/time/time_service.h"
+
+#include <ctime>
+#endif
 
 #include <cstdio>
 #include <memory>
@@ -213,6 +218,21 @@ EnergyClaimScope::~EnergyClaimScope() {
     (void)previous_;
 }
 } // namespace newmota::runtime_pins
+
+#if USE_ENERGY_LIVE_DAILY
+namespace newmota {
+CivilTime TimeService::civil_time(const std::uint32_t local_seconds) {
+    const std::time_t time = local_seconds;
+    std::tm fields{};
+    (void)gmtime_r(&time, &fields);
+    CivilTime civil{};
+    civil.year = static_cast<decltype(civil.year)>(fields.tm_year + 1900);
+    civil.month = static_cast<decltype(civil.month)>(fields.tm_mon + 1);
+    civil.day = static_cast<decltype(civil.day)>(fields.tm_mday);
+    return civil;
+}
+} // namespace newmota
+#endif
 
 namespace newmota::energy {
 bool Service::write_energy_object(CommandOutput&, bool) const {
@@ -424,6 +444,97 @@ struct ServiceTest final {
             "the totals without the reading of the other meter");
     }
 
+    /** @brief A damaged file of the configuration drops the readings once, not at every start. */
+    static void damaged_older_configuration() {
+        fresh(true);
+        Service service;
+        service.initialize(1U);
+        service.provider_.channels[1].max_power[0] = 4000U;
+        check(service.save_configuration() &&
+                  filesystem::write_file("/.newmota/energy.a", "damaged", 7U) ==
+                      filesystem::MutationResult::succeeded,
+            "damage beside the newest configuration");
+        Service first;
+        first.initialize(1U);
+        auto& account = first.provider_.channels[0].account;
+        check(account.baseline_fields == 0U && !exists("/.newmota/energy.a") && !first.dirty_,
+            "the readings are dropped and the damaged file is gone");
+        const auto imported = account.imported;
+        Service cut;
+        cut.initialize(1U);
+        check(cut.provider_.channels[0].account.baseline_fields == 0U &&
+                  cut.provider_.channels[0].account.imported == imported,
+            "the old readings do not come back after a power cut");
+        (void)account.observe_absolute({1000U, 0U}, false, false, nullptr);
+        first.dirty_ = true;
+        check(first.save(), "save a new reading");
+        Service second;
+        second.initialize(1U);
+        auto& kept = second.provider_.channels[0].account;
+        check(kept.baseline_fields != 0U && second.provider_.channels[1].max_power[0] == 4000U,
+            "the next start keeps the reading and the configuration");
+        const auto before = kept.imported.wh;
+        (void)kept.observe_absolute({1010U, 0U}, false, false, nullptr);
+        check(kept.imported.wh == before + 10U, "and counts what was used meanwhile");
+
+        // A file of newer firmware stays, and nothing is written beside it.
+        auto newer = storage::kConfigurationSpec;
+        ++newer.version;
+        auto record = configuration();
+        seal_record(newer, 90U, record.data(), record.size() - kRecordHeaderSize);
+        check(filesystem::write_file("/.newmota/energy.a", record.data(), record.size()) ==
+                  filesystem::MutationResult::succeeded,
+            "a newer configuration");
+        filesystem::unmount();
+        const auto image = std::make_unique<decltype(flash)>(flash);
+        check(filesystem::mount() == filesystem::MountResult::mounted, "mount");
+        Service closed;
+        closed.initialize(1U);
+        check(closed.storage_fault_ && *image == flash, "nothing is written");
+    }
+
+#if USE_ENERGY_LIVE_DAILY
+    /** @brief A save before the clock is set, as a backup does it, does not end the day. */
+    static void save_without_clock() {
+        for (const bool saved : {false, true}) {
+            fresh(true);
+            Service service;
+            service.initialize(1U);
+            auto& provider = service.provider_;
+            auto& channel = provider.channels[0];
+            channel.live_daily.value = {{3U, 0U}, false};
+            channel.live_daily.incomplete = channel.live_daily.fault = false;
+            const auto yesterday = channel.yesterday;
+            service.dirty_ = true;
+            check(!saved || service.save(), "a save without the clock");
+            service.calendar_clock_ = [](void*, std::uint32_t, std::uint32_t& local, bool&) {
+                local = 20000U * 86400U + 50000U; // The day of the record.
+                return true;
+            };
+            service.poll(12000U);
+            const DirectionalEnergy none[kChannels]{};
+            const std::uint8_t groups[kChannels]{0U, 1U};
+            service.observe_live_daily(provider, none, groups);
+            check(channel.live_daily.value.magnitude.wh == 3U &&
+                      channel.yesterday.magnitude == yesterday.magnitude,
+                "Today goes on");
+            Service again;
+            check(service.save(), "save");
+            again.initialize(1U);
+            check(again.provider_.live_daily_day_known && again.provider_.live_daily_day == 20000U,
+                "the next save has the day again");
+        }
+        // As in Tasmota a restart without the clock forgets the day.
+        Service service;
+        service.initialize(1U);
+        service.dirty_ = true;
+        check(service.save(), "save");
+        Service again;
+        again.initialize(1U);
+        check(!again.provider_.live_daily_day_known, "no day after such a restart");
+    }
+#endif
+
     static void damaged_totals() {
         fresh(true);
         Service service;
@@ -456,12 +567,17 @@ struct ServiceTest final {
 } // namespace newmota::energy
 
 int main() {
+#if USE_ENERGY_LIVE_DAILY
+    newmota::energy::ServiceTest::save_without_clock();
+#else
     newmota::energy::ServiceTest::round_trip();
     newmota::energy::ServiceTest::lost_configuration();
     newmota::energy::ServiceTest::another_meter();
     newmota::energy::ServiceTest::damaged_configuration();
     newmota::energy::ServiceTest::restored_totals();
+    newmota::energy::ServiceTest::damaged_older_configuration();
     newmota::energy::ServiceTest::damaged_totals();
+#endif
     if (failures != 0)
         return 1;
     std::puts("energy records: ok");

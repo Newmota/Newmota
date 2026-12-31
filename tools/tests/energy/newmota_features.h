@@ -12,7 +12,9 @@
 
 #define USE_ENERGY 1
 #define USE_ENERGY_CALENDAR 0
+#ifndef USE_ENERGY_LIVE_DAILY
 #define USE_ENERGY_LIVE_DAILY 0
+#endif
 #define USE_MODBUS_ENERGY 0
 #define USE_WEB_BACKUP 1
 

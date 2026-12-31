@@ -778,6 +778,18 @@ void test_records_in_archive() {
     pair(sealed(newer_version, 2U, "newer"), "", "", "newer-a");
     pair(one, sealed(kValuesSpec, 2U, "!"), one, "refused-b");
     pair("", sealed(kValuesSpec, 2U, "!"), "", "refused-alone");
+    // Older firmware had other files for these names; two entries would spoil the backup.
+    const auto old_pair = sealed(kConfigSpec, 7U, "old");
+    write_test_file("/.newmota/a-config.a", old_pair);
+    write_test_file("/.newmota/a-config.b", old_pair);
+    write_test_file("/.newmota/c-values", one);
+    write_test_file(kValuesSpec.path, two);
+    files = entries("old-files"); // It finds double names.
+    check(files["records/a-config"] == stored(kConfigSpec.path) && files["records/c-values"] == two,
+        "only the files of the owners");
+    write_test_file(kConfigSpec.path, "");
+    check(entries("old-files-alone").count("records/a-config") == 0U, "no old file in their place");
+
     write_test_file(kConfigSpec.path, "damaged");
     write_test_file(kValuesSpec.path, "damaged");
     const auto both = text("two");

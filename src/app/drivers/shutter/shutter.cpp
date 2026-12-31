@@ -743,6 +743,8 @@ void initialize_shutters() {
     const auto& pulse_times = state.settings->power_settings().pulse_times;
     if (state.motor_stop == 0U || state.motor_stop > 5000U)
         state.motor_stop = 500U;
+    if (state.frequency == 0U) // Only a stored one; the speeds are divided by it.
+        state.frequency = 1000U;
     std::uint64_t mask = 0U;
     bool usable = true;
     for (std::uint8_t i = 0U; i < state.stored_shutters && usable; ++i) {

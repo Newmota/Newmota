@@ -93,8 +93,14 @@ void Service::initialize(std::uint32_t now) {
     bool older = false;
     storage_fault_ =
         !load_configuration(older) || (provider_.channels && !load_totals(provider_, older));
-    if (storage_fault_)
+    if (storage_fault_) {
         provider_ = {}; // No zeros in place of totals that could not be read.
+    } else if (older && provider_.channels) {
+        // Without the damaged file the next start keeps the readings that are dropped only now.
+        dirty_ = true;
+        if (save())
+            (void)configuration_file.remove_other();
+    }
 }
 
 bool Service::load_configuration(bool& older) {
@@ -348,7 +354,8 @@ bool Service::save() {
             put(cursor, instance.tariff_usage->started_local, 4);
         }
         /** EnergySaveState checkpoints an invalid clock as source day0. Excluded collection
-         * preserves its retained discriminator; save failure leaves live RAM unchanged.
+         * preserves its retained discriminator. Live RAM keeps its day, as the clock can come
+         * later.
          */
         const bool known =
             instance.live_daily_day_known && (!USE_ENERGY_LIVE_DAILY || calendar_valid_);
@@ -411,13 +418,6 @@ bool Service::save() {
     }
     if (!totals_file.save(record.get(), std::size_t(cursor - record.get()) - kRecordHeaderSize))
         return false;
-#if USE_ENERGY_LIVE_DAILY
-    if (!calendar_valid_) {
-        auto& instance = provider_;
-        instance.live_daily_day = 0;
-        instance.live_daily_day_known = false;
-    }
-#endif
     dirty_ = false;
     return true;
 }
@@ -636,8 +636,11 @@ void Service::poll(std::uint32_t now) {
 #if USE_ENERGY_PERIOD_COMPAT
     synchronize_period();
 #endif
-    calendar_valid_ = calendar_clock_ &&
-                      calendar_clock_(calendar_context_, now, calendar_local_, calendar_daylight_);
+    const bool had_clock =
+        std::exchange(calendar_valid_, calendar_clock_ && calendar_clock_(calendar_context_, now,
+                                                              calendar_local_, calendar_daylight_));
+    if (calendar_valid_ && !had_clock)
+        dirty_ = true; // A save without the clock has no day; the next one stores it.
 #if USE_ENERGY_CALENDAR
     {
         auto& instance = provider_;

@@ -120,6 +120,9 @@ Choice choose_record(const char* const path) {
     // A record without an owner in this firmware tells its format itself.
     const RecordSpec stored{first.data(), header.magic, header.version, header.record_class};
     const auto* const owner = OwnedRecord::find(name);
+    // Older firmware can have left a pair of this name, where the owner now has one file.
+    if (owner != nullptr && std::strcmp(owner->spec().path, first.data()) != 0)
+        return Choice::no;
     RecordFile file{owner != nullptr ? owner->spec() : stored};
     const auto loaded = file.load();
     if (loaded.state == RecordState::unavailable)
