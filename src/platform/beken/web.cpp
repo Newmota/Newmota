@@ -57,7 +57,6 @@ constexpr std::size_t kReceiveCapacity = kHeaderLimit + WebRequest{}.body.size()
 constexpr std::uint32_t kIdleReceiveTimeoutMilliseconds = 2000;
 constexpr std::uint32_t kRequestReceiveTimeoutMilliseconds = 5000;
 constexpr std::uint32_t kApplicationTimeoutMilliseconds = 6000;
-constexpr std::uint32_t kSendTimeoutMilliseconds = 6000;
 constexpr std::uint16_t kHttpPort = 80;
 constexpr std::uint16_t kHttpsPort = 443;
 constexpr std::uint32_t kServerStackSize = USE_WEB_HTTPS ? 12288U : 4096U;
@@ -101,16 +100,11 @@ ParseResult parse_request(const std::size_t headers_end, unsigned int& rejection
     return result;
 }
 
-/**
- * @brief Sends all bytes or reports a disconnected client.
- * @param piece Whether the client may pause until the deadline, as with HTTPS. Otherwise one send
- *              timeout of the socket ends the response.
- */
-bool send_all(const int client, const void* data, const std::size_t size,
-    const std::uint32_t deadline = rtos_get_time() + kSendTimeoutMilliseconds,
-    [[maybe_unused]] const bool piece = false) {
+/** @brief Sends all bytes or reports a disconnected client. */
+bool send_all(const int client, const void* data, const std::size_t size) {
     const auto* bytes = static_cast<const char*>(data);
     std::size_t offset = 0;
+    const auto deadline = rtos_get_time() + kApplicationTimeoutMilliseconds;
     while (offset < size) {
         if (deadline_reached(rtos_get_time(), deadline))
             return false;
@@ -118,8 +112,6 @@ bool send_all(const int client, const void* data, const std::size_t size,
         const auto sent = web_tls_socket::write_tls(*session, bytes + offset, size - offset);
 #else
         const auto sent = send(client, bytes + offset, size - offset, 0);
-        if (piece && sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
-            continue;
 #endif
 #if USE_WEB_HTTPS
         if (sent == web_tls_socket::retry_read || sent == web_tls_socket::retry_write) {
@@ -134,18 +126,7 @@ bool send_all(const int client, const void* data, const std::size_t size,
     return true;
 }
 
-/** @brief Sends one piece as a chunk within its own time; false also for a broken body. */
-bool send_piece(const int client, const WebResponseView& response) {
-    if (response.outcome == WebOutcome::broken)
-        return false;
-    const auto frame = web_http::chunk_frame(response);
-    const auto deadline = rtos_get_time() + kSendTimeoutMilliseconds;
-    return send_all(client, frame.head.data(), std::strlen(frame.head.data()), deadline, true) &&
-           send_all(client, response.body, response.size, deadline, true) &&
-           send_all(client, frame.tail, std::strlen(frame.tail), deadline, true);
-}
-
-/** @brief Sends one complete response or the first piece of one, reporting partial writes. */
+/** @brief Sends one complete fixed-length response, reporting partial writes. */
 bool send_response(const int client, const WebResponseView& response) {
     std::array<char, 768> header{};
     const auto* content_type =
@@ -153,7 +134,7 @@ bool send_response(const int client, const WebResponseView& response) {
     int written = std::snprintf(header.data(), header.size(),
         "HTTP/1.1 %s\r\n"
         "Content-Type: %s\r\n"
-        "%s\r\n"
+        "Content-Length: %lu\r\n"
         "Connection: %s\r\n"
         "Cache-Control: no-store\r\n"
         "X-Content-Type-Options: nosniff\r\n"
@@ -166,7 +147,7 @@ bool send_response(const int client, const WebResponseView& response) {
         "; frame-src *:81" // the Home camera card embeds the port-81 stream page
 #endif
         "\r\n",
-        web_status_line(response.status), content_type, web_http::framing_field(response).data(),
+        web_status_line(response.status), content_type, static_cast<unsigned long>(response.size),
         request_close ? "close" : "keep-alive");
     if (written < 0 || static_cast<std::size_t>(written) >= header.size())
         return false;
@@ -185,21 +166,13 @@ bool send_response(const int client, const WebResponseView& response) {
             return false;
         header_size += static_cast<std::size_t>(written);
     }
-    if (response.disposition != nullptr) {
-        written = std::snprintf(header.data() + header_size, header.size() - header_size,
-            "Content-Disposition: %s\r\n", response.disposition);
-        if (written < 0 || static_cast<std::size_t>(written) >= header.size() - header_size)
-            return false;
-        header_size += static_cast<std::size_t>(written);
-    }
     if (header_size + 2 >= header.size())
         return false;
     header[header_size++] = '\r';
     header[header_size++] = '\n';
     if (!send_all(client, header.data(), header_size))
         return false;
-    return response.outcome == WebOutcome::last ? send_all(client, response.body, response.size)
-                                                : send_piece(client, response);
+    return send_all(client, response.body, response.size);
 }
 
 /** @brief Sends a short parser rejection without entering the app mailbox. */
@@ -266,25 +239,6 @@ bool receive_request(const int client, unsigned int& rejection_status) {
     }
 }
 
-/** @brief Publishes the request and waits for the application; false when its time is up. */
-bool application_answers() {
-    cancelled.store(false);
-    phase.store(Phase::pending);
-    const auto deadline = rtos_get_time() + kApplicationTimeoutMilliseconds;
-    while (phase.load() != Phase::ready) {
-        if (deadline_reached(rtos_get_time(), deadline)) {
-            // Keep the mailbox occupied until web_request() or web_complete()
-            // drains the timed-out exchange.  This mirrors the ownership contract
-            // used by the other native adapters and prevents a late completion
-            // from corrupting a newer request.
-            cancelled.store(true);
-            return false;
-        }
-        rtos_delay_milliseconds(1);
-    }
-    return true;
-}
-
 /** @brief Handles one accepted client in the dedicated Beken HTTP task. */
 void handle_client(const int client) {
     // This lwIP port uses the POSIX timeval form for socket timeouts (the
@@ -323,18 +277,22 @@ void handle_client(const int client) {
             return;
         }
 
-        if (!application_answers()) {
+        cancelled.store(false);
+        phase.store(Phase::pending);
+        const auto deadline = rtos_get_time() + kApplicationTimeoutMilliseconds;
+        while (phase.load() != Phase::ready && !deadline_reached(rtos_get_time(), deadline)) {
+            rtos_delay_milliseconds(1);
+        }
+        if (phase.load() != Phase::ready || cancelled.load()) {
+            // Keep the mailbox occupied until web_request() or web_complete()
+            // drains the timed-out exchange.  This mirrors the ownership contract
+            // used by the other native adapters and prevents a late completion
+            // from corrupting a newer request.
+            cancelled.store(true);
             reject(client, 504, "Application timeout");
             return;
         }
-        bool sent = send_response(client, view(exchange.response));
-        while (sent && exchange.response.outcome == WebOutcome::more) {
-            ++exchange.request.piece;
-            // The application still owns the exchange then; a 504 would land inside the body.
-            if (!application_answers())
-                return;
-            sent = send_piece(client, view(exchange.response));
-        }
+        const bool sent = send_response(client, view(exchange.response));
         exchange.request.reset();
         exchange.response.reset();
         phase.store(Phase::idle);
@@ -431,6 +389,11 @@ WebExchange* web_request() {
 void web_complete() {
     if (phase.load() == Phase::processing)
         phase.store(Phase::ready);
+}
+
+/** @brief After a timeout the server no longer reads the late response. */
+bool web_sending() {
+    return phase.load() == Phase::ready && !cancelled.load();
 }
 
 /** @brief Uses the Beken hardware RNG independently of station association. */

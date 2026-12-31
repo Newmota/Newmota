@@ -199,44 +199,6 @@ esp_err_t reject(httpd_req_t* request, const char* status) {
     return ESP_FAIL;
 }
 
-/** @brief Publishes the request and waits for the application; false when its time is up. */
-bool application_answers() {
-    cancelled.store(false);
-    phase.store(Phase::pending);
-    const auto start = xTaskGetTickCount();
-    while (phase.load() != Phase::ready) {
-        if (xTaskGetTickCount() - start > pdMS_TO_TICKS(6000)) {
-            cancelled.store(true);
-            return false;
-        }
-        vTaskDelay(1);
-    }
-    return true;
-}
-
-#ifndef NEWMOTA_IMAGE_SAFEBOOT
-/**
- * @brief Sends the piece in the mailbox and all that follow, then the end mark.
- * After an error the client gets no end mark, which tells it that the body is incomplete.
- */
-esp_err_t send_pieces(httpd_req_t* const request) {
-    const auto& output = exchange.response;
-    while (output.outcome != WebOutcome::broken) {
-        const auto start = xTaskGetTickCount();
-        if (httpd_resp_send_chunk(request, output.body.data(), static_cast<ssize_t>(output.size)) !=
-                ESP_OK ||
-            xTaskGetTickCount() - start > pdMS_TO_TICKS(6000))
-            return ESP_FAIL;
-        if (output.outcome == WebOutcome::last)
-            return httpd_resp_send_chunk(request, nullptr, 0);
-        ++exchange.request.piece;
-        if (!application_answers())
-            return ESP_FAIL;
-    }
-    return ESP_FAIL;
-}
-#endif
-
 /**
  * @brief Transfers a bounded request to the application and sends its completed reply.
  * Only the SDK server task waits on the application or network. It serializes mailbox
@@ -286,8 +248,16 @@ esp_err_t handle(httpd_req_t* request) {
             return reject(request, "408 Request Timeout");
         input.body_size += static_cast<std::size_t>(received);
     }
-    if (!application_answers())
-        return reject(request, "504 Gateway Timeout");
+    cancelled.store(false);
+    phase.store(Phase::pending);
+    const auto start = xTaskGetTickCount();
+    while (phase.load() != Phase::ready) {
+        if (xTaskGetTickCount() - start > pdMS_TO_TICKS(6000)) {
+            cancelled.store(true);
+            return reject(request, "504 Gateway Timeout");
+        }
+        vTaskDelay(1);
+    }
     const auto& output = exchange.response;
     (void)httpd_resp_set_status(request, web_status_line(output.status));
     if (close)
@@ -308,21 +278,6 @@ esp_err_t handle(httpd_req_t* request) {
         (void)httpd_resp_set_hdr(request, "Content-Encoding", output.content_encoding);
     if (output.cookie[0] != '\0')
         (void)httpd_resp_set_hdr(request, "Set-Cookie", output.cookie.data());
-#ifndef NEWMOTA_IMAGE_SAFEBOOT
-    if (output.disposition != nullptr)
-        (void)httpd_resp_set_hdr(request, "Content-Disposition", output.disposition);
-    if (output.outcome != WebOutcome::last) {
-        const auto sent = send_pieces(request);
-        // The application still owns the exchange when it did not answer in time.
-        if (cancelled.load())
-            return ESP_FAIL;
-        phase.store(Phase::idle);
-#if USE_WEB_HTTPS
-        announce_pending(request);
-#endif
-        return close ? ESP_FAIL : sent;
-    }
-#endif
     const auto result =
         httpd_resp_send(request, output.asset != nullptr ? output.asset : output.body.data(),
             static_cast<ssize_t>(output.size));
@@ -399,6 +354,11 @@ WebExchange* web_request() {
 /** @brief Releases the response to the SDK task without doing network work. */
 void web_complete() {
     phase.store(Phase::ready);
+}
+
+/** @brief After a timeout the server no longer reads the late response. */
+bool web_sending() {
+    return phase.load() == Phase::ready && !cancelled.load();
 }
 
 /** @brief Uses ESP's hardware RNG independently of station association. */

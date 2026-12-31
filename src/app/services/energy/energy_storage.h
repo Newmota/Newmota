@@ -32,12 +32,15 @@ inline constexpr RecordSpec kConfigurationSpec{
  * @brief What was measured; it keeps its own number of channels.
  *
  * It names the reading_source() of its counter readings: without them the first poll takes the new
- * reading as it is, otherwise it adds the difference. A backup has none there. The energy since
- * then is not known, and the counter can be that of another meter.
+ * reading as it is, otherwise it adds the difference.
  */
-inline constexpr RecordSpec kTotalsSpec{"/.newmota/energy-total.a", {'N', 'M', 'E', 'V'}, 1,
-    RecordClass::values, 0, valid_totals, false,
-    [](std::uint8_t* const payload) { payload[0] = payload[1] = 0U; }};
+inline constexpr RecordSpec kTotalsSpec{
+    "/.newmota/energy-total.a", {'N', 'M', 'E', 'V'}, 1, RecordClass::values, 0, valid_totals};
+/**
+ * @brief Drops the counter readings of restored totals, which can be from another meter.
+ * @return false when the record could not be read or written.
+ */
+[[nodiscard]] bool forget_readings();
 /** @brief Bytes of one channel in the configuration record. */
 inline constexpr std::size_t kChannelConfigurationSize = 40;
 

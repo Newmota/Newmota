@@ -86,7 +86,7 @@ constexpr RecordSpec kSpec{"/.newmota/webcam", {'N', 'M', 'W', 'C'}, 1, RecordCl
     kPayloadSize, [](const std::uint8_t* const payload, std::size_t, void*) {
         return in_range(decode(payload));
     }};
-OwnedRecord file{kSpec};
+RecordFile file{kSpec};
 
 const char* result_text(const platform::camera::Result result) {
     switch (result) {

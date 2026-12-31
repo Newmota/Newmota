@@ -167,12 +167,6 @@ class BerryService final {
     /** @brief Saves imported persist state before a controlled restart, logging failures. */
     void save_persist();
 
-    /**
-     * @brief Ends all script activity until the restart. The VM keeps its memory, because native
-     * modules may still use its buffers.
-     */
-    void stop() { vm_ = nullptr; }
-
     /** @brief Reports whether the persistent Berry VM is available. */
     [[nodiscard]] bool ready() const { return vm_ != nullptr; }
 

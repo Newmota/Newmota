@@ -106,7 +106,7 @@ FEATURE_SOURCES = {
     "USE_WEB_CONSOLE": ("app/core/console_history.cpp",),
     "USE_WEB_FILESYSTEM": (),
     "USE_WEB_GPIO": (),
-    "USE_WEB_BACKUP": ("app/services/web/backup.cpp",),
+    "USE_WEB_BACKUP": ("app/core/storage/restore.cpp", "app/services/web/backup.cpp"),
     "USE_RECOVERY_WEB": (
         "app/services/web/recovery_web_service.cpp",
         "app/services/web/update_web_service.cpp",
@@ -214,7 +214,7 @@ FEATURE_DEPENDENCIES = {
     "USE_WEB_CONSOLE": ("USE_WEB",),
     "USE_WEB_FILESYSTEM": ("USE_WEB",),
     "USE_WEB_GPIO": ("USE_WEB", "USE_HARDWARE_COMMANDS"),
-    "USE_WEB_BACKUP": ("USE_WEB",),
+    "USE_WEB_BACKUP": ("USE_WEB_FILESYSTEM",),
     "USE_RECOVERY_WEB": ("USE_WIFI",),
     "USE_BEKEN_UPDATE_WEB": ("USE_WEB",),
     "USE_MQTT": ("USE_MESSAGE_ROUTING", "USE_WIFI"),

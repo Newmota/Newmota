@@ -99,7 +99,7 @@
 <section role="tabpanel" data-sub="module" aria-labelledby="tab-module" hidden><label for="gpioModule">Module</label><select id="gpioModule"></select><p id="gpioHint" class="muted">Pins marked User in the selected template can be assigned here.</p><table class="file-table gpio"><thead><tr><th>GPIO</th><th>Function</th></tr></thead><tbody id="gpioRows"></tbody></table><p id="gpioMsg" role="status" aria-live="polite"></p><div class="actions"><button id="gpioSaveRestart" class="primary" type="button">Save and restart</button><button id="gpioSave" type="button">Save</button><button id="gpioReload" type="button">Reload</button></div></section>
 <section role="tabpanel" data-sub="template" aria-labelledby="tab-template" hidden><p class="field-hint">The template describes the product: give each pin a function, or User to assign it under Module.</p><div class="form-grid"><div><label for="tplName">Name</label><input id="tplName" type="text" maxlength="32"></div><div><label for="tplBase">Base module</label><select id="tplBase"></select></div><div><label for="tplFlag">Flag</label><input id="tplFlag" type="text" inputmode="numeric"></div></div><table class="file-table gpio"><thead><tr><th>GPIO</th><th>Function</th></tr></thead><tbody id="tplRows"></tbody></table><label><input id="tplActivate" type="checkbox"> Activate this template (Module 0)</label><label for="tplJson">Template JSON</label><textarea id="tplJson" rows="3" spellcheck="false"></textarea><p id="tplMsg" role="status" aria-live="polite"></p><div class="actions"><button id="tplSaveRestart" class="primary" type="button">Save and restart</button><button id="tplSave" type="button">Save</button><button id="tplApply" type="button">Load JSON into editor</button><button id="tplReload" type="button">Reload</button></div></section>
 <!--#endif-->
-<!--#if USE_TIMERS--><section role="tabpanel" data-sub="timers" aria-labelledby="tab-timers" hidden><label><input id="tmEnabled" type="checkbox"> Timers enabled</label><p id="tmClock" class="warning muted" role="status" hidden>The device clock is not synchronized yet. Timers fire only once it has a valid time (NTP).</p><div id="tmEditor" hidden><h3 id="tmTitle"></h3><label><input id="tmEnable" type="checkbox"> Active</label><div class="form-grid"><div><label for="tmMode">Mode</label><select id="tmMode"><option value="0">Time of day</option><option value="1">Sunrise ± offset</option><option value="2">Sunset ± offset</option></select></div><div><label for="tmTime">Time</label><div class="row"><select id="tmSign" aria-label="Offset direction"><option value="+">+</option><option value="-">−</option></select><input id="tmTime" type="time"></div></div><div><label for="tmWindow">Random window (± minutes)</label><input id="tmWindow" type="number" min="0" max="15"></div><div><label for="tmOutput">Output</label><select id="tmOutput"></select></div><div><label for="tmAction">Action</label><select id="tmAction"><option value="0">Off</option><option value="1">On</option><option value="2">Toggle</option><option value="3">Berry callback</option></select></div></div><fieldset class="tm-days"><legend>Days</legend><span id="tmDays"></span></fieldset><label><input id="tmRepeat" type="checkbox"> Repeat every week</label><p id="tmMsg" role="status" aria-live="polite"></p><div class="actions"><button id="tmSave" class="primary" type="button">Save</button><button id="tmClear" type="button">Clear</button><button id="tmClose" type="button">Close</button></div></div><table class="file-table tm"><thead><tr><th>#</th><th>Active</th><th>Time</th><th>Days</th><th>Output</th><th>Action</th><th></th></tr></thead><tbody id="tmRows"></tbody></table><div id="tmSolar" hidden><h3>Location for sunrise and sunset</h3><div class="form-grid"><div><label for="tmLat">Latitude</label><input id="tmLat" type="text" inputmode="decimal"></div><div><label for="tmLon">Longitude</label><input id="tmLon" type="text" inputmode="decimal"></div><div><label for="tmTwilight">Sunrise and sunset definition</label><select id="tmTwilight"><option value="0">Normal</option><option value="1">Civil twilight</option><option value="2">Nautical twilight</option><option value="3">Astronomical twilight</option></select></div></div><p id="tmSolarMsg" role="status" aria-live="polite"></p><div class="actions"><button id="tmSolarSave" type="button">Save location</button></div></div></section><!--#endif--><!--#if USE_WEB_BACKUP--><section id="backup" role="tabpanel" data-sub="backup" aria-labelledby="tab-backup" hidden><p class="field-hint">Saves the settings and files of this device as one .tar file, with the energy totals and counter values. Relay and light state, the SD card, the web certificate and Matter pairings are not included.</p><div class="check-row"><input id="backupFiles" type="checkbox" checked><label for="backupFiles">Include files</label></div><p class="warning">The file contains the Wi-Fi, MQTT and web passwords in readable form. Keep it safe.</p><button id="backupStart" type="button">Download backup</button><p id="backupMessage" role="status" aria-live="polite"></p><div id="restore"><h3>Restore Configuration</h3><p class="muted">Choose a backup of this device or of one with the same chip. It is checked first; that changes nothing.</p><input id="restoreFile" type="file" accept=".tar" aria-label="Restore Configuration"><div class="check-row"><input id="restoreValues" type="checkbox" checked><label for="restoreValues">Restore energy totals and counter values. Newer ones of this device are lost.</label></div><p id="restoreMessage" role="status" aria-live="polite" style="white-space:pre-line;overflow-wrap:anywhere"></p><button id="restoreStart" type="button" hidden>Restore</button></div></section><!--#endif--></div>
+<!--#if USE_TIMERS--><section role="tabpanel" data-sub="timers" aria-labelledby="tab-timers" hidden><label><input id="tmEnabled" type="checkbox"> Timers enabled</label><p id="tmClock" class="warning muted" role="status" hidden>The device clock is not synchronized yet. Timers fire only once it has a valid time (NTP).</p><div id="tmEditor" hidden><h3 id="tmTitle"></h3><label><input id="tmEnable" type="checkbox"> Active</label><div class="form-grid"><div><label for="tmMode">Mode</label><select id="tmMode"><option value="0">Time of day</option><option value="1">Sunrise ± offset</option><option value="2">Sunset ± offset</option></select></div><div><label for="tmTime">Time</label><div class="row"><select id="tmSign" aria-label="Offset direction"><option value="+">+</option><option value="-">−</option></select><input id="tmTime" type="time"></div></div><div><label for="tmWindow">Random window (± minutes)</label><input id="tmWindow" type="number" min="0" max="15"></div><div><label for="tmOutput">Output</label><select id="tmOutput"></select></div><div><label for="tmAction">Action</label><select id="tmAction"><option value="0">Off</option><option value="1">On</option><option value="2">Toggle</option><option value="3">Berry callback</option></select></div></div><fieldset class="tm-days"><legend>Days</legend><span id="tmDays"></span></fieldset><label><input id="tmRepeat" type="checkbox"> Repeat every week</label><p id="tmMsg" role="status" aria-live="polite"></p><div class="actions"><button id="tmSave" class="primary" type="button">Save</button><button id="tmClear" type="button">Clear</button><button id="tmClose" type="button">Close</button></div></div><table class="file-table tm"><thead><tr><th>#</th><th>Active</th><th>Time</th><th>Days</th><th>Output</th><th>Action</th><th></th></tr></thead><tbody id="tmRows"></tbody></table><div id="tmSolar" hidden><h3>Location for sunrise and sunset</h3><div class="form-grid"><div><label for="tmLat">Latitude</label><input id="tmLat" type="text" inputmode="decimal"></div><div><label for="tmLon">Longitude</label><input id="tmLon" type="text" inputmode="decimal"></div><div><label for="tmTwilight">Sunrise and sunset definition</label><select id="tmTwilight"><option value="0">Normal</option><option value="1">Civil twilight</option><option value="2">Nautical twilight</option><option value="3">Astronomical twilight</option></select></div></div><p id="tmSolarMsg" role="status" aria-live="polite"></p><div class="actions"><button id="tmSolarSave" type="button">Save location</button></div></div></section><!--#endif--><!--#if USE_WEB_BACKUP--><section id="backup" role="tabpanel" data-sub="backup" aria-labelledby="tab-backup" hidden><p class="warning">The file contains all settings and files, with the Wi-Fi, MQTT and web passwords in readable form.</p><button id="backupStart" type="button">Download backup</button><div id="restore"><h3>Restore Configuration</h3><input id="restoreFile" type="file" accept=".tar" aria-label="Restore Configuration"><p id="backupMessage" role="status" aria-live="polite"></p></div></section><!--#endif--></div>
 <div data-panel="information" hidden><section>
 <div class="row"><h2>Device</h2><button id="refresh" type="button">Refresh</button></div>
 <div id="info">Loading…</div>
@@ -243,7 +243,7 @@ async function connect(){
  try{
   const {data:boot}=await request("/api/bootstrap");bootstrap=boot;deviceRestarted(boot.boot);
   if(boot.auth_required){const {data:session}=await request("/api/session");csrf=session.csrf||""}else csrf="";
-  /*#if USE_WEB_BACKUP*/byId(boot.mode==="station"?"backup":"onboarding").append(byId("restore"));/*#endif*/ // The setup page offers the restore too.
+  /*#if USE_WEB_BACKUP*/byId(boot.mode==="station"?"backup":"onboarding").append(byId("restore"));/*#endif*/ // The setup page restores too.
   byId("manager").hidden=boot.mode!=="reset";
   if(boot.mode==="reset"){byId("login").hidden=byId("app").hidden=byId("onboarding").hidden=true;return}
   if(boot.mode==="onboarding"||boot.mode==="recovery"){
@@ -653,7 +653,7 @@ byId("setupScan").addEventListener("click",async()=>{
 byId("setupNetworks").addEventListener("change",()=>{if(byId("setupNetworks").value)byId("setupSsid").value=byId("setupNetworks").value});
 async function pollSetup(){
  clearTimeout(setupTimer);if(document.hidden||byId("onboarding").hidden||setupComplete)return;
- if(setupScanBusy){setupTimer=setTimeout(pollSetup,700);return}
+ if(setupScanBusy/*#if USE_WEB_BACKUP*/||fsBusy/*#endif*/){setupTimer=setTimeout(pollSetup,700);return}
  try{const {data}=await request("/api/onboarding/status");
   if(data.state==="testing"){byId("setupApply").disabled=true;byId("setupStatus").textContent=bootstrap.station_access_point===false?"Testing Wi-Fi. The setup connection may drop; reconnect to this setup network if the test fails.":"Testing Wi-Fi credentials; the setup AP remains available…"}
   if(data.state==="succeeded"){setupComplete=true;byId("setupApply").disabled=true;byId("setupPassword").value="";byId("setupWebPassword").value="";byId("setupStatus").textContent=bootstrap.station_access_point===false?"Wi-Fi accepted. Saving configuration and restarting; reconnect to your Wi-Fi network.":data.restart_pending?"Wi-Fi accepted. Saving configuration and restarting…":"Wi-Fi accepted. Restart the device to use the new network."}
@@ -1113,15 +1113,16 @@ async function fsReadFile(path,size=0){
   if(chunk.length<4096)return new Blob(chunks,{type:"application/octet-stream"});
  }
 }
+function fsOffer(file,name){
+ const link=document.createElement("a"),url=URL.createObjectURL(file);
+ link.href=url;link.download=name;link.click();
+ setTimeout(()=>URL.revokeObjectURL(url),60000);
+}
 async function fsDownload(path,size){
  if(fsBusy)return;
  fsSetBusy(true,true);fsCancelled=false;let message="",file;
  try{file=await fsReadFile(path,size)}catch(error){message=error.message}finally{fsSetBusy(false)}
- if(file){
-  const link=document.createElement("a"),url=URL.createObjectURL(file);
-  link.href=url;link.download=path.slice(path.lastIndexOf("/")+1);link.click();
-  setTimeout(()=>URL.revokeObjectURL(url),60000);
- }
+ if(file)fsOffer(file,path.slice(path.lastIndexOf("/")+1));
  // The transfer ends a listing that was still loading.
  if(!fsListed)await loadFilesystemPage();
  fsMessage(message);
@@ -1312,241 +1313,90 @@ function pollConsoleOutput(){
  return consolePollPromise;
 }
 /*#endif*/
-byId("logout").addEventListener("click",async()=>{try{await request("/api/logout","POST","","text/plain")}finally{location.reload()}});
 /*#if USE_WEB_BACKUP*/
-// A link lets the browser write the stream straight to disk, under the name the device sends. It does
-// not tell when it ends. The device answers one request at a time, so the download holds the request
-// queue, and with it all polling, until a small request gets an answer again.
-async function streamBackup(files){
- deviceAnswerAt=Infinity; // The device is busy, not offline.
- say("The backup is being sent. The page goes on when it ends.");
- const link=document.createElement("a");
- link.href=files?"/dl":"/dl?files=0";link.download="";link.click(); // With download an error answer does not replace the page.
- const end=Date.now()+180000;let answered=false; // The device may be gone for good.
- do{
-  // The download must reach the device first. It may use a new connection, while the device serves one
-  // client and keeps an idle connection for 2 seconds; a request on that one would go first.
-  await new Promise(resolve=>setTimeout(resolve,3000));
-  answered=await fetch("/api/bootstrap",{cache:"no-store",signal:AbortSignal.timeout(30000)}).then(response=>response.ok,()=>false);
- }while(!answered&&Date.now()<end);
- deviceAnswerAt=Date.now();say("");
- if(answered)byId("backupMessage").textContent="The backup has ended. Your browser shows whether the file is complete.";
+// A backup is a plain tar: an empty file that names the chip, then the records and the user files as
+// they are. This rule holds for both ways: neither keys nor the boot counts nor the card are included.
+const backupPath=path=>/^\/(\.newmota\/(?!(boot|quick)$)[^/.]+(\.[ab])?|(?!\.|_matter_|(sd|tlskey)(\/|$)).+)$/.test(path);
+const backupMark=async()=>"/newmota-"+((await request("/api/info")).data).identity.chip;
+async function fsAll(folder){
+ const all=[];
+ for(let offset=0;offset!==null;){const data=await fsRequest("list",offset+"\n"+folder);all.push(...data.entries);offset=data.next}
+ return all;
 }
-byId("backupStart").addEventListener("click",async()=>{
- if(busy)return;
- const files=byId("backupFiles").checked,button=byId("backupStart"),message=byId("backupMessage");
- button.disabled=true;message.textContent="";
- try{
-  // The link has no way to report an error. An expired session shows here, a running update only
-  // when files are included: the file list is refused then, the state is not.
-  /*#if USE_WEB_FILESYSTEM*/if(files)await request("/api/filesystem/list","POST","0\n/","text/plain");else/*#endif*/
-  await request("/api/state");
-  await queueRequest(()=>streamBackup(files));
- }catch(error){message.textContent=error.message}finally{button.disabled=false}
-});
-// The page unpacks the archive, and the device gets one file after the other. The check asks the
-// device about each file and lets it decode the records, but stores nothing.
-const RESTORE_ITEMS = ("SetOption Wi-Fi Time Template PowerOnState Log WebPassword MQTT TelePeriod Ap " +
- "DeviceName Hostname OtaUrl Light FullTopic - Timers EnergyRes GlobalTemp2 StateText NtpServer " +
- "Sleep WifiPower ButtonDebounce ButtonTopic RGBWWTable LedCurrent SwitchMode SwitchTopic SwitchText " +
- "TuyaMCU WifiConfig").split(" "); // Item N of the settings record is entry N - 1; there is no 16.
-let restoreBackup = null, restoreIncomplete = false, restoreChoice = 0;
-unsavedWork.push(() => restoreIncomplete);
-// Reads an archive of /dl. Anything else is refused: other file types, a wrong checksum, unsafe or
-// double names, a missing end.
-function readBackup(data) {
- const invalid = () => Error("This is not a complete Newmota backup.");
- const text = part => { try { return new TextDecoder("utf-8", {fatal: true}).decode(part); } catch (error) { throw invalid(); } };
- const field = (at, length) => {
-  const part = data.subarray(at, at + length), end = part.indexOf(0);
-  return text(end < 0 ? part : part.subarray(0, end));
- };
- const number = (at, length) => {
-  const digits = field(at, length).trim();
-  if (!/^[0-7]+$/.test(digits)) throw invalid();
-  return parseInt(digits, 8);
- };
- const backup = {text: "", settings: null, files: [], skipped: []}, names = new Set();
- const unsafe = name => Error("The backup has an unsafe or double name: {name}".replace("{name}", () => name));
- for (let at = 0;;) {
-  const block = data.subarray(at, at + 512);
-  if (at + 1024 > data.length) throw invalid();
-  if (block.every(value => !value)) {
-   if (data.subarray(at + 512, at + 1024).some(value => value)) throw invalid();
-   break;
-  }
-  const sum = block.reduce((total, value, index) => total + (index < 148 || index > 155 ? value : 32), 0);
-  if (sum !== number(at + 148, 8) || field(at + 257, 6) !== "ustar") throw invalid();
-  const folder = field(at + 345, 155), size = number(at + 124, 12), type = block[156];
-  const name = (folder && folder + "/") + field(at, 100), content = data.subarray(at + 512, at + 512 + size);
-  at += 512 + Math.ceil(size / 512) * 512;
-  if (type === 53) continue; // A folder; the files name theirs.
-  if (type !== 48 && type !== 0) throw invalid();
-  const path = name.replace(/^files(?=\/)/, "");
-  if (names.has(name) || /[\x00-\x1f\x7f]/.test(name) || new TextEncoder().encode(path).length > 191 ||
-    name.split("/").some(part => !part || part === "." || part === "..")) throw unsafe(name);
-  names.add(name);
-  if (name === "newmota-backup.txt") backup.text = text(content);
-  else if (name === "records/settings") backup.settings = content;
-  else if (/^records\/[a-z0-9-]{1,24}$/.test(name) && content[5] !== 4) backup.files.push({path, content}); // 4: only true on its own device.
-  else if (path === name || /^\/(\.|tlskey(\/|$)|_matter_)/.test(path)) backup.skipped.push(name);
-  else backup.files.push({path, content});
+async function backupList(folder){
+ const found=[];
+ for(const {name,type} of await fsAll(folder||"/")){
+  const path=folder+"/"+name;
+  if(!backupPath(path))continue;
+  if(type!=="directory")found.push(path);else if(folder!=="/.newmota")found.push(...await backupList(path));
  }
- if (!/^Format: 1$/m.test(backup.text) || !backup.settings && !backup.files.length) throw invalid();
- for (const {path} of backup.files) {
-  const parent = "files" + path.slice(0, path.lastIndexOf("/"));
-  if (parent !== "files" && [...names].some(name => (parent + "/").startsWith(name + "/"))) throw unsafe(parent);
- }
- // Files that start by themselves come last, and <id>.next after <id>.next_: one removes the other.
- const order = path => /^\/(autoexec\.be|preinit\.be|[^/]+\.next)$/.test(path) ? 2 : /^\/[^/]+\.next_$/.test(path) ? 1 : path[0] === "/" ? 0 : 3;
- backup.files.sort((a, b) => order(a.path) - order(b.path));
- return backup;
+ return found;
 }
-async function restoreSend(path, body, type = "text/plain", headers = {}) {
- for (;;) {
-  const response = await fetch("/api/" + path, {method: "POST", body, credentials: "same-origin", cache: "no-store",
-   signal: AbortSignal.timeout(20000), headers: {"Content-Type": type, "X-Newmota-CSRF": csrf, ...headers}});
-  if (response.status === 429) { await new Promise(resolve => setTimeout(resolve, 100)); continue; }
-  const answer = await response.text();
-  deviceAnswered();
-  let data = {};
-  try { data = JSON.parse(answer); } catch (error) {}
-  if (!response.ok) throw Error(data.error || "The request failed" + " (" + response.status + ")");
-  return data;
- }
+function tarHeader(path,size){
+ const encode=text=>new TextEncoder().encode(text),block=new Uint8Array(512),put=(at,text)=>block.set(encode(text),at);
+ // A name of more than 100 bytes is split at a slash.
+ const name=encode(path.slice(1)),cut=name.length>100?name.indexOf(47,name.length-101):-1;
+ if(name.length-cut>101||cut>155)throw Error(fsWords.pathInvalid);
+ block.set(name.subarray(cut+1));if(cut>0)block.set(name.subarray(0,cut),345);
+ put(100,"0000600");put(124,size.toString(8).padStart(11,0));put(136,"00000000000");put(148,"        ");put(156,"0");put(257,"ustar\0"+"00");
+ put(148,block.reduce((sum,value)=>sum+value).toString(8).padStart(6,0)+"\0");
+ return block;
 }
-// Begins one file. In a check the device only tells whether it has that file, and its size.
-function restoreFile(id, path, content) {
- return restoreSend("filesystem/upload/begin", content.length + "\n" + path + "\n" + id)
-  .catch(error => { throw Error(path + ": " + error.message); });
+async function backupRun(work){
+ if(busy||fsBusy)return;
+ const message=byId("backupMessage"),say=text=>{message.textContent=text};
+ busy=true;fsCancelled=false;say("");
+ try{await work(say)}catch(error){say(message.textContent+" "+error.message)}finally{busy=false;fsSetBusy(false)}
 }
-// A begin replaces an upload that this restore left open, so a lost packet only repeats the file. A
-// browser may send a request again by itself, which then fails, so every error gets another try.
-async function restoreUpload(id, path, content) {
- for (let attempt = 1;; attempt++) {
-  try {
-   const begin = await restoreFile(id, path, content);
-   for (let at = 0; at < content.length;) {
-    const part = content.subarray(at, at + begin.chunk_size), body = new Uint8Array(33 + part.length);
-    body.set(new TextEncoder().encode(begin.upload_id + "\n"));
-    body.set(part, 33);
-    const end = at + part.length;
-    await restoreSend("filesystem/upload/chunk", body, "application/octet-stream",
-     {"Content-Range": "bytes " + at + "-" + (end - 1) + "/" + content.length});
-    at = end;
-    byId("restoreMessage").textContent = path + ": " + Math.round(100 * at / content.length) + " %";
-   }
-   return await restoreSend("filesystem/upload/finish", begin.upload_id);
-  } catch (error) {
-   if (attempt === 3) throw error;
-   await new Promise(resolve => setTimeout(resolve, 1000));
-  }
+byId("backupStart").addEventListener("click",()=>backupRun(async say=>{
+ await hw("SaveData"); // Totals, counts and persistent data are in memory.
+ const parts=[tarHeader(await backupMark(),0)];
+ fsSetBusy(true);
+ for(const path of [...await backupList("/.newmota"),...await backupList("")]){
+  say(path);
+  const file=await fsReadFile(path);
+  parts.push(tarHeader(path,file.size),file,new Uint8Array(-file.size&511));
  }
-}
-// The files and driver records to restore. Class 3 are totals and counts.
-function restoreFiles(backup) {
- return backup.files.filter(({path, content}) => path[0] === "/" || content[5] !== 3 || byId("restoreValues").checked);
-}
-// Returns what the user should know before the restore; throws what speaks against it.
-async function checkBackup(backup, files) {
- const chip = (/^Chip: (.*)$/m.exec(backup.text) || [])[1] || "?";
- const begin = await restoreSend("restore/begin", "check"), id = begin.restore_id;
- try {
-  if (chip !== begin.chip) throw Error("The backup is from another chip: {chip}".replace("{chip}", () => chip));
-  // LittleFS keeps up to 512 bytes beside the name; larger files take blocks, a folder takes two.
-  const entry = size => size > 512 ? 256 : 2 * size + 256, blocks = size => size > 512 ? Math.ceil(size / 4088) * 4096 : 0;
-  const folders = new Set();
-  let free = begin.free, lowest = free, total = 0;
-  const skipped = [...backup.skipped];
-  for (const {path, content} of files) {
-   total += content.length;
-   if (path[0] !== "/") { // The record of a driver; the device decodes it.
-    if ((await restoreUpload(id, path, content)).skipped) skipped.push(path);
-    else lowest = Math.min(lowest, free -= blocks(content.length) + entry(content.length));
-    continue;
-   }
-   const old = await restoreFile(id, path, content);
-   for (let end = path.indexOf("/", 1); end > 0 && !old.exists; end = path.indexOf("/", end + 1)) {
-    if (!folders.has(path.slice(0, end))) free -= 8192;
-    folders.add(path.slice(0, end));
-   }
-   // The blocks of the old file get free after the new one is complete.
-   free -= blocks(content.length) + Math.max(0, entry(content.length) - (old.exists ? entry(old.size) : 0));
-   lowest = Math.min(lowest, free);
-   if (old.exists) free += blocks(old.size);
-  }
-  if (lowest < 16384) throw Error("The files need more space than is free. Delete some files of this device first."); // Room for the settings.
-  const lines = [backup.text.split("\n").filter(line => /^(Firmware|Chip|Host name|Date|Totals and counts|Unusable records):\s(?!current$|none$)/.test(line)).join("\n"),
-   (backup.settings ? "Settings and files: {files} ({size})" : "The backup has no main settings. Driver settings and files: {files} ({size})")
-    .replace("{files}", files.length).replace("{size}", bytes(total))];
-  if (skipped.length) lines.push("Not restored: {names}".replace("{names}", () => skipped.join(", ")));
-  if (backup.settings) {
-   const {defaults} = await restoreUpload(id, "records/settings", backup.settings);
-   if (defaults.length) lines.push("Not in the backup, get the default: {names}".replace("{names}", defaults.map(tag => RESTORE_ITEMS[tag - 1] || "#" + tag).join(", ")));
-   if (begin.damaged) lines.push("The settings of this device are damaged. Nothing of them can be kept.");
-  }
-  return lines.join("\n");
- } finally {
-  await restoreSend("restore/end", id).catch(() => {});
+ fsOffer(new Blob([...parts,new Uint8Array(1024)]),"Config_"+byId("deviceName").textContent+".tar");
+ say("");
+}));
+byId("restoreFile").addEventListener("change",event=>backupRun(async say=>{
+ const file=event.target.files[0],data=new Uint8Array(await file.arrayBuffer()),files=new Map();
+ event.target.value="";
+ let at=0;
+ while(data[at]){
+  const field=(from,size)=>new TextDecoder().decode(data.subarray(at+from,at+from+size)).split("\0")[0],folder=field(345,155);
+  files.set("/"+(folder&&folder+"/")+field(0,100),file.slice(at+512,at+=512+parseInt(field(124,12),8)));
+  at+=-at&511;
  }
-}
-async function writeBackup(backup, files) {
- const {restore_id: id} = await restoreSend("restore/begin", "write");
- let message = "The backup is restored and the device restarts. Its IP address and web password may have changed.";
- try {
-  for (const {path, content} of files) await restoreUpload(id, path, content);
-  if (backup.settings) await restoreUpload(id, "records/settings", backup.settings);
- } catch (error) {
-  restoreIncomplete = true; // Keeps the message and the archive when the device is back.
-  message = "{error}\nThe restore is not complete. The device restarts; then restore the backup again.".replace("{error}", () => error.message);
+ // Behind the end of a cut archive is nothing, not even a zero.
+ if(data[at]!==0||!files.delete(await backupMark())||![...files.keys()].every(backupPath))throw Error("This is not a complete backup of this chip.");
+ if(!confirm("Replace the settings and files? The device restarts. Its IP address and web password may change."))return;
+ fsSetBusy(true);
+ // The records wait in a folder, which the device moves into place at the restart. An older restore
+ // is called off first; only the rename at the end makes this one count.
+ const staged="/.restore.tmp",waiting="/.restore",root=await fsAll("/");
+ for(const old of [staged,waiting])if(root.some(({name})=>"/"+name===old)){
+  if(old===waiting)await fsRequest("rename",waiting+"\n"+staged);
+  for(const {name} of await fsAll(staged))await fsRequest("delete",staged+"/"+name);
+  await fsRequest("delete",staged);
  }
- await restoreSend("restore/end", id).catch(() => {});
- return message;
-}
-byId("restoreFile").addEventListener("change", async event => {
- const file = event.target.files[0], choice = ++restoreChoice, message = byId("restoreMessage");
- restoreBackup = null;
- restoreIncomplete = false;
- byId("restoreStart").hidden = true;
- message.textContent = "";
- if (!file) return;
- message.textContent = "Checking the backup…";
- let result, backup = null;
- try {
-  backup = readBackup(new Uint8Array(await file.arrayBuffer()));
-  // The request queue is held, and with it all polling, as in a download.
-  result = await queueRequest(() => checkBackup(backup, restoreFiles(backup)));
- } catch (error) {
-  backup = null;
-  result = error.message;
+ for(const [path,blob] of files){
+  const record=/^\/(\.newmota\/|_persist\.json$)/.test(path),place=name=>record?staged+name.slice(name.lastIndexOf("/")):name;
+  say(path);
+  await fsUploadFile(blob,place(path),false);
+  // The other file of a pair must not win: an empty record counts as none. An extension is on or off.
+  const twin=path.replace(record?/\.[ab]$/:/\.next_?$/,end=>({".a":".b",".b":".a",".next":".next_"})[end]||".next");
+  if(!files.has(twin))await (record?fsUploadFile(new Blob(),place(twin),false):root.some(({name})=>"/"+name===twin)&&fsRequest("delete",twin));
  }
- if (choice !== restoreChoice) return; // Another file was chosen meanwhile.
- if (!backup) event.target.value = ""; // The same file can be chosen again.
- restoreBackup = backup;
- message.textContent = result;
- byId("restoreStart").hidden = !backup;
-});
-// The check tells which records are skipped, so other records need another one.
-byId("restoreValues").addEventListener("change", () => byId("restoreFile").dispatchEvent(new Event("change")));
-byId("restoreStart").addEventListener("click", async () => {
- if (busy || !confirm("Replace the settings and the files with the same names? Scripts stop, and the device restarts. Its IP address and web password may change.")) return;
- busy = true;
- restoreIncomplete = false;
- byId("restoreStart").disabled = byId("restoreFile").disabled = byId("restoreValues").disabled = true;
- const files = restoreFiles(restoreBackup);
- let result;
- try {
-  // The device may have changed since the first check, above all by a restore that was not complete.
-  result = await queueRequest(() => checkBackup(restoreBackup, files).then(() => writeBackup(restoreBackup, files)));
- } catch (error) {
-  result = error.message;
- } finally {
-  busy = false;
-  byId("restoreStart").disabled = byId("restoreFile").disabled = byId("restoreValues").disabled = false;
- }
- byId("restoreMessage").textContent = result;
-});
+ await fsRequest("rename",staged+"\n"+waiting);
+ fsSetBusy(false);
+ // The device refuses more than 25 requests a second, this one too.
+ for(let left=9;left--;){await fsPause(300);try{await hw("Restart 1");break}catch(error){if(!left)throw error}}
+ say("Restored. The device restarts.");
+}));
 /*#endif*/
+byId("logout").addEventListener("click",async()=>{try{await request("/api/logout","POST","","text/plain")}finally{location.reload()}});
 /*#if USE_BEKEN_UPDATE_WEB*/
 byId("start").addEventListener("click",async()=>{
  const file=byId("firmware").files[0];

@@ -38,6 +38,16 @@ std::uint16_t reading_source(const Configuration& config) {
         config.identity.driver ^ support::crc32_update(0U, map.data(), map.size()));
 }
 
+bool forget_readings() {
+    RecordFile file{kTotalsSpec};
+    const auto totals = file.load();
+    if (!totals.payload() || !file.writable()) // Those of newer firmware stay as they are.
+        return totals.state != RecordState::unavailable;
+    auto* const record = totals.record.get();
+    record[kRecordHeaderSize] = record[kRecordHeaderSize + 1U] = 0U; // The reading_source().
+    return file.save(record, totals.size);
+}
+
 /** @brief Reads the optional dated state with bounds checked before every variable record. */
 bool read_calendar(const std::uint8_t*& cursor, const std::uint8_t* end, CalendarData& calendar,
     std::uint8_t& flags) {

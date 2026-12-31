@@ -62,6 +62,16 @@ inline constexpr std::size_t kFilesystemPathCapacity = 192U;
            path.substr(0, 10) != "/.newmota/";
 }
 
+/** @brief Whether @p path is a stored record that a backup includes. Keys and temporary files lie
+ * deeper or have an extension; the boot counts only belong to the device.
+ */
+[[nodiscard]] inline bool record_path(const std::string_view path) {
+    const auto end = path.find_first_of("/.", 10U);
+    return path.substr(0U, 10U) == "/.newmota/" && path != "/.newmota/boot" &&
+           path != "/.newmota/quick" &&
+           (end == std::string_view::npos || (path[end] == '.' && end + 2U == path.size()));
+}
+
 /** @brief Reports whether @p destination lies below the directory @p source; with
  * @p ignore_case, as on the FAT card, the prefix is compared without regard to ASCII case.
  */

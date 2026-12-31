@@ -73,7 +73,6 @@
 #include "core/system/restart.h"
 #endif
 #include "core/storage/filesystem_commands.h"
-#include "core/storage/record_file.h"
 #include "core/system/boot_counter.h"
 #if USE_HARDWARE_COMMANDS
 #include "core/hardware/hardware_commands.h"
@@ -169,8 +168,6 @@ constexpr std::size_t kMaximumBracketDepth = 8;
     case CommandStatus::invalid:
         return output.write("{\"Command\":\"Invalid arguments\"}");
     case CommandStatus::failed:
-        if (records_locked())
-            return output.write("{\"Command\":\"Restore active\"}");
         return output.write("{\"Command\":\"Failed\"}");
     case CommandStatus::unknown:
         return output.write("{\"Command\":\"Unknown\"}");
@@ -1222,6 +1219,21 @@ CommandStatus CommandProcessor::dispatch(const CommandRequest& request, CommandO
         commands::dispatch_settings(request, settings_, restart_, power_, output);
 #endif
     if (settings_status != CommandStatus::unknown) {
+#ifndef NEWMOTA_IMAGE_SAFEBOOT
+        // As Tasmota, SaveData also stores what otherwise waits for the restart.
+        if (support::ascii_iequals(request.name, "savedata")) {
+            (void)settings_.flush_power_state(power_.saved_state());
+#if USE_BERRY
+            berry_.save_persist();
+#endif
+#if USE_ENERGY
+            (void)energy::service().save();
+#endif
+#if USE_COUNTER
+            counter::save();
+#endif
+        }
+#endif
         return settings_status;
     }
 #if USE_WIFI

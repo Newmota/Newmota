@@ -100,8 +100,8 @@ constexpr RecordSpec kPolicySpec{"/.newmota/counter", {'N', 'M', 'C', 'T'}, 1, R
 /** @brief The types of the values (1), then one value of 4 bytes for each counter. */
 constexpr RecordSpec kTotalSpec{
     "/.newmota/counter-total", {'N', 'M', 'C', 'V'}, 1, RecordClass::values, 1 + 4 * kCounters};
-OwnedRecord policy_file{kPolicySpec};
-OwnedRecord total_file{kTotalSpec};
+RecordFile policy_file{kPolicySpec};
+RecordFile total_file{kTotalSpec};
 
 void load() {
     RecordBuffer<kPolicySpec.payload_size> settings;
@@ -135,7 +135,7 @@ void store_policy() {
 }
 
 void store_values() {
-    store_policy(); // A backup of the values needs their types, also those never changed.
+    store_policy(); // The values only count with their types, also after a restore.
     RecordBuffer<kTotalSpec.payload_size> buffer;
     buffer.payload()[0] = policy.period_mask;
     for (std::size_t i = 0; i < kCounters; ++i)
@@ -415,14 +415,13 @@ void telemetry_accepted() {
     }
 }
 
-bool save() {
+void save() {
     if (!counters)
-        return true;
+        return;
     for (std::size_t i = 0; i < kCounters; ++i)
         sync(i);
     if (dirty)
         store_values();
-    return !dirty;
 }
 
 #define NEWMOTA_COUNTER_COMMANDS(X)                                                                \

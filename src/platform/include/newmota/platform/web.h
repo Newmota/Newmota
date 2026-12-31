@@ -13,7 +13,6 @@
 
 #include <array>
 #include <cstddef>
-#include <cstdint>
 
 #ifndef NEWMOTA_WEB_REQUEST_BODY_SIZE
 #define NEWMOTA_WEB_REQUEST_BODY_SIZE 2048
@@ -22,17 +21,6 @@
 namespace newmota::platform {
 
 enum class WebMethod { get, post };
-
-#ifndef NEWMOTA_IMAGE_SAFEBOOT
-/**
- * @brief What follows a response body.
- *
- * After `more` the adapter sends the body as one chunk and hands the same request back with the
- * next piece number. Only `last` completes the transfer; after `broken`, and after every error
- * behind the first piece, the adapter closes the connection without the end mark.
- */
-enum class WebOutcome : std::uint8_t { last, more, broken };
-#endif
 
 struct WebRequest final {
     WebMethod method{};
@@ -45,9 +33,6 @@ struct WebRequest final {
     // images and keeps Safeboot recovery requests smaller.
     std::array<char, NEWMOTA_WEB_REQUEST_BODY_SIZE> body{};
     std::size_t body_size{};
-#ifndef NEWMOTA_IMAGE_SAFEBOOT
-    std::uint32_t piece{}; ///< 0 in a new request, then the number of the wanted piece.
-#endif
 
     /** @brief Clears the mailbox request in place without a large stack temporary. */
     void reset() noexcept {
@@ -64,9 +49,6 @@ struct WebRequest final {
         fetch_site.fill('\0');
         body.fill('\0');
         body_size = 0;
-#ifndef NEWMOTA_IMAGE_SAFEBOOT
-        piece = 0;
-#endif
     }
 };
 
@@ -76,16 +58,11 @@ struct WebResponse final {
     unsigned int status{200};
     const char* content_type{"application/json"};
     const char* content_encoding{};
-    // Non-null only for immutable firmware-lifetime assets; never caller stack data.
+    // Non-null for a body outside this struct, which must stay valid while web_sending().
     const char* asset{};
     std::array<char, 128> cookie{};
     std::array<char, 4096> body{};
     std::size_t size{};
-#ifndef NEWMOTA_IMAGE_SAFEBOOT
-    // Content-Disposition of a download; stays valid until the application handles more.
-    const char* disposition{};
-    WebOutcome outcome{WebOutcome::last}; ///< `more` needs a body in `body`, never an asset.
-#endif
 
     /** @brief Clears response storage in place without a large stack temporary. */
     void reset() noexcept {
@@ -96,10 +73,6 @@ struct WebResponse final {
         cookie.fill('\0');
         body.fill('\0');
         size = 0;
-#ifndef NEWMOTA_IMAGE_SAFEBOOT
-        disposition = nullptr;
-        outcome = WebOutcome::last;
-#endif
     }
 };
 
@@ -111,22 +84,13 @@ struct WebResponseView final {
     const char* cookie{""}; ///< "" sends no Set-Cookie.
     const char* body{};
     std::size_t size{};
-#ifndef NEWMOTA_IMAGE_SAFEBOOT
-    const char* disposition{};
-    WebOutcome outcome{WebOutcome::last};
-#endif
 };
 
 /** @brief Views an application response; the response must outlive the send. */
 [[nodiscard]] inline WebResponseView view(const WebResponse& response) {
-    return {
-        response.status, response.content_type, response.content_encoding, response.cookie.data(),
-        response.asset != nullptr ? response.asset : response.body.data(), response.size
-#ifndef NEWMOTA_IMAGE_SAFEBOOT
-        ,
-        response.disposition, response.outcome
-#endif
-    };
+    return {response.status, response.content_type, response.content_encoding,
+        response.cookie.data(), response.asset != nullptr ? response.asset : response.body.data(),
+        response.size};
 }
 
 /** @brief Body capacity of a native parser or mailbox rejection. */
@@ -156,6 +120,8 @@ struct WebTlsIdentity;
  * The application must no longer access the exchange after this call.
  */
 void web_complete();
+/** @brief Whether the server still reads the last completed response; for the application loop. */
+[[nodiscard]] bool web_sending();
 /** @brief Fills session entropy from a qualified native source, or fails closed. */
 [[nodiscard]] bool web_random(void* destination, std::size_t size);
 

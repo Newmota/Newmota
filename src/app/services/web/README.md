@@ -179,7 +179,8 @@ firmware uploads until its asynchronous download finishes. Existing browser uplo
   empty folders are not transferred. The editor accepts UTF-8 text, supports new files and
   Save As, normalizes line endings on save, and confirms navigation with unsaved changes.
   Transfers show progress and support cancellation; interrupted writes preserve the existing file.
-  Newmota internal settings files are protected from browser reads and mutations. With
+  Newmota's internal files in `/.newmota` are protected from changes and, except the records of a
+  backup, from reads. With
   `USE_SDCARD` a mounted card appears as the `sd` folder in the same tree: the storage bar and
   `/api/info` (`"sd"`: mounted, available, used and total bytes) report the card while it is
   open, Information adds an SD card row, uploads stage in the card's own `/sd/.newmota`, and
@@ -278,78 +279,46 @@ redirection is not provided.
 The authenticated `/api/info` result reports the persisted `DeviceName` separately from the
 runtime network hostname.
 
-`GET /dl`, Tasmota's address, downloads a backup as a plain ustar archive
-(`USE_WEB_BACKUP`). It needs the login cookie, but no CSRF token. `/dl?files=0` leaves out the user
-files, any other option answers 400, and an active update or `wget` 409. The archive holds
-`newmota-backup.txt` (firmware, chip, MAC, host name, date and what is missing),
-`records/settings` with all passwords in readable form, one `records/<name>` for each other record,
-and the files in flash below `files/`. Relay and light state and a pending update are not in the
-settings record, unlike in Tasmota. Names in the root that start with a dot or with `_matter_`,
-`/tlskey`, the SD card and empty folders are left out. File times are local time.
+### Backup and restore
 
-The other records are the sensor policy and what drivers and services store in `/.newmota`, also
-with `files=0`. The class in their header alone decides: `local` ones such as the boot counts stay
-out. Of a record in two files the newest intact one is taken as it is stored, without `.a` or `.b` in
-the name. The line `Unusable records:` of the text file names those that are damaged or of newer
-firmware. Before the first piece the energy totals, the counter values and the persistent data of
-Berry are saved, so the archive has the current ones; `Totals and counts:` tells when that failed.
+A backup is a plain ustar archive (`USE_WEB_BACKUP`). Its first entry is an empty file named
+`newmota-<chip>`; the others are copies of the device's own files: the records in `/.newmota`, which
+hold the settings, driver data, energy totals and counter values, and the user files. Passwords are
+in readable form. Not included are the boot counts, the web certificate, Matter data, the SD card,
+empty folders and what starts with a dot, `/tlskey` or `/_matter_` in the root.
 
+- **Page:** Configuration, Backup sends `SaveData`, reads the files through `/api/filesystem/*` and
+  packs them. The read route also gives out the records; nothing in `/.newmota` can be written.
+- **`GET /dl`,** Tasmota's address, is for `curl` and cron. It needs the login cookie, but no CSRF
+  token, and holds the records only: no user files and not Berry's `/_persist.json`. The device packs
+  the archive in memory. Without room for it, or when a file cannot be read, it answers 503, and 409
+  during a firmware update or `wget`.
 
-The body is chunked and written piece by piece into the response buffer, while the application goes
-on between two pieces. A file that changes while it is sent, a path part above 100 characters, a new
-`WebPassword` or a starting update ends the connection without the end mark, so the client sees an
-incomplete download.
+The Backup tab, and the setup page of the access point, restore both kinds of archive. The page
+refuses an incomplete archive, one of another chip, and one with a name that a backup never has.
+User files go straight to their place and replace files of the same name; other files of the device
+stay. An extension file removes its disabled or enabled copy. The records go to `/.restore.tmp`, with
+an empty file for the other half of a pair, and a rename to `/.restore` completes the upload. Then
+the page restarts the device.
 
-Both pages offer this download under Configuration, Backup. A link starts it, so the browser writes
-the file straight to disk and shows whether it is complete; the page itself cannot see that. The page
-first asks for the file list, or for the state when files are left out. An expired session therefore
-shows the login. An active update shows as a message only when files are included, because only the
-file list is refused then. Without files `/dl` itself answers 409: the page stays, and the browser
-shows a failed download or, as WebKit does, saves the answer as `dl.json`.
+At the start, before the settings load, the device moves the files of `/.restore` into place. After
+that it
 
-During the download all other requests wait. The page asks for `/api/bootstrap` until it gets an
-answer, which means that the device is free again. After about 3 minutes without one it goes on by
-itself.
+- clears the saved relay state, so that an old backup switches no relay on; `PowerOnState` applies,
+- resets settings that this firmware cannot read, which would otherwise block every save,
+- drops the last readings of energy meters, which can be from another meter,
 
-The same card, and the setup page of the access point, restore a backup on the same device or on
-another one with the same chip. The page unpacks the archive itself, so the device never holds it.
-It refuses an archive without its end blocks and with unsafe or double names, and does not offer the
-names that `/dl` leaves out; the device refuses them too.
+and only then removes the folder, so a power cut at any time only repeats these steps.
 
-- `POST /api/restore/begin` with `check` or `write` answers `restore_id`, `chip`, the `free` bytes
-  of the file system and whether the settings of the device are `damaged`. It answers 409 during an
-  update, a `wget`, an upload or another restore, and all of these are refused during a restore.
-- `POST /api/filesystem/upload/begin` takes the ID as third line after size and path. Then
-  `records/<name>` is a path too. In a check a file is not stored: the answer tells whether it
-  exists, and its size. `upload/chunk` and `upload/finish` work as for other uploads, also without
-  `USE_WEB_FILESYSTEM`. A record is decoded in a check and stored in a
-  write. For the settings `upload/finish` answers `defaults`, the numbers of the items that are not
-  in the record. For another record it answers `skipped` when no driver in this firmware uses it or
-  its format is another one, and an error when it is damaged, `local` or not the record that its name
-  tells. Only the settings name their chip: a client must compare the line `Chip:` of the text file
-  with `chip`, as pins and calibration of other records belong to it as well. A begin replaces an
-  upload of the restore that is still open.
-- `POST /api/restore/end` with the ID ends a check and restarts the device after a write. Without a
-  request for 30 seconds the device does the same by itself.
+Things to know:
 
-With `write` the device saves its state, ends all scripts and locks the records in
-`RecordFile::save()`, so that no save replaces what was restored. Commands that change a setting
-then answer `Restore active`. Restored settings stay locked until the restart; without them the end
-of the restore unlocks the records, and the restart saves the state as always. The page sends files
-that start by themselves last (`autoexec.be`, `preinit.be`, `<id>.next`), then the other records and
-at the end the settings. `<id>.next` and `<id>.next_` remove each other.
-
-The settings are restored as a whole, except relay and light state and a pending update, which stay
-those of the device; with other wiring the relays and lights get their defaults. A record without a
-web password keeps the one of the device. A file or a record is replaced only when it has
-arrived complete, so a power cut leaves the old or the new one; repeat the restore then.
-
-Another record gets the next generation of the device. Its owner keeps its saves closed until the
-restart, so live totals or a shutter position do not replace it, also when the backup has no
-settings. Both pages restore energy totals and counter values unless their switch is off; newer ones
-of the device are lost. The energy since the backup is unknown, so a meter with its own counter goes
-on from its present reading. A shutter does not move by a restore: the device takes the position of
-the backup for the real one until the shutter ran to an end or is calibrated, as in Tasmota.
+- The restored settings decide the Wi-Fi, IP address and web password. An archive without a web
+  password removes it.
+- Newer totals and counts of the device are lost.
+- A full file system shows only during the restore. User files that arrived before it stay, and the
+  old settings remain in use; make room and restore again.
+- A shutter does not move: the device takes the position in the backup for the real one until the
+  shutter ran to an end or is calibrated, as in Tasmota.
 
 The browser and serial command paths share the application command processor. The web page
 uses the same canonical relay `STATE` payload that feeds the MQTT telemetry path, so the
@@ -363,7 +332,7 @@ off removes both its routes and, on Beken, its part of the page:
 - `USE_WEB_FILESYSTEM`: the file browser and editor, `/api/filesystem/*`.
 - `USE_WEB_GPIO`: the Module and Template editors and `/api/gpio*`; it needs
   `USE_HARDWARE_COMMANDS`.
-- `USE_WEB_BACKUP`: the backup download, `/dl`, and the restore, `/api/restore/*`.
+- `USE_WEB_BACKUP`: the Backup tab, `/dl` and the restore; it needs `USE_WEB_FILESYSTEM`.
 
 The generic page is filtered only for the backup and still contains the other three panels.
 
@@ -372,8 +341,8 @@ The generic page is filtered only for the backup and still contains the other th
 ESP-IDF uses its HTTP server and Beken and Bouffalo use their lwIP socket APIs, all three with
 BearSSL for HTTPS. AmebaD uses the native HTTPD library, and Pico uses raw lwIP or its altcp TLS layer
 with the CYW43 lwIP lock. Native callbacks only perform bounded request handoff; settings, filesystem, relay, and command
-work runs in the application loop. A response is one buffer or a firmware asset. The
-application can also answer `more`, and gets the same request again for the next piece.
+work runs in the application loop. A response is the mailbox buffer, a firmware asset or, for `/dl`,
+memory that the application releases when `web_sending()` turns false.
 
 The normal application web slice is compile-tested across all five current platform
 families. ESP32-S3, XH-CB3S/BK7238, BW16, and Pico 2 W have browser smoke evidence; those

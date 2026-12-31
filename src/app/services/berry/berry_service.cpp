@@ -1062,7 +1062,7 @@ bool BerryService::start_extension(const char* const id, const char* const main,
 
 bool BerryService::stop_extension(const char* const id, bool& was_running, BerryErrorText& error) {
     was_running = false;
-    if (vm_ == nullptr || extensions_root == nullptr) { // Nothing runs.
+    if (extensions_root == nullptr) { // Nothing has been started, or Berry is not running.
         return true;
     }
     ExtensionCall call{"stop", {id, nullptr, nullptr}, 1, nullptr, false, false, {}};

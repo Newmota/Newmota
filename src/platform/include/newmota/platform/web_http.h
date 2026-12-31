@@ -11,7 +11,6 @@
 #pragma once
 #include "newmota/platform/web.h"
 #include <cstdint>
-#include <cstdio>
 #include <cstring>
 #include <string_view>
 
@@ -239,31 +238,5 @@ template <bool Persistent = true>
     }
     return ParseResult::ready;
 }
-
-#ifndef NEWMOTA_IMAGE_SAFEBOOT
-/** @brief Returns the header field that frames the body: its length, or chunks for pieces. */
-[[nodiscard]] static inline std::array<char, 32> framing_field(const WebResponseView& response) {
-    std::array<char, 32> field{"Transfer-Encoding: chunked"};
-    if (response.outcome == WebOutcome::last)
-        std::snprintf(field.data(), field.size(), "Content-Length: %lu",
-            static_cast<unsigned long>(response.size));
-    return field;
-}
-
-/** @brief The bytes around one piece of a body in chunks; the end mark follows the last piece. */
-struct ChunkFrame final {
-    std::array<char, 12> head{}; ///< The size, as text.
-    const char* tail{};
-};
-
-/** @brief Frames a piece, which must not be empty: an empty chunk is the end mark. */
-[[nodiscard]] static inline ChunkFrame chunk_frame(const WebResponseView& piece) {
-    ChunkFrame frame{};
-    std::snprintf(
-        frame.head.data(), frame.head.size(), "%lx\r\n", static_cast<unsigned long>(piece.size));
-    frame.tail = piece.outcome == WebOutcome::last ? "\r\n0\r\n\r\n" : "\r\n";
-    return frame;
-}
-#endif
 
 } // namespace newmota::platform::web_http

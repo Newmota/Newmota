@@ -15,9 +15,6 @@
  * The main thread is the application. It answers:
  * - POST /echo with the request body;
  * - GET /large with kLargeSize bytes;
- * - GET /pieces with kPieces full pieces and a short one;
- * - GET /broken with two pieces and no end, GET /endless with pieces until the client goes;
- * - GET /late with one piece and the second one after the adapter's time limit;
  * - GET /out-of-memory with an empty body, and lets the next TLS session allocation fail.
  *
  * The argument is the speed of the clock in comparison with real time.
@@ -54,7 +51,6 @@ extern "C" ssize_t test_sendto(int socket, const void* data, std::size_t size, i
 namespace {
 
 constexpr std::size_t kLargeSize = 2'000'000;
-constexpr std::uint32_t kPieces = 50;
 constexpr int kSmallSendBuffer = 4096;
 
 std::int64_t time_scale = 1;
@@ -81,19 +77,6 @@ void answer(newmota::platform::WebExchange& exchange, const std::vector<char>& l
     } else if (path == "/large") {
         response.asset = large.data();
         response.size = large.size();
-    } else if (path == "/pieces" || path == "/broken" || path == "/endless" || path == "/late") {
-        using newmota::platform::WebOutcome;
-        response.disposition = "attachment; filename=\"pieces\"";
-        response.outcome = path == "/pieces" && request.piece == kPieces ? WebOutcome::last
-                           : path == "/broken" && request.piece == 2U    ? WebOutcome::broken
-                                                                         : WebOutcome::more;
-        response.size = response.outcome == WebOutcome::last ? 3U : response.body.size();
-        response.body.fill(static_cast<char>('a' + request.piece % 26U));
-        if (path == "/late" && request.piece == 1U) {
-            const auto start = newmota::platform::monotonic_milliseconds();
-            while (newmota::platform::monotonic_milliseconds() - start < 14000U)
-                vTaskDelay(1);
-        }
     } else if (path == "/out-of-memory") {
         fail_allocation = true;
     } else {

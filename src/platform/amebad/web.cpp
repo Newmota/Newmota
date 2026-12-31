@@ -160,52 +160,22 @@ bool send_bytes(
     return true;
 }
 
-/** @brief Closes the connection if asked to or if the response failed. */
-void finish_response(httpd_conn* connection, const bool sent, const bool close) {
-    // The rest of the last limit may be too short for the close; a lost client gets no more time.
-    set_send_timeout(connection, sent ? kSendTimeout : 1);
-    if (close || !sent)
-        httpd_conn_close(connection);
-}
-
-#ifndef NEWMOTA_IMAGE_SAFEBOOT
-/** @brief Sends one piece as a chunk within its own time; false also for a broken body. */
-bool send_piece(httpd_conn* connection, const WebResponseView& response) {
-    if (response.outcome == WebOutcome::broken)
-        return false;
-    const auto frame = web_http::chunk_frame(response);
-    const auto start = xTaskGetTickCount();
-    return send_bytes(connection, frame.head.data(), std::strlen(frame.head.data()), start) &&
-           send_bytes(connection, response.body, response.size, start) &&
-           send_bytes(connection, frame.tail, std::strlen(frame.tail), start);
-}
-#endif
-
-/**
- * @brief Writes a fully framed response and retains only successfully sent sessions.
- * @return Whether the first piece of a response in pieces was sent; its caller then finishes it.
- */
-bool send_response(
+/** @brief Writes a fully framed response and retains only successfully sent sessions. */
+void send_response(
     httpd_conn* connection, const WebResponseView& response, const bool close = true) {
-#ifdef NEWMOTA_IMAGE_SAFEBOOT
-    constexpr bool pieces = false;
-#else
-    const bool pieces = response.outcome != WebOutcome::last;
-#endif
-    const auto content_length = pieces ? 0 : response.size;
     const auto start = xTaskGetTickCount();
     set_send_timeout(connection, kSendTimeout);
     bool success = httpd_response_write_header_start(connection,
                        const_cast<char*>(web_status_line(response.status)),
-                       const_cast<char*>(response.content_type), content_length) == 0;
+                       const_cast<char*>(response.content_type), response.size) == 0;
     // These are the exact fixed-length fields produced by header_start in the pinned SDK.
     std::size_t expected_header_size = 9 + std::strlen(web_status_line(response.status)) + 2;
     if (response.content_type != nullptr)
         expected_header_size += 14 + std::strlen(response.content_type) + 2;
-    if (content_length != 0) {
+    if (response.size != 0) {
         char length[24]{};
-        const auto digits = std::snprintf(
-            length, sizeof(length), "%lu", static_cast<unsigned long>(content_length));
+        const auto digits =
+            std::snprintf(length, sizeof(length), "%lu", static_cast<unsigned long>(response.size));
         if (digits <= 0 || static_cast<std::size_t>(digits) >= sizeof(length))
             success = false;
         else
@@ -219,9 +189,7 @@ bool send_response(
                 expected_header_size += std::strlen(name) + 2 + std::strlen(value) + 2;
         }
     };
-    if (pieces)
-        field("Transfer-Encoding", "chunked");
-    else if (content_length == 0)
+    if (response.size == 0)
         field("Content-Length", "0");
     field("Connection", close ? "close" : "keep-alive");
     field("Cache-Control", "no-store");
@@ -236,10 +204,6 @@ bool send_response(
         field("Content-Encoding", response.content_encoding);
     if (response.cookie[0] != '\0')
         field("Set-Cookie", response.cookie);
-#ifndef NEWMOTA_IMAGE_SAFEBOOT
-    if (response.disposition != nullptr)
-        field("Content-Disposition", response.disposition);
-#endif
     if (success && connection->response_header != nullptr) {
         // header_finish appends CRLF and returns the actual bytes written.
         success = httpd_response_write_header_finish(connection) ==
@@ -247,13 +211,11 @@ bool send_response(
     } else {
         success = false;
     }
-#ifndef NEWMOTA_IMAGE_SAFEBOOT
-    if (pieces)
-        return success && send_piece(connection, response);
-#endif
-    finish_response(
-        connection, success && send_bytes(connection, response.body, response.size, start), close);
-    return false;
+    success = success && send_bytes(connection, response.body, response.size, start);
+    // The rest of the last limit may be too short for the close; a lost client gets no more time.
+    set_send_timeout(connection, success ? kSendTimeout : 1);
+    if (close || !success)
+        httpd_conn_close(connection);
 }
 
 /** @brief Rejects a request before it reaches the application mailbox. */
@@ -266,21 +228,6 @@ void reject(httpd_conn* connection, const unsigned int status, const char* messa
     if (written > 0 && static_cast<std::size_t>(written) < body.size())
         response.size = static_cast<std::size_t>(written);
     send_response(connection, response);
-}
-
-/** @brief Publishes the request and waits for the application; false when its time is up. */
-bool application_answers() {
-    cancelled.store(false);
-    phase.store(Phase::pending);
-    const auto start = xTaskGetTickCount();
-    while (phase.load() != Phase::ready) {
-        if (xTaskGetTickCount() - start > pdMS_TO_TICKS(6000)) {
-            cancelled.store(true);
-            return false;
-        }
-        vTaskDelay(1);
-    }
-    return true;
 }
 
 /** @brief Copies the parsed request and waits for the application-owned response. */
@@ -300,16 +247,11 @@ void callback(httpd_conn* connection) {
     }
     auto& input = exchange.request;
     input = {};
-    auto path_size = connection->request.path_len;
-#if USE_WEB_BACKUP
-    // The SDK cuts the query off the path; it follows there, "?" included. Only /dl has one.
-    if (path_size == 3 && std::memcmp(connection->request.path, "/dl", 3) == 0)
-        path_size += connection->request.query_len;
-#endif
-    if (!copy_field(connection->request.path, path_size, input.path) ||
+    if (!copy_field(connection->request.path, connection->request.path_len, input.path) ||
         !copy_field(connection->request.host, connection->request.host_len, input.host)) {
-        reject(connection, path_size >= input.path.size() ? 414 : 431,
-            path_size >= input.path.size() ? "URI too long" : "Header too large");
+        reject(connection, connection->request.path_len >= input.path.size() ? 414 : 431,
+            connection->request.path_len >= input.path.size() ? "URI too long"
+                                                              : "Header too large");
         return;
     }
     if (httpd_request_is_method(connection, const_cast<char*>("GET"))) {
@@ -363,26 +305,18 @@ void callback(httpd_conn* connection) {
         input.body_size += static_cast<std::size_t>(received);
     }
     input.secure = connection->tls != nullptr;
-    if (!application_answers()) {
-        reject(connection, 504, "Application timeout");
-        return;
-    }
-#ifndef NEWMOTA_IMAGE_SAFEBOOT
-    if (exchange.response.outcome != WebOutcome::last) {
-        bool sent = send_response(connection, view(exchange.response), close);
-        while (sent && exchange.response.outcome == WebOutcome::more) {
-            ++input.piece;
-            // The application still owns the exchange then; a 504 would land inside the body.
-            if (!application_answers()) {
-                httpd_conn_close(connection);
-                return;
-            }
-            sent = send_piece(connection, view(exchange.response));
+    cancelled.store(false);
+    phase.store(Phase::pending);
+    const auto start = xTaskGetTickCount();
+    while (phase.load() != Phase::ready) {
+        if (xTaskGetTickCount() - start > pdMS_TO_TICKS(6000)) {
+            cancelled.store(true);
+            reject(connection, 504, "Application timeout");
+            return;
         }
-        finish_response(connection, sent, close);
-    } else
-#endif
-        send_response(connection, view(exchange.response), close);
+        vTaskDelay(1);
+    }
+    send_response(connection, view(exchange.response), close);
     exchange.request.body.fill(0);
     exchange.response.body.fill(0);
     phase.store(Phase::idle);
@@ -445,6 +379,11 @@ WebExchange* web_request() {
 /** @brief Releases the response to the SDK HTTPD task without network work here. */
 void web_complete() {
     phase.store(Phase::ready);
+}
+
+/** @brief After a timeout the server no longer reads the late response. */
+bool web_sending() {
+    return phase.load() == Phase::ready && !cancelled.load();
 }
 
 /** @brief Uses Realtek's hardware random source for either Wi-Fi interface. */

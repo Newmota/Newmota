@@ -50,8 +50,8 @@ constexpr std::array<Driver, NEWMOTA_ENERGY_DRIVER_COUNT> drivers{
 #undef ENERGY_ENTRY
 Service owner;
 using namespace storage;
-OwnedRecord configuration_file{kConfigurationSpec};
-OwnedRecord totals_file{kTotalsSpec};
+RecordFile configuration_file{kConfigurationSpec};
+RecordFile totals_file{kTotalsSpec};
 #if USE_MODBUS_ENERGY
 constexpr char kModbusMapPath[] = "/modbus.json";
 #endif

@@ -51,7 +51,7 @@ bool valid_payload(const std::uint8_t* const payload, std::size_t, void*) {
 
 constexpr RecordSpec kSpec{
     "/.newmota/ethernet", {'N', 'M', 'E', 'T'}, 1, RecordClass::board, kPayloadSize, valid_payload};
-OwnedRecord file{kSpec};
+RecordFile file{kSpec};
 
 RecordBuffer<kPayloadSize> encode(const Stored& value) {
     RecordBuffer<kPayloadSize> buffer;

@@ -15,14 +15,13 @@
 
 #include "newmota_features.h"
 #include "services/web/web_service.h"
-#if USE_WEB_FILESYSTEM || USE_WEB_BACKUP
+#if USE_WEB_FILESYSTEM
 #include "services/web/web_filesystem_path.h"
 #endif
 #include "core/command/command.h"
 #include "core/command/result_timestamp.h"
 #include "core/message/message.h"
 #include "core/storage/filesystem.h"
-#include "core/storage/record_file.h"
 #include "core/system/boot_counter.h"
 #include "core/system/boot_guard.h"
 #if USE_PWM
@@ -30,12 +29,6 @@
 #endif
 #if USE_SHUTTER
 #include "drivers/shutter/shutter.h"
-#endif
-#if USE_ENERGY && USE_WEB_BACKUP
-#include "services/energy/energy_service.h"
-#endif
-#if USE_COUNTER && USE_WEB_BACKUP
-#include "drivers/sensors/counter.h"
 #endif
 #if USE_WEB_GPIO
 #include "core/hardware/hardware_commands.h"
@@ -74,6 +67,9 @@
 #endif
 #if USE_WEB_CONSOLE
 #include "newmota/console_history.h"
+#endif
+#if USE_WEB_BACKUP
+#include "services/web/backup.h"
 #endif
 #if USE_BEKEN_UPDATE_WEB
 #include "services/web/update_web_service.h"
@@ -146,7 +142,7 @@ bool token(std::array<char, 33>& destination) {
     return true;
 }
 
-#if USE_WEB_FILESYSTEM || USE_WEB_BACKUP || (USE_BERRY && USE_WEB_CONSOLE)
+#if USE_WEB_FILESYSTEM || (USE_BERRY && USE_WEB_CONSOLE)
 /** @brief Parses an unsigned decimal size without accepting signs or overflow. */
 bool parse_decimal_size(const std::string_view text, std::size_t& result) {
     if (text.empty())
@@ -215,39 +211,6 @@ void error(platform::WebResponse& response, unsigned int status, const char* mes
     CommandOutput output{append, &response};
     (void)output.format("{\"error\":\"%s\"}", message);
 }
-
-#if USE_WEB_BACKUP
-/** @brief Whether @p path is the backup, with or without a query. */
-bool backup_path(const std::string_view path) {
-    return path == "/dl" || path.substr(0, 4) == "/dl?";
-}
-
-/**
- * @brief Removes the other name of a restored extension.
- *
- * `<id>.next` starts by itself and `<id>.next_` does not. With both, the first one wins.
- */
-bool remove_extension_twin(const std::string_view path) {
-    constexpr std::string_view enabled{".next"};
-    constexpr std::string_view disabled{".next_"};
-    const auto ends_with = [path](const std::string_view end) {
-        return path.size() > end.size() && path.substr(path.size() - end.size()) == end;
-    };
-    std::array<char, web::kFilesystemPathCapacity> twin{};
-    std::size_t size = path.size();
-    if (path.find('/', 1U) != std::string_view::npos || size + 1U >= twin.size())
-        return true;
-    std::memcpy(twin.data(), path.data(), size);
-    if (ends_with(enabled))
-        twin[size++] = '_';
-    else if (ends_with(disabled))
-        --size;
-    else
-        return true;
-    return filesystem::remove_if_exists({twin.data(), size}) ==
-           filesystem::MutationResult::succeeded;
-}
-#endif
 
 /** @brief Accepts only the device address or assigned hostname, preventing DNS rebinding. */
 bool local_host(std::string_view host, const bool secure) {
@@ -944,9 +907,6 @@ void WebService::refresh_credential() {
     sessions_ = {};
     clear_berry_upload();
     clear_filesystem_upload();
-#if USE_WEB_BACKUP
-    backup_.end();
-#endif
     credential_.fill(0);
     credential_size_ = password.size();
     std::memcpy(credential_.data(), password.data(), password.size());
@@ -962,113 +922,9 @@ void WebService::clear_filesystem_upload() {
 }
 
 void WebService::expire_filesystem_upload(std::uint32_t now) {
-    if (filesystem_upload_.writer.native != nullptr &&
-        now - filesystem_upload_.last_activity >= 30000U)
+    if (filesystem_upload_active() && now - filesystem_upload_.last_activity >= 30000U)
         clear_filesystem_upload();
-#if USE_WEB_BACKUP
-    if (restore_.id[0] != '\0' && now - restore_.last_activity >= 30000U) {
-        restore_.last_activity = now; // A restart that is refused is asked for again.
-        end_restore();
-    }
-#endif
 }
-
-#if USE_WEB_BACKUP
-void WebService::begin_restore(
-    const std::string_view mode, platform::WebResponse& response, const std::uint32_t now) {
-    const bool write = mode == "write";
-    if (!write && mode != "check") {
-        error(response, 400, "Unknown restore mode");
-        return;
-    }
-    const bool busy = !filesystem_access_allowed_ || filesystem_upload_active();
-    // A power cut can leave a staged file, which would count as used space.
-    filesystem::SpaceInfo space{};
-    if (!busy && (filesystem::remove_if_exists(upload_staging_file("/")) !=
-                         filesystem::MutationResult::succeeded ||
-                     !filesystem::space(space))) {
-        error(response, 503, "Filesystem unavailable");
-        return;
-    }
-    std::array<char, 33> id{};
-    if (!token(id)) {
-        error(response, 503, "Restore identity unavailable");
-        return;
-    }
-    if (busy || (prepare_restore_ != nullptr && !prepare_restore_(write))) {
-        error(response, 409, "An update, a transfer, a restart or another restore is active");
-        return;
-    }
-    restore_ = {id, write, now, settings_.generation()};
-    CommandOutput output{append, &response};
-    (void)output.format("{\"restore_id\":\"%s\",\"free\":%lu,\"damaged\":%s,\"chip\":",
-        restore_.id.data(), static_cast<unsigned long>(space.total_bytes - space.used_bytes),
-        settings_.lost() ? "true" : "false");
-    (void)output.json_string(platform::info().chip());
-    (void)output.write("}");
-}
-
-bool WebService::is_restore(const std::string_view id) const {
-    return restore_.id[0] != '\0' && equal_secret(id, restore_.id.data());
-}
-
-void WebService::end_restore() {
-    clear_filesystem_upload();
-    if (!restore_.write) {
-        restore_ = {};
-        return;
-    }
-    // The restore stays active until the restart, and restored settings stay locked. Without them
-    // the live ones go on, so the restart saves the state as always. A restored record of a driver
-    // keeps its saves closed by itself.
-    if (settings_.generation() == restore_.generation)
-        lock_records(false);
-    CommandOutput output{[](void*, std::string_view) { return true; }, nullptr};
-    (void)commands_.execute("Restart 1", CommandSource::web_console, output);
-}
-
-void WebService::finish_restored_record(
-    const char* const staging, platform::WebResponse& response) {
-    const std::string_view name{filesystem_upload_.path.data() + kBackupRecords.size()};
-    const bool settings = name == kSettingsRecord;
-    std::uint64_t defaults = 0U;
-    CommandOutput output{append, &response};
-    switch (settings ? settings_.restore_record(staging, restore_.write, defaults)
-                     : OwnedRecord::restore(name, staging, restore_.write)) {
-    case RestoreResult::accepted:
-        if (settings && restore_.write)
-            restore_.generation = 0U; // Equal settings keep their number.
-        break;
-    case RestoreResult::skipped:
-        (void)output.write("{\"skipped\":true}");
-        return;
-    case RestoreResult::invalid:
-        error(response, 400, "The record is damaged or does not fit this firmware");
-        return;
-    case RestoreResult::other_chip:
-        error(response, 409, "The settings are from another chip");
-        return;
-    case RestoreResult::invalid_wiring:
-        error(response, 409, "This firmware cannot use the pins of these settings");
-        return;
-    case RestoreResult::no_memory:
-        error(response, 503, "Out of memory");
-        return;
-    case RestoreResult::failed:
-        error(response, 507, "The record could not be stored");
-        return;
-    }
-    (void)output.write("{\"defaults\":[");
-    const char* separator = "";
-    for (unsigned int tag = 0U; tag < 64U; ++tag) {
-        if ((defaults >> tag & 1U) != 0U) {
-            (void)output.format("%s%u", separator, tag);
-            separator = ",";
-        }
-    }
-    (void)output.write("]}");
-}
-#endif
 
 /** @brief Drops a partial source and all metadata without retaining heap storage. */
 void WebService::clear_berry_upload() {
@@ -1121,6 +977,10 @@ WebService::Session* WebService::session(std::string_view cookie, const std::uin
 
 /** @brief Starts on either Wi-Fi interface, then processes one request. */
 bool WebService::poll(const std::uint32_t now, const bool network_ready) {
+#if USE_WEB_BACKUP
+    if (backup_ && !platform::web_sending())
+        backup_.reset();
+#endif
     refresh_credential();
     expire_berry_upload(now);
     expire_filesystem_upload(now);
@@ -1164,7 +1024,7 @@ bool WebService::poll(const std::uint32_t now, const bool network_ready) {
 }
 
 /**
- * @brief Extends an active WifiConfig mode for accepted page loads, actions and transfers. An open
+ * @brief Extends an active WifiConfig mode for accepted page loads, actions and uploads. An open
  * page reads the device by itself with GET requests and the console poll, so these do not count.
  */
 void WebService::note_page_use(
@@ -1172,11 +1032,7 @@ void WebService::note_page_use(
     const std::string_view path{exchange.request.path.data()};
     const bool post = exchange.request.method == platform::WebMethod::post;
     if (network_ != nullptr && exchange.response.status < 400U &&
-        (path == "/" ||
-#if USE_WEB_BACKUP
-            backup_path(path) ||
-#endif
-            (post && path != "/api/console/poll")))
+        (path == "/" || (post && path != "/api/console/poll")))
         network_->note_web_activity(now);
 }
 
@@ -1187,15 +1043,6 @@ void WebService::handle(platform::WebExchange& exchange, const std::uint32_t now
     expire_filesystem_upload(now);
     const auto& request = exchange.request;
     auto& response = exchange.response;
-#if USE_WEB_BACKUP
-    // The first piece passed all checks below. A new WebPassword or an update ends the backup.
-    if (request.piece != 0U) {
-        if (!filesystem_access_allowed_)
-            backup_.end();
-        backup_.next(settings_, response);
-        return;
-    }
-#endif
     if (!local_host(request.host.data(), request.secure)) {
         error(response, 403, "Host rejected");
         return;
@@ -1389,40 +1236,6 @@ void WebService::handle(platform::WebExchange& exchange, const std::uint32_t now
         }
         current->last_used = now;
     }
-#if USE_WEB_BACKUP
-    if (!post && backup_path(path)) {
-        const bool files = path == "/dl";
-        // An unknown choice must not send more than the client asked for.
-        if (!files && path != "/dl?files=0") {
-            error(response, 400, "Unknown backup option");
-            return;
-        }
-        if (!filesystem_access_allowed_) {
-            error(response, 409, "Firmware update is active");
-            return;
-        }
-#if USE_BERRY
-        if (files && berry_ != nullptr)
-            berry_->save_persist();
-#endif
-        // Totals and counts are in memory. Their owners save them here instead of a second encoder
-        // for the archive; it is the user's request, and unchanged values write nothing.
-        bool saved = true;
-#if USE_ENERGY
-        saved = energy::service().save();
-#endif
-#if USE_COUNTER
-        saved = counter::save() && saved;
-#endif
-        backup_.begin(files, saved, response);
-        backup_.next(settings_, response);
-        if (response.outcome == platform::WebOutcome::broken) {
-            response.reset();
-            error(response, 500, "Backup failed, see the log");
-        }
-        return;
-    }
-#endif
 #if USE_TIMERS
     if (!post && path == "/api/timers") {
         if (!commands::write_timers_overview(
@@ -1471,23 +1284,10 @@ void WebService::handle(platform::WebExchange& exchange, const std::uint32_t now
     if (updates_ != nullptr && updates_->handle(request, response, now))
         return;
 #endif
-#if USE_WEB_BACKUP
-    if (post && path == "/api/restore/begin") {
-        begin_restore({request.body.data(), request.body_size}, response, now);
-        return;
-    }
-    if (post && path == "/api/restore/end") {
-        if (!is_restore({request.body.data(), request.body_size})) {
-            error(response, 404, "Restore not found");
-            return;
-        }
-        end_restore();
-        (void)output.write("{}");
-        return;
-    }
-#endif
-#if USE_WEB_FILESYSTEM || USE_WEB_BACKUP
-    const bool filesystem_request = post && path.substr(0, 16) == "/api/filesystem/";
+#if USE_WEB_FILESYSTEM
+    const bool backup_request = USE_WEB_BACKUP && !post && path == "/dl";
+    const bool filesystem_request =
+        backup_request || (post && path.substr(0, 16) == "/api/filesystem/");
     if (filesystem_request && (!filesystem_access_allowed_
 #if USE_BEKEN_UPDATE_WEB
                                   || (updates_ != nullptr && updates_->active())
@@ -1496,6 +1296,20 @@ void WebService::handle(platform::WebExchange& exchange, const std::uint32_t now
         error(response, 409, "Firmware update is active");
         return;
     }
+#if USE_WEB_BACKUP
+    if (backup_request) {
+        // Totals, counts and persistent data are in memory.
+        (void)commands_.execute("SaveData", CommandSource::web_console, output);
+        backup_ = web::pack_records(response.size);
+        if (!backup_) {
+            error(response, 503, "Backup failed");
+            return;
+        }
+        response.asset = backup_.get();
+        response.content_type = "application/x-tar";
+        return;
+    }
+#endif
     const std::string_view filesystem_body{request.body.data(), request.body_size};
     const auto mutable_path = web::mutable_filesystem_path;
     const auto stat_error_status = [](filesystem::ReadResult result) -> unsigned {
@@ -1510,12 +1324,11 @@ void WebService::handle(platform::WebExchange& exchange, const std::uint32_t now
             return 500;
         }
     };
-#endif
-#if USE_WEB_FILESYSTEM
     if (post && path == "/api/filesystem/read") {
         FilesystemListRequest read_request{};
         if (!parse_filesystem_list_request(filesystem_body, read_request) ||
-            !mutable_path(read_request.path)) {
+            !(mutable_path(read_request.path) ||
+                (USE_WEB_BACKUP && web::record_path(read_request.path)))) {
             error(response, 400, "Invalid filesystem path or offset");
             return;
         }
@@ -1629,39 +1442,15 @@ void WebService::handle(platform::WebExchange& exchange, const std::uint32_t now
         }
         return;
     }
-#endif
-#if USE_WEB_FILESYSTEM || USE_WEB_BACKUP
     if (post && path == "/api/filesystem/upload/begin") {
-        // Body: size, newline, path; a restore adds a newline and its ID.
         const auto separator = filesystem_body.find('\n');
         std::size_t total{};
-        auto target = separator == std::string_view::npos ? std::string_view{}
-                                                          : filesystem_body.substr(separator + 1);
-#if USE_WEB_BACKUP
-        const auto id_separator = target.find('\n');
-        const bool restoring = id_separator != std::string_view::npos;
-        if (restoring) {
-            if (!is_restore(target.substr(id_separator + 1U))) {
-                error(response, 404, "Restore not found");
-                return;
-            }
-            target = target.substr(0U, id_separator);
-            restore_.last_activity = now;
-        }
-        const bool record = restoring &&
-                            target.substr(0U, kBackupRecords.size()) == kBackupRecords &&
-                            is_record_name(target.substr(kBackupRecords.size()));
-#else
-        constexpr bool restoring = false;
-        constexpr bool record = false;
-#endif
-        bool allowed = (restoring || USE_WEB_FILESYSTEM) && (record || mutable_path(target));
-#if USE_WEB_BACKUP
-        allowed = allowed && (record || !restoring || !backup_leaves_out(target));
-#endif
+        const auto target = separator == std::string_view::npos
+                                ? std::string_view{}
+                                : filesystem_body.substr(separator + 1);
         if (separator == std::string_view::npos ||
             !parse_decimal_size(filesystem_body.substr(0, separator), total) ||
-            total > 0x7fffffffU || !allowed) {
+            total > 0x7fffffffU || !mutable_path(target)) {
             error(response, 400, "Invalid filesystem upload path or size");
             return;
         }
@@ -1669,16 +1458,13 @@ void WebService::handle(platform::WebExchange& exchange, const std::uint32_t now
             error(response, 503, "Filesystem unavailable");
             return;
         }
-        if (restoring)
-            clear_filesystem_upload(); // The page sends a file again after a lost packet.
-        if (filesystem_upload_active() && !restoring) {
+        if (filesystem_upload_active()) {
             error(response, 409, "Filesystem upload is active");
             return;
         }
         filesystem::EntryType existing_type{};
         std::uint32_t existing_size{};
-        const auto existing = record ? filesystem::ReadResult::not_found
-                                     : filesystem::stat(target, existing_type, existing_size);
+        const auto existing = filesystem::stat(target, existing_type, existing_size);
         if (existing != filesystem::ReadResult::succeeded &&
             existing != filesystem::ReadResult::not_found) {
             error(response, stat_error_status(existing), "Upload target inspection failed");
@@ -1689,15 +1475,6 @@ void WebService::handle(platform::WebExchange& exchange, const std::uint32_t now
             error(response, 409, "Upload target is a directory");
             return;
         }
-#if USE_WEB_BACKUP
-        if (restoring && !record && !restore_.write) {
-            // A check only wants to know what the file replaces, to estimate the free space.
-            (void)output.format("{\"exists\":%s,\"size\":%lu}",
-                existing == filesystem::ReadResult::succeeded ? "true" : "false",
-                static_cast<unsigned long>(existing_size));
-            return;
-        }
-#endif
         std::array<char, 33> id{};
         if (!token(id)) {
             error(response, 503, "Upload identity unavailable");
@@ -1709,7 +1486,7 @@ void WebService::handle(platform::WebExchange& exchange, const std::uint32_t now
             return;
         }
         // Create parent directories; preserve relative folder paths without buffering contents.
-        for (std::size_t i = 1; !record && i < target.size(); ++i) {
+        for (std::size_t i = 1; i < target.size(); ++i) {
             if (target[i] == '/' && filesystem::ensure_directory(target.substr(0, i)) !=
                                         filesystem::MutationResult::succeeded) {
                 error(response, 500, "Upload parent directory failed");
@@ -1749,9 +1526,6 @@ void WebService::handle(platform::WebExchange& exchange, const std::uint32_t now
             error(response, 403, "Filesystem upload belongs to another session");
             return;
         }
-#if USE_WEB_BACKUP
-        restore_.last_activity = now; // While a restore is active, every upload belongs to it.
-#endif
         if (chunk) {
             std::size_t offset{}, end{}, total{};
             if (filesystem_body.size() <= 33 || filesystem_body[32] != '\n' ||
@@ -1790,21 +1564,10 @@ void WebService::handle(platform::WebExchange& exchange, const std::uint32_t now
         }
         const char* const staging = upload_staging_file(filesystem_upload_.path.data());
         const bool closed = filesystem::close(filesystem_upload_.writer);
-#if USE_WEB_BACKUP
-        if (closed && filesystem_upload_.path[0] != '/') { // A record, which is no path here.
-            finish_restored_record(staging, response);
-            (void)filesystem::remove_if_exists(staging);
-            filesystem_upload_ = {};
-            return;
-        }
-#endif
-        bool renamed = closed && filesystem::rename(staging, filesystem_upload_.path.data()) ==
-                                     filesystem::MutationResult::succeeded;
+        const bool renamed =
+            closed && filesystem::rename(staging, filesystem_upload_.path.data()) ==
+                          filesystem::MutationResult::succeeded;
         (void)filesystem::remove_if_exists(staging);
-#if USE_WEB_BACKUP
-        if (renamed && restore_.id[0] != '\0')
-            renamed = remove_extension_twin(filesystem_upload_.path.data());
-#endif
         filesystem_upload_ = {};
         if (!renamed) {
             error(response, 507, "Filesystem commit failed");

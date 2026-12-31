@@ -141,15 +141,6 @@ enum class WriteMode : std::uint8_t {
  */
 [[nodiscard]] ReadResult last_modified(std::string_view path, std::uint32_t& seconds);
 
-/**
- * @brief Reports the flash block that holds the end of the file behind a live reader.
- *
- * LittleFS writes changed content into new blocks and links them from the end, so a file with the
- * same size and the same block has not changed. All files that LittleFS keeps in their folder's
- * block report the same number. Unavailable for a file on the SD card.
- */
-[[nodiscard]] ReadResult last_block(FileReader& reader, std::uint32_t& block);
-
 using DirectoryVisitor = bool (*)(void* context, const DirectoryEntry& entry);
 
 /** @brief Returns the volume that owns @p path. */

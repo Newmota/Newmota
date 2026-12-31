@@ -102,8 +102,6 @@ test: validate-catalog test-host
 # Host tests cover only pure logic whose failure could brick a device or corrupt
 # persistent data without a visible runtime symptom: flash/image/OTA bounds, settings
 # layout, update sessions, and backup/restore integrity. The native matrix covers the rest.
-# web-backup unpacks backups with the system's tar and restores their settings, as a mistake
-# shows only when a backup is needed.
 COMMA := ,
 HOST_TEST_FLAGS := -std=c++17 -fno-exceptions -fno-rtti -Wall -Wextra -Wconversion -Werror
 HOST_APP_INC := -Isrc/app -Isrc/app/include -Isrc/platform/include
@@ -128,9 +126,7 @@ test-host:
 	@$(call host_test,critical-settings,-DNEWMOTA_CRITICAL_SETTINGS_STORE=1 $(HOST_APP_INC) -Itools/tests/hardware src/app/core/hardware/hardware.cpp src/app/services/settings/settings.cpp src/app/core/storage/record_file.cpp src/app/services/mqtt/mqtt_settings.cpp src/app/support/crc32_portable.cpp tools/tests/critical_settings.cpp)
 	@$(HOST_CC) -std=c99 $(HOST_LFS_DEFS) -c src/third_party/littlefs/lfs.c -o build/host/lfs.o
 	@$(HOST_CC) -std=c99 $(HOST_LFS_DEFS) -c src/third_party/littlefs/lfs_util.c -o build/host/lfs-util.o
-	@$(call host_test,record-file,-fsanitize=address$(COMMA)undefined -fno-omit-frame-pointer $(HOST_LFS_DEFS) -DNEWMOTA_FILESYSTEM_ENABLED=1 $(HOST_APP_INC) -Itools/tests/hardware -isystem src/third_party/littlefs src/app/core/storage/filesystem.cpp src/app/core/storage/record_file.cpp src/app/support/crc32_portable.cpp tools/tests/record_file.cpp build/host/lfs.o build/host/lfs-util.o)
-	@rm -rf build/host/web-backup && mkdir -p build/host/web-backup
-	@$(call host_test,web-backup,-fsanitize=address$(COMMA)undefined -fno-omit-frame-pointer $(HOST_LFS_DEFS) -DNEWMOTA_FILESYSTEM_ENABLED=1 $(HOST_APP_INC) -Itools/tests/hardware -isystem src/third_party/littlefs src/app/services/web/backup.cpp src/app/services/settings/settings.cpp src/app/services/mqtt/mqtt_settings.cpp src/app/core/hardware/hardware.cpp src/app/core/storage/filesystem.cpp src/app/core/storage/record_file.cpp src/app/support/crc32_portable.cpp src/platform/web_response.cpp tools/tests/web_backup.cpp build/host/lfs.o build/host/lfs-util.o) build/host/web-backup
+	@$(call host_test,record-file,-fsanitize=address$(COMMA)undefined -fno-omit-frame-pointer $(HOST_LFS_DEFS) -DNEWMOTA_FILESYSTEM_ENABLED=1 $(HOST_APP_INC) -Itools/tests/hardware -isystem src/third_party/littlefs src/app/core/storage/filesystem.cpp src/app/core/storage/record_file.cpp src/app/core/storage/restore.cpp src/app/support/crc32_portable.cpp tools/tests/record_file.cpp build/host/lfs.o build/host/lfs-util.o)
 	@PYTHONPATH=tools $(PYTHON) -m unittest discover -s tools/tests -p 'test_*.py'
 
 # Opt-in TFL checks; run after changing the TFL module or importing TensorFlow Lite Micro. A failure

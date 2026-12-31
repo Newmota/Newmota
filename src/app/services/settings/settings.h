@@ -687,32 +687,6 @@ class Settings final {
      */
     [[nodiscard]] std::uint32_t generation() const { return file_.generation(); }
 
-    /** @brief The largest record that export_record() writes. */
-    static constexpr std::size_t kMaximumExportSize = 4096U;
-
-    /**
-     * @brief Encodes a copy of the live settings for a backup, without the state of the device.
-     *
-     * Relay and light state and the pending update get their defaults. Wi-Fi is always included.
-     * @param output Room for kMaximumExportSize bytes, or null to learn only the size.
-     * @return The record's size, or 0 when no memory is available.
-     */
-    [[nodiscard]] std::size_t export_record(void* output) const;
-
-#if USE_WEB_BACKUP
-    /**
-     * @brief Checks the settings record of a backup and stores it with @p write.
-     *
-     * The state of the device and, when the record has no web password, the live one are kept. The
-     * stored record gets the next generation; the live settings stay in use until the restart.
-     * The records stay locked after a write.
-     * @param path The file that holds the record.
-     * @param defaults A check sets the bit of each tag that is missing and gets its default.
-     */
-    [[nodiscard]] RestoreResult restore_record(
-        std::string_view path, bool write, std::uint64_t& defaults);
-#endif
-
     /**
      * @brief Records the settings that the current runtime has applied.
      *
@@ -728,9 +702,6 @@ class Settings final {
 
     /** @brief Reports that ordinary writes would discard unreadable settings. */
     [[nodiscard]] bool read_only() const { return !file_.writable() || critical_read_only_; }
-
-    /** @brief Whether stored settings could not be loaded and nothing was saved since. */
-    [[nodiscard]] bool lost() const { return lost_; }
 
   private:
 #ifndef NEWMOTA_IMAGE_SAFEBOOT
@@ -763,13 +734,12 @@ class Settings final {
     RecordFile file_;
     std::uint32_t critical_generation_{0};
     std::uint16_t save_data_counter_{1};
-    bool lost_{false};
     bool critical_read_only_{false};
     bool suppress_power_save_until_restart_{false};
     std::uint32_t telemetry_request_generation_{};
     /** @brief runtime_fingerprint() when the running image applied the settings. */
     std::uint64_t applied_fingerprint_{};
-    bool state_dirty_{};
+    bool light_dirty_{};
     bool pwm_restart_required_{};
     bool runtime_applied_{false};
 };

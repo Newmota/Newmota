@@ -17,6 +17,7 @@
  */
 #include "core/storage/filesystem.h"
 #include "core/storage/record_file.h"
+#include "core/storage/restore.h"
 #include "ram_flash.h"
 #include "support/crc32.h"
 
@@ -142,12 +143,6 @@ void test_common(const RecordSpec& spec) {
     const auto generation = file.generation();
     check(save(file, "aaa") == true && file.generation() == generation + 1U, name + ": a change");
     check(save(file, "aaa") && file.generation() == generation + 1U, name + ": no equal write");
-
-    newmota::lock_records(true);
-    check(!save(file, "locked") && !save(file, "locked", true) && !file.remove(),
-        name + ": nothing is written under the lock");
-    newmota::lock_records(false);
-    check(load(file).payload == "aaa", name + ": the lock kept the record");
 
     filesystem::unmount();
     check(load(file).state == RecordState::unavailable && !file.writable() && !save(file, "x"),
@@ -334,52 +329,55 @@ void test_power_cut(const RecordSpec& spec, const std::size_t size, const bool r
     check(kept != 0U && replaced == 5U, "power cuts before and after the commit");
 }
 
-/** @brief Lists, checks and replaces records by their path alone, as a full backup needs it. */
-void test_without_owner() {
-    fresh();
-    RecordFile one{kOne}, pair{kPair};
-    (void)load(one);
-    (void)load(pair);
-    check(save(one, "board") && save(pair, "old config") && save(pair, "config"), "records");
-    put("/.newmota/web-upload.tmp", "no record");
-
-    std::vector<std::string> names;
-    const auto visit = [](void* const context, const filesystem::DirectoryEntry& entry) {
-        static_cast<std::vector<std::string>*>(context)->push_back(
-            "/.newmota/" + std::string{entry.name});
-        return true;
+/** @brief A power cut at any flash access of a restore only delays it, and it ends complete. */
+void test_restore() {
+    using newmota::RestoreState;
+    const auto restore = [] {
+        const auto state = newmota::move_restored_records();
+        return state == RestoreState::moved &&
+                       filesystem::remove_if_exists(newmota::kRestorePath) !=
+                           filesystem::MutationResult::succeeded
+                   ? RestoreState::failed
+                   : state;
     };
-    check(filesystem::list("/.newmota", visit, &names) == filesystem::DirectoryResult::listed,
-        "list");
-    std::string found;
-    for (const auto& name : names) {
-        const auto content = read(name);
-        const auto* const bytes = reinterpret_cast<const std::uint8_t*>(content.data());
-        RecordHeader header;
-        if (!newmota::intact_record(bytes, content.size(), header))
-            continue;
-        found += header.record_class == RecordClass::board ? "board " : "config ";
+    fresh();
+    check(restore() == RestoreState::none, "no restore waits");
+    // The device has the newer record in the file that the backup does not have.
+    put("/.newmota/one", sealed(kOne, 2, 9U, "device"));
+    put("/.newmota/pair.a", sealed(kPair, 2, 8U, "device"));
+    put(kSecond, sealed(kPair, 2, 9U, "device"));
+    put("/_persist.json", "device");
+    check(filesystem::ensure_directory(newmota::kRestorePath) ==
+              filesystem::MutationResult::succeeded,
+        "folder");
+    put("/.restore/one", sealed(kOne, 2, 3U, "backup"));
+    put("/.restore/pair.a", sealed(kPair, 2, 3U, "backup"));
+    put("/.restore/pair.b", "");
+    put("/.restore/_persist.json", "backup");
+    filesystem::unmount();
+    const auto before = std::make_unique<decltype(flash)>(flash);
+    unsigned cut = 0U;
+    for (int budget = 0;; ++budget) {
+        flash = *before;
+        check(filesystem::mount() == filesystem::MountResult::mounted, "mount");
+        power_budget = budget;
+        const bool done = restore() == RestoreState::moved;
+        power_budget = -1;
+        filesystem::unmount();
+        check(filesystem::mount() == filesystem::MountResult::mounted, "mount after a power cut");
+        const auto again = restore();
+        check(again == RestoreState::moved || again == RestoreState::none, "restore goes on");
+        check(!done || again == RestoreState::none, "a finished restore does not repeat");
+        RecordFile one{kOne}, pair{kPair};
+        check(load(one).payload == "backup" && load(pair).payload == "backup" &&
+                  read("/_persist.json") == "backup" && restore() == RestoreState::none,
+            "all files of the backup after a power cut");
+        filesystem::unmount();
+        if (done)
+            break;
+        ++cut;
     }
-    check(
-        names.size() == 4U && (found == "board config config " || found == "config board config " ||
-                                  found == "config config board "),
-        "the header names the class: " + found);
-
-    // The device has a newer record; the backup replaces it, whichever file holds it.
-    const auto backup = read(kSecond);
-    check(save(pair, "changed") && save(pair, "again"), "newer content");
-    auto record = std::vector<std::uint8_t>(kCapacity);
-    RecordHeader header;
-    check(newmota::intact_record(
-              reinterpret_cast<const std::uint8_t*>(backup.data()), backup.size(), header),
-        "the backup is intact");
-    const RecordSpec unnamed{"/.newmota/pair.a", header.magic, header.version, header.record_class};
-    RecordFile target{unnamed};
-    (void)target.load(record.data(), record.size());
-    std::memcpy(record.data(), backup.data(), backup.size());
-    check(target.replace(record.data(), header.size) && load(pair).payload == "config" &&
-              pair.writable(),
-        "the owner loads the replaced record");
+    check(cut > 5U, "power cuts during a restore");
 }
 
 } // namespace
@@ -394,12 +392,12 @@ int main() {
     test_common(kPair);
     test_one_file();
     test_pair();
+    test_restore();
     for (const auto* const spec : {&kOne, &kPair})
         for (const std::size_t size : {std::size_t{4U}, std::size_t{496U}})
             test_power_cut(*spec, size, false);
     test_power_cut(kPair, 1400U, false);
     test_power_cut(kPair, 1400U, true);
-    test_without_owner();
     if (failures != 0)
         return 1;
     std::puts("record file: ok");

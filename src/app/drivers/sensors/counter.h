@@ -52,8 +52,8 @@ void bind(const Settings& settings, const TimeService& time);
 /** @brief Applies SetOption79 once a TelePeriod message with the shown values was accepted. */
 void telemetry_accepted();
 
-/** @brief Saves the values if they changed; false when that failed, which is logged. */
-bool save();
+/** @brief Saves the values if they changed; failures are logged. */
+void save();
 
 /** @brief Handles the Counter commands; unknown for others and without a counter pin. */
 [[nodiscard]] CommandStatus command(const CommandRequest& request, CommandOutput& output);

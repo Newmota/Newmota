@@ -135,7 +135,7 @@ FEATURE_DOCS: dict[str, tuple[str, str]] = {
     "USE_WEB_GPIO": ("Network and time", "Module and template editors in the web interface."),
     "USE_WEB_BACKUP": (
         "Network and time",
-        "Download of settings and user files as a tar archive (/dl), and its restore.",
+        "Backup of settings, driver data and user files as a tar archive, its restore, and /dl.",
     ),
     "USE_RECOVERY_WEB": ("Network and time", "Safeboot recovery page."),
     "USE_BEKEN_UPDATE_WEB": ("Network and time", "Firmware upload page on Beken."),
@@ -466,6 +466,7 @@ DEPENDENCY_REASONS: dict[str | tuple[str, str], str] = {
     "USE_TUYA_MCU": "reads the data points the TuyaMCU driver receives",
     "USE_UDP": "NTP runs over UDP",
     "USE_WEB": "extends the web server",
+    ("USE_WEB_BACKUP", "USE_WEB_FILESYSTEM"): "reads and writes the files through its routes",
     ("USE_WEB_GPIO", "USE_HARDWARE_COMMANDS"): "saves pins through the GPIO and template commands",
     "USE_WIFI": "needs the network",
     ("USE_WIFI_POWER", "USE_WIFI"): "sets the Wi-Fi radio's transmit power",

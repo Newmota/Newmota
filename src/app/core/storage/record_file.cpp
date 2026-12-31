@@ -27,10 +27,6 @@ namespace {
 constexpr std::size_t kCrcOffset = offsetof(RecordHeader, crc);
 constexpr std::size_t kLargestRecord = kRecordHeaderSize + UINT16_MAX;
 
-#if USE_WEB_BACKUP
-bool locked{};
-#endif
-
 std::uint32_t checksum(const std::uint8_t* const record, const std::size_t payload_size) {
     auto crc = support::crc32_update(support::kCrc32InitialState, record, kCrcOffset);
     crc = support::crc32_update(crc, record + kRecordHeaderSize, payload_size);
@@ -67,6 +63,18 @@ struct Slot final {
     std::uint32_t crc{};
     std::uint16_t size{};
 };
+
+/** @brief Checks the length and checksum of a whole record; sets @p header of an intact one. */
+bool intact_record(const std::uint8_t* const record, const std::size_t size, RecordHeader& header) {
+    if (size < kRecordHeaderSize)
+        return false;
+    RecordHeader stored;
+    std::memcpy(static_cast<void*>(&stored), record, sizeof(stored));
+    if (stored.size != size - kRecordHeaderSize || stored.crc != checksum(record, stored.size))
+        return false;
+    header = stored;
+    return true;
+}
 
 Slot read_slot(const RecordSpec& spec, const std::uint8_t index, std::uint8_t* const record,
     const std::size_t capacity) {
@@ -106,16 +114,6 @@ Slot read_slot(const RecordSpec& spec, const std::uint8_t index, std::uint8_t* c
 }
 } // namespace
 
-#if USE_WEB_BACKUP
-void lock_records(const bool value) {
-    locked = value;
-}
-
-bool records_locked() {
-    return locked;
-}
-#endif
-
 void put_le(std::uint8_t* target, std::uint32_t value, std::size_t bytes) {
     for (; bytes != 0U; --bytes, value >>= 8U)
         *target++ = static_cast<std::uint8_t>(value);
@@ -126,17 +124,6 @@ std::uint32_t get_le(const std::uint8_t* const source, std::size_t bytes) {
     while (bytes != 0U)
         value = value << 8U | source[--bytes];
     return value;
-}
-
-bool intact_record(const std::uint8_t* const record, const std::size_t size, RecordHeader& header) {
-    if (size < kRecordHeaderSize)
-        return false;
-    RecordHeader stored;
-    std::memcpy(static_cast<void*>(&stored), record, sizeof(stored));
-    if (stored.size != size - kRecordHeaderSize || stored.crc != checksum(record, stored.size))
-        return false;
-    header = stored;
-    return true;
 }
 
 std::uint32_t seal_record(const RecordSpec& spec, const std::uint32_t generation,
@@ -222,7 +209,7 @@ LoadedRecord RecordFile::load(void* const context) {
 }
 
 bool RecordFile::save(std::uint8_t* const record, const std::size_t payload_size) {
-    if (!writable_ || records_locked() || payload_size > UINT16_MAX)
+    if (!writable_ || payload_size > UINT16_MAX)
         return false;
     if (loaded_ && seal_record(spec_, generation_, record, payload_size) == crc_)
         return true;
@@ -252,14 +239,11 @@ bool RecordFile::replace(std::uint8_t* const record, const std::size_t payload_s
 
 bool RecordFile::remove_other() {
     return file_count(spec_) == 1U ||
-           (!records_locked() &&
-               filesystem::remove_if_exists(Path{spec_, std::uint8_t(slot_ ^ 1U)}.get()) ==
-                   filesystem::MutationResult::succeeded);
+           filesystem::remove_if_exists(Path{spec_, std::uint8_t(slot_ ^ 1U)}.get()) ==
+               filesystem::MutationResult::succeeded;
 }
 
 bool RecordFile::remove() {
-    if (records_locked())
-        return false;
     // The older file goes first, so that a power cut never brings an older record back.
     for (std::uint8_t count = file_count(spec_); count != 0U; --count) {
         const std::uint8_t slot = file_count(spec_) == 1U ? 0U : slot_ ^ (count == 2U ? 1U : 0U);
@@ -273,90 +257,5 @@ bool RecordFile::remove() {
     writable_ = true;
     return true;
 }
-
-#if USE_WEB_BACKUP
-bool is_record_name(const std::string_view name) {
-    return !name.empty() && name.size() <= 24U &&
-           std::all_of(name.begin(), name.end(), [](const char character) {
-               return character == '-' || (character >= 'a' && character <= 'z') ||
-                      (character >= '0' && character <= '9');
-           });
-}
-
-std::string_view record_name(std::string_view path) {
-    constexpr std::string_view folder{"/.newmota/"};
-    if (path.substr(0U, folder.size()) != folder)
-        return {};
-    path.remove_prefix(folder.size());
-    const auto end = path.substr(path.size() - std::min<std::size_t>(path.size(), 2U));
-    if (end == ".a" || end == ".b")
-        path.remove_suffix(2U);
-    return is_record_name(path) ? path : std::string_view{};
-}
-
-OwnedRecord* OwnedRecord::first_{};
-
-OwnedRecord::OwnedRecord(const RecordSpec& spec) : RecordFile(spec), next_(first_) {
-    first_ = this;
-}
-
-OwnedRecord* OwnedRecord::find(const std::string_view name) {
-    auto* owner = first_;
-    while (owner != nullptr && record_name(owner->spec_.path) != name)
-        owner = owner->next_;
-    return owner;
-}
-
-RestoreResult OwnedRecord::restore(
-    const std::string_view name, const std::string_view path, const bool write) {
-    auto* const owner = find(name);
-    if (write && owner != nullptr) {
-        // The owner may not have done so, and the generation goes on. A repeated upload must not
-        // open the saves again that the first one closed.
-        const bool writable = owner->writable_;
-        const bool read = owner->load().record != nullptr;
-        owner->writable_ = owner->writable_ && writable;
-        if (!read)
-            return RestoreResult::no_memory;
-    }
-    filesystem::EntryType type{};
-    std::uint32_t capacity{};
-    if (filesystem::stat(path, type, capacity) != filesystem::ReadResult::succeeded)
-        return RestoreResult::failed;
-    if (capacity > kLargestRecord)
-        return RestoreResult::invalid;
-    const std::unique_ptr<std::uint8_t[]> record{new (std::nothrow) std::uint8_t[capacity]};
-    if (!record)
-        return RestoreResult::no_memory;
-    std::size_t size{};
-    RecordHeader header;
-    if (filesystem::read_file(path, record.get(), capacity, size) !=
-        filesystem::ReadResult::succeeded)
-        return RestoreResult::failed;
-    if (!intact_record(record.get(), size, header) || header.record_class == RecordClass::local)
-        return RestoreResult::invalid;
-    if (owner == nullptr)
-        return RestoreResult::skipped;
-    const auto& spec = owner->spec_;
-    if (header.magic != spec.magic || header.record_class != spec.record_class)
-        return RestoreResult::invalid;
-    auto* const payload = record.get() + kRecordHeaderSize;
-    if (header.version != spec.version ||
-        (spec.payload_size != 0U && header.size != spec.payload_size) ||
-        (spec.valid != nullptr && !spec.valid(payload, header.size, nullptr)))
-        return RestoreResult::skipped;
-    if (!write)
-        return RestoreResult::accepted;
-    if (spec.restoring != nullptr)
-        spec.restoring(payload);
-    locked = false;
-    const bool saved = owner->replace(record.get(), header.size);
-    locked = true;
-    if (!saved)
-        return RestoreResult::failed;
-    owner->writable_ = false;
-    return RestoreResult::accepted;
-}
-#endif
 
 } // namespace newmota

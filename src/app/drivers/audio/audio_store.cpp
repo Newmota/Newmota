@@ -86,7 +86,7 @@ constexpr RecordSpec kSpec{"/.newmota/audio", {'N', 'M', 'A', 'U'}, 1, RecordCla
         AudioSettings settings;
         return decode(payload, settings);
     }};
-OwnedRecord stored{kSpec};
+RecordFile stored{kSpec};
 
 void encode(std::uint8_t* const payload, const AudioSettings& settings) {
     encode_profile(payload, settings.transmit);

@@ -158,7 +158,6 @@ static_assert(generated::hardware::kTemplateSlotCount <= kMaximumTemplateSlots);
 // cannot hold a valid record of this image.
 static_assert(kEncodedSize <= kMaximumSettingsFileSize);
 static_assert(kEncodedSizeWithoutWifi < kEncodedSize);
-static_assert(kEncodedSize <= Settings::kMaximumExportSize);
 static_assert(kCriticalEncodedSize <= platform::kCriticalSettingsCapacity);
 
 // Settings work is serialized on the application task. Each update owns its candidate and
@@ -343,11 +342,10 @@ constexpr RecordSpec kSensorSpec{"/.newmota/sensors", {'N', 'M', 'S', 'P'}, 1, R
         settings.output.humidity_offset_tenths = static_cast<std::int8_t>(output[4]);
         if (!valid_output(settings.output))
             return false;
-        if (context != nullptr)
-            *static_cast<SensorSettings*>(context) = settings;
+        *static_cast<SensorSettings*>(context) = settings;
         return true;
     }};
-OwnedRecord sensor_file{kSensorSpec};
+RecordFile sensor_file{kSensorSpec};
 
 [[nodiscard]] bool save_sensor_settings(const SensorSettings& settings) {
     RecordBuffer<kSensorSpec.payload_size> buffer;
@@ -1989,7 +1987,7 @@ SettingsLoadResult Settings::load() {
 SettingsLoadResult Settings::load(Transaction& transaction) {
     initialize_default_data(data_);
     telemetry_request_generation_ = 0U;
-    state_dirty_ = false;
+    light_dirty_ = false;
     critical_generation_ = 0;
     runtime_applied_ = false;
     pwm_restart_required_ = false;
@@ -2003,8 +2001,8 @@ SettingsLoadResult Settings::load(Transaction& transaction) {
         auto& record = transaction.workspace_->record;
         state = file_.load(record.data(), record.size(), &target);
     }
-    lost_ = state != RecordState::absent && state < RecordState::recovered;
-    if (lost_) // decode() can stop halfway.
+    if (state != RecordState::absent &&
+        state < RecordState::recovered) // decode() can stop halfway.
         initialize_default_data(data_);
 
     auto result = SettingsLoadResult::corrupt;
@@ -2190,10 +2188,6 @@ bool Settings::option(const std::uint16_t index, std::uint8_t& value) const {
 
 /** @brief Acquires an update's workspace and copies the live settings into it. */
 bool Settings::begin_transaction(Transaction& transaction) const {
-    if (records_locked()) {
-        AddLog(LogLevel::error, "CFG: Restore active");
-        return false;
-    }
     if (!transaction.acquire()) {
         AddLog(LogLevel::error, "CFG: no memory for a settings update");
         return false;
@@ -2201,117 +2195,6 @@ bool Settings::begin_transaction(Transaction& transaction) const {
     transaction.candidate() = data_;
     return true;
 }
-
-namespace {
-
-/** @brief Replaces the device state in @p data, which a backup leaves out. */
-void copy_state(Settings::Data& data, const PowerSettings& power, const LightSettings& light,
-    const bool ota_update_pending) {
-    data.power.saved_state = power.saved_state;
-    data.ota_update_pending = ota_update_pending;
-    data.light.raw = light.raw;
-    data.light.channels = light.channels;
-    data.light.color_temperature = light.color_temperature;
-    data.light.dimmer = light.dimmer;
-    data.light.white_dimmer = light.white_dimmer;
-    data.light.desired_power = light.desired_power;
-    data.light.scheme = light.scheme;
-    data.light.palette_index = light.palette_index;
-    data.light.fixed_color_index = light.fixed_color_index;
-}
-
-} // namespace
-
-/** @brief Encodes the live settings with the default state. */
-std::size_t Settings::export_record(void* const output) const {
-    Transaction transaction;
-    if (!begin_transaction(transaction))
-        return 0U;
-    copy_state(transaction.candidate(), kDefaultPowerSettings, LightSettings{}, false);
-    auto& record = transaction.workspace_->record;
-    const auto size = encode(transaction.candidate(), true, record);
-    seal_record(kSettingsSpec, file_.generation(), record.data(), size);
-    if (output != nullptr)
-        std::memcpy(output, record.data(), kRecordHeaderSize + size);
-    return kRecordHeaderSize + size;
-}
-
-#if USE_WEB_BACKUP
-namespace {
-
-/** @brief Returns the tags of a payload that decode() accepted as bits. */
-std::uint64_t record_tags(const std::uint8_t* const payload, const std::size_t size) {
-    std::uint64_t tags = 0U;
-    for (std::size_t position = 0U; position < size;) {
-        const auto tag = read_u16(payload + position);
-        const auto length = read_u16(payload + position + 2U);
-        // decode() skips these two when they have another size.
-        if ((tag != kEnergyOutputTag || length == kEnergyOutputSize) &&
-            (tag != kPowerTag || length == kPowerSize))
-            tags |= std::uint64_t{1U} << tag;
-        position += 4U + length;
-    }
-    return tags;
-}
-
-} // namespace
-
-RestoreResult Settings::restore_record(
-    const std::string_view path, const bool write, std::uint64_t& defaults) {
-    using Result = RestoreResult;
-    Transaction transaction;
-    if (!transaction.acquire())
-        return Result::no_memory;
-    auto& candidate = transaction.candidate();
-    auto& record = transaction.workspace_->record;
-    auto* const payload = record.data() + kRecordHeaderSize;
-    std::size_t size = 0U;
-    RecordHeader header;
-    bool wifi_present = false;
-    const auto read = filesystem::read_file(path, record.data(), record.size(), size);
-    if (read != filesystem::ReadResult::succeeded && read != filesystem::ReadResult::too_large)
-        return Result::failed;
-    if (read == filesystem::ReadResult::too_large || !intact_record(record.data(), size, header) ||
-        header.magic != kSettingsSpec.magic || header.version != kSettingsSpec.version ||
-        !decode(payload, header.size, candidate, wifi_present))
-        return Result::invalid;
-    const auto tags = record_tags(payload, header.size);
-
-    auto& hardware = candidate.hardware;
-    if (hardware.architecture() != generated::hardware::kArchitecture)
-        return Result::other_chip;
-    if (!valid_hardware_candidate(hardware))
-        return Result::invalid_wiring;
-    canonicalize_hardware(hardware);
-    // A restore must not open the device.
-    if (candidate.web_password_length == 0U) {
-        candidate.web_password = data_.web_password;
-        candidate.web_password_length = data_.web_password_length;
-    }
-    // Relay bits must not reach other pins, also not after a wiring change that waits for its
-    // restart. Raw duties must fit the restored PWM range.
-    const bool pending = data_.ota_update_pending;
-    if (!restart_required() && equal_hardware_configuration(data_.hardware, hardware))
-        copy_state(candidate, data_.power, data_.light, pending);
-    else
-        copy_state(candidate, kDefaultPowerSettings, LightSettings{}, pending);
-    if (!candidate.light.valid())
-        copy_state(candidate, candidate.power, LightSettings{}, pending);
-
-    if (!write) {
-        size = encode(candidate, true, record);
-        defaults = record_tags(payload, size) & ~tags & ~(std::uint64_t{1U} << kWebPasswordTag);
-        return Result::accepted;
-    }
-
-    lock_records(false);
-    bool saved = save(transaction, true);
-    if (saved && platform::critical_settings_store_enabled())
-        saved = save_critical_wifi(candidate, true);
-    lock_records(true);
-    return saved ? Result::accepted : Result::failed;
-}
-#endif
 
 /**
  * @brief Validates and transactionally persists one SetOption value.
@@ -3457,26 +3340,15 @@ SettingsUpdateResult Settings::persist_power_state(const std::uint32_t current_p
     std::uint8_t save_state = 0U;
     (void)option(0U, save_state);
     const std::uint32_t saved_power = save_state != 0U ? current_power : 0U;
-    if (data_.power.saved_state == saved_power && !state_dirty_) {
-        return SettingsUpdateResult::unchanged;
-    }
-    if (records_locked()) {
-        // The restored record takes it from here, or the save at the end of a restore without one.
-        data_.power.saved_state = saved_power;
-        state_dirty_ = true;
+    if (data_.power.saved_state == saved_power && !light_dirty_) {
         return SettingsUpdateResult::unchanged;
     }
 
+    data_.power.saved_state = saved_power;
+    light_dirty_ = true; // Until save() succeeds.
     Transaction transaction;
-    if (!begin_transaction(transaction))
-        return SettingsUpdateResult::failed;
-    auto& candidate = transaction.candidate();
-    candidate.power.saved_state = saved_power;
-    if (!save(transaction)) {
-        return SettingsUpdateResult::failed;
-    }
-    data_ = candidate;
-    return SettingsUpdateResult::saved;
+    return begin_transaction(transaction) && save(transaction) ? SettingsUpdateResult::saved
+                                                               : SettingsUpdateResult::failed;
 }
 
 /** @brief Starts a hardware transaction whose candidate the caller edits in place. */
@@ -3585,8 +3457,7 @@ bool Settings::save(Transaction& transaction, const bool explicit_reset) {
     if (size != expected_size ||
         !(explicit_reset ? file_.replace(record.data(), size) : file_.save(record.data(), size)))
         return false;
-    lost_ = false;
-    state_dirty_ = false;
+    light_dirty_ = false;
     return true;
 }
 
@@ -3643,7 +3514,7 @@ SettingsUpdateResult Settings::set_light_settings(
         return SettingsUpdateResult::unchanged;
     if (!immediate) {
         data_.light = value;
-        state_dirty_ = true;
+        light_dirty_ = true;
         return SettingsUpdateResult::pending;
     }
     Transaction transaction;
