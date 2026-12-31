@@ -21,7 +21,6 @@ after an invalid marker, `JPEGParseInfo()` has `iOffset--` where upstream has `i
 offset is already two bytes further there, so upstream skips three bytes instead of the one its
 comment names and can miss a segment behind fill bytes. JPEG allows any number of `FF` fill bytes
 before a marker (ITU T.81, B.1.1.2), and BK7258's hardware encoder writes two before SOS.
-`make test-host` checks it with `tools/tests/jpeg_fill_bytes.cpp`.
 
 ## Port
 

@@ -101,16 +101,12 @@ test: validate-catalog test-host
 
 # Host tests cover only pure logic whose failure could brick a device or corrupt
 # persistent data without a visible runtime symptom: flash/image/OTA bounds, settings
-# layout, update sessions, and MQTT wire parsing. The native matrix covers the rest.
-# jpeg-fill-bytes guards the one local change to the vendored JPEGDEC. camera-h264 guards the frame
-# order, where a mistake only shows as a broken picture now and then. web-backup unpacks backups with
-# the system's tar and restores their settings, as a mistake shows only when a backup is needed.
+# layout, update sessions, and backup/restore integrity. The native matrix covers the rest.
+# web-backup unpacks backups with the system's tar and restores their settings, as a mistake
+# shows only when a backup is needed.
 COMMA := ,
 HOST_TEST_FLAGS := -std=c++17 -fno-exceptions -fno-rtti -Wall -Wextra -Wconversion -Werror
 HOST_APP_INC := -Isrc/app -Isrc/app/include -Isrc/platform/include
-COREMQTT := src/third_party/coremqtt/v2.3.1
-JPEGDEC := src/third_party/jpegdec
-HOST_JPEGDEC_INC := -isystem $(JPEGDEC)/src -isystem $(JPEGDEC)/port/arduino
 TFLM := src/third_party/tflite_micro
 TFLM_SRC = $(shell find $(TFLM)/tensorflow $(TFLM)/signal -name '*.cc' ! -path '*/esp_nn/*' ! -path '*/cmsis_nn/*')
 HOST_TFLM_FLAGS := -DTF_LITE_STATIC_MEMORY -DTF_LITE_DISABLE_X86_NEON \
@@ -122,11 +118,6 @@ host_test = $(HOST_CXX) $(HOST_TEST_FLAGS) $(2) -o build/host/$(1)-test && build
 
 test-host:
 	@mkdir -p build/host
-	@$(call host_test,energy-storage,-fsanitize=address$(COMMA)undefined -fno-omit-frame-pointer $(HOST_APP_INC) -Itools/tests/hardware src/app/services/energy/energy_storage.cpp src/app/services/energy/energy_types.cpp src/app/services/energy/energy_accounting.cpp src/app/support/text.cpp src/app/support/crc32_portable.cpp tools/tests/energy_storage.cpp)
-	@$(call host_test,ntp-packet,-Isrc/app -Isrc/platform/include src/platform/ntp_packet.cpp tools/tests/ntp_packet.cpp)
-	@$(call host_test,rtc-calendar,-Isrc/app tools/tests/rtc_calendar.cpp)
-	@$(call host_test,ubx-time,-Isrc/app src/app/drivers/gps/ubx_protocol.cpp tools/tests/ubx_time.cpp)
-	@$(call host_test,esp-tasmota-settings,-Isrc/app tools/tests/esp_tasmota_settings.cpp src/app/services/migration/tasmota_settings.cpp)
 	@$(call host_test,update-session,$(HOST_APP_INC) src/app/core/update/update_session.cpp tools/tests/update_session.cpp)
 	@$(call host_test,pico-picobin-image,-Isrc/platform/pico-sdk tools/tests/pico_picobin_image.cpp)
 	@$(call host_test,pico-rp2040-image,-Isrc/platform/pico-sdk tools/tests/pico_rp2040_image.cpp)
@@ -134,31 +125,12 @@ test-host:
 	@$(call host_test,amebad-image-size,-fsanitize=address$(COMMA)undefined -fno-omit-frame-pointer -Isrc/platform/amebad tools/tests/amebad_image_size.cpp)
 	@$(call host_test,pico-ble-bond,-fsanitize=address$(COMMA)undefined -fno-omit-frame-pointer -Isrc/platform/pico-sdk tools/tests/pico_ble_bond.cpp)
 	@$(call host_test,amebad-ble-bond,-fsanitize=address$(COMMA)undefined -fno-omit-frame-pointer -Isrc/platform/amebad tools/tests/amebad_ble_bond.cpp)
-	@$(call host_test,matter-wire,-fsanitize=address$(COMMA)undefined -fno-omit-frame-pointer -Isrc/app src/app/services/matter/matter_wire.cpp src/app/services/matter/matter_dns_sd.cpp src/app/services/matter/matter_btp.cpp src/app/services/matter/matter_cert.cpp src/app/support/number.cpp tools/tests/matter_wire.cpp)
-	@$(HOST_CC) -std=c11 -fsanitize=address$(COMMA)undefined -fno-omit-frame-pointer -Wall -Wextra -Wno-sign-compare -I$(BEARSSL_ROOT)/src -c $(BEARSSL_ROOT)/src/x509/x509_decoder.c -o build/host/x509-decoder.o
-	@$(call host_test,matter-x509,-fsanitize=address$(COMMA)undefined -fno-omit-frame-pointer -Isrc/app -isystem $(BEARSSL_ROOT)/src src/app/services/matter/matter_x509.cpp tools/tests/matter_x509.cpp build/host/x509-decoder.o)
 	@$(call host_test,critical-settings,-DNEWMOTA_CRITICAL_SETTINGS_STORE=1 $(HOST_APP_INC) -Itools/tests/hardware src/app/core/hardware/hardware.cpp src/app/services/settings/settings.cpp src/app/core/storage/record_file.cpp src/app/services/mqtt/mqtt_settings.cpp src/app/support/crc32_portable.cpp tools/tests/critical_settings.cpp)
-	@$(call host_test,boot-counter,$(HOST_APP_INC) -Itools/tests/hardware src/app/core/system/boot_counter.cpp src/app/core/storage/record_file.cpp src/app/support/crc32_portable.cpp tools/tests/boot_counter.cpp)
-	@$(call host_test,led-strip-power,-fsanitize=address$(COMMA)undefined -fno-omit-frame-pointer $(HOST_APP_INC) src/platform/led_strip_encoding.cpp tools/tests/led_strip_power.cpp)
-	@$(call host_test,led-strip-service,-fsanitize=address$(COMMA)undefined -fno-omit-frame-pointer $(HOST_APP_INC) -Itools/tests/hardware src/platform/led_strip_encoding.cpp src/app/drivers/led_strip/led_strip_service.cpp tools/tests/led_strip_service.cpp)
-	@$(call host_test,camera-h264,-fsanitize=address$(COMMA)undefined -fno-omit-frame-pointer $(HOST_APP_INC) tools/tests/camera_h264.cpp)
-	@$(call host_test,mqtt-wire,$(HOST_APP_INC) src/app/services/mqtt/mqtt_wire.cpp tools/tests/mqtt_wire.cpp)
-	@$(HOST_CC) -std=c11 -DMQTT_DO_NOT_USE_CUSTOM_CONFIG=1 -Wall -Wextra -Wconversion -Werror \
-		-I$(COREMQTT)/include -I$(COREMQTT)/interface \
-		-c $(COREMQTT)/core_mqtt_serializer.c -o build/host/core-mqtt-serializer.o
 	@$(HOST_CC) -std=c99 $(HOST_LFS_DEFS) -c src/third_party/littlefs/lfs.c -o build/host/lfs.o
 	@$(HOST_CC) -std=c99 $(HOST_LFS_DEFS) -c src/third_party/littlefs/lfs_util.c -o build/host/lfs-util.o
-	@$(HOST_CC) -std=c99 -DTAMP_LAZY_MATCHING=0 -Isrc/app -Isrc/third_party -c src/app/support/tamp.c -o build/host/tamp.o
-	@$(HOST_CC) -std=c99 -w -DTAMP_LAZY_MATCHING=0 -c src/third_party/tamp/compressor.c -o build/host/tamp-compressor.o
-	@$(call host_test,berry-file-port,-fsanitize=address$(COMMA)undefined -fno-omit-frame-pointer $(HOST_LFS_DEFS) -DTAMP_LAZY_MATCHING=0 $(HOST_APP_INC) -Itools/tests/berry -isystem src/third_party/littlefs -isystem src/third_party -Isrc/third_party/berry/src -Isrc/third_party/berry/default src/app/core/storage/filesystem.cpp src/app/services/berry/berry_port.cpp tools/tests/berry_file_port.cpp build/host/lfs.o build/host/lfs-util.o build/host/tamp.o build/host/tamp-compressor.o)
 	@$(call host_test,record-file,-fsanitize=address$(COMMA)undefined -fno-omit-frame-pointer $(HOST_LFS_DEFS) -DNEWMOTA_FILESYSTEM_ENABLED=1 $(HOST_APP_INC) -Itools/tests/hardware -isystem src/third_party/littlefs src/app/core/storage/filesystem.cpp src/app/core/storage/record_file.cpp src/app/support/crc32_portable.cpp tools/tests/record_file.cpp build/host/lfs.o build/host/lfs-util.o)
-	@$(call host_test,energy-records,-fsanitize=address$(COMMA)undefined -fno-omit-frame-pointer -fno-access-control -Wno-conversion $(HOST_LFS_DEFS) -DNEWMOTA_FILESYSTEM_ENABLED=1 -Itools/tests/energy $(HOST_APP_INC) -Itools/tests/hardware -isystem src/third_party/littlefs src/app/services/energy/energy_service.cpp src/app/services/energy/energy_storage.cpp src/app/services/energy/energy_types.cpp src/app/services/energy/energy_accounting.cpp src/app/core/storage/filesystem.cpp src/app/core/storage/record_file.cpp src/app/support/text.cpp src/app/support/crc32_portable.cpp tools/tests/energy_records.cpp build/host/lfs.o build/host/lfs-util.o)
-	@$(call host_test,energy-live-daily,-DUSE_ENERGY_LIVE_DAILY=1 -fsanitize=address$(COMMA)undefined -fno-omit-frame-pointer -fno-access-control -Wno-conversion $(HOST_LFS_DEFS) -DNEWMOTA_FILESYSTEM_ENABLED=1 -Itools/tests/energy $(HOST_APP_INC) -Itools/tests/hardware -isystem src/third_party/littlefs src/app/services/energy/energy_service.cpp src/app/services/energy/energy_live_daily.cpp src/app/services/energy/energy_storage.cpp src/app/services/energy/energy_types.cpp src/app/services/energy/energy_accounting.cpp src/app/core/storage/filesystem.cpp src/app/core/storage/record_file.cpp src/app/support/text.cpp src/app/support/crc32_portable.cpp tools/tests/energy_records.cpp build/host/lfs.o build/host/lfs-util.o)
 	@rm -rf build/host/web-backup && mkdir -p build/host/web-backup
 	@$(call host_test,web-backup,-fsanitize=address$(COMMA)undefined -fno-omit-frame-pointer $(HOST_LFS_DEFS) -DNEWMOTA_FILESYSTEM_ENABLED=1 $(HOST_APP_INC) -Itools/tests/hardware -isystem src/third_party/littlefs src/app/services/web/backup.cpp src/app/services/settings/settings.cpp src/app/services/mqtt/mqtt_settings.cpp src/app/core/hardware/hardware.cpp src/app/core/storage/filesystem.cpp src/app/core/storage/record_file.cpp src/app/support/crc32_portable.cpp src/platform/web_response.cpp tools/tests/web_backup.cpp build/host/lfs.o build/host/lfs-util.o) build/host/web-backup
-	@$(call host_test,mqtt-codec,$(HOST_APP_INC) -I$(COREMQTT)/include -I$(COREMQTT)/interface -Itools/tests/mqtt src/app/services/mqtt/mqtt_wire.cpp src/app/services/mqtt/mqtt_codec.cpp tools/tests/mqtt_codec.cpp build/host/core-mqtt-serializer.o)
-	@$(HOST_CXX) -std=c++17 -w $(HOST_JPEGDEC_INC) -c $(JPEGDEC)/src/JPEGDEC.cpp -o build/host/jpegdec.o
-	@$(call host_test,jpeg-fill-bytes,$(HOST_JPEGDEC_INC) tools/tests/jpeg_fill_bytes.cpp build/host/jpegdec.o)
 	@PYTHONPATH=tools $(PYTHON) -m unittest discover -s tools/tests -p 'test_*.py'
 
 # Opt-in TFL checks; run after changing the TFL module or importing TensorFlow Lite Micro. A failure

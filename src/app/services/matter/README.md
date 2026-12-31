@@ -273,14 +273,14 @@ switch to turn the checks off. A refused write or command logs `MTR: Access deni
 
 Bytes from the network before authentication, and anything done per packet, are native and bounded:
 
-- `matter_wire`: frame, exchange and TLV decoding, covered by `make test-host`.
+- `matter_wire`: frame, exchange and TLV decoding.
 - `matter_stack`: sessions, replay windows, AES-CCM, retransmission and acknowledgements. `make test-crypto` runs it with
   `platform/lwip/matter_tcp` against a peer that fails.
 - `matter_dns_sd`: the DNS-SD responder.
-- `matter_btp` and `matter_ble`: BLE commissioning, with BTP's rules covered by `make test-host`.
+- `matter_btp` and `matter_ble`: BLE commissioning.
 - `matter_cert`: rebuilds the signed part of a certificate, checked against an X.509 encoder.
 - `matter_x509`: decodes the certificates a controller provisions, with BearSSL, and checks the names
-  of NTP servers. `make test-host` covers it, and runs the Berry clusters of the camera's root endpoint.
+  of NTP servers.
 - `platform/lwip/matter_udp`: IPv6 sockets and the DNS-SD multicast group.
 
 Everything above is solidified Berry in `berry/embedded/`. It never sees raw frames, and it parses
