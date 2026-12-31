@@ -127,7 +127,7 @@ class WebService final {
     [[nodiscard]] bool is_restore(std::string_view id) const;
     /** @brief Ends a check, or restarts the device after a write. */
     void end_restore();
-    /** @brief Gives the uploaded settings record to the settings and answers. */
+    /** @brief Gives an uploaded record to its owner and answers. */
     void finish_restored_record(const char* staging, platform::WebResponse& response);
     Restore restore_{};
     bool (*prepare_restore_)(bool write){};

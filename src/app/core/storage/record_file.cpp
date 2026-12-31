@@ -274,4 +274,82 @@ bool RecordFile::remove() {
     return true;
 }
 
+#if USE_WEB_BACKUP
+bool is_record_name(const std::string_view name) {
+    return !name.empty() && name.size() <= 24U &&
+           std::all_of(name.begin(), name.end(), [](const char character) {
+               return character == '-' || (character >= 'a' && character <= 'z') ||
+                      (character >= '0' && character <= '9');
+           });
+}
+
+std::string_view record_name(std::string_view path) {
+    constexpr std::string_view folder{"/.newmota/"};
+    if (path.substr(0U, folder.size()) != folder)
+        return {};
+    path.remove_prefix(folder.size());
+    const auto end = path.substr(path.size() - std::min<std::size_t>(path.size(), 2U));
+    if (end == ".a" || end == ".b")
+        path.remove_suffix(2U);
+    return is_record_name(path) ? path : std::string_view{};
+}
+
+OwnedRecord* OwnedRecord::first_{};
+
+OwnedRecord::OwnedRecord(const RecordSpec& spec) : RecordFile(spec), next_(first_) {
+    first_ = this;
+}
+
+OwnedRecord* OwnedRecord::find(const std::string_view name) {
+    auto* owner = first_;
+    while (owner != nullptr && record_name(owner->spec_.path) != name)
+        owner = owner->next_;
+    return owner;
+}
+
+RestoreResult OwnedRecord::restore(
+    const std::string_view name, const std::string_view path, const bool write) {
+    auto* const owner = find(name);
+    if (write && owner != nullptr)
+        (void)owner->load(); // The owner may not have done so, and the generation goes on.
+    filesystem::EntryType type{};
+    std::uint32_t capacity{};
+    if (filesystem::stat(path, type, capacity) != filesystem::ReadResult::succeeded)
+        return RestoreResult::failed;
+    if (capacity > kLargestRecord)
+        return RestoreResult::invalid;
+    const std::unique_ptr<std::uint8_t[]> record{new (std::nothrow) std::uint8_t[capacity]};
+    if (!record)
+        return RestoreResult::no_memory;
+    std::size_t size{};
+    RecordHeader header;
+    if (filesystem::read_file(path, record.get(), capacity, size) !=
+        filesystem::ReadResult::succeeded)
+        return RestoreResult::failed;
+    if (!intact_record(record.get(), size, header) || header.record_class == RecordClass::local)
+        return RestoreResult::invalid;
+    if (owner == nullptr)
+        return RestoreResult::skipped;
+    const auto& spec = owner->spec_;
+    if (header.magic != spec.magic || header.record_class != spec.record_class)
+        return RestoreResult::invalid;
+    auto* const payload = record.get() + kRecordHeaderSize;
+    if (header.version != spec.version ||
+        (spec.payload_size != 0U && header.size != spec.payload_size) ||
+        (spec.valid != nullptr && !spec.valid(payload, header.size, nullptr)))
+        return RestoreResult::skipped;
+    if (!write)
+        return RestoreResult::accepted;
+    if (spec.restoring != nullptr)
+        spec.restoring(payload);
+    locked = false;
+    const bool saved = owner->replace(record.get(), header.size);
+    locked = true;
+    if (!saved)
+        return RestoreResult::failed;
+    owner->writable_ = false;
+    return RestoreResult::accepted;
+}
+#endif
+
 } // namespace newmota

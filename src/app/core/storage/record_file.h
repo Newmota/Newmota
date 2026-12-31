@@ -15,9 +15,8 @@
  * RecordSpec and keeps one RecordFile. The owner supplies the buffer: kRecordHeaderSize bytes for
  * the header, then its payload, so a record is never copied.
  *
- * The header names the owner, the version of the payload and the class of the record, so a record
- * can be listed, checked and replaced without its owner: read the header, build a RecordSpec from
- * it and the path, and use load() and save().
+ * The header names the owner, the version of the payload and the class of the record. The class
+ * alone decides whether a backup takes a record; a restore asks the OwnedRecord of that name.
  *
  * A save replaces a file with one filesystem::write_file. LittleFS commits a file on sync, so a
  * power cut leaves the old or the new content. A file of at most 512 bytes even lies in the block
@@ -36,6 +35,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string_view>
 
 namespace newmota {
 
@@ -108,10 +108,16 @@ struct RecordSpec final {
     RecordClass record_class;
     /** @brief The only accepted payload size, or 0 when it varies. */
     std::uint16_t payload_size{};
-    /** @brief Checks the content of an intact payload, or decodes it into @p context. */
+    /**
+     * @brief Checks the content of an intact payload, or decodes it into @p context.
+     *
+     * A restore only checks and gives no context.
+     */
     bool (*valid)(const std::uint8_t* payload, std::size_t size, void* context){};
     /** @brief Whether a refused payload comes from newer firmware rather than from damage. */
     bool refused_is_newer{};
+    /** @brief Removes from the payload of a backup what was only true on that day. */
+    void (*restoring)(std::uint8_t* payload){};
 };
 
 /**
@@ -152,7 +158,7 @@ struct LoadedRecord final {
 };
 
 /** @brief The stored record of one owner. */
-class RecordFile final {
+class RecordFile {
   public:
     constexpr explicit RecordFile(const RecordSpec& spec) : spec_(spec) {}
 
@@ -198,10 +204,13 @@ class RecordFile final {
     /** @brief Whether the last load() allows saves. */
     [[nodiscard]] bool writable() const { return writable_; }
 
+    /** @brief The file of the loaded record: 0, or 1 for ".b". */
+    [[nodiscard]] std::uint8_t slot() const { return slot_; }
+
     /** @brief The number of the last save, or 0 when no record was loaded or saved. */
     [[nodiscard]] std::uint32_t generation() const { return loaded_ ? generation_ : 0U; }
 
-  private:
+  protected:
     const RecordSpec& spec_;
     std::uint32_t generation_{}; ///< Of the newest intact record, loaded or not.
     std::uint32_t crc_{};
@@ -209,5 +218,60 @@ class RecordFile final {
     bool loaded_{};
     bool writable_{};
 };
+
+/** @brief The outcome of the restore of one record. */
+enum class RestoreResult : std::uint8_t {
+    accepted,
+    skipped,        /**< Intact, but this firmware has no owner for it or uses another format. */
+    invalid,        /**< Damaged, or not the record that its name tells. */
+    other_chip,     /**< Its pins belong to another chip. */
+    invalid_wiring, /**< A pin function that this firmware cannot use. */
+    no_memory,
+    failed, /**< The file could not be read, or the record could not be written. */
+};
+
+#if USE_WEB_BACKUP
+/** @brief Whether @p name can be that of a record: a few small letters, digits and hyphens. */
+[[nodiscard]] bool is_record_name(std::string_view name);
+
+/** @brief The name of the record in the file @p path, without ".a" or ".b"; empty for others. */
+[[nodiscard]] std::string_view record_name(std::string_view path);
+
+/**
+ * @brief The record of a driver or service that a backup and a restore find by its name.
+ *
+ * Every such record is a global object, whose constructor adds it to the list. So a restore knows
+ * the records of this firmware, also those whose owner has not loaded anything yet.
+ */
+class OwnedRecord final : public RecordFile {
+  public:
+    explicit OwnedRecord(const RecordSpec& spec);
+
+    [[nodiscard]] static const OwnedRecord* first() { return first_; }
+
+    [[nodiscard]] const OwnedRecord* next() const { return next_; }
+
+    [[nodiscard]] const RecordSpec& spec() const { return spec_; }
+
+    /** @brief The record with @p name, or nullptr when no owner in this firmware uses it. */
+    [[nodiscard]] static OwnedRecord* find(std::string_view name);
+
+    /**
+     * @brief Checks a record of a backup and, with @p write, stores it past the lock.
+     *
+     * It gets the next generation of this device. Its owner still has the values from before, so
+     * its saves stay closed until it loads the record at the next start.
+     * @param path The file that holds the record.
+     */
+    [[nodiscard]] static RestoreResult restore(
+        std::string_view name, std::string_view path, bool write);
+
+  private:
+    static OwnedRecord* first_;
+    OwnedRecord* next_;
+};
+#else
+using OwnedRecord = RecordFile;
+#endif
 
 } // namespace newmota

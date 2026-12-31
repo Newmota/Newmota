@@ -87,7 +87,7 @@ constexpr RecordSpec kSpec{"/.newmota/modbus", {'N', 'M', 'R', 'B'}, 1, RecordCl
         std::array<Retained, kMaximumBuses> slots{};
         return decode(payload, slots);
     }};
-RecordFile stored{kSpec};
+OwnedRecord stored{kSpec};
 using Buffer = RecordBuffer<kSpec.payload_size>;
 
 bool save() {

@@ -31,6 +31,12 @@
 #if USE_SHUTTER
 #include "drivers/shutter/shutter.h"
 #endif
+#if USE_ENERGY && USE_WEB_BACKUP
+#include "services/energy/energy_service.h"
+#endif
+#if USE_COUNTER && USE_WEB_BACKUP
+#include "drivers/sensors/counter.h"
+#endif
 #if USE_WEB_GPIO
 #include "core/hardware/hardware_commands.h"
 #endif
@@ -1013,7 +1019,8 @@ void WebService::end_restore() {
         return;
     }
     // The restore stays active until the restart, and restored settings stay locked. Without them
-    // the live ones go on, so the restart saves the state as always.
+    // the live ones go on, so the restart saves the state as always. A restored record of a driver
+    // keeps its saves closed by itself.
     if (settings_.generation() == restore_.generation)
         lock_records(false);
     CommandOutput output{[](void*, std::string_view) { return true; }, nullptr};
@@ -1022,29 +1029,35 @@ void WebService::end_restore() {
 
 void WebService::finish_restored_record(
     const char* const staging, platform::WebResponse& response) {
+    const std::string_view name{filesystem_upload_.path.data() + kBackupRecords.size()};
+    const bool settings = name == kSettingsRecord;
     std::uint64_t defaults = 0U;
-    switch (settings_.restore_record(staging, restore_.write, defaults)) {
-    case SettingsRestoreResult::accepted:
-        if (restore_.write)
+    CommandOutput output{append, &response};
+    switch (settings ? settings_.restore_record(staging, restore_.write, defaults)
+                     : OwnedRecord::restore(name, staging, restore_.write)) {
+    case RestoreResult::accepted:
+        if (settings && restore_.write)
             restore_.generation = 0U; // Equal settings keep their number.
         break;
-    case SettingsRestoreResult::invalid:
-        error(response, 400, "The settings are damaged or do not fit this firmware");
+    case RestoreResult::skipped:
+        (void)output.write("{\"skipped\":true}");
         return;
-    case SettingsRestoreResult::other_chip:
+    case RestoreResult::invalid:
+        error(response, 400, "The record is damaged or does not fit this firmware");
+        return;
+    case RestoreResult::other_chip:
         error(response, 409, "The settings are from another chip");
         return;
-    case SettingsRestoreResult::invalid_wiring:
+    case RestoreResult::invalid_wiring:
         error(response, 409, "This firmware cannot use the pins of these settings");
         return;
-    case SettingsRestoreResult::no_memory:
+    case RestoreResult::no_memory:
         error(response, 503, "Out of memory");
         return;
-    case SettingsRestoreResult::failed:
-        error(response, 507, "The settings could not be stored");
+    case RestoreResult::failed:
+        error(response, 507, "The record could not be stored");
         return;
     }
-    CommandOutput output{append, &response};
     (void)output.write("{\"defaults\":[");
     const char* separator = "";
     for (unsigned int tag = 0U; tag < 64U; ++tag) {
@@ -1392,7 +1405,16 @@ void WebService::handle(platform::WebExchange& exchange, const std::uint32_t now
         if (files && berry_ != nullptr)
             berry_->save_persist();
 #endif
-        backup_.begin(files, response);
+        // Totals and counts are in memory. Their owners save them here instead of a second encoder
+        // for the archive; it is the user's request, and unchanged values write nothing.
+        bool saved = true;
+#if USE_ENERGY
+        saved = energy::service().save();
+#endif
+#if USE_COUNTER
+        saved = counter::save() && saved;
+#endif
+        backup_.begin(files, saved, response);
         backup_.next(settings_, response);
         if (response.outcome == platform::WebOutcome::broken) {
             response.reset();
@@ -1626,7 +1648,9 @@ void WebService::handle(platform::WebExchange& exchange, const std::uint32_t now
             target = target.substr(0U, id_separator);
             restore_.last_activity = now;
         }
-        const bool record = restoring && target == kBackupSettingsRecord;
+        const bool record = restoring &&
+                            target.substr(0U, kBackupRecords.size()) == kBackupRecords &&
+                            is_record_name(target.substr(kBackupRecords.size()));
 #else
         constexpr bool restoring = false;
         constexpr bool record = false;
@@ -1767,7 +1791,7 @@ void WebService::handle(platform::WebExchange& exchange, const std::uint32_t now
         const char* const staging = upload_staging_file(filesystem_upload_.path.data());
         const bool closed = filesystem::close(filesystem_upload_.writer);
 #if USE_WEB_BACKUP
-        if (closed && filesystem_upload_.path.data() == kBackupSettingsRecord) {
+        if (closed && filesystem_upload_.path[0] != '/') { // A record, which is no path here.
             finish_restored_record(staging, response);
             (void)filesystem::remove_if_exists(staging);
             filesystem_upload_ = {};

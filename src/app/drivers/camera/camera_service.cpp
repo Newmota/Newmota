@@ -43,10 +43,6 @@
 namespace newmota::camera {
 namespace {
 constexpr std::size_t kPayloadSize = 3U + kSettings.size() * 2U;
-constexpr RecordSpec kSpec{
-    "/.newmota/webcam", {'N', 'M', 'W', 'C'}, 1, RecordClass::board, kPayloadSize};
-RecordFile file{kSpec};
-
 Status state{};
 Stored saved{};
 std::uint8_t sccb{};
@@ -85,6 +81,12 @@ Stored decode(const std::uint8_t* payload) {
             static_cast<std::uint16_t>(payload[3U + i * 2U] | (payload[4U + i * 2U] << 8U)));
     return value;
 }
+
+constexpr RecordSpec kSpec{"/.newmota/webcam", {'N', 'M', 'W', 'C'}, 1, RecordClass::board,
+    kPayloadSize, [](const std::uint8_t* const payload, std::size_t, void*) {
+        return in_range(decode(payload));
+    }};
+OwnedRecord file{kSpec};
 
 const char* result_text(const platform::camera::Result result) {
     switch (result) {
@@ -139,10 +141,7 @@ std::size_t read_isp_json(std::unique_ptr<char[]>& buffer) {
 
 void initialize(const Hardware& hardware) {
     RecordBuffer<kPayloadSize> buffer;
-    const bool loaded = file.load(buffer);
-    saved = decode(buffer.payload());
-    if (!loaded || !in_range(saved))
-        saved = defaults(Stored{});
+    saved = file.load(buffer) ? decode(buffer.payload()) : defaults(Stored{});
 #if USE_WEBCAM
     pins.xclk = hardware.assigned_pin(generated::gpio::kGpioWebcamXclk);
     pins.pclk = hardware.assigned_pin(generated::gpio::kGpioWebcamPclk);

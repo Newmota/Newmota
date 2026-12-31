@@ -396,7 +396,7 @@ int main() {
     std::uint64_t missing = 0U;
     expect(restoring.restore_record(&staged == &fake_filesystem().slots[0] ? "/.newmota/settings.a"
                                                                            : "/.newmota/settings.b",
-               true, missing) == SettingsRestoreResult::accepted,
+               true, missing) == RestoreResult::accepted,
         "a restore with the critical store", failures);
     lock_records(false);
     Settings restored;

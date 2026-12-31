@@ -28,9 +28,16 @@ bool valid_totals(const std::uint8_t* payload, std::size_t size, void*);
 /** @brief The meter with its options, calibration, tariff schedule and limits. */
 inline constexpr RecordSpec kConfigurationSpec{
     "/.newmota/energy.a", {'N', 'M', 'E', 'G'}, 1, RecordClass::board, 0, valid_configuration};
-/** @brief What was measured; it keeps its own number of channels. */
-inline constexpr RecordSpec kTotalsSpec{
-    "/.newmota/energy-total.a", {'N', 'M', 'E', 'V'}, 1, RecordClass::values, 0, valid_totals};
+/**
+ * @brief What was measured; it keeps its own number of channels.
+ *
+ * It names the driver whose counter readings it holds: without them the first poll takes the new
+ * reading as it is, otherwise it adds the difference. A backup has no driver there. The energy
+ * since then is not known, and the counter can be that of another meter.
+ */
+inline constexpr RecordSpec kTotalsSpec{"/.newmota/energy-total.a", {'N', 'M', 'E', 'V'}, 1,
+    RecordClass::values, 0, valid_totals, false,
+    [](std::uint8_t* const payload) { payload[0] = payload[1] = 0U; }};
 /** @brief Bytes of one channel in the configuration record. */
 inline constexpr std::size_t kChannelConfigurationSize = 40;
 

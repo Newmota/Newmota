@@ -343,10 +343,11 @@ constexpr RecordSpec kSensorSpec{"/.newmota/sensors", {'N', 'M', 'S', 'P'}, 1, R
         settings.output.humidity_offset_tenths = static_cast<std::int8_t>(output[4]);
         if (!valid_output(settings.output))
             return false;
-        *static_cast<SensorSettings*>(context) = settings;
+        if (context != nullptr)
+            *static_cast<SensorSettings*>(context) = settings;
         return true;
     }};
-RecordFile sensor_file{kSensorSpec};
+OwnedRecord sensor_file{kSensorSpec};
 
 [[nodiscard]] bool save_sensor_settings(const SensorSettings& settings) {
     RecordBuffer<kSensorSpec.payload_size> buffer;
@@ -2255,9 +2256,9 @@ std::uint64_t record_tags(const std::uint8_t* const payload, const std::size_t s
 
 } // namespace
 
-SettingsRestoreResult Settings::restore_record(
+RestoreResult Settings::restore_record(
     const std::string_view path, const bool write, std::uint64_t& defaults) {
-    using Result = SettingsRestoreResult;
+    using Result = RestoreResult;
     Transaction transaction;
     if (!transaction.acquire())
         return Result::no_memory;

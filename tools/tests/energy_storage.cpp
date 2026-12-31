@@ -70,6 +70,7 @@ std::vector<std::uint8_t> configuration() {
 /** @brief The totals of one channel. */
 std::vector<std::uint8_t> totals() {
     std::vector<std::uint8_t> bytes;
+    field(bytes, 42, 2); // The driver whose counter was read.
     field(bytes, 1, 1);
     field(bytes, 1700000000U, 4);
     field(bytes, 0, 1); // absent signed tariffs
@@ -137,11 +138,11 @@ int main() {
 
     const auto counted = totals();
     assert(valid(kTotalsSpec, counted));
-    const auto* account = counted.data() + 1 + 4 + 1 + 5;
+    const auto* account = counted.data() + 2 + 1 + 4 + 1 + 5;
     assert(storage::get(account, 8) == 123456789012ULL);
     assert(storage::get(account, 4) == 123456);
-    assert(!valid(kTotalsSpec, with(counted, 0, 2, 1)));            // channels
-    assert(!valid(kTotalsSpec, with(counted, 11 + 8, 1000000, 4))); // micro-Wh
+    assert(!valid(kTotalsSpec, with(counted, 2, 2, 1)));            // channels
+    assert(!valid(kTotalsSpec, with(counted, 13 + 8, 1000000, 4))); // micro-Wh
     assert(!valid(kTotalsSpec, with(counted, counted.size() - 1, 0, 1)));
 
     for (const auto* const spec : {&kConfigurationSpec, &kTotalsSpec}) {

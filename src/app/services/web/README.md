@@ -282,10 +282,19 @@ runtime network hostname.
 (`USE_WEB_BACKUP`). It needs the login cookie, but no CSRF token. `/dl?files=0` leaves out the user
 files, any other option answers 400, and an active update or `wget` 409. The archive holds
 `newmota-backup.txt` (firmware, chip, MAC, host name, date and what is missing),
-`records/settings` with all passwords in readable form, and the files in flash below `files/`.
-Relay and light state and a pending update are not in the record, unlike in Tasmota. Names in the
-root that start with a dot or with `_matter_`, `/tlskey`, the SD card and empty folders are left out;
-sensor policy and driver records are not yet included. File times are local time.
+`records/settings` with all passwords in readable form, one `records/<name>` for each other record,
+and the files in flash below `files/`. Relay and light state and a pending update are not in the
+settings record, unlike in Tasmota. Names in the root that start with a dot or with `_matter_`,
+`/tlskey`, the SD card and empty folders are left out. File times are local time.
+
+The other records are the sensor policy and what drivers and services store in `/.newmota`, also
+with `files=0`. The class in their header alone decides: `local` ones such as the boot counts stay
+out. Of a record in two files the newest intact one is taken as it is stored, without `.a` or `.b` in
+the name. The line `Unusable records:` of the text file names those that are damaged or of newer
+firmware. Before the first piece the energy totals, the counter values and the persistent data of
+Berry are saved, so the archive has the current ones; `Totals and counts:` tells when that failed.
+
+
 The body is chunked and written piece by piece into the response buffer, while the application goes
 on between two pieces. A file that changes while it is sent, a path part above 100 characters, a new
 `WebPassword` or a starting update ends the connection without the end mark, so the client sees an
@@ -311,10 +320,15 @@ names that `/dl` leaves out; the device refuses them too.
   of the file system and whether the settings of the device are `damaged`. It answers 409 during an
   update, a `wget`, an upload or another restore, and all of these are refused during a restore.
 - `POST /api/filesystem/upload/begin` takes the ID as third line after size and path. Then
-  `records/settings` is a path too. In a check a file is not stored: the answer tells whether it
+  `records/<name>` is a path too. In a check a file is not stored: the answer tells whether it
   exists, and its size. `upload/chunk` and `upload/finish` work as for other uploads, also without
-  `USE_WEB_FILESYSTEM`. For the settings `upload/finish` answers `defaults`, the numbers of the items
-  that are not in the record. A begin replaces an upload of the restore that is still open.
+  `USE_WEB_FILESYSTEM`. A record is decoded in a check and stored in a
+  write. For the settings `upload/finish` answers `defaults`, the numbers of the items that are not
+  in the record. For another record it answers `skipped` when no driver in this firmware uses it or
+  its format is another one, and an error when it is damaged, `local` or not the record that its name
+  tells. Only the settings name their chip: a client must compare the line `Chip:` of the text file
+  with `chip`, as pins and calibration of other records belong to it as well. A begin replaces an
+  upload of the restore that is still open.
 - `POST /api/restore/end` with the ID ends a check and restarts the device after a write. Without a
   request for 30 seconds the device does the same by itself.
 
@@ -322,13 +336,20 @@ With `write` the device saves its state, ends all scripts and locks the records 
 `RecordFile::save()`, so that no save replaces what was restored. Commands that change a setting
 then answer `Restore active`. Restored settings stay locked until the restart; without them the end
 of the restore unlocks the records, and the restart saves the state as always. The page sends files
-that start by themselves last (`autoexec.be`, `preinit.be`, `<id>.next`) and the settings after
-them. `<id>.next` and `<id>.next_` remove each other.
+that start by themselves last (`autoexec.be`, `preinit.be`, `<id>.next`), then the other records and
+at the end the settings. `<id>.next` and `<id>.next_` remove each other.
 
 The settings are restored as a whole, except relay and light state and a pending update, which stay
 those of the device; with other wiring the relays and lights get their defaults. A record without a
-web password keeps the one of the device. A file or the settings are replaced only when they have
-arrived complete, so a power cut leaves the old or the new ones; repeat the restore then.
+web password keeps the one of the device. A file or a record is replaced only when it has
+arrived complete, so a power cut leaves the old or the new one; repeat the restore then.
+
+Another record gets the next generation of the device. Its owner keeps its saves closed until the
+restart, so live totals or a shutter position do not replace it, also when the backup has no
+settings. Both pages restore energy totals and counter values unless their switch is off; newer ones
+of the device are lost. The energy since the backup is unknown, so a meter with its own counter goes
+on from its present reading. A shutter does not move by a restore: the device takes the position of
+the backup for the real one until the shutter ran to an end or is calibrated, as in Tasmota.
 
 The browser and serial command paths share the application command processor. The web page
 uses the same canonical relay `STATE` payload that feeds the MQTT telemetry path, so the

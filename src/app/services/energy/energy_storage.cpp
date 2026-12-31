@@ -222,8 +222,9 @@ bool valid_configuration(const std::uint8_t* cursor, const std::size_t size, voi
 
 bool valid_totals(const std::uint8_t* cursor, const std::size_t size, void*) {
     const auto* const end = cursor + size;
-    if (size < 5)
+    if (size < 7)
         return false;
+    (void)get(cursor, 2); // The driver whose counter readings follow.
     const auto channels = get(cursor, 1);
     (void)get(cursor, 4); // Total start time.
     TariffUsage tariffs{};

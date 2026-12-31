@@ -81,16 +81,6 @@ enum class SettingsUpdateResult : std::uint8_t {
     failed,
 };
 
-/** @brief The outcome of Settings::restore_record(). */
-enum class SettingsRestoreResult : std::uint8_t {
-    accepted,
-    invalid,        /**< Damaged, or not a record of this firmware. */
-    other_chip,     /**< Its pins belong to another chip. */
-    invalid_wiring, /**< A pin function that this firmware cannot use. */
-    no_memory,
-    failed, /**< The file could not be read, or the settings could not be written. */
-};
-
 struct TimeRule final {
     std::uint8_t hemisphere;
     std::uint8_t week;
@@ -719,7 +709,7 @@ class Settings final {
      * @param path The file that holds the record.
      * @param defaults A check sets the bit of each tag that is missing and gets its default.
      */
-    [[nodiscard]] SettingsRestoreResult restore_record(
+    [[nodiscard]] RestoreResult restore_record(
         std::string_view path, bool write, std::uint64_t& defaults);
 #endif
 

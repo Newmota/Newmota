@@ -40,7 +40,7 @@ constexpr RecordSpec kSpec{"/.newmota/shutter.a", {'N', 'M', 'S', 'H'}, 1, Recor
         return size >= kFixedSize && payload[5] <= kMaximumShutters &&
                payload[6] <= kMaximumButtons && size == payload_size(payload[5], payload[6]);
     }};
-RecordFile file{kSpec};
+OwnedRecord file{kSpec};
 
 /** @brief Writes little-endian fields. */
 class Writer final {

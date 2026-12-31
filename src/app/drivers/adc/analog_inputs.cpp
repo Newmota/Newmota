@@ -135,7 +135,7 @@ constexpr std::size_t kRecordSize = 18;
 constexpr std::size_t kPayloadSize = kRecordSize * kInputs;
 constexpr RecordSpec kSpec{
     "/.newmota/adc", {'N', 'M', 'A', 'D'}, 1, RecordClass::board, kPayloadSize};
-RecordFile stored{kSpec};
+OwnedRecord stored{kSpec};
 
 /** @brief Takes the stored parameters of each pin that still has the same function. */
 void load() {

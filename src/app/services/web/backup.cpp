@@ -19,6 +19,7 @@
 #include "newmota_features.h"
 #include "services/web/backup.h"
 
+#include "core/storage/record_file.h"
 #include "newmota/log.h"
 #include "newmota/platform/network.h"
 #include "newmota/platform/platform.h"
@@ -96,10 +97,42 @@ bool left_out(const std::string_view name) {
            (name == "sd" && filesystem::volume("/sd") == filesystem::Volume::sd);
 }
 
+enum class Choice : std::uint8_t { no, yes, unreadable };
+
+/** @brief Whether a backup takes the file @p path: the one that its owner would load. */
+Choice choose_record(const char* const path) {
+    const auto name = record_name(path);
+    if (name.empty() || name == kSettingsRecord)
+        return Choice::no;
+    RecordHeader header{};
+    std::size_t size{};
+    const auto result = filesystem::read_file(path, &header, sizeof(header), size);
+    if (result == filesystem::ReadResult::failed)
+        return Choice::unreadable;
+    if (header.record_class == RecordClass::local)
+        return Choice::no;
+    std::array<char, 48> first{};
+    const auto last = std::strlen(path) - 1U;
+    std::memcpy(first.data(), path, last + 1U);
+    const bool second = path[last - 1U] == '.' && path[last] == 'b';
+    if (second)
+        first[last] = 'a';
+    // A record without an owner in this firmware tells its format itself.
+    const RecordSpec stored{first.data(), header.magic, header.version, header.record_class};
+    const auto* const owner = OwnedRecord::find(name);
+    RecordFile file{owner != nullptr ? owner->spec() : stored};
+    const auto loaded = file.load();
+    if (loaded.state == RecordState::unavailable)
+        return Choice::unreadable;
+    return loaded.payload() != nullptr && file.slot() == (second ? 1U : 0U) ? Choice::yes
+                                                                            : Choice::no;
+}
+
 /** @brief Looks for the entry of a folder that follows another one by name. */
 struct Search final {
     std::string_view after;
     bool root;
+    bool records; // Folders beside the records are not for the backup.
     std::array<char, 192> name{};
     std::size_t size{};
     filesystem::EntryType type{};
@@ -108,6 +141,7 @@ struct Search final {
 bool visit(void* const context, const filesystem::DirectoryEntry& entry) {
     auto& search = *static_cast<Search*>(context);
     if (entry.name <= search.after || (search.root && left_out(entry.name)) ||
+        (search.records && entry.type == filesystem::EntryType::directory) ||
         (search.size != 0U && entry.name > std::string_view{search.name.data(), search.size}))
         return true;
     if (entry.name.size() > search.name.size())
@@ -125,10 +159,12 @@ bool backup_leaves_out(const std::string_view path) {
 }
 
 /** @brief Resets the stream and names the download as Tasmota does, apart from the ending. */
-void BackupStream::begin(const bool files, platform::WebResponse& response) {
+void BackupStream::begin(
+    const bool files, const bool values_saved, platform::WebResponse& response) {
     stage_ = Stage::description;
     file_ = File::passed;
     files_ = files;
+    values_saved_ = values_saved;
     auto network = platform::network_info();
     for (char* character = network.hostname; *character != '\0'; ++character) {
         const char lower = static_cast<char>(*character | 0x20);
@@ -158,6 +194,7 @@ void BackupStream::next(const Settings& settings, platform::WebResponse& respons
         case Stage::settings:
             step = add_settings(settings, response);
             break;
+        case Stage::records:
         case Stage::files:
             step = file_ != File::passed ? add_file(response)
                    : response.size != 0U ? Step::piece_full
@@ -208,7 +245,7 @@ BackupStream::Step BackupStream::add_description(
     const auto& info = platform::info();
     // The header needs the size, so it follows the text.
     const auto capacity = room(response) - 2U * kBlockSize;
-    const auto size = static_cast<std::size_t>(
+    auto size = static_cast<std::size_t>(
         std::snprintf(response.body.data() + response.size + kBlockSize, capacity,
             "Newmota backup\n"
             "Format: 1\n"
@@ -220,16 +257,36 @@ BackupStream::Step BackupStream::add_description(
             "Date: %s\n"
             "Settings: %s\n"
             "Files: %s\n"
-            "Left out: relay and light state, sensor policy, driver records, web certificate, "
-            "Matter data, SD card, empty folders, /.*, /tlskey, /_matter_*\n",
+            "Totals and counts: %s\n"
+            "Left out: relay and light state, boot count, web certificate, Matter data, SD card, "
+            "empty folders, /.*, /tlskey, /_matter_*\n"
+            "Unusable records:",
             info.framework_version(), info.target(), info.chip(), network.mac, network.hostname,
             date, size_ != 0U ? "included" : "missing, none were loaded or saved",
-            files_ ? "included" : "left out"));
+            files_ ? "included" : "left out",
+            values_saved_ ? "current" : "older ones, saving them failed"));
+    bool complete = true;
+    for (const auto* owner = OwnedRecord::first(); owner != nullptr && size < capacity;
+        owner = owner->next()) {
+        RecordFile file{owner->spec()};
+        const auto loaded = file.load();
+        if (loaded.payload() != nullptr || loaded.state == RecordState::absent)
+            continue;
+        complete = false;
+        const auto name = record_name(owner->spec().path);
+        size += static_cast<std::size_t>(
+            std::snprintf(response.body.data() + response.size + kBlockSize + size, capacity - size,
+                " %.*s", static_cast<int>(name.size()), name.data()));
+    }
+    if (size < capacity)
+        size += static_cast<std::size_t>(
+            std::snprintf(response.body.data() + response.size + kBlockSize + size, capacity - size,
+                "%s\n", complete ? " none" : ""));
     if (size >= capacity || !add_header(response, "newmota-backup.txt", size, now))
         return fail("no room");
     response.size += padded(size);
     if (size_ != 0U)
-        (void)add_header(response, kBackupSettingsRecord, size_, now);
+        (void)add_header(response, "records/settings", size_, now);
     stage_ = Stage::settings;
     return Step::done;
 }
@@ -245,8 +302,8 @@ BackupStream::Step BackupStream::add_settings(
             return fail("the settings record changed its size, or no memory");
         response.size = padded(size_);
     }
-    stage_ = files_ ? Stage::files : Stage::end_mark;
-    std::strcpy(path_.data(), "/");
+    stage_ = Stage::records;
+    std::strcpy(path_.data(), "/.newmota/");
     return Step::done;
 }
 
@@ -255,7 +312,8 @@ BackupStream::Step BackupStream::find_file() {
         const std::string_view path{path_.data()};
         const auto slash = path.rfind('/');
         const auto folder = path.substr(0U, std::max<std::size_t>(slash, 1U));
-        Search search{path.substr(slash + 1U), slash == 0U};
+        const bool records = stage_ == Stage::records;
+        Search search{path.substr(slash + 1U), slash == 0U, records};
         if (filesystem::list(folder, visit, &search) != filesystem::DirectoryResult::listed) {
             filesystem::EntryType type{};
             std::uint32_t size{};
@@ -267,6 +325,11 @@ BackupStream::Step BackupStream::find_file() {
             search.size = 0U; // The folder has been removed.
         }
         if (search.size == 0U) {
+            if (records) {
+                stage_ = files_ ? Stage::files : Stage::end_mark;
+                std::strcpy(path_.data(), "/");
+                return Step::done;
+            }
             if (slash == 0U) {
                 stage_ = Stage::end_mark;
                 return Step::done;
@@ -282,7 +345,12 @@ BackupStream::Step BackupStream::find_file() {
         if (is_folder)
             path_[end++] = '/';
         path_[end] = '\0';
-        if (!is_folder) {
+        const auto choice = records     ? choose_record(path_.data())
+                            : is_folder ? Choice::no
+                                        : Choice::yes;
+        if (choice == Choice::unreadable)
+            return fail("a record could not be read, or no memory");
+        if (choice == Choice::yes) {
             file_ = File::waiting;
             return Step::done;
         }
@@ -317,7 +385,12 @@ BackupStream::Step BackupStream::add_file_data(
         return Step::failed;
     if (file_ == File::waiting) {
         std::array<char, 5U + sizeof(path_)> name;
-        std::snprintf(name.data(), name.size(), "files%s", path_.data());
+        const auto record = record_name(path_.data());
+        if (stage_ == Stage::records)
+            std::snprintf(name.data(), name.size(), "records/%.*s", static_cast<int>(record.size()),
+                record.data());
+        else
+            std::snprintf(name.data(), name.size(), "files%s", path_.data());
         std::uint32_t modified{};
         (void)filesystem::last_modified(path_.data(), modified);
         if (!add_header(response, name.data(), size, modified))
@@ -340,6 +413,10 @@ BackupStream::Step BackupStream::add_file_data(
     offset_ += static_cast<std::uint32_t>(wanted);
     if (offset_ != size_)
         return Step::piece_full;
+    // A save during the backup makes the other file of a record newer. It must not follow as well.
+    const auto last = std::strlen(path_.data()) - 1U;
+    if (stage_ == Stage::records && path_[last - 1U] == '.')
+        path_[last] = 'b';
     file_ = File::passed;
     return Step::done;
 }

@@ -51,7 +51,7 @@ constexpr auto kIdleUs = [] {
 constexpr unsigned kLoopPassUs = 15000;
 /** @brief The mask of enabled protocols (8), then the timeout (2). */
 constexpr RecordSpec kSpec{"/.newmota/rf", {'N', 'M', 'R', 'F'}, 1, RecordClass::config, 10};
-RecordFile stored{kSpec};
+OwnedRecord stored{kSpec};
 
 std::uint64_t enabled{kSupported};
 unsigned timeout_ms{1000};

@@ -108,6 +108,7 @@ std::vector<std::uint8_t> configuration() {
 std::vector<std::uint8_t> totals() {
     std::vector<std::uint8_t> bytes(newmota::kRecordHeaderSize);
     Fields fields{bytes};
+    fields.put(42U, 2U);
     fields.put(kChannels, 1U);
     fields.next(4U);
     fields.put(5U, 1U); // tariff usage, incomplete
@@ -363,6 +364,66 @@ struct ServiceTest final {
         check(again.provider_.channels[0].account.baseline_fields != 0U, "the reading comes back");
     }
 
+    /** @brief A restore, then a restart: exactly the totals of the backup, also past a save. */
+    static void restored_totals() {
+        constexpr const char* staging = "/.newmota/web-upload.tmp";
+        const auto staged = [](const char* const path) {
+            std::vector<std::uint8_t> content(12000U);
+            std::size_t size{};
+            check(filesystem::read_file(path, content.data(), content.size(), size) ==
+                          filesystem::ReadResult::succeeded &&
+                      filesystem::write_file(staging, content.data(), size) ==
+                          filesystem::MutationResult::succeeded,
+                "the record of a backup");
+        };
+        fresh(true);
+        staged("/.newmota/energy-total.a");
+        Service service;
+        service.initialize(1U);
+        auto& account = service.provider_.channels[0].account;
+        const auto imported = account.imported;
+        check(account.baseline_fields != 0U, "a reading in the backup");
+        account.imported = {900U, 0U};
+        service.dirty_ = true;
+        check(service.save(), "newer totals");
+        account.imported = {950U, 0U};
+        service.dirty_ = true;
+
+        // Such a restore has no settings, so its end opens the lock before the last save.
+        lock_records(true);
+        check(OwnedRecord::restore("energy-total", staging, true) == RestoreResult::accepted,
+            "restore");
+        lock_records(false);
+        check(!service.save(), "the live totals do not replace the restored ones");
+        Service again;
+        again.initialize(1U);
+        auto& restored = again.provider_.channels[0].account;
+        check(restored.imported == imported && restored.baseline_fields == 0U,
+            "the totals of the backup");
+        (void)restored.observe_absolute({900000U, 0U}, false, false, nullptr);
+        check(restored.imported == imported, "the energy since the backup is not added");
+        again.dirty_ = true;
+        check(again.save(), "saves go on");
+
+        // Only the configuration: another meter must not go on with the reading of this one.
+        auto other = configuration();
+        other[kRecordHeaderSize] = 43U;
+        const auto size = other.size() - kRecordHeaderSize;
+        seal_record(storage::kConfigurationSpec, 1U, other.data(), size);
+        check(filesystem::write_file(staging, other.data(), other.size()) ==
+                  filesystem::MutationResult::succeeded,
+            "a configuration");
+        lock_records(true);
+        check(OwnedRecord::restore("energy", staging, true) == RestoreResult::accepted, "restore");
+        lock_records(false);
+        Service changed;
+        changed.initialize(1U);
+        check(changed.provider_.configuration.identity.driver == 43U &&
+                  changed.provider_.channels[0].account.imported == imported &&
+                  changed.provider_.channels[0].account.baseline_fields == 0U,
+            "the totals without the reading of the other meter");
+    }
+
     static void damaged_totals() {
         fresh(true);
         Service service;
@@ -399,6 +460,7 @@ int main() {
     newmota::energy::ServiceTest::lost_configuration();
     newmota::energy::ServiceTest::another_meter();
     newmota::energy::ServiceTest::damaged_configuration();
+    newmota::energy::ServiceTest::restored_totals();
     newmota::energy::ServiceTest::damaged_totals();
     if (failures != 0)
         return 1;

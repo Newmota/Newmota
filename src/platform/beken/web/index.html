@@ -99,7 +99,7 @@
 <section role="tabpanel" data-sub="module" aria-labelledby="tab-module" hidden><label for="gpioModule">Module</label><select id="gpioModule"></select><p id="gpioHint" class="muted">Pins marked User in the selected template can be assigned here.</p><table class="file-table gpio"><thead><tr><th>GPIO</th><th>Function</th></tr></thead><tbody id="gpioRows"></tbody></table><p id="gpioMsg" role="status" aria-live="polite"></p><div class="actions"><button id="gpioSaveRestart" class="primary" type="button">Save and restart</button><button id="gpioSave" type="button">Save</button><button id="gpioReload" type="button">Reload</button></div></section>
 <section role="tabpanel" data-sub="template" aria-labelledby="tab-template" hidden><p class="field-hint">The template describes the product: give each pin a function, or User to assign it under Module.</p><div class="form-grid"><div><label for="tplName">Name</label><input id="tplName" type="text" maxlength="32"></div><div><label for="tplBase">Base module</label><select id="tplBase"></select></div><div><label for="tplFlag">Flag</label><input id="tplFlag" type="text" inputmode="numeric"></div></div><table class="file-table gpio"><thead><tr><th>GPIO</th><th>Function</th></tr></thead><tbody id="tplRows"></tbody></table><label><input id="tplActivate" type="checkbox"> Activate this template (Module 0)</label><label for="tplJson">Template JSON</label><textarea id="tplJson" rows="3" spellcheck="false"></textarea><p id="tplMsg" role="status" aria-live="polite"></p><div class="actions"><button id="tplSaveRestart" class="primary" type="button">Save and restart</button><button id="tplSave" type="button">Save</button><button id="tplApply" type="button">Load JSON into editor</button><button id="tplReload" type="button">Reload</button></div></section>
 <!--#endif-->
-<!--#if USE_TIMERS--><section role="tabpanel" data-sub="timers" aria-labelledby="tab-timers" hidden><label><input id="tmEnabled" type="checkbox"> Timers enabled</label><p id="tmClock" class="warning muted" role="status" hidden>The device clock is not synchronized yet. Timers fire only once it has a valid time (NTP).</p><div id="tmEditor" hidden><h3 id="tmTitle"></h3><label><input id="tmEnable" type="checkbox"> Active</label><div class="form-grid"><div><label for="tmMode">Mode</label><select id="tmMode"><option value="0">Time of day</option><option value="1">Sunrise ± offset</option><option value="2">Sunset ± offset</option></select></div><div><label for="tmTime">Time</label><div class="row"><select id="tmSign" aria-label="Offset direction"><option value="+">+</option><option value="-">−</option></select><input id="tmTime" type="time"></div></div><div><label for="tmWindow">Random window (± minutes)</label><input id="tmWindow" type="number" min="0" max="15"></div><div><label for="tmOutput">Output</label><select id="tmOutput"></select></div><div><label for="tmAction">Action</label><select id="tmAction"><option value="0">Off</option><option value="1">On</option><option value="2">Toggle</option><option value="3">Berry callback</option></select></div></div><fieldset class="tm-days"><legend>Days</legend><span id="tmDays"></span></fieldset><label><input id="tmRepeat" type="checkbox"> Repeat every week</label><p id="tmMsg" role="status" aria-live="polite"></p><div class="actions"><button id="tmSave" class="primary" type="button">Save</button><button id="tmClear" type="button">Clear</button><button id="tmClose" type="button">Close</button></div></div><table class="file-table tm"><thead><tr><th>#</th><th>Active</th><th>Time</th><th>Days</th><th>Output</th><th>Action</th><th></th></tr></thead><tbody id="tmRows"></tbody></table><div id="tmSolar" hidden><h3>Location for sunrise and sunset</h3><div class="form-grid"><div><label for="tmLat">Latitude</label><input id="tmLat" type="text" inputmode="decimal"></div><div><label for="tmLon">Longitude</label><input id="tmLon" type="text" inputmode="decimal"></div><div><label for="tmTwilight">Sunrise and sunset definition</label><select id="tmTwilight"><option value="0">Normal</option><option value="1">Civil twilight</option><option value="2">Nautical twilight</option><option value="3">Astronomical twilight</option></select></div></div><p id="tmSolarMsg" role="status" aria-live="polite"></p><div class="actions"><button id="tmSolarSave" type="button">Save location</button></div></div></section><!--#endif--><!--#if USE_WEB_BACKUP--><section id="backup" role="tabpanel" data-sub="backup" aria-labelledby="tab-backup" hidden><p class="field-hint">Saves the settings and files of this device as one .tar file. The settings of some drivers are not included yet, such as sensors, energy, shutters, Modbus, camera, audio and Ethernet.</p><div class="check-row"><input id="backupFiles" type="checkbox" checked><label for="backupFiles">Include files</label></div><p class="warning">The file contains the Wi-Fi, MQTT and web passwords in readable form. Keep it safe.</p><button id="backupStart" type="button">Download backup</button><p id="backupMessage" role="status" aria-live="polite"></p><div id="restore"><h3>Restore Configuration</h3><p class="muted">Choose a backup of this device or of one with the same chip. It is checked first; that changes nothing.</p><input id="restoreFile" type="file" accept=".tar" aria-label="Restore Configuration"><p id="restoreMessage" role="status" aria-live="polite" style="white-space:pre-line;overflow-wrap:anywhere"></p><button id="restoreStart" type="button" hidden>Restore</button></div></section><!--#endif--></div>
+<!--#if USE_TIMERS--><section role="tabpanel" data-sub="timers" aria-labelledby="tab-timers" hidden><label><input id="tmEnabled" type="checkbox"> Timers enabled</label><p id="tmClock" class="warning muted" role="status" hidden>The device clock is not synchronized yet. Timers fire only once it has a valid time (NTP).</p><div id="tmEditor" hidden><h3 id="tmTitle"></h3><label><input id="tmEnable" type="checkbox"> Active</label><div class="form-grid"><div><label for="tmMode">Mode</label><select id="tmMode"><option value="0">Time of day</option><option value="1">Sunrise ± offset</option><option value="2">Sunset ± offset</option></select></div><div><label for="tmTime">Time</label><div class="row"><select id="tmSign" aria-label="Offset direction"><option value="+">+</option><option value="-">−</option></select><input id="tmTime" type="time"></div></div><div><label for="tmWindow">Random window (± minutes)</label><input id="tmWindow" type="number" min="0" max="15"></div><div><label for="tmOutput">Output</label><select id="tmOutput"></select></div><div><label for="tmAction">Action</label><select id="tmAction"><option value="0">Off</option><option value="1">On</option><option value="2">Toggle</option><option value="3">Berry callback</option></select></div></div><fieldset class="tm-days"><legend>Days</legend><span id="tmDays"></span></fieldset><label><input id="tmRepeat" type="checkbox"> Repeat every week</label><p id="tmMsg" role="status" aria-live="polite"></p><div class="actions"><button id="tmSave" class="primary" type="button">Save</button><button id="tmClear" type="button">Clear</button><button id="tmClose" type="button">Close</button></div></div><table class="file-table tm"><thead><tr><th>#</th><th>Active</th><th>Time</th><th>Days</th><th>Output</th><th>Action</th><th></th></tr></thead><tbody id="tmRows"></tbody></table><div id="tmSolar" hidden><h3>Location for sunrise and sunset</h3><div class="form-grid"><div><label for="tmLat">Latitude</label><input id="tmLat" type="text" inputmode="decimal"></div><div><label for="tmLon">Longitude</label><input id="tmLon" type="text" inputmode="decimal"></div><div><label for="tmTwilight">Sunrise and sunset definition</label><select id="tmTwilight"><option value="0">Normal</option><option value="1">Civil twilight</option><option value="2">Nautical twilight</option><option value="3">Astronomical twilight</option></select></div></div><p id="tmSolarMsg" role="status" aria-live="polite"></p><div class="actions"><button id="tmSolarSave" type="button">Save location</button></div></div></section><!--#endif--><!--#if USE_WEB_BACKUP--><section id="backup" role="tabpanel" data-sub="backup" aria-labelledby="tab-backup" hidden><p class="field-hint">Saves the settings and files of this device as one .tar file, with the energy totals and counter values. Relay and light state, the SD card, the web certificate and Matter pairings are not included.</p><div class="check-row"><input id="backupFiles" type="checkbox" checked><label for="backupFiles">Include files</label></div><p class="warning">The file contains the Wi-Fi, MQTT and web passwords in readable form. Keep it safe.</p><button id="backupStart" type="button">Download backup</button><p id="backupMessage" role="status" aria-live="polite"></p><div id="restore"><h3>Restore Configuration</h3><p class="muted">Choose a backup of this device or of one with the same chip. It is checked first; that changes nothing.</p><input id="restoreFile" type="file" accept=".tar" aria-label="Restore Configuration"><div class="check-row"><input id="restoreValues" type="checkbox" checked><label for="restoreValues">Restore energy totals and counter values. Newer ones of this device are lost.</label></div><p id="restoreMessage" role="status" aria-live="polite" style="white-space:pre-line;overflow-wrap:anywhere"></p><button id="restoreStart" type="button" hidden>Restore</button></div></section><!--#endif--></div>
 <div data-panel="information" hidden><section>
 <div class="row"><h2>Device</h2><button id="refresh" type="button">Refresh</button></div>
 <div id="info">Loading…</div>
@@ -1345,7 +1345,7 @@ byId("backupStart").addEventListener("click",async()=>{
  }catch(error){message.textContent=error.message}finally{button.disabled=false}
 });
 // The page unpacks the archive, and the device gets one file after the other. The check asks the
-// device about each file and lets it decode the settings, but stores nothing.
+// device about each file and lets it decode the records, but stores nothing.
 const RESTORE_ITEMS = ("SetOption Wi-Fi Time Template PowerOnState Log WebPassword MQTT TelePeriod Ap " +
  "DeviceName Hostname OtaUrl Light FullTopic - Timers EnergyRes GlobalTemp2 StateText NtpServer " +
  "Sleep WifiPower ButtonDebounce ButtonTopic RGBWWTable LedCurrent SwitchMode SwitchTopic SwitchText " +
@@ -1388,6 +1388,7 @@ function readBackup(data) {
   names.add(name);
   if (name === "newmota-backup.txt") backup.text = text(content);
   else if (name === "records/settings") backup.settings = content;
+  else if (/^records\/[a-z0-9-]{1,24}$/.test(name) && content[5] !== 4) backup.files.push({path, content}); // 4: only true on its own device.
   else if (path === name || /^\/(\.|tlskey(\/|$)|_matter_)/.test(path)) backup.skipped.push(name);
   else backup.files.push({path, content});
  }
@@ -1397,7 +1398,7 @@ function readBackup(data) {
   if (parent !== "files" && [...names].some(name => (parent + "/").startsWith(name + "/"))) throw unsafe(parent);
  }
  // Files that start by themselves come last, and <id>.next after <id>.next_: one removes the other.
- const order = path => /^\/(autoexec\.be|preinit\.be|[^/]+\.next)$/.test(path) ? 2 : /^\/[^/]+\.next_$/.test(path) ? 1 : 0;
+ const order = path => /^\/(autoexec\.be|preinit\.be|[^/]+\.next)$/.test(path) ? 2 : /^\/[^/]+\.next_$/.test(path) ? 1 : path[0] === "/" ? 0 : 3;
  backup.files.sort((a, b) => order(a.path) - order(b.path));
  return backup;
 }
@@ -1442,8 +1443,12 @@ async function restoreUpload(id, path, content) {
   }
  }
 }
+// The files and driver records to restore. Class 3 are totals and counts.
+function restoreFiles(backup) {
+ return backup.files.filter(({path, content}) => path[0] === "/" || content[5] !== 3 || byId("restoreValues").checked);
+}
 // Returns what the user should know before the restore; throws what speaks against it.
-async function checkBackup(backup) {
+async function checkBackup(backup, files) {
  const chip = (/^Chip: (.*)$/m.exec(backup.text) || [])[1] || "?";
  const begin = await restoreSend("restore/begin", "check"), id = begin.restore_id;
  try {
@@ -1452,7 +1457,14 @@ async function checkBackup(backup) {
   const entry = size => size > 512 ? 256 : 2 * size + 256, blocks = size => size > 512 ? Math.ceil(size / 4088) * 4096 : 0;
   const folders = new Set();
   let free = begin.free, lowest = free, total = 0;
-  for (const {path, content} of backup.files) {
+  const skipped = [...backup.skipped];
+  for (const {path, content} of files) {
+   total += content.length;
+   if (path[0] !== "/") { // The record of a driver; the device decodes it.
+    if ((await restoreUpload(id, path, content)).skipped) skipped.push(path);
+    else lowest = Math.min(lowest, free -= blocks(content.length) + entry(content.length));
+    continue;
+   }
    const old = await restoreFile(id, path, content);
    for (let end = path.indexOf("/", 1); end > 0 && !old.exists; end = path.indexOf("/", end + 1)) {
     if (!folders.has(path.slice(0, end))) free -= 8192;
@@ -1462,13 +1474,12 @@ async function checkBackup(backup) {
    free -= blocks(content.length) + Math.max(0, entry(content.length) - (old.exists ? entry(old.size) : 0));
    lowest = Math.min(lowest, free);
    if (old.exists) free += blocks(old.size);
-   total += content.length;
   }
   if (lowest < 16384) throw Error("The files need more space than is free. Delete some files of this device first."); // Room for the settings.
-  const lines = [backup.text.split("\n").filter(line => /^(Firmware|Chip|Host name|Date): /.test(line)).join("\n"),
-   (backup.settings ? "Settings and files: {files} ({size})" : "The backup has no settings. Files: {files} ({size})")
-    .replace("{files}", backup.files.length).replace("{size}", bytes(total))];
-  if (backup.skipped.length) lines.push("Not restored: {names}".replace("{names}", () => backup.skipped.join(", ")));
+  const lines = [backup.text.split("\n").filter(line => /^(Firmware|Chip|Host name|Date|Totals and counts|Unusable records):\s(?!current$|none$)/.test(line)).join("\n"),
+   (backup.settings ? "Settings and files: {files} ({size})" : "The backup has no main settings. Driver settings and files: {files} ({size})")
+    .replace("{files}", files.length).replace("{size}", bytes(total))];
+  if (skipped.length) lines.push("Not restored: {names}".replace("{names}", () => skipped.join(", ")));
   if (backup.settings) {
    const {defaults} = await restoreUpload(id, "records/settings", backup.settings);
    if (defaults.length) lines.push("Not in the backup, get the default: {names}".replace("{names}", defaults.map(tag => RESTORE_ITEMS[tag - 1] || "#" + tag).join(", ")));
@@ -1479,11 +1490,11 @@ async function checkBackup(backup) {
   await restoreSend("restore/end", id).catch(() => {});
  }
 }
-async function writeBackup(backup) {
+async function writeBackup(backup, files) {
  const {restore_id: id} = await restoreSend("restore/begin", "write");
  let message = "The backup is restored and the device restarts. Its IP address and web password may have changed.";
  try {
-  for (const {path, content} of backup.files) await restoreUpload(id, path, content);
+  for (const {path, content} of files) await restoreUpload(id, path, content);
   if (backup.settings) await restoreUpload(id, "records/settings", backup.settings);
  } catch (error) {
   restoreIncomplete = true; // Keeps the message and the archive when the device is back.
@@ -1504,7 +1515,7 @@ byId("restoreFile").addEventListener("change", async event => {
  try {
   backup = readBackup(new Uint8Array(await file.arrayBuffer()));
   // The request queue is held, and with it all polling, as in a download.
-  result = await queueRequest(() => checkBackup(backup));
+  result = await queueRequest(() => checkBackup(backup, restoreFiles(backup)));
  } catch (error) {
   backup = null;
   result = error.message;
@@ -1520,10 +1531,11 @@ byId("restoreStart").addEventListener("click", async () => {
  busy = true;
  restoreIncomplete = false;
  byId("restoreStart").disabled = byId("restoreFile").disabled = true;
+ const files = restoreFiles(restoreBackup);
  let result;
  try {
   // The device may have changed since the first check, above all by a restore that was not complete.
-  result = await queueRequest(() => checkBackup(restoreBackup).then(() => writeBackup(restoreBackup)));
+  result = await queueRequest(() => checkBackup(restoreBackup, files).then(() => writeBackup(restoreBackup, files)));
  } catch (error) {
   result = error.message;
  } finally {

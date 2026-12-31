@@ -12,8 +12,8 @@
 /** @file web_backup.cpp
  * @brief Streams backups from the real LittleFS and settings code and unpacks them with tar.
  *
- * A wrong archive shows only when the user needs it. The restore tests give the settings record of
- * such an archive back, with damage and with a power cut at every flash access. The argument is an
+ * A wrong archive shows only when the user needs it. The restore tests give the records of such an
+ * archive back, with damage and with a power cut at every flash access. The argument is an
  * empty folder.
  */
 #include "core/storage/filesystem.h"
@@ -87,7 +87,7 @@ Archive stream(
     static newmota::BackupStream backup;
     const auto response = std::make_unique<newmota::platform::WebResponse>();
     Archive archive;
-    backup.begin(files, *response);
+    backup.begin(files, files, *response);
     backup.next(settings, *response);
     check(response->disposition != nullptr, "a file name");
     archive.disposition = response->disposition;
@@ -176,6 +176,7 @@ void test_content(newmota::Settings& settings) {
     const auto text = files["newmota-backup.txt"];
     check(text.find("Settings: included\n") != std::string::npos &&
               text.find("Files: included\n") != std::string::npos &&
+              text.find("Totals and counts: current\n") != std::string::npos &&
               text.find("MAC: AA:BB:CC:00:11:22\n") != std::string::npos,
         "the text file");
     files.erase("newmota-backup.txt");
@@ -184,7 +185,8 @@ void test_content(newmota::Settings& settings) {
 
     files = unpack(stream(settings, false), "no-files");
     check(files.size() == 2U && files.count("records/settings") == 1U &&
-              files["newmota-backup.txt"].find("Files: left out\n") != std::string::npos,
+              files["newmota-backup.txt"].find("Files: left out\nTotals and counts: older") !=
+                  std::string::npos,
         "a backup without files");
 }
 
@@ -371,7 +373,7 @@ void test_refused(newmota::Settings& settings) {
 
     newmota::BackupStream ended;
     const auto response = std::make_unique<newmota::platform::WebResponse>();
-    ended.begin(true, *response);
+    ended.begin(true, true, *response);
     ended.next(settings, *response);
     ended.end();
     response->reset();
@@ -389,7 +391,7 @@ void test_refused(newmota::Settings& settings) {
 
 constexpr const char* kStaging = "/.newmota/web-upload.tmp";
 constexpr std::size_t kRecordHeader = newmota::kRecordHeaderSize;
-using Restored = newmota::SettingsRestoreResult;
+using Restored = newmota::RestoreResult;
 
 /** @brief Gives an edited record the length and checksum of an intact one. */
 void seal(std::string& record) {
@@ -650,6 +652,306 @@ void test_restore_power_cut() {
     check(kept > 10U && restored == 3U, "power cuts before and after the settings");
 }
 
+/** @brief Accepts payloads that do not start with "!". */
+bool acceptable(const std::uint8_t* const payload, const std::size_t size, void*) {
+    return size == 0U || payload[0] != '!';
+}
+
+using newmota::OwnedRecord, newmota::RecordClass, newmota::RecordSpec;
+constexpr RecordSpec kConfigSpec{
+    "/.newmota/a-config", {'N', 'M', 'T', 'A'}, 2, RecordClass::config, 0, acceptable};
+constexpr RecordSpec kBoardSpec{"/.newmota/b-board", {'N', 'M', 'T', 'B'}, 1, RecordClass::board};
+constexpr RecordSpec kValuesSpec{"/.newmota/c-values.a", {'N', 'M', 'T', 'C'}, 1,
+    RecordClass::values, 0, acceptable, false,
+    [](std::uint8_t* const payload) { payload[0] = '-'; }};
+constexpr RecordSpec kLocalSpec{"/.newmota/d-local", {'N', 'M', 'T', 'D'}, 1, RecordClass::local};
+constexpr const char* kValuesSecond = "/.newmota/c-values.b";
+OwnedRecord config_file{kConfigSpec};
+OwnedRecord board_file{kBoardSpec};
+OwnedRecord values_file{kValuesSpec};
+
+/** @brief A record as its owner writes it. */
+std::string sealed(
+    const RecordSpec& spec, const std::uint32_t generation, const std::string& payload) {
+    std::string record = std::string(kRecordHeader, '\0') + payload;
+    newmota::seal_record(
+        spec, generation, reinterpret_cast<std::uint8_t*>(record.data()), payload.size());
+    return record;
+}
+
+bool save(newmota::RecordFile& file, const std::string& payload) {
+    auto record = std::string(kRecordHeader, '\0') + payload;
+    return file.save(reinterpret_cast<std::uint8_t*>(record.data()), payload.size());
+}
+
+std::string load(newmota::RecordFile& file) {
+    const auto loaded = file.load();
+    return loaded.payload() == nullptr
+               ? std::string{}
+               : std::string(reinterpret_cast<const char*>(loaded.payload()), loaded.size);
+}
+
+std::string stored(const std::string& path) {
+    std::string content(70000U, '\0');
+    std::size_t size = 0U;
+    if (filesystem::read_file(path, content.data(), content.size(), size) !=
+        filesystem::ReadResult::succeeded)
+        return {};
+    content.resize(size);
+    return content;
+}
+
+/** @brief Starts with an empty file system and settings, and loads the test records. */
+std::unique_ptr<newmota::Settings> fresh_records() {
+    newmota::lock_records(false);
+    filesystem::unmount();
+    check(format_flash() && filesystem::mount() == filesystem::MountResult::mounted, "remount");
+    auto settings = std::make_unique<newmota::Settings>();
+    (void)settings->load();
+    for (auto* const file : {&config_file, &board_file, &values_file})
+        check(load(*file).empty(), "nothing stored");
+    return settings;
+}
+
+/** @brief The archive has the newest intact record of each owner and names the unusable ones. */
+void test_records_in_archive() {
+    auto settings = fresh_records();
+    const auto entries = [&settings](const std::string& name) {
+        auto files = unpack(stream(*settings, false), "records-" + name);
+        check(files.erase("newmota-backup.txt") == 1U, "the text file");
+        return files;
+    };
+    const auto text = [&settings](const std::string& name) {
+        return unpack(stream(*settings, false), "text-" + name)["newmota-backup.txt"];
+    };
+    check(entries("none").empty() &&
+              text("none").find("Unusable records: none\n") != std::string::npos,
+        "no record");
+
+    const std::string large(11000U, 'v');
+    check(save(config_file, "config") && save(board_file, "board") && save(values_file, "old") &&
+              save(values_file, large),
+        "records of three classes");
+    write_test_file(kLocalSpec.path, sealed(kLocalSpec, 1U, "local"));
+    constexpr RecordSpec foreign{"", {'N', 'M', 'F', 'F'}, 7, RecordClass::config};
+    write_test_file("/.newmota/foreign", sealed(foreign, 1U, "no owner"));
+    write_test_file(kStaging, sealed(kConfigSpec, 9U, "left by a power cut"));
+    write_test_file("/.newmota/ha_discovery.txt", "x");
+    check(filesystem::ensure_directory("/.newmota/matter") == filesystem::MutationResult::succeeded,
+        "folder");
+    write_test_file("/.newmota/matter/secret", sealed(kConfigSpec, 9U, "secret"));
+    auto files = entries("all");
+    check(files.size() == 4U && files["records/a-config"] == stored(kConfigSpec.path) &&
+              files["records/b-board"] == stored(kBoardSpec.path) &&
+              files["records/c-values"] == stored(kValuesSecond) &&
+              files["records/c-values"].size() == kRecordHeader + large.size() &&
+              files["records/foreign"] == stored("/.newmota/foreign"),
+        "the records as they are stored");
+    check(text("all").find("Unusable records: none\n") != std::string::npos, "all are usable");
+    write_test_file("/a", "a file");
+    files = unpack(stream(*settings), "records-files");
+    check(files.size() == 6U && files["files/a"] == "a file", "records and files");
+
+    // Of a pair the newest intact file of this firmware.
+    const auto pair = [&](const std::string& a, const std::string& b, const std::string& expected,
+                          const std::string& what) {
+        write_test_file(kValuesSpec.path, a);
+        write_test_file(kValuesSecond, b);
+        const auto found = entries(what);
+        const auto record = found.find("records/c-values");
+        check(record == found.end() ? expected.empty() : record->second == expected, what);
+        check((text(what).find("Unusable records: c-values\n") != std::string::npos) ==
+                  expected.empty(),
+            what + " in the text");
+    };
+    auto newer_version = kValuesSpec;
+    newer_version.version = 2U;
+    const auto one = sealed(kValuesSpec, 1U, "one");
+    const auto two = sealed(kValuesSpec, 2U, "two");
+    pair(one, two, two, "b");
+    pair(two, one, two, "a");
+    pair(two, sealed(kValuesSpec, 2U, "twin"), two, "equal");
+    pair(one, "damaged", one, "damaged-b");
+    pair("damaged", one, one, "damaged-a");
+    pair("damaged", "damaged", "", "damaged-both");
+    pair(one, sealed(newer_version, 2U, "newer"), one, "newer-b");
+    pair(sealed(newer_version, 2U, "newer"), "", "", "newer-a");
+    pair(one, sealed(kValuesSpec, 2U, "!"), one, "refused-b");
+    pair("", sealed(kValuesSpec, 2U, "!"), "", "refused-alone");
+    write_test_file(kConfigSpec.path, "damaged");
+    write_test_file(kValuesSpec.path, "damaged");
+    const auto both = text("two");
+    check(both.find("a-config") != std::string::npos && both.find("c-values") != std::string::npos,
+        "two unusable records");
+
+    // A save while the record is sent breaks the archive or leaves one whole record in it.
+    settings = fresh_records();
+    (void)save(values_file, "old");
+    (void)save(values_file, large);
+    for (std::uint32_t at = 1U; at < 8U; ++at) {
+        const auto before = stored(kValuesSecond);
+        const auto archive = stream(*settings, false, [&](const std::uint32_t piece) {
+            if (piece == at)
+                check(save(values_file, large + std::to_string(at)), "a save in between");
+        });
+        if (archive.outcome == WebOutcome::last)
+            check(unpack(archive, "between-" + std::to_string(at))["records/c-values"].size() >=
+                      kRecordHeader + large.size(),
+                "one whole record");
+    }
+}
+
+Restored give_record(const std::string& name, const std::string& record, const bool write) {
+    (void)filesystem::ensure_directory("/.newmota"); // As the web service does.
+    write_test_file(kStaging, record);
+    newmota::lock_records(write);
+    const auto result = OwnedRecord::restore(name, kStaging, write);
+    check(newmota::records_locked() == write, "the lock stays until the restart");
+    check(filesystem::remove(kStaging) == filesystem::MutationResult::succeeded, "remove");
+    return result;
+}
+
+/** @brief Starts again: every owner has new objects and loads its record. */
+void restart_owners() {
+    (void)restart();
+    for (auto* const file : {&config_file, &board_file, &values_file})
+        (void)load(*file);
+}
+
+/** @brief A restored record gets in past the lock and is not replaced by the live values. */
+void test_restore_records() {
+    auto settings = fresh_records();
+    const std::string totals(11000U, 't');
+    check(save(config_file, "config") && save(board_file, "board") && save(values_file, totals),
+        "records for the backup");
+    const auto backup = unpack(stream(*settings, false), "restore-records");
+    settings = fresh_records();
+    for (unsigned round = 0U; round < 3U; ++round) {
+        // A new device, then one with one file of the pair, then with both.
+        for (unsigned saves = 0U; saves < round; ++saves)
+            check(save(config_file, "live" + std::to_string(saves)) &&
+                      save(values_file, "live" + std::to_string(saves)),
+                "newer values");
+        const auto generation = values_file.generation();
+        const std::array<std::string, 3> before{
+            stored(kConfigSpec.path), stored(kValuesSpec.path), stored(kValuesSecond)};
+        for (const char* const name : {"a-config", "b-board", "c-values"})
+            check(give_record(name, backup.at(std::string("records/") + name), false) ==
+                      Restored::accepted,
+                "the check");
+        check(before == std::array<std::string, 3>{stored(kConfigSpec.path),
+                            stored(kValuesSpec.path), stored(kValuesSecond)},
+            "a check stores nothing");
+        for (const char* const name : {"a-config", "b-board", "c-values"})
+            check(give_record(name, backup.at(std::string("records/") + name), true) ==
+                      Restored::accepted,
+                "the restore");
+        // Without settings in the backup the end of the restore opens the lock again.
+        newmota::lock_records(false);
+        check(!save(config_file, "live") && !save(values_file, "live"),
+            "the owner does not replace it before the restart");
+        restart_owners();
+        auto expected = totals;
+        expected[0] = '-';
+        check(load(config_file) == "config" && load(board_file) == "board" &&
+                  load(values_file) == expected && values_file.generation() == generation + 1U,
+            "the records of the backup after the restart");
+        check(save(config_file, "next") && save(values_file, "next"), "saves go on");
+    }
+
+    // Records of newer firmware and damage on the device do not stop a restore.
+    auto newer_version = kValuesSpec;
+    newer_version.version = 2U;
+    write_test_file(kValuesSpec.path, sealed(newer_version, 90U, "newer"));
+    write_test_file(kValuesSecond, "damaged");
+    check(load(values_file).empty() && !values_file.writable(), "closed saves");
+    check(give_record("c-values", sealed(kValuesSpec, 5U, "+1"), true) == Restored::accepted,
+        "restore over it");
+    restart_owners();
+    check(load(values_file) == "-1" && values_file.writable(), "it loads");
+}
+
+/** @brief Nothing of a record that does not fit gets into the device. */
+void test_refused_records() {
+    (void)fresh_records();
+    check(save(config_file, "live"), "a live record");
+    const auto before = stored(kConfigSpec.path);
+    const auto refused = [&](const std::string& name, const std::string& record,
+                             const Restored expected, const std::string& what) {
+        for (const bool write : {false, true})
+            check(give_record(name, record, write) == expected, what);
+        std::string names;
+        const auto visit = [](void* const context, const filesystem::DirectoryEntry& entry) {
+            static_cast<std::string*>(context)->append(entry.name).append(" ");
+            return true;
+        };
+        check(filesystem::list("/.newmota", visit, &names) == filesystem::DirectoryResult::listed &&
+                  names == "a-config " && stored(kConfigSpec.path) == before,
+            what + " stores nothing: " + names);
+        newmota::lock_records(false);
+        check(save(config_file, "live"), what + " leaves the saves of the owner open");
+    };
+    const auto intact = sealed(kConfigSpec, 5U, "content");
+    for (std::size_t size = 0U; size < intact.size(); ++size)
+        refused("a-config", intact.substr(0U, size), Restored::invalid, "a short record");
+    refused("a-config", intact + "x", Restored::invalid, "a record with a tail");
+    refused("a-config", std::string(66000U, 'x'), Restored::invalid, "a record that is too long");
+    for (std::size_t offset = 0U; offset < intact.size(); ++offset) {
+        auto damaged = intact;
+        damaged[offset] = static_cast<char>(damaged[offset] ^ 4);
+        refused("a-config", damaged, Restored::invalid, "a damaged record");
+    }
+    auto other = kConfigSpec;
+    other.record_class = RecordClass::values;
+    refused("a-config", sealed(other, 5U, "content"), Restored::invalid, "another class");
+    other.record_class = RecordClass::local;
+    refused("a-config", sealed(other, 5U, "content"), Restored::invalid, "a local record");
+    refused("unknown", sealed(kLocalSpec, 5U, "content"), Restored::invalid, "a local one alone");
+    refused("a-config", sealed(kBoardSpec, 5U, "content"), Restored::invalid, "another owner");
+    refused("unknown", intact, Restored::skipped, "no owner");
+    refused("d-local", intact, Restored::skipped, "the name of a local record");
+    other = kConfigSpec;
+    for (const auto version : {std::uint8_t{1U}, std::uint8_t{3U}}) {
+        other.version = version;
+        refused("a-config", sealed(other, 5U, "content"), Restored::skipped, "another version");
+    }
+    refused("a-config", sealed(kConfigSpec, 5U, "!"), Restored::skipped, "content of others");
+
+    for (const char* const name :
+        {"", "a/b", "../a", ".a", "a.a", "A", "a b", "a_b", "a-name-that-is-longer-than-any"})
+        check(!newmota::is_record_name(name), std::string("no record name: ") + name);
+    check(newmota::is_record_name("counter-total") && newmota::is_record_name("settings"), "names");
+}
+
+/** @brief A power cut at any flash access leaves the live or the restored record. */
+void test_records_power_cut() {
+    (void)fresh_records();
+    const std::string live(9000U, 'l');
+    check(save(values_file, "old") && save(values_file, live), "live values");
+    const auto record = sealed(kValuesSpec, 1U, std::string(10000U, '-'));
+    filesystem::unmount();
+    const auto before = std::make_unique<decltype(flash)>(flash);
+    unsigned kept = 0U, restored = 0U;
+    for (int budget = 0; budget < 2000 && restored < 3U; ++budget) {
+        flash = *before;
+        restart_owners();
+        power_budget = budget;
+        newmota::lock_records(true);
+        if (filesystem::write_file(kStaging, record.data(), record.size()) ==
+            filesystem::MutationResult::succeeded)
+            (void)OwnedRecord::restore("c-values", kStaging, true);
+        restart_owners();
+        const auto loaded = load(values_file);
+        const bool done = loaded == record.substr(kRecordHeader);
+        check(done || loaded == live, "live or restored values after a power cut");
+        check(save(values_file, "next") && load(values_file) == "next", "saves go on");
+        ++(done ? restored : kept);
+        filesystem::unmount();
+    }
+    std::printf("web backup: %u power cuts kept the live values\n", kept);
+    check(kept > 10U && restored == 3U, "power cuts before and after the record");
+}
+
 } // namespace
 
 namespace newmota {
@@ -697,6 +999,10 @@ int main(const int count, const char* const* const arguments) {
     test_refused(*settings);
     test_restore();
     test_restore_power_cut();
+    test_records_in_archive();
+    test_restore_records();
+    test_refused_records();
+    test_records_power_cut();
     if (failures != 0)
         return 1;
     std::puts("web backup: ok");

@@ -23,8 +23,10 @@ namespace newmota {
 
 class Settings;
 
-/** @brief The name of the settings record in the archive. */
-inline constexpr std::string_view kBackupSettingsRecord{"records/settings"};
+/** @brief The folder of all records in the archive. */
+inline constexpr std::string_view kBackupRecords{"records/"};
+/** @brief The name of the settings record, which is encoded without the state of the device. */
+inline constexpr std::string_view kSettingsRecord{"settings"};
 
 /** @brief Whether a backup leaves out the file @p path: internal files, keys and the SD card. */
 [[nodiscard]] bool backup_leaves_out(std::string_view path);
@@ -41,8 +43,9 @@ class BackupStream final {
     /**
      * @brief Starts a backup in place of an unfinished one and sets the headers of its response.
      * @param files Whether the user files in flash are included.
+     * @param values_saved Whether the stored totals and counts are current; the text file tells it.
      */
-    void begin(bool files, platform::WebResponse& response);
+    void begin(bool files, bool values_saved, platform::WebResponse& response);
     /** @brief Writes the next piece into an empty response body; broken after end(). */
     void next(const Settings& settings, platform::WebResponse& response);
 
@@ -50,7 +53,7 @@ class BackupStream final {
     void end() { stage_ = Stage::idle; }
 
   private:
-    enum class Stage : std::uint8_t { idle, description, settings, files, end_mark };
+    enum class Stage : std::uint8_t { idle, description, settings, records, files, end_mark };
     /** @brief The file that path_ names. */
     enum class File : std::uint8_t {
         passed,  /**< Finished or skipped; the next one follows it by name. */
@@ -61,14 +64,14 @@ class BackupStream final {
 
     [[nodiscard]] Step add_description(const Settings& settings, platform::WebResponse& response);
     [[nodiscard]] Step add_settings(const Settings& settings, platform::WebResponse& response);
-    /** @brief Moves path_ to the next file by name, or ends the files. */
+    /** @brief Moves path_ to the next record or file by name, or ends the stage. */
     [[nodiscard]] Step find_file();
     [[nodiscard]] Step add_file(platform::WebResponse& response);
     [[nodiscard]] Step add_file_data(
         filesystem::FileReader& reader, platform::WebResponse& response);
     [[nodiscard]] Step fail(const char* reason) const;
 
-    // The path of the current file. Before the first file it holds the Content-Disposition.
+    // The path of the current file. Before the first record it holds the Content-Disposition.
     std::array<char, 192> path_{};
     std::uint32_t offset_{};
     std::uint32_t size_{};
@@ -76,6 +79,7 @@ class BackupStream final {
     Stage stage_{Stage::idle};
     File file_{File::passed};
     bool files_{};
+    bool values_saved_{};
 };
 
 } // namespace newmota

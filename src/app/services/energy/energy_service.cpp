@@ -50,8 +50,8 @@ constexpr std::array<Driver, NEWMOTA_ENERGY_DRIVER_COUNT> drivers{
 #undef ENERGY_ENTRY
 Service owner;
 using namespace storage;
-RecordFile configuration_file{kConfigurationSpec};
-RecordFile totals_file{kTotalsSpec};
+OwnedRecord configuration_file{kConfigurationSpec};
+OwnedRecord totals_file{kTotalsSpec};
 #if USE_MODBUS_ENERGY
 constexpr char kModbusMapPath[] = "/modbus.json";
 #endif
@@ -152,6 +152,10 @@ bool Service::load_totals(Provider& instance, const bool older_configuration) {
         return true;
     const auto* cursor = loaded.payload();
     const auto* const end = cursor + loaded.size;
+    // The older file of either record can belong to another meter or other settings, and the
+    // reading of a hardware counter only means something with those it was taken with.
+    const bool foreign = get(cursor, 2) != instance.configuration.identity.driver ||
+                         older_configuration || loaded.state == RecordState::recovered;
     const auto channels =
         std::min(instance.configuration.channels, static_cast<std::uint8_t>(get(cursor, 1)));
     instance.total_time = get(cursor, 4);
@@ -234,9 +238,7 @@ bool Service::load_totals(Provider& instance, const bool older_configuration) {
 #endif
         signed_energy(channel.yesterday);
         channel.yesterday_present = get(cursor, 1);
-        // The older file of either record can belong to another meter or other settings, and the
-        // reading of a hardware counter only means something with those it was taken with.
-        if (older_configuration || loaded.state == RecordState::recovered)
+        if (foreign)
             account.baseline_fields = 0;
     }
     return true;
@@ -315,7 +317,7 @@ bool Service::save() {
         return false;
     if (!dirty_ || !provider_.channels) // Totals wait in the file for the next meter.
         return true;
-    std::size_t capacity = 11 + (provider_.tariff_usage ? 68 : 0);
+    std::size_t capacity = 13 + (provider_.tariff_usage ? 68 : 0);
     for (std::size_t c = 0; c < provider_.configuration.channels; ++c)
         capacity += 164 + (provider_.channels[c].calendar ? 126 : 0) +
                     (provider_.channels[c].tariff ? 72 : 0);
@@ -326,6 +328,7 @@ bool Service::save() {
     {
         const auto& instance = provider_;
         const auto& config = instance.configuration;
+        put(cursor, config.identity.driver, 2);
         put(cursor, config.channels, 1);
         put(cursor, instance.total_time, 4);
         put(cursor,

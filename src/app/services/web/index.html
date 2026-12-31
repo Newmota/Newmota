@@ -1179,6 +1179,7 @@
             <h3>{{i18n.web.restore_configuration}}</h3>
             <p class="desc">{{i18n.web.restore_hint}}</p>
             <input id="restore-file" type="file" accept=".tar" aria-label="{{i18n.web.restore_configuration}}">
+            <div class="check-row" style="margin-top:14px;"><input type="checkbox" id="restore-values" checked><label for="restore-values">{{i18n.web.restore_values}}</label></div>
             <p class="desc" id="restore-message" role="status" aria-live="polite" style="margin-top:14px; white-space:pre-line; overflow-wrap:anywhere;"></p>
             <button class="btn btn-sm" id="restore-start" type="button" hidden>{{i18n.web.restore_start}}</button>
           </div>
@@ -2711,7 +2712,7 @@ eb("backup-download").addEventListener("click", async () => {
 });
 /* ---------- restore ----------
    The page unpacks the archive, and the device gets one file after the other. The check asks the
-   device about each file and lets it decode the settings, but stores nothing. */
+   device about each file and lets it decode the records, but stores nothing. */
 const RESTORE_ITEMS = ("SetOption Wi-Fi Time Template PowerOnState Log WebPassword MQTT TelePeriod Ap " +
   "DeviceName Hostname OtaUrl Light FullTopic - Timers EnergyRes GlobalTemp2 StateText NtpServer " +
   "Sleep WifiPower ButtonDebounce ButtonTopic RGBWWTable LedCurrent SwitchMode SwitchTopic SwitchText " +
@@ -2753,6 +2754,7 @@ function readBackup(data) {
     names.add(name);
     if (name === "newmota-backup.txt") backup.text = text(content);
     else if (name === "records/settings") backup.settings = content;
+    else if (/^records\/[a-z0-9-]{1,24}$/.test(name) && content[5] !== 4) backup.files.push({path, content}); // 4: only true on its own device.
     else if (path === name || /^\/(\.|tlskey(\/|$)|_matter_)/.test(path)) backup.skipped.push(name);
     else backup.files.push({path, content});
   }
@@ -2762,7 +2764,7 @@ function readBackup(data) {
     if (parent !== "files" && [...names].some(name => (parent + "/").startsWith(name + "/"))) throw unsafe(parent);
   }
   // Files that start by themselves come last, and <id>.next after <id>.next_: one removes the other.
-  const order = path => /^\/(autoexec\.be|preinit\.be|[^/]+\.next)$/.test(path) ? 2 : /^\/[^/]+\.next_$/.test(path) ? 1 : 0;
+  const order = path => /^\/(autoexec\.be|preinit\.be|[^/]+\.next)$/.test(path) ? 2 : /^\/[^/]+\.next_$/.test(path) ? 1 : path[0] === "/" ? 0 : 3;
   backup.files.sort((a, b) => order(a.path) - order(b.path));
   return backup;
 }
@@ -2807,8 +2809,12 @@ async function restoreUpload(id, path, content) {
     }
   }
 }
+/* The files and driver records to restore. Class 3 are totals and counts. */
+function restoreFiles(backup) {
+  return backup.files.filter(({path, content}) => path[0] === "/" || content[5] !== 3 || eb("restore-values").checked);
+}
 /* Returns what the user should know before the restore; throws what speaks against it. */
-async function checkBackup(backup) {
+async function checkBackup(backup, files) {
   const chip = (/^Chip: (.*)$/m.exec(backup.text) || [])[1] || "?";
   const begin = await restoreSend("restore/begin", "check"), id = begin.restore_id;
   try {
@@ -2817,7 +2823,14 @@ async function checkBackup(backup) {
     const entry = size => size > 512 ? 256 : 2 * size + 256, blocks = size => size > 512 ? Math.ceil(size / 4088) * 4096 : 0;
     const folders = new Set();
     let free = begin.free, lowest = free, total = 0;
-    for (const {path, content} of backup.files) {
+    const skipped = [...backup.skipped];
+    for (const {path, content} of files) {
+      total += content.length;
+      if (path[0] !== "/") { // The record of a driver; the device decodes it.
+        if ((await restoreUpload(id, path, content)).skipped) skipped.push(path);
+        else lowest = Math.min(lowest, free -= blocks(content.length) + entry(content.length));
+        continue;
+      }
       const old = await restoreFile(id, path, content);
       for (let end = path.indexOf("/", 1); end > 0 && !old.exists; end = path.indexOf("/", end + 1)) {
         if (!folders.has(path.slice(0, end))) free -= 8192;
@@ -2827,13 +2840,12 @@ async function checkBackup(backup) {
       free -= blocks(content.length) + Math.max(0, entry(content.length) - (old.exists ? entry(old.size) : 0));
       lowest = Math.min(lowest, free);
       if (old.exists) free += blocks(old.size);
-      total += content.length;
     }
     if (lowest < 16384) throw Error(NEWMOTA_I18N.restoreSpace); // Room for the settings.
-    const lines = [backup.text.split("\n").filter(line => /^(Firmware|Chip|Host name|Date): /.test(line)).join("\n"),
+    const lines = [backup.text.split("\n").filter(line => /^(Firmware|Chip|Host name|Date|Totals and counts|Unusable records):\s(?!current$|none$)/.test(line)).join("\n"),
       (backup.settings ? NEWMOTA_I18N.restoreContent : NEWMOTA_I18N.restoreFilesOnly)
-        .replace("{files}", backup.files.length).replace("{size}", formatBytes(total))];
-    if (backup.skipped.length) lines.push(NEWMOTA_I18N.restoreSkipped.replace("{names}", () => backup.skipped.join(", ")));
+        .replace("{files}", files.length).replace("{size}", formatBytes(total))];
+    if (skipped.length) lines.push(NEWMOTA_I18N.restoreSkipped.replace("{names}", () => skipped.join(", ")));
     if (backup.settings) {
       const {defaults} = await restoreUpload(id, "records/settings", backup.settings);
       if (defaults.length) lines.push(NEWMOTA_I18N.restoreDefaults.replace("{names}", defaults.map(tag => RESTORE_ITEMS[tag - 1] || "#" + tag).join(", ")));
@@ -2844,11 +2856,11 @@ async function checkBackup(backup) {
     await restoreSend("restore/end", id).catch(() => {});
   }
 }
-async function writeBackup(backup) {
+async function writeBackup(backup, files) {
   const {restore_id: id} = await restoreSend("restore/begin", "write");
   let message = NEWMOTA_I18N.restoreEnded;
   try {
-    for (const {path, content} of backup.files) await restoreUpload(id, path, content);
+    for (const {path, content} of files) await restoreUpload(id, path, content);
     if (backup.settings) await restoreUpload(id, "records/settings", backup.settings);
   } catch (error) {
     restoreIncomplete = true; // Keeps the message and the archive when the device is back.
@@ -2869,7 +2881,7 @@ eb("restore-file").addEventListener("change", async event => {
   try {
     backup = readBackup(new Uint8Array(await file.arrayBuffer()));
     // The request queue is held, and with it all polling, as in a download.
-    result = await queueRequest(() => checkBackup(backup), true);
+    result = await queueRequest(() => checkBackup(backup, restoreFiles(backup)), true);
   } catch (error) {
     backup = null;
     result = error.message;
@@ -2885,10 +2897,11 @@ eb("restore-start").addEventListener("click", async () => {
   busy = true;
   restoreIncomplete = false;
   eb("restore-start").disabled = eb("restore-file").disabled = true;
+  const files = restoreFiles(restoreBackup);
   let result;
   try {
     // The device may have changed since the first check, above all by a restore that was not complete.
-    result = await queueRequest(() => checkBackup(restoreBackup).then(() => writeBackup(restoreBackup)), true);
+    result = await queueRequest(() => checkBackup(restoreBackup, files).then(() => writeBackup(restoreBackup, files)), true);
   } catch (error) {
     result = error.message;
   } finally {

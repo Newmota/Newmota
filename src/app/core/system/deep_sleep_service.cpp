@@ -48,7 +48,7 @@ constexpr std::uint32_t kExactSlip = 10000U;
 constexpr std::uint32_t kTelePeriodIdle = 9999U; // Tasmota: waiting for the network
 
 constexpr RecordSpec kSpec{"/.newmota/deepsleep", {'N', 'M', 'D', 'S'}, 1, RecordClass::config, 4};
-RecordFile stored{kSpec};
+OwnedRecord stored{kSpec};
 
 std::uint32_t deepsleep{}; // Settings->deepsleep
 retained::Retained rtc{};  // RtcSettings.nextwakeup, deepsleep_slip, ultradeepsleep

@@ -81,9 +81,12 @@ bool decode(const std::uint8_t* payload, AudioSettings& settings) {
 
 using Buffer = RecordBuffer<AudioSettings::kRecordSize>;
 
-constexpr RecordSpec kSpec{
-    "/.newmota/audio", {'N', 'M', 'A', 'U'}, 1, RecordClass::config, AudioSettings::kRecordSize};
-RecordFile stored{kSpec};
+constexpr RecordSpec kSpec{"/.newmota/audio", {'N', 'M', 'A', 'U'}, 1, RecordClass::config,
+    AudioSettings::kRecordSize, [](const std::uint8_t* const payload, std::size_t, void*) {
+        AudioSettings settings;
+        return decode(payload, settings);
+    }};
+OwnedRecord stored{kSpec};
 
 void encode(std::uint8_t* const payload, const AudioSettings& settings) {
     encode_profile(payload, settings.transmit);
