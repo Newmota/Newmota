@@ -135,6 +135,7 @@ void store_policy() {
 }
 
 void store_values() {
+    store_policy(); // A backup of the values needs their types, also those never changed.
     RecordBuffer<kTotalSpec.payload_size> buffer;
     buffer.payload()[0] = policy.period_mask;
     for (std::size_t i = 0; i < kCounters; ++i)
@@ -364,7 +365,6 @@ bool visit_readings(const SensorReadingVisitor visitor, void* context) {
             static_cast<std::uint8_t>((policy.period_mask & ~(1U << index)) | (type << index));
         channels()[index].value = channels()[index].shown = 0;
         store_values();
-        store_policy();
     }
     return output.format(
                "{\"CounterType%u\":%u}", unsigned(index + 1), unsigned(measures_period(index)))

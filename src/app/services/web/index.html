@@ -2892,11 +2892,13 @@ eb("restore-file").addEventListener("change", async event => {
   message.textContent = result;
   eb("restore-start").hidden = !backup;
 });
+// The check tells which records are skipped, so other records need another one.
+eb("restore-values").addEventListener("change", () => eb("restore-file").dispatchEvent(new Event("change")));
 eb("restore-start").addEventListener("click", async () => {
   if (busy || !confirm(NEWMOTA_I18N.restoreConfirm)) return;
   busy = true;
   restoreIncomplete = false;
-  eb("restore-start").disabled = eb("restore-file").disabled = true;
+  eb("restore-start").disabled = eb("restore-file").disabled = eb("restore-values").disabled = true;
   const files = restoreFiles(restoreBackup);
   let result;
   try {
@@ -2906,7 +2908,7 @@ eb("restore-start").addEventListener("click", async () => {
     result = error.message;
   } finally {
     busy = false;
-    eb("restore-start").disabled = eb("restore-file").disabled = false;
+    eb("restore-start").disabled = eb("restore-file").disabled = eb("restore-values").disabled = false;
   }
   eb("restore-message").textContent = result;
 });

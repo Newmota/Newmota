@@ -310,8 +310,15 @@ OwnedRecord* OwnedRecord::find(const std::string_view name) {
 RestoreResult OwnedRecord::restore(
     const std::string_view name, const std::string_view path, const bool write) {
     auto* const owner = find(name);
-    if (write && owner != nullptr)
-        (void)owner->load(); // The owner may not have done so, and the generation goes on.
+    if (write && owner != nullptr) {
+        // The owner may not have done so, and the generation goes on. A repeated upload must not
+        // open the saves again that the first one closed.
+        const bool writable = owner->writable_;
+        const bool read = owner->load().record != nullptr;
+        owner->writable_ = owner->writable_ && writable;
+        if (!read)
+            return RestoreResult::no_memory;
+    }
     filesystem::EntryType type{};
     std::uint32_t capacity{};
     if (filesystem::stat(path, type, capacity) != filesystem::ReadResult::succeeded)

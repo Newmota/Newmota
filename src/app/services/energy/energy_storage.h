@@ -31,9 +31,9 @@ inline constexpr RecordSpec kConfigurationSpec{
 /**
  * @brief What was measured; it keeps its own number of channels.
  *
- * It names the driver whose counter readings it holds: without them the first poll takes the new
- * reading as it is, otherwise it adds the difference. A backup has no driver there. The energy
- * since then is not known, and the counter can be that of another meter.
+ * It names the reading_source() of its counter readings: without them the first poll takes the new
+ * reading as it is, otherwise it adds the difference. A backup has none there. The energy since
+ * then is not known, and the counter can be that of another meter.
  */
 inline constexpr RecordSpec kTotalsSpec{"/.newmota/energy-total.a", {'N', 'M', 'E', 'V'}, 1,
     RecordClass::values, 0, valid_totals, false,
@@ -41,6 +41,8 @@ inline constexpr RecordSpec kTotalsSpec{"/.newmota/energy-total.a", {'N', 'M', '
 /** @brief Bytes of one channel in the configuration record. */
 inline constexpr std::size_t kChannelConfigurationSize = 40;
 
+/** @brief The driver and its Modbus map: a counter reading only means something with both. */
+std::uint16_t reading_source(const Configuration& config);
 /** @brief Writes one little-endian field to a pre-sized output buffer. */
 void put(std::uint8_t*& cursor, std::uint64_t value, std::size_t bytes);
 /** @brief Reads one field after complete-record validation or a caller bounds check. */

@@ -160,7 +160,7 @@ bool Service::load_totals(Provider& instance, const bool older_configuration) {
     const auto* const end = cursor + loaded.size;
     // The older file of either record can belong to another meter or other settings, and the
     // reading of a hardware counter only means something with those it was taken with.
-    const bool foreign = get(cursor, 2) != instance.configuration.identity.driver ||
+    const bool foreign = get(cursor, 2) != reading_source(instance.configuration) ||
                          older_configuration || loaded.state == RecordState::recovered;
     const auto channels =
         std::min(instance.configuration.channels, static_cast<std::uint8_t>(get(cursor, 1)));
@@ -334,7 +334,7 @@ bool Service::save() {
     {
         const auto& instance = provider_;
         const auto& config = instance.configuration;
-        put(cursor, config.identity.driver, 2);
+        put(cursor, reading_source(config), 2);
         put(cursor, config.channels, 1);
         put(cursor, instance.total_time, 4);
         put(cursor,

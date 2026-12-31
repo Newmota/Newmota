@@ -796,21 +796,29 @@ void test_records_in_archive() {
     check(both.find("a-config") != std::string::npos && both.find("c-values") != std::string::npos,
         "two unusable records");
 
-    // A save while the record is sent breaks the archive or leaves one whole record in it.
-    settings = fresh_records();
-    (void)save(values_file, "old");
-    (void)save(values_file, large);
+    // Two saves while the record is sent replace its file: the archive breaks or has one record.
+    unsigned broken = 0U, whole = 0U;
     for (std::uint32_t at = 1U; at < 8U; ++at) {
-        const auto before = stored(kValuesSecond);
+        settings = fresh_records();
+        check(save(values_file, "old") && save(values_file, large + "0"), "the record to send");
         const auto archive = stream(*settings, false, [&](const std::uint32_t piece) {
             if (piece == at)
-                check(save(values_file, large + std::to_string(at)), "a save in between");
+                check(save(values_file, large + "1") && save(values_file, large + "2"),
+                    "saves in between");
         });
-        if (archive.outcome == WebOutcome::last)
-            check(unpack(archive, "between-" + std::to_string(at))["records/c-values"].size() >=
-                      kRecordHeader + large.size(),
-                "one whole record");
+        if (archive.outcome != WebOutcome::last) {
+            ++broken;
+            continue;
+        }
+        ++whole;
+        const auto record = unpack(archive, "between-" + std::to_string(at))["records/c-values"];
+        newmota::RecordHeader header;
+        check(newmota::intact_record(
+                  reinterpret_cast<const std::uint8_t*>(record.data()), record.size(), header) &&
+                  record.size() == kRecordHeader + large.size() + 1U,
+            "one whole record");
     }
+    check(broken != 0U && whole != 0U, "saves inside and outside the record");
 }
 
 Restored give_record(const std::string& name, const std::string& record, const bool write) {
@@ -858,6 +866,8 @@ void test_restore_records() {
             check(give_record(name, backup.at(std::string("records/") + name), true) ==
                       Restored::accepted,
                 "the restore");
+        check(OwnedRecord::restore("c-values", "/.newmota/none", true) == Restored::failed,
+            "an upload that is repeated in vain");
         // Without settings in the backup the end of the restore opens the lock again.
         newmota::lock_records(false);
         check(!save(config_file, "live") && !save(values_file, "live"),

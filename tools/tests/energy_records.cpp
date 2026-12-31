@@ -113,7 +113,10 @@ std::vector<std::uint8_t> configuration() {
 std::vector<std::uint8_t> totals() {
     std::vector<std::uint8_t> bytes(newmota::kRecordHeaderSize);
     Fields fields{bytes};
-    fields.put(42U, 2U);
+    energy::Configuration meter{};
+    meter.identity.driver = 42U;
+    meter.modbus_profile = "{1}";
+    fields.put(energy::storage::reading_source(meter), 2U);
     fields.put(kChannels, 1U);
     fields.next(4U);
     fields.put(5U, 1U); // tariff usage, incomplete
@@ -425,22 +428,31 @@ struct ServiceTest final {
         again.dirty_ = true;
         check(again.save(), "saves go on");
 
-        // Only the configuration: another meter must not go on with the reading of this one.
-        auto other = configuration();
-        other[kRecordHeaderSize] = 43U;
-        const auto size = other.size() - kRecordHeaderSize;
-        seal_record(storage::kConfigurationSpec, 1U, other.data(), size);
-        check(filesystem::write_file(staging, other.data(), other.size()) ==
-                  filesystem::MutationResult::succeeded,
-            "a configuration");
-        lock_records(true);
-        check(OwnedRecord::restore("energy", staging, true) == RestoreResult::accepted, "restore");
-        lock_records(false);
-        Service changed;
-        changed.initialize(1U);
-        check(changed.provider_.configuration.identity.driver == 43U &&
-                  changed.provider_.channels[0].account.imported == imported &&
-                  changed.provider_.channels[0].account.baseline_fields == 0U,
+        // Only the configuration: another meter or another Modbus map must not go on with the
+        // reading of this one.
+        const auto restore_configuration = [](const std::size_t offset, const std::uint8_t value) {
+            auto other = configuration();
+            other[kRecordHeaderSize + offset] = value;
+            const auto size = other.size() - kRecordHeaderSize;
+            seal_record(storage::kConfigurationSpec, 1U, other.data(), size);
+            check(filesystem::write_file(staging, other.data(), other.size()) ==
+                      filesystem::MutationResult::succeeded,
+                "a configuration");
+            lock_records(true);
+            check(OwnedRecord::restore("energy", staging, true) == RestoreResult::accepted,
+                "restore");
+            lock_records(false);
+            Service changed;
+            changed.initialize(1U);
+            check(!changed.storage_fault_, "it loads");
+            return changed.provider_.channels[0].account;
+        };
+        const auto same = restore_configuration(0U, 42U);
+        check(same.imported == imported && same.baseline_fields != 0U, "the same meter goes on");
+        const auto driver = restore_configuration(0U, 43U);
+        const auto map = restore_configuration(51U, '2');
+        check(driver.imported == imported && driver.baseline_fields == 0U &&
+                  map.imported == imported && map.baseline_fields == 0U,
             "the totals without the reading of the other meter");
     }
 

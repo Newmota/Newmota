@@ -14,6 +14,7 @@
  */
 
 #include "services/energy/energy_storage.h"
+#include "support/crc32.h"
 
 namespace newmota::energy::storage {
 /** @brief Encodes integers explicitly; never persists C++ padding or machine endianness. */
@@ -29,6 +30,12 @@ std::uint64_t get(const std::uint8_t*& cursor, std::size_t bytes) {
     for (std::size_t i = 0; i < bytes; ++i)
         value |= std::uint64_t(*cursor++) << (8 * i);
     return value;
+}
+
+std::uint16_t reading_source(const Configuration& config) {
+    const auto& map = config.modbus_profile;
+    return static_cast<std::uint16_t>(
+        config.identity.driver ^ support::crc32_update(0U, map.data(), map.size()));
 }
 
 /** @brief Reads the optional dated state with bounds checked before every variable record. */

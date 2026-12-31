@@ -1526,11 +1526,13 @@ byId("restoreFile").addEventListener("change", async event => {
  message.textContent = result;
  byId("restoreStart").hidden = !backup;
 });
+// The check tells which records are skipped, so other records need another one.
+byId("restoreValues").addEventListener("change", () => byId("restoreFile").dispatchEvent(new Event("change")));
 byId("restoreStart").addEventListener("click", async () => {
  if (busy || !confirm("Replace the settings and the files with the same names? Scripts stop, and the device restarts. Its IP address and web password may change.")) return;
  busy = true;
  restoreIncomplete = false;
- byId("restoreStart").disabled = byId("restoreFile").disabled = true;
+ byId("restoreStart").disabled = byId("restoreFile").disabled = byId("restoreValues").disabled = true;
  const files = restoreFiles(restoreBackup);
  let result;
  try {
@@ -1540,7 +1542,7 @@ byId("restoreStart").addEventListener("click", async () => {
   result = error.message;
  } finally {
   busy = false;
-  byId("restoreStart").disabled = byId("restoreFile").disabled = false;
+  byId("restoreStart").disabled = byId("restoreFile").disabled = byId("restoreValues").disabled = false;
  }
  byId("restoreMessage").textContent = result;
 });
