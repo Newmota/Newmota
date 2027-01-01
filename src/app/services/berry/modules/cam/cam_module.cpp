@@ -521,7 +521,7 @@ int GetImage(bvm* vm) {
     platform::camera::Frame frame{};
     if (!platform::camera::take(frame, 0U, kImageTimeoutMs))
         be_return_nil(vm);
-    // be_pushbytes() would silently cut a larger frame to the bytes limit.
+    // Name the frame in the error, which be_pushbytes() would raise as a plain memory_error.
     if (frame.size > vm->bytesmaxsize) {
         platform::camera::give(frame);
         be_raise(vm, "value_error", "camera frame exceeds the Berry bytes limit");

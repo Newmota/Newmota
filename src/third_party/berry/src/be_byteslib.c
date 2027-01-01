@@ -584,7 +584,10 @@ void bytes_realloc(bvm *vm, buf_impl * attr, size_t size)
 {
     m_assert_not_readlonly(vm, attr);
     if (!attr->fixed && size < 4) { size = 4; }
-    if (size > vm->bytesmaxsize) { size = vm->bytesmaxsize; }
+    /* never cap silently: callers write up to the size they asked for */
+    if (size > vm->bytesmaxsize) {
+        be_raise(vm, "memory_error", "bytes object too large");
+    }
     size_t oldsize = attr->bufptr ? attr->size : 0;
     attr->bufptr = (uint8_t*) be_realloc(vm, attr->bufptr, oldsize, size);  /* malloc */
     attr->size = size;
@@ -652,6 +655,8 @@ static int m_init(bvm *vm)
     /* compute actual size to be reserved */
     if (size_arg >= 0) {
         size_arg += BYTES_HEADROOM;     /* add automatic headroom to slightly overallocate */
+        /* the headroom alone must not exceed the limit */
+        if ((size_t)size_arg > vm->bytesmaxsize && (size_t)size_arg <= vm->bytesmaxsize + BYTES_HEADROOM) { size_arg = vm->bytesmaxsize; }
         if (size_arg > attr.size) {
             attr.size = size_arg;
         }
@@ -717,6 +722,15 @@ void _bytes_resize(bvm *vm, buf_impl * attr, size_t new_size) {
     if (!attr->bufptr) {
         be_throw(vm, BE_MALLOC_FAIL);
     }
+    /* The old buffer is gone: store the new one in the instance now, so that
+     * an exception raised later in the calling method can't leave `.p`
+     * pointing to freed memory. Then refresh the `prev_*` copies so the
+     * caller's final m_write_attributes() only writes what changes next. */
+    m_write_attributes(vm, 1, attr);
+    attr->prev_bufptr = attr->bufptr;
+    attr->prev_len = attr->len;
+    attr->prev_size = attr->mapped ? BYTES_SIZE_MAPPED :
+                      attr->fixed ? BYTES_SIZE_FIXED : attr->size;
 }
 
 /* grow if needed but don't shrink */
@@ -727,9 +741,10 @@ void bytes_resize(bvm *vm, buf_impl * attr, size_t new_size) {
     /* when resized to smaller, we introduce a new heurstic */
     /* If the buffer is 64 bytes or smaller, don't shrink */
     /* Shrink buffer only if target size is smaller than half the original size */
-    if (attr->size >= (int32_t)new_size) {  /* enough room, consider if need to shrink */
+    /* compare in size_t: attr->size is never negative here */
+    if ((size_t)attr->size >= new_size) {  /* enough room, consider if need to shrink */
         if (attr->size <= 64) { return; }  /* don't shrink if below 64 bytes */
-        if (attr->size < (int32_t)new_size * 2) { return; }
+        if ((size_t)attr->size < new_size * 2) { return; }
     }
     _bytes_resize(vm, attr, new_size);
 }
@@ -859,11 +874,13 @@ static int m_fromstring(bvm *vm)
 static int m_add(bvm *vm)
 {
     int argc = be_top(vm);
-    buf_impl attr = bytes_check_data(vm, 4); /* we reserve 4 bytes anyways */
+    size_t room = vm->bytesmaxsize - m_read_attributes(vm, 1).len;
+    buf_impl attr = bytes_check_data(vm, room < 4 ? room : 4); /* we reserve 4 bytes anyways, or the rest up to the limit */
     check_ptr_modifiable(vm, &attr);
     if (attr.fixed) { be_raise(vm, BYTES_RESIZE_ERROR, BYTES_RESIZE_MESSAGE); }
     if (argc >= 2 && be_isint(vm, 2)) {
         int32_t v = be_toint(vm, 2);
+        int32_t old_len = attr.len;
         int vsize = 1;
         if (argc >= 3) {
             if (be_isint(vm, 3)) {
@@ -884,6 +901,7 @@ static int m_add(bvm *vm)
             case -4:    buf_add4_be(&attr, v);    break;
             default:    be_raise(vm, "type_error", "size must be between -4 and 4.");
         }
+        if (vsize && attr.len == old_len) { be_raise(vm, "memory_error", "bytes object too large"); }   /* buf_add*() had no room */
         be_pop(vm, argc - 1);
         m_write_attributes(vm, 1, &attr);  /* update attributes */
         be_return(vm);
@@ -1408,7 +1426,9 @@ static int m_connect(bvm *vm)
         } else {
             buf_impl attr2 = m_read_attributes(vm, 2);
             check_ptr(vm, &attr2);
+            const uint8_t *old_ptr = attr.bufptr;
             bytes_resize(vm, &attr, attr.len + attr2.len); /* resize buf1 for total size */
+            if (attr2.bufptr == old_ptr) { attr2.bufptr = attr.bufptr; }   /* `b .. b`: source moved with the resize */
             buf_add_buf(&attr, &attr2);
             m_write_attributes(vm, 1, &attr);  /* update instance */
         }
@@ -1428,7 +1448,9 @@ static int m_appendhex(bvm *vm)
     if (argc >= 2 && be_isbytes(vm, 2)) {
         buf_impl attr2 = m_read_attributes(vm, 2);
         check_ptr(vm, &attr2);
+        const uint8_t *old_ptr = attr.bufptr;
         bytes_resize(vm, &attr, attr.len + attr2.len * 2); /* resize */
+        if (attr2.bufptr == old_ptr) { attr2.bufptr = attr.bufptr; }   /* b.appendhex(b): source moved with the resize */
         
         for (const uint8_t * pin = attr2.bufptr; pin < attr2.bufptr + attr2.len; pin++) {
             buf_add1(&attr, hex[((*pin)>>4) & 0xF]);
@@ -1463,10 +1485,15 @@ static int m_appendb64(bvm *vm)
                 len = be_toint(vm, 4);
                 if (len < 0) { len = 0; }
             }
-            if (idx + len >= attr2.len) { len = attr2.len - idx; }
+            if (len > attr2.len - idx) { len = attr2.len - idx; }   /* no `idx + len`: it can overflow */
         }
         if (len > 0) {                              /* only if there is something to encode */
+            const uint8_t *old_ptr = attr.bufptr;
             bytes_resize(vm, &attr, attr.len + encode_base64_length(len) + 1); /* resize */
+            if (attr2.bufptr == old_ptr) { attr2.bufptr = attr.bufptr; }   /* b.appendb64(b): source moved with the resize */
+            if ((size_t)attr.len + encode_base64_length(len) + 1 > (size_t)attr.size) {
+                be_raise(vm, "memory_error", "bytes object too large");   /* encode_base64 does not check its output size */
+            }
         
             size_t converted = encode_base64(attr2.bufptr + idx, len, (unsigned char*)(attr.bufptr + attr.len));
             attr.len += converted;

@@ -44,6 +44,12 @@ Newmota carries these small integration changes:
   `package_suffix()` keeps the key of a nested index in a reserved register;
   `a && b = 1` and `a || b := 1` are syntax errors instead of an endless loop;
   a block left by `break`, `continue` or an exception closes its captured variables.
+- the memory fixes for berry-lang issue 563 in `be_byteslib`, `be_listlib` and `be_map` (C and
+  Python port) are taken from the later Tasmota commit
+  `36cd65e564d74fc2015ca4cc0358bac7aa7c7c8e`, with its regression tests in
+  `src/app/services/berry/tests/`. In addition, two reserves no longer
+  fail when only they exceed the size limit: the headroom of the `bytes()` constructor is cut to
+  the limit, and `bytes.add()` reserves up to the limit and raises only when its value does not fit.
 
 The C runtime, Python port, configuration, and generators must be updated from
 one recorded Tasmota revision as a unit.
