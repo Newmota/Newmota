@@ -1,5 +1,6 @@
 # Optional device vectors; also executed unchanged by the host Berry VM.
-# NIST SP 800-38A F.2.1 CBC; SP 800-38D GCM examples; SP 800-38C C.1 CCM.
+# NIST SP 800-38A F.2.1 CBC; SP 800-38D GCM examples; GCM specification test case 16 (AAD);
+# SP 800-38C C.1 CCM.
 # Additional roundtrip, streaming-state and authentication-failure checks.
 import crypto
 import introspect
@@ -34,6 +35,26 @@ if introspect.contains(crypto,'AES_GCM')
   var gcm_combined=gcm_chunked.encrypt(bytes().resize(1))+gcm_chunked.encrypt(bytes().resize(15))
   assert(gcm_combined==bytes('cea7403d4d606b6e074ec5d3baf39d18'))
   assert(gcm_chunked.tag()==gcm.tag())
+  var gcm_key=bytes('feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308')
+  var gcm_iv=bytes('cafebabefacedbaddecaf888')
+  var gcm_aad=bytes('feedfacedeadbeeffeedfacedeadbeefabaddad2')
+  var gcm_data=bytes('d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a72'
+    '1c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39')
+  var gcm_cipher=bytes('522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa'
+    '8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f662')
+  var gcm_tag=bytes('76fc6ece0f4e1768cddf8853bb2d551b')
+  gcm=crypto.AES_GCM(gcm_key,gcm_iv,gcm_aad)
+  rejects(/-> gcm.aad(gcm_aad))
+  assert(gcm.encrypt(gcm_data)==gcm_cipher)
+  assert(gcm.tag()==gcm_tag)
+  gcm=crypto.AES_GCM(gcm_key,gcm_iv,nil)
+  assert(gcm.aad(gcm_aad[0..2])==nil)
+  gcm.aad(nil)
+  gcm.aad(gcm_aad[3..])
+  assert(gcm.decrypt(gcm_cipher)==gcm_data)
+  assert(gcm.tag()==gcm_tag)
+  rejects(/-> gcm.aad(gcm_aad))
+  rejects(/-> crypto.AES_GCM(gcm_key,gcm_iv,'aad'))
   print('PASS AES_GCM')
 else
   print('SKIP AES_GCM: API not selected')

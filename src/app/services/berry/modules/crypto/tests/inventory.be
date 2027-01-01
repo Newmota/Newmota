@@ -15,7 +15,7 @@ var crypto_apis=[
   ['CHACHA20_POLY1305',['chacha_run','poly_run']],
   ['AES_CBC',['encrypt1','decrypt1']],
   ['AES_CTR',['init','encrypt','decrypt']],
-  ['AES_GCM',['init','encrypt','decrypt','tag']],
+  ['AES_GCM',['init','encrypt','decrypt','aad','tag']],
   ['AES_CCM',['init','encrypt','decrypt','tag','encrypt1','decrypt1']],
   ['RSA',['rs256']],
   ['BLAKE2S',['init','update','out','hmac']],

@@ -106,7 +106,8 @@ struct Bytes {
 
 /** @brief GC-owned incremental algorithm state and AEAD lifecycle counters.
  * kind validates dispatch; finalized prevents updates after tag/finish, mode_set
- * prevents AEAD direction changes, and expected/processed bound CCM payloads.
+ * prevents AEAD direction changes, flipped ends the GCM AAD, and expected/processed bound CCM
+ * payloads.
  * The owning common object clears this allocation when released. */
 struct Context {
     enum Kind { md5, sha256, hmac, ctr, gcm, ccm, blake2s } kind;
@@ -115,6 +116,7 @@ struct Context {
     bool finalized;
     bool mode_set;
     bool encrypt;
+    bool flipped;
     unsigned char tag[16];
     br_md5_context md;
     br_sha256_context sha;
@@ -487,14 +489,37 @@ int ctr_run(bvm* vm) {
 }
 #endif
 #if USE_BERRY_CRYPTO_AES_GCM
-/** @brief AES_GCM(key: bytes(32), iv: bytes): initialize streaming AES-256 GCM without AAD. */
+/** @brief End the AAD before the first payload or the tag. */
+void gcm_flip(Context* ctx) {
+    if (!ctx->flipped)
+        br_gcm_flip(&ctx->gcm_ctx);
+    ctx->flipped = true;
+}
+
+/** @brief AES_GCM(key: bytes(32), iv: bytes[, aad: bytes|nil]): initialize streaming AES-256 GCM.
+ * A nonempty aad is the complete AAD; without one, aad() can add it. */
 int gcm_init(bvm* vm) {
     auto key = bytes(vm, 2, 32), iv = bytes(vm, 3);
+    auto aad = be_top(vm) < 4 || be_isnil(vm, 4) ? Bytes{} : bytes(vm, 4);
     auto* ctx = allocate_context(vm, Context::gcm);
     br_aes_small_ctr_init(&ctx->aes_ctr, key.data, key.size);
     br_gcm_init(&ctx->gcm_ctx, &ctx->aes_ctr.vtable, br_ghash_ctmul32);
     br_gcm_reset(&ctx->gcm_ctx, iv.data, iv.size);
-    br_gcm_flip(&ctx->gcm_ctx);
+    if (aad.size) {
+        br_gcm_aad_inject(&ctx->gcm_ctx, aad.data, aad.size);
+        gcm_flip(ctx);
+    }
+    be_return_nil(vm);
+}
+
+/** @brief AES_GCM.aad(data: bytes|nil) -> nil; append AAD before the first encrypt, decrypt or
+ * tag call. */
+int gcm_aad(bvm* vm) {
+    auto aad = be_top(vm) >= 2 && be_isnil(vm, 2) ? Bytes{} : bytes(vm, 2);
+    auto* ctx = context(vm, Context::gcm);
+    require(vm, !ctx->flipped, "AAD must be injected before encryption/decryption");
+    if (aad.size)
+        br_gcm_aad_inject(&ctx->gcm_ctx, aad.data, aad.size);
     be_return_nil(vm);
 }
 
@@ -516,6 +541,7 @@ int gcm_run(bvm* vm, bool encrypt) {
         std::memcpy(out.data, data.data, data.size);
     ctx->mode_set = true;
     ctx->encrypt = encrypt;
+    gcm_flip(ctx);
     br_gcm_run(&ctx->gcm_ctx, encrypt, out.data, out.size);
     be_return(vm);
 }
@@ -535,6 +561,7 @@ int gcm_tag(bvm* vm) {
     auto* ctx = context(vm, Context::gcm);
     auto out = output(vm, 16);
     if (!ctx->finalized) {
+        gcm_flip(ctx);
         br_gcm_get_tag(&ctx->gcm_ctx, ctx->tag);
         ctx->finalized = true;
     }
@@ -1207,6 +1234,7 @@ class nm_class_aes_gcm (scope: global, name: AES_GCM, depend: USE_BERRY_CRYPTO_A
     init, func(gcm_init)
     encrypt, func(gcm_encrypt)
     decrypt, func(gcm_decrypt)
+    aad, func(gcm_aad)
     tag, func(gcm_tag)
 }
 
