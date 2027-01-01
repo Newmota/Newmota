@@ -10,7 +10,9 @@ or OpenBeken, so please report problems with Newmota to the Newmota project and 
 Newmota owes a lot to both: Tasmota for the commands, templates and Berry integration it
 follows, and OpenBeken for its work on Beken and other Tuya-module chips.
 
-The project is in active development.
+**Newmota is in its alpha stage.** Use it on devices that you can easily flash over a wire. Settings
+survive an update from one release to the next unless the release notes say "breaking". Features
+still change, and many are not yet tested on hardware.
 
 ## Features
 

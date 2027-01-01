@@ -5,12 +5,26 @@ Tasmota. Tasmota remains the primary compatibility reference for every feature N
 implements. A feature that has not been implemented yet belongs under current gaps below,
 rather than being presented as a deliberate difference.
 
+In short:
+
+- **Left out on purpose:** ESP8266 and other chips with less than 2 MiB flash, the Rules engine,
+  `Backlog` and `Delay`, the `/cm` address, and LoRaWAN.
+- **Done with Berry instead of native drivers:** segment displays, `DisplayText`, LoRa packets, and
+  many sensors and output chips.
+- **Works differently:** settings and backup formats, extensions, HTTP commands, and Home Assistant
+  discovery, which needs no separate integration.
+- **Beyond Tasmota's scope:** one code base for ESP32, Beken, Bouffalo, AmebaD and Raspberry Pi Pico W,
+  with Berry in every normal build, also on 2 MiB devices.
+- **Maturity:** Tasmota is mature, Newmota is in its alpha stage. The *State* column says what is not
+  yet tested on hardware.
+
 ## Deliberate differences
 
 | Area | Tasmota baseline | Newmota decision | State |
 | --- | --- | --- | --- |
 | Platform scope | Tasmota also covers ESP8266 and further targets | Newmota requires at least 2 MiB flash and initially targets ESP32, Beken 72xx, Bouffalo BL602, AmebaD/RTL8720D, and RP2350 | Current project scope |
 | Feature availability | Tasmota often keeps commands for a broad set of optional drivers | Newmota exposes the commands and data owned by the selected firmware; absent drivers do not receive compatibility-only command shells | By design |
+| Rules | Tasmota's Rules run commands on triggers such as switch changes, sensor values, timers and MQTT messages, with variables and, in some builds, expressions | There is no Rules engine and no `Rule<n>`. Berry does this work: driver events with `USE_BERRY_DRIVERS` (Standard and Extended), timers, cron and MQTT subscriptions | By design |
 | I2S audio | Tasmota's audio commands and codec selection depend on the compiled target | Optional `USE_I2S` provides native ESP-IDF, Pico PIO/DMA, AmebaD, and BK7258 transports, bounded Berry sessions, and `I2SPlay`, `I2SLoop`, `I2SRec`, `I2SWr`, and `I2SStream`. The other Beken chips are deferred and BL602 has no peripheral | Implemented; board qualification open |
 | Webcam | Tasmota's `USE_WEBCAM` links every `esp32-camera` sensor driver into the firmware and runs on classic ESP32 boards such as the AI-Thinker ESP32-CAM | Optional `USE_WEBCAM` uses ESP-IDF's DVP controller on ESP32-S3, P4 and S31 boards with PSRAM, and the DVP port and JPEG encoder of BK7258; sensor drivers are Berry files, `ov2640.be` for the ESP chips and `gc2145.be` for BK7258. The template functions and `Wc*` image commands stay. Settings live in `/.newmota/webcam`. Snapshot and MJPEG are both served on port 81. On BK7258 `WcSession` also selects H.264 and WebRTC, which Tasmota has for CSI cameras only. `WcStop` and `WcQuality` are additions; `WcFeature`, `WcAuth`, `WcClock`, RTSP and the classic ESP32 are not available. Berry `cam` keeps Tasmota's `setup`, `get_image` and `info` but runs beside the full driver instead of replacing it; `cam.init()` is not available, and `get_image(img)` needs `USE_BERRY_IMAGE`. Wi-Fi power saving is off while a stream has a viewer, except on ESP builds with Bluetooth, and the camera stops before deep sleep | Implemented for OV2640 and, on BK7258, GC2145, which streams on a NiceMCU T5-E1; hardware qualification open |
 | CSI camera | Tasmota's `USE_CSI_WEBCAM` on the ESP32-P4 calls Berry sensor drivers through a `camera` driver event with a 28-byte struct, and takes the WebRTC offer on its main web server, behind the web password | Newmota ports the pipeline, ISP tuning from `/isp.json`, MJPEG, RTSP/WebSocket H.264, WebRTC and its audio. Sensors register with `cam.register()` and report their mode as members; `WcSession` is stored; the WebRTC offer goes to port 81, which has no password. The pixel formats follow the P4 revision, so rev 3.x also gives JPEG snapshots during H.264 | Implemented, built for rev < 3 and rev 3; hardware qualification open |

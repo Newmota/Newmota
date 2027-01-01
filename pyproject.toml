@@ -1,6 +1,6 @@
 [project]
 name = "newmota"
-version = "0.0.1"
+version = "0.0.2"
 description = "Newmota multi-platform firmware"
 readme = "README.md"
 requires-python = ">=3.10"

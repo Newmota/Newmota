@@ -123,9 +123,9 @@ never exceeds 115200; a lower `BAUD` is honored there too.
   Their normal applications retain WPA3. C3 Safeboot retains WPA3-Personal but
   omits SAE-PK, OWE, and WPA3 SoftAP. S2 places Wi-Fi and non-ISR FreeRTOS code in
   flash to fit internal RAM, trading Wi-Fi throughput for available memory.
-- **Beken:** there is no Safeboot. `update` preserves Wi-Fi credentials and the web password
-  in NET, but RBL staging may overwrite LittleFS and its other settings/files. Network OTA
-  has the same storage limitation.
+- **Beken:** there is no Safeboot. `update` and network updates write the OTA area; LittleFS, with
+  all settings and files, lies outside it. A browser update kept them on BK7238;
+  the wired update is not tested on hardware yet.
 - **Beken BK7258:** `flash` writes the bootloader, both firmware images, and a fresh LittleFS;
   `update` writes only the OTA region, and the bootloader installs the image on the next start.
   Both keep the SDK settings, RF calibration, and MAC regions, and refuse another chip or flash
