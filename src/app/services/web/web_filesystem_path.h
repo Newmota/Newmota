@@ -63,12 +63,12 @@ inline constexpr std::size_t kFilesystemPathCapacity = 192U;
 }
 
 /** @brief Whether @p path is a stored record that a backup includes. Keys and temporary files lie
- * deeper or have an extension; the boot counts only belong to the device.
+ * deeper or have an extension; the boot counts and a pending update only belong to the device.
  */
 [[nodiscard]] inline bool record_path(const std::string_view path) {
     const auto end = path.find_first_of("/.", 10U);
     return path.substr(0U, 10U) == "/.newmota/" && path != "/.newmota/boot" &&
-           path != "/.newmota/quick" &&
+           path != "/.newmota/quick" && path != "/.newmota/update" &&
            (end == std::string_view::npos || (path[end] == '.' && end + 2U == path.size()));
 }
 

@@ -62,6 +62,12 @@ class UrlUpdateService final {
         filesystem_busy_context_ = context;
     }
 
+    /** @brief Looks once, after the mount, for an update that the last start left pending. */
+    void load_pending();
+
+    /** @brief Whether an update waits for its download, also across a restart. */
+    [[nodiscard]] bool pending() const { return pending_; }
+
     /** @brief Starts a pull or schedules its Safeboot handoff. */
     [[nodiscard]] UrlUpdateRequestResult request(std::uint32_t now);
     /** @brief Advances network and writer work without blocking. */
@@ -101,6 +107,7 @@ class UrlUpdateService final {
         restart_failed,
     };
 
+    [[nodiscard]] bool set_pending(bool pending);
     [[nodiscard]] bool load_url();
     [[nodiscard]] bool build_request();
     [[nodiscard]] bool configure_writer();
@@ -161,6 +168,7 @@ class UrlUpdateService final {
     Failure failure_{Failure::none};
     bool restart_after_failed_write_{};
     bool writer_activity_{};
+    bool pending_{}; ///< Whether Settings::kOtaUpdatePath exists.
 };
 
 } // namespace newmota

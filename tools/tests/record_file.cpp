@@ -380,6 +380,25 @@ void test_restore() {
     check(cut > 5U, "power cuts during a restore");
 }
 
+/** @brief The empty file of a pending update survives a restart until it is removed. */
+void test_update_marker() {
+    constexpr const char* path = "/.newmota/update";
+    filesystem::EntryType type{};
+    std::uint32_t size{};
+    fresh();
+    check(filesystem::ensure_directory("/.newmota") == filesystem::MutationResult::succeeded &&
+              filesystem::write_file(path, nullptr, 0U) == filesystem::MutationResult::succeeded,
+        "a marker is written");
+    filesystem::unmount();
+    check(filesystem::mount() == filesystem::MountResult::mounted &&
+              filesystem::stat(path, type, size) == filesystem::ReadResult::succeeded && size == 0U,
+        "a marker survives a restart");
+    check(filesystem::remove_if_exists(path) == filesystem::MutationResult::succeeded &&
+              filesystem::remove_if_exists(path) == filesystem::MutationResult::succeeded &&
+              filesystem::stat(path, type, size) == filesystem::ReadResult::not_found,
+        "a marker is removed");
+}
+
 } // namespace
 
 int main() {
@@ -393,6 +412,7 @@ int main() {
     test_one_file();
     test_pair();
     test_restore();
+    test_update_marker();
     for (const auto* const spec : {&kOne, &kPair})
         for (const std::size_t size : {std::size_t{4U}, std::size_t{496U}})
             test_power_cut(*spec, size, false);

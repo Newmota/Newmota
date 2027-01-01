@@ -232,7 +232,6 @@ class Settings final {
         std::uint8_t hostname_length{};
         std::array<char, kOtaUrlCapacity> ota_url{};
         std::uint8_t ota_url_length{};
-        bool ota_update_pending{};
         MqttSettings mqtt{};
         PowerSettings power{};
         LightSettings light{};
@@ -357,11 +356,12 @@ class Settings final {
     /** @brief Persists an HTTP update URL or an empty value to clear it. */
     [[nodiscard]] SettingsUpdateResult set_ota_url(std::string_view value);
 
-    /** @brief Reports a URL update queued for the Safeboot handoff. */
-    [[nodiscard]] bool ota_update_pending() const { return data_.ota_update_pending; }
-
-    /** @brief Persists or clears the pending URL update handoff. */
-    [[nodiscard]] SettingsUpdateResult set_ota_update_pending(bool pending);
+    /**
+     * @brief An empty file that exists while a URL update is pending.
+     *
+     * UrlUpdateService creates and removes it; a reset removes it too.
+     */
+    static constexpr const char* kOtaUpdatePath = "/.newmota/update";
 
     /** @brief Returns the selected Time command response format. */
     [[nodiscard]] std::uint8_t time_format() const { return data_.time_format; }

@@ -142,7 +142,7 @@ MutationResult remove_if_exists(const std::string_view path) {
         return MutationResult::unavailable;
     auto* const file = fs.slot_for(path);
     if (file == nullptr)
-        return MutationResult::invalid_path;
+        return MutationResult::succeeded; // Any other path is missing.
     if (file->remove_failure)
         return MutationResult::failed;
     if (fs.removals < fs.removal_order.size())

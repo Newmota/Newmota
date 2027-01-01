@@ -16,6 +16,7 @@
 #include "services/update/url_update_service.h"
 #include "services/update/url_update_limits.h"
 
+#include "core/storage/filesystem.h"
 #include "core/system/restart.h"
 #include "newmota/log.h"
 #include "services/settings/settings.h"
@@ -91,6 +92,28 @@ UrlUpdateService::UrlUpdateService(Settings& settings, RestartController& restar
     const bool restart_after_failed_write)
     : settings_(settings), restart_(restart), stream_(stream), session_(session),
       restart_after_failed_write_(restart_after_failed_write) {}
+
+void UrlUpdateService::load_pending() {
+    filesystem::EntryType type{};
+    std::uint32_t size{};
+    pending_ =
+        filesystem::stat(Settings::kOtaUpdatePath, type, size) == filesystem::ReadResult::succeeded;
+}
+
+/** @brief Creates or removes the file of a pending update; a failure changes nothing. */
+bool UrlUpdateService::set_pending(const bool pending) {
+    if (pending_ == pending)
+        return true;
+    const auto changed = pending ? filesystem::write_file(Settings::kOtaUpdatePath, nullptr, 0U)
+                                 : filesystem::remove_if_exists(Settings::kOtaUpdatePath);
+    if (changed != filesystem::MutationResult::succeeded) {
+        if (pending) // LittleFS can have created the file before the write failed.
+            (void)filesystem::remove_if_exists(Settings::kOtaUpdatePath);
+        return false;
+    }
+    pending_ = pending;
+    return true;
+}
 
 /** @brief Validates and stores the bounded chunk size for the selected writer. */
 bool UrlUpdateService::configure_writer() {
@@ -227,8 +250,7 @@ bool UrlUpdateService::load_url() {
 
 /** @brief Starts an update by switching to the paired Safeboot image. */
 bool UrlUpdateService::begin_handoff(const std::uint32_t now) {
-    const auto saved = settings_.set_ota_update_pending(true);
-    if (saved == SettingsUpdateResult::failed || saved == SettingsUpdateResult::invalid) {
+    if (!set_pending(true)) {
         failure_ = Failure::settings_failed;
         state_ = UrlUpdateState::failed;
         return false;
@@ -248,7 +270,7 @@ bool UrlUpdateService::begin_handoff(const std::uint32_t now) {
         failure_ = Failure::restart_failed;
         break;
     }
-    (void)settings_.set_ota_update_pending(false);
+    (void)set_pending(false);
     state_ = UrlUpdateState::failed;
     return false;
 }
@@ -292,8 +314,7 @@ UrlUpdateRequestResult UrlUpdateService::request(const std::uint32_t now) {
         state_ = UrlUpdateState::failed;
         return UrlUpdateRequestResult::unavailable;
     }
-    const auto saved = settings_.set_ota_update_pending(true);
-    if (saved == SettingsUpdateResult::failed || saved == SettingsUpdateResult::invalid) {
+    if (!set_pending(true)) {
         release_buffers();
         failure_ = Failure::settings_failed;
         state_ = UrlUpdateState::failed;
@@ -336,8 +357,7 @@ bool UrlUpdateService::build_request() {
 
 /** @brief Drops the pending marker before opening a native flash writer. */
 bool UrlUpdateService::begin_download(const std::uint32_t now) {
-    if (settings_.ota_update_pending() &&
-        settings_.set_ota_update_pending(false) == SettingsUpdateResult::failed) {
+    if (!set_pending(false)) {
         fail(Failure::settings_failed, now);
         return false;
     }
@@ -558,9 +578,8 @@ void UrlUpdateService::fail(const Failure failure, const std::uint32_t now) {
     if (session_ != nullptr) {
         (void)session_->abort();
     }
-    if (settings_.ota_update_pending() && !writer_activity_) {
-        (void)settings_.set_ota_update_pending(false);
-    }
+    if (!writer_activity_)
+        (void)set_pending(false);
     state_ = UrlUpdateState::failed;
     AddLog(LogLevel::error, "OTA: URL update failed: %s", error_message());
     if (writer_activity_ && restart_after_failed_write_ && !restart_.pending()) {
@@ -586,7 +605,7 @@ void UrlUpdateService::report_progress() {
 
 /** @brief Advances the active request from the application loop. */
 void UrlUpdateService::poll(const std::uint32_t now, const bool network_available) {
-    if (state_ == UrlUpdateState::idle && settings_.ota_update_pending()) {
+    if (state_ == UrlUpdateState::idle && pending_) {
         failure_ = Failure::none;
         expected_image_size_ = 0U;
         body_received_ = 0U;
@@ -602,9 +621,7 @@ void UrlUpdateService::poll(const std::uint32_t now, const bool network_availabl
         }
         if (session_ == nullptr) {
             release_buffers();
-            const auto cleared = settings_.set_ota_update_pending(false);
-            const bool clear_failed =
-                cleared == SettingsUpdateResult::failed || cleared == SettingsUpdateResult::invalid;
+            const bool clear_failed = !set_pending(false);
             failure_ = clear_failed ? Failure::settings_failed : Failure::unavailable;
             state_ = UrlUpdateState::failed;
             AddLog(LogLevel::error,

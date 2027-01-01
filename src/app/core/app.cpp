@@ -825,7 +825,7 @@ bool wget_busy(void*) {
 #endif
 #if USE_OTA_PULL
            || url_update.active() || url_update.state() == UrlUpdateState::waiting_network ||
-           url_update.state() == UrlUpdateState::handoff || settings.ota_update_pending()
+           url_update.state() == UrlUpdateState::handoff || url_update.pending()
 #endif
         ;
 }
@@ -1850,6 +1850,9 @@ void EnterSafebootOnBootLoop() {
     if (restored != RestoreState::none && !FinishRestore(restored, settings_result))
         AddLog(LogLevel::error, "CFG: restore incomplete (%d); the next start continues",
             filesystem::last_error());
+#endif
+#if USE_OTA_PULL
+    url_update.load_pending(); // After a restore, which may reset the settings.
 #endif
 #if USE_ESP_TASMOTA_SETTINGS_IMPORT
     if (settings_result == SettingsLoadResult::defaults) {

@@ -2648,8 +2648,8 @@ document.querySelectorAll("input[name='confignav']").forEach(input => input.addE
 }));
 /*#if USE_WEB_BACKUP*/
 // A backup is a plain tar: an empty file that names the chip, then the records and the user files as
-// they are. This rule holds for both ways: neither keys nor the boot counts nor the card are included.
-const backupPath=path=>/^\/(\.newmota\/(?!(boot|quick)$)[^/.]+(\.[ab])?|(?!\.|_matter_|(sd|tlskey)(\/|$)).+)$/.test(path);
+// they are. This rule holds for both ways: no keys, boot counts, pending update or card files are included.
+const backupPath=path=>/^\/(\.newmota\/(?!(boot|quick|update)$)[^/.]+(\.[ab])?|(?!\.|_matter_|(sd|tlskey)(\/|$)).+)$/.test(path);
 const backupMark=async()=>"/newmota-"+(await json("/api/info")).identity.chip;
 async function fsAll(folder){
  const all=[];

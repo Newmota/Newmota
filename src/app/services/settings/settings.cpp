@@ -111,8 +111,8 @@ constexpr std::uint16_t kDeviceNameTag = 11;
 constexpr std::uint16_t kDeviceNameSize = 1 + Settings::kDeviceNameCapacity;
 constexpr std::uint16_t kHostnameTag = 12;
 constexpr std::uint16_t kHostnameSize = 1 + Settings::kHostnameCapacity;
-constexpr std::uint16_t kOtaUpdateTag = 13;
-constexpr std::uint16_t kOtaUpdateSize = 1 + Settings::kOtaUrlCapacity + 1;
+constexpr std::uint16_t kOtaUrlTag = 13;
+constexpr std::uint16_t kOtaUrlSize = 1 + Settings::kOtaUrlCapacity;
 constexpr std::uint16_t kLightTag = 14;
 // A build without WS2812 writes V1 until it has strip fields to keep; V2 adds them.
 constexpr std::uint16_t kLightV1Size = 4 + 2 + 32 + 5 + 2 + 5 + 1 + 64 + 40 + 5 + 2;
@@ -132,8 +132,8 @@ constexpr std::uint16_t kPowerSize =
 constexpr std::size_t kEncodedSize =
     kRecordHeaderSize + 4 + kSetOptionsSize + 4 + kWifiSize + 4 + kWifiPreferenceSize + 4 +
     kTimeSize + 4 + kHardwareSize + 4 + kPowerSize + 4 + kLoggingSize + 4 + kWebPasswordSize + 4 +
-    kMqttSize + 4 + kTelemetrySize + 4 + kDeviceNameSize + 4 + kHostnameSize + 4 + kOtaUpdateSize +
-    4 + kLightSize + 4 + kMqttExtensionSize + 4 + kTimersSize + 4 + kEnergyOutputSize + 4 +
+    kMqttSize + 4 + kTelemetrySize + 4 + kDeviceNameSize + 4 + kHostnameSize + 4 + kOtaUrlSize + 4 +
+    kLightSize + 4 + kMqttExtensionSize + 4 + kTimersSize + 4 + kEnergyOutputSize + 4 +
     kGlobalTemperatureSize + 4 + kStateTextSize + 4 + kNtpServersSize + 4 + kSleepSize + 4 +
     kWifiPowerSize + 4 + kButtonDebounceSize + 4 + kButtonMqttSize + 4 + kRgbwwTableSize + 4 +
     kLedCurrentSize + 4 + kSwitchSize + 4 + kSwitchMqttSize + 4 + kSwitchTextSize + 4 + kTuyaSize +
@@ -154,11 +154,18 @@ constexpr std::size_t kCriticalEncodedSize = kCriticalHeaderSize + 4 + kWifiSize
                                              kCriticalWebPasswordSize;
 
 static_assert(generated::hardware::kTemplateSlotCount <= kMaximumTemplateSlots);
-// Reads use a kEncodedSize buffer: decode() rejects unknown and repeated tags, so a larger file
-// cannot hold a valid record of this image.
 static_assert(kEncodedSize <= kMaximumSettingsFileSize);
 static_assert(kEncodedSizeWithoutWifi < kEncodedSize);
 static_assert(kCriticalEncodedSize <= platform::kCriticalSettingsCapacity);
+
+/** @brief The buffer that encodes a settings record or reads a file. */
+#ifdef NEWMOTA_IMAGE_SAFEBOOT
+// An application newer than the installed Safeboot can store a larger record.
+using SettingsRecord = std::array<std::uint8_t, kMaximumSettingsFileSize>;
+#else
+// decode() refuses unknown and repeated tags, so a larger file holds no valid record.
+using SettingsRecord = std::array<std::uint8_t, kEncodedSize>;
+#endif
 
 // Settings work is serialized on the application task. Each update owns its candidate and
 // record buffer through a Settings::Transaction.
@@ -235,7 +242,6 @@ void initialize_default_data(Settings::Data& data) {
     }
     data.ota_url.fill('\0');
     data.ota_url_length = 0U;
-    data.ota_update_pending = false;
     data.mqtt.reset();
     data.power = {};
     data.light = {};
@@ -408,8 +414,8 @@ RecordFile sensor_file{kSensorSpec};
  * @brief Writes the tagged settings behind the room for the header of @p output.
  * @return The size of the payload.
  */
-[[nodiscard]] std::size_t encode(const Settings::Data& data, const bool include_wifi,
-    std::array<std::uint8_t, kEncodedSize>& output) {
+[[nodiscard]] std::size_t encode(
+    const Settings::Data& data, const bool include_wifi, SettingsRecord& output) {
     output.fill(std::uint8_t{0});
     std::size_t position = kRecordHeaderSize;
     write_u16(output.data() + position, kSetOptionsTag);
@@ -600,14 +606,13 @@ RecordFile sensor_file{kSensorSpec};
         output[position++] = static_cast<std::uint8_t>(character);
     }
 
-    write_u16(output.data() + position, kOtaUpdateTag);
-    write_u16(output.data() + position + 2, kOtaUpdateSize);
+    write_u16(output.data() + position, kOtaUrlTag);
+    write_u16(output.data() + position + 2, kOtaUrlSize);
     position += 4;
     output[position++] = data.ota_url_length;
     for (const auto character : data.ota_url) {
         output[position++] = static_cast<std::uint8_t>(character);
     }
-    output[position++] = data.ota_update_pending ? 1U : 0U;
 
     write_u16(output.data() + position, kLightTag);
     const auto light_size = light_encoded_size(data.light);
@@ -1139,7 +1144,7 @@ void canonicalize_hardware(HardwareConfiguration& configuration) {
     bool found_telemetry = false;
     bool found_device_name = false;
     bool found_hostname = false;
-    bool found_ota_update = false;
+    bool found_ota_url = false;
     bool found_light = false;
     bool found_energy_output = false;
     bool found_state_text = false;
@@ -1467,11 +1472,11 @@ void canonicalize_hardware(HardwareConfiguration& configuration) {
             }
             continue;
         }
-        if (tag == kOtaUpdateTag) {
-            if (found_ota_update || length != kOtaUpdateSize) {
+        if (tag == kOtaUrlTag) {
+            if (found_ota_url || length != kOtaUrlSize) {
                 return false;
             }
-            found_ota_update = true;
+            found_ota_url = true;
             const auto count = input[position++];
             if (count > Settings::kOtaUrlCapacity) {
                 return false;
@@ -1484,11 +1489,6 @@ void canonicalize_hardware(HardwareConfiguration& configuration) {
                 std::string_view::npos) {
                 return false;
             }
-            const auto pending = input[position++];
-            if (pending > 1U) {
-                return false;
-            }
-            decoded.ota_update_pending = pending != 0U;
             continue;
         }
         if (tag == kLightTag) {
@@ -1859,8 +1859,13 @@ void canonicalize_hardware(HardwareConfiguration& configuration) {
             }
             continue;
         }
+#ifdef NEWMOTA_IMAGE_SAFEBOOT
+        // A newer application stored it; Safeboot needs only what it knows.
+        position += length;
+#else
         // A tag this image does not know makes the record invalid.
         return false;
+#endif
     }
     if (!decoded.mqtt.valid())
         return false;
@@ -1877,7 +1882,7 @@ struct LoadTarget final {
     bool wifi_present{};
 };
 
-/** @brief A tag that decode() does not know comes from newer firmware, so the record is kept. */
+/** @brief What decode() refuses comes from newer firmware, so the record is kept. */
 constexpr RecordSpec kSettingsSpec{"/.newmota/settings.a", {'N', 'M', 'S', 'T'}, 1,
     RecordClass::config, 0,
     [](const std::uint8_t* const payload, const std::size_t size, void* const context) {
@@ -1929,7 +1934,7 @@ class Fingerprint final {
  */
 struct Settings::Transaction::Workspace final {
     Settings::Data candidate;
-    std::array<std::uint8_t, kEncodedSize> record;
+    SettingsRecord record;
 };
 
 #ifdef NEWMOTA_IMAGE_SAFEBOOT
@@ -2611,23 +2616,6 @@ SettingsUpdateResult Settings::set_ota_url(const std::string_view value) {
         candidate.ota_url[index] = value[index];
     }
     candidate.ota_url_length = static_cast<std::uint8_t>(value.size());
-    if (!save(transaction)) {
-        return SettingsUpdateResult::failed;
-    }
-    data_ = candidate;
-    return SettingsUpdateResult::saved;
-}
-
-/** @brief Persists one pending update handoff flag. */
-SettingsUpdateResult Settings::set_ota_update_pending(const bool pending) {
-    if (data_.ota_update_pending == pending) {
-        return SettingsUpdateResult::unchanged;
-    }
-    Transaction transaction;
-    if (!begin_transaction(transaction))
-        return SettingsUpdateResult::failed;
-    auto& candidate = transaction.candidate();
-    candidate.ota_update_pending = pending;
     if (!save(transaction)) {
         return SettingsUpdateResult::failed;
     }
@@ -3427,7 +3415,8 @@ SettingsUpdateResult Settings::reset_to_defaults(const bool preserve_wifi, const
     }
     data_ = candidate;
     save_data_counter_ = data_.power.save_data_seconds;
-    if (!file_.remove_other())
+    if (!file_.remove_other() ||
+        filesystem::remove_if_exists(kOtaUpdatePath) != filesystem::MutationResult::succeeded)
         return SettingsUpdateResult::failed;
 #if USE_SENSOR_SETTINGS
     if (!sensor_file.remove())
