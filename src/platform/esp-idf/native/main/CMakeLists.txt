@@ -3,11 +3,6 @@ idf_build_get_property(newmota_image_role NEWMOTA_IMAGE_ROLE)
 idf_build_get_property(newmota_build_date NEWMOTA_BUILD_DATE)
 idf_build_get_property(newmota_build_time NEWMOTA_BUILD_TIME)
 idf_build_get_property(newmota_version NEWMOTA_VERSION)
-idf_build_get_property(newmota_esp_layout_id NEWMOTA_ESP_LAYOUT_ID)
-idf_build_get_property(newmota_esp_app0_offset NEWMOTA_ESP_APP0_OFFSET)
-idf_build_get_property(newmota_esp_safeboot_offset NEWMOTA_ESP_SAFEBOOT_OFFSET)
-idf_build_get_property(newmota_esp_otadata_offset NEWMOTA_ESP_OTADATA_OFFSET)
-idf_build_get_property(newmota_esp_nvs_offset NEWMOTA_ESP_NVS_OFFSET)
 idf_build_get_property(newmota_esp_psram_bytes NEWMOTA_ESP_PSRAM_BYTES)
 idf_build_get_property(newmota_esp_sdk_target NEWMOTA_ESP_SDK_TARGET)
 idf_build_get_property(newmota_update_flash_bytes NEWMOTA_UPDATE_FLASH_BYTES)
@@ -216,20 +211,10 @@ if(newmota_image_role STREQUAL "safeboot")
   )
   target_compile_definitions(${COMPONENT_LIB} PRIVATE
     NEWMOTA_IMAGE_SAFEBOOT=1
-    NEWMOTA_ESP_LAYOUT_ID="${newmota_esp_layout_id}"
-    NEWMOTA_ESP_APP0_OFFSET=${newmota_esp_app0_offset}
-    NEWMOTA_ESP_SAFEBOOT_OFFSET=${newmota_esp_safeboot_offset}
-    NEWMOTA_ESP_OTADATA_OFFSET=${newmota_esp_otadata_offset}
-    NEWMOTA_ESP_NVS_OFFSET=${newmota_esp_nvs_offset}
     NEWMOTA_ESP_PSRAM_BYTES=${newmota_esp_psram_bytes}
     NEWMOTA_ESP_SDK_TARGET="${newmota_esp_sdk_target}"
     NEWMOTA_IMAGE_ENVIRONMENT="${NEWMOTA_ENV}"
     NEWMOTA_IMAGE_SDK_TARGET="${newmota_esp_sdk_target}"
-    NEWMOTA_IMAGE_LAYOUT_ID="${newmota_esp_layout_id}"
-    NEWMOTA_IMAGE_APP0_OFFSET=${newmota_esp_app0_offset}
-    NEWMOTA_IMAGE_SAFEBOOT_OFFSET=${newmota_esp_safeboot_offset}
-    NEWMOTA_IMAGE_OTADATA_OFFSET=${newmota_esp_otadata_offset}
-    NEWMOTA_IMAGE_NVS_OFFSET=${newmota_esp_nvs_offset}
     NEWMOTA_IMAGE_PSRAM_BYTES=${newmota_esp_psram_bytes}
   )
   target_link_libraries(${COMPONENT_LIB} "-u custom_app_desc")
@@ -244,11 +229,6 @@ elseif(newmota_image_role STREQUAL "application")
   target_compile_definitions(${COMPONENT_LIB} PRIVATE
     NEWMOTA_IMAGE_ENVIRONMENT="${NEWMOTA_ENV}"
     NEWMOTA_IMAGE_SDK_TARGET="${newmota_esp_sdk_target}"
-    NEWMOTA_IMAGE_LAYOUT_ID="${newmota_esp_layout_id}"
-    NEWMOTA_IMAGE_APP0_OFFSET=${newmota_esp_app0_offset}
-    NEWMOTA_IMAGE_SAFEBOOT_OFFSET=${newmota_esp_safeboot_offset}
-    NEWMOTA_IMAGE_OTADATA_OFFSET=${newmota_esp_otadata_offset}
-    NEWMOTA_IMAGE_NVS_OFFSET=${newmota_esp_nvs_offset}
     NEWMOTA_IMAGE_PSRAM_BYTES=${newmota_esp_psram_bytes}
   )
   target_link_libraries(${COMPONENT_LIB} "-u custom_app_desc")

@@ -44,9 +44,15 @@ FLASH_MANUFACTURER = re.compile(r"Manufacturer:\s*(\S+)", re.IGNORECASE)
 FLASH_DEVICE = re.compile(r"Device:\s*(\S+)", re.IGNORECASE)
 DOWNLOAD_MODE_HINT = "hold BOOT, press and release RESET/EN, then release BOOT"
 # ESP-IDF partition table: 32-byte entries, then an MD5 entry over them (gen_esp32part.py).
+PARTITION_TABLE_OFFSET = 0x8000
+PARTITION_TABLE_SIZE = 0xC00
 PARTITION_ENTRY = struct.Struct("<2sBBII16sI")
 PARTITION_MAGIC = b"\xaa\x50"
 PARTITION_MD5 = b"\xeb\xeb" + b"\xff" * 14
+PARTITION_APP_OTA_0 = (0x00, 0x10)
+# esp_app_desc_t.mmu_page_size, behind the image and first segment headers.
+MMU_PAGE_BITS_OFFSET = 24 + 8 + 180
+ESP32C2_MMU_PAGES = 64
 # Stub operations flash at this baud unless BAUD overrides it (the ESP-IDF and
 # PlatformIO/Tasmota default). The no-stub probe is capped at the ROM's 115200:
 # it moves almost no data, and a ROM baud-change quirk must not abort a flash
@@ -159,12 +165,8 @@ def _grow_partition_csv(
         writer.writerows(rows)
 
 
-def _grow_partition_table(table: bytes, name: str, offset: int, flash_bytes: int) -> bytes:
-    """Return the binary @p table with its final filesystem grown to the end of the flash.
-
-    Only that entry's size and the MD5 entry change, so flags and every other partition stay
-    exactly as packaged.
-    """
+def _partition_entries(table: bytes) -> list[list[object]]:
+    """Return the entries of a binary partition table after checking its MD5 entry."""
 
     entries: list[list[object]] = []
     position = 0
@@ -180,7 +182,48 @@ def _grow_partition_table(table: bytes, name: str, offset: int, flash_bytes: int
         or checksum[:16] != PARTITION_MD5
         or checksum[16:] != hashlib.md5(table[:position]).digest()
     ):
-        raise DeviceError("packaged ESP-IDF partition table is not a checksummed table")
+        raise DeviceError("the ESP-IDF partition table is missing or damaged")
+    return entries
+
+
+def _installed_app_slot(table: bytes, image: bytes, sdk_target: str) -> tuple[int, int]:
+    """Return offset and size of the board's own app0, which must be able to run @p image.
+
+    An ESP image runs from any app slot that holds it, so the board's table decides, not the
+    layout of the build.
+    """
+
+    for _, kind, subtype, offset, size, label, _ in _partition_entries(table):
+        if (kind, subtype) != PARTITION_APP_OTA_0 or label.rstrip(b"\0") != b"app0":
+            continue
+        if len(image) > size:
+            raise DeviceError(
+                f"the image has {len(image)} bytes, but app0 on this board holds {size}. "
+                "Nothing was written"
+            )
+        # A build for 2 MiB flash uses 32 KiB pages, with which the ESP32-C2 reaches only 2 MiB.
+        reach = ESP32C2_MMU_PAGES << image[MMU_PAGE_BITS_OFFSET]
+        if sdk_target == "esp32c2" and offset + len(image) > reach:
+            raise DeviceError(
+                f"this build reaches only the first {reach} bytes of flash, but app0 on this "
+                f"board starts at {offset:#x}; build for the board's flash size. Nothing was "
+                "written"
+            )
+        return offset, size
+    raise DeviceError(
+        "the board's partition table has no app0; write the board once with make flash. "
+        "Nothing was written"
+    )
+
+
+def _grow_partition_table(table: bytes, name: str, offset: int, flash_bytes: int) -> bytes:
+    """Return the binary @p table with its final filesystem grown to the end of the flash.
+
+    Only that entry's size and the MD5 entry change, so flags and every other partition stay
+    exactly as packaged.
+    """
+
+    entries = _partition_entries(table)
     final = entries[-1]
     label = bytes(final[5]).rstrip(b"\0").decode("ascii", "replace")
     if label != name or final[3] != offset:
@@ -794,14 +837,9 @@ class EspIdfFlasher(DeviceAdapter):
         port: str,
         baud: int | None,
     ) -> None:
-        """Probe and write exactly one image to the fixed app0 partition."""
+        """Probe and write exactly one image to app0 in the board's own partition table."""
 
         probe = self.probe(environment, port, baud)
-        if probe.flash_bytes < environment.flash_kb * 1024:
-            raise DeviceError(
-                f"physical flash is {probe.flash_bytes} bytes, environment requires "
-                f"{environment.flash_kb * 1024}"
-            )
         if any(
             probe.security.get(field) is not False for field in ("secure_boot", "flash_encryption")
         ):
@@ -811,13 +849,29 @@ class EspIdfFlasher(DeviceAdapter):
             )
         if probe.security.get("secure_download_mode") is not False:
             raise DeviceError("application update is unsupported in ESP secure download mode")
-        image_size = update.image.stat().st_size
-        if update.offset < 0 or update.offset % 0x1000:
-            raise DeviceError("application update partition offset is invalid")
-        if image_size <= 0 or image_size > update.size_limit:
-            raise DeviceError("application update image does not fit its app0 partition")
-        if update.offset + update.size_limit > probe.flash_bytes:
-            raise DeviceError("app0 partition exceeds the detected physical flash")
+        table = probe.work_dir / "installed-partition-table.bin"
+        # Keep the ROM loader active for the write, as probe() does between its queries.
+        self._esptool(
+            environment.sdk_target,
+            port,
+            baud,
+            "default-reset",
+            "no-reset",
+            "read-flash",
+            hex(PARTITION_TABLE_OFFSET),
+            hex(PARTITION_TABLE_SIZE),
+            str(table),
+            no_stub=True,
+        )
+        image = update.image.read_bytes()
+        try:
+            offset, size_limit = _installed_app_slot(
+                table.read_bytes(), image, environment.sdk_target
+            )
+            if offset + size_limit > probe.flash_bytes:
+                raise DeviceError("app0 partition exceeds the detected physical flash")
+        except DeviceError as error:
+            raise DeviceError(f"{error}. Reset the board; it is still in download mode") from error
 
         plan = {
             "schema": 1,
@@ -829,9 +883,9 @@ class EspIdfFlasher(DeviceAdapter):
             "component": {
                 "role": "application",
                 "partition": "app0",
-                "offset": update.offset,
-                "size": image_size,
-                "size_limit": update.size_limit,
+                "offset": offset,
+                "size": len(image),
+                "size_limit": size_limit,
                 "sha256": sha256(update.image),
                 "path": _display(update.image),
             },
@@ -843,10 +897,10 @@ class EspIdfFlasher(DeviceAdapter):
             environment.sdk_target,
             port,
             baud,
-            "default-reset",
+            "no-reset",
             self._post_operation_reset(environment),
             "write-flash",
-            hex(update.offset),
+            hex(offset),
             str(update.image),
         )
 

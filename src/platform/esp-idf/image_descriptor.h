@@ -35,18 +35,13 @@ struct __attribute__((packed)) NewmotaEspImageDescriptor final {
     std::uint16_t descriptor_size;
     std::uint8_t image_role;
     std::uint8_t reserved[3];
-    std::uint32_t app0_offset;
-    std::uint32_t safeboot_offset;
-    std::uint32_t otadata_offset;
-    std::uint32_t nvs_offset;
     char environment[32];
     char sdk_target[16];
-    char layout_id[65];
     std::uint32_t psram_bytes;
 };
 
 static_assert(
-    sizeof(NewmotaEspImageDescriptor) == 149U, "Newmota ESP image descriptor format changed");
+    sizeof(NewmotaEspImageDescriptor) == 68U, "Newmota ESP image descriptor format changed");
 static_assert(kCustomDescriptorOffset == 288U, "ESP-IDF app descriptor offset changed");
 
 } // namespace newmota::platform::esp_idf

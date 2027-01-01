@@ -76,10 +76,13 @@ namespace newmota::platform {
 namespace {
 
 constexpr char kExpectedImageSdkTarget[16] = NEWMOTA_IMAGE_SDK_TARGET;
-constexpr char kExpectedImageLayoutId[65] = NEWMOTA_IMAGE_LAYOUT_ID;
 constexpr std::array<char, 8> kSafebootDescriptorMagic{'N', 'E', 'W', 'M', 'O', 'T', 'A', '\0'};
 
-/** @brief Confirms the installed ESP recovery image belongs to this layout. */
+/**
+ * @brief Confirms that a Newmota Safeboot for this chip is installed.
+ *
+ * It may come from a build for another layout or PSRAM size; its writer checks each image.
+ */
 bool compatible_safeboot_partition(const esp_partition_t* const partition) {
     using esp_idf::kCustomDescriptorOffset;
     using esp_idf::NewmotaEspImageDescriptor;
@@ -105,15 +108,8 @@ bool compatible_safeboot_partition(const esp_partition_t* const partition) {
            descriptor.schema == esp_idf::kCustomDescriptorSchema &&
            descriptor.descriptor_size == sizeof(descriptor) &&
            descriptor.image_role == esp_idf::kSafebootImageRole &&
-           descriptor.app0_offset == NEWMOTA_IMAGE_APP0_OFFSET &&
-           descriptor.safeboot_offset == NEWMOTA_IMAGE_SAFEBOOT_OFFSET &&
-           descriptor.otadata_offset == NEWMOTA_IMAGE_OTADATA_OFFSET &&
-           descriptor.nvs_offset == NEWMOTA_IMAGE_NVS_OFFSET &&
-           std::memcmp(descriptor.sdk_target, kExpectedImageSdkTarget,
-               sizeof(descriptor.sdk_target)) == 0 &&
            std::memcmp(
-               descriptor.layout_id, kExpectedImageLayoutId, sizeof(descriptor.layout_id)) == 0 &&
-           descriptor.psram_bytes == NEWMOTA_IMAGE_PSRAM_BYTES;
+               descriptor.sdk_target, kExpectedImageSdkTarget, sizeof(descriptor.sdk_target)) == 0;
 }
 
 /**

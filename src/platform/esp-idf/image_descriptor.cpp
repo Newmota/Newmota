@@ -31,13 +31,8 @@ extern const NewmotaEspImageDescriptor custom_app_desc
         sizeof(NewmotaEspImageDescriptor),
         kImageRole,
         {},
-        NEWMOTA_IMAGE_APP0_OFFSET,
-        NEWMOTA_IMAGE_SAFEBOOT_OFFSET,
-        NEWMOTA_IMAGE_OTADATA_OFFSET,
-        NEWMOTA_IMAGE_NVS_OFFSET,
         NEWMOTA_IMAGE_ENVIRONMENT,
         NEWMOTA_IMAGE_SDK_TARGET,
-        NEWMOTA_IMAGE_LAYOUT_ID,
         NEWMOTA_IMAGE_PSRAM_BYTES,
 };
 }

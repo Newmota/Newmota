@@ -67,10 +67,10 @@ appends the table to the bootloader, which reads the offsets from there.
 
 Code takes 34 bytes of flash for every 32 bytes of an image.
 
-An OTA update is accepted only by a device with the same partition layout. Moving a device to
-a different layout requires flashing its factory package, which erases Wi-Fi settings and files. On
-BK7258 never use `make update` for this: it writes to the update region of the selected environment,
-where a device with the other layout keeps files or firmware.
+On ESP32, an update works with any partition layout whose `app0` holds the image. The other families
+link an image for one layout, and a device with another layout refuses it before anything is written.
+On BK7258, `make update` also compares the layout installed on the device. Moving a device to a
+different layout requires flashing its factory package, which erases Wi-Fi settings and files.
 
 ## Where to set configuration
 

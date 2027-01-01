@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import struct
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -26,6 +27,9 @@ from newmota.platforms.beken.device import (
 from newmota.progress import Progress
 
 DEFAULT_BAUD = 921_600
+# Names of the code and update regions in the table that the SDK's packer appends to the
+# bootloader, and the layout regions they stand for. The bootloader works by this table.
+BOOTLOADER_TABLE = {"app": "cp", "app1": "application", "download": "ota"}
 
 
 def _layout_for(environment: Environment) -> LayoutFacts:
@@ -46,6 +50,30 @@ def check_regions(
                     f"{name} at {offset:#x}-{end:#x} reaches the {region.name} region, which "
                     "this operation must not write"
                 )
+
+
+def check_installed_layout(bootloader: bytes, layout: LayoutFacts) -> None:
+    """Require the installed bootloader's table to place code and updates where @p layout does.
+
+    The image runs only at the offsets it is linked for, and the bootloader looks for an update
+    only where its own table says.
+    """
+
+    # Code regions hold a CRC16 after every 32 bytes.
+    data = b"".join(bootloader[start : start + 32] for start in range(0, len(bootloader), 34))
+    for name, region_name in BOOTLOADER_TABLE.items():
+        region = layout.region(region_name)
+        entry = struct.pack("<4s24s", b"01PE", name.encode("ascii"))
+        # The name of the flash chip (24 bytes) precedes offset and size.
+        position = data.find(entry) + len(entry) + 24
+        installed = data[position : position + 8] if entry in data else b""
+        if installed != struct.pack("<II", region.offset, region.size):
+            raise DeviceError(
+                f"the board uses another flash layout: its bootloader does not place "
+                f"{region_name} at {region.offset:#x} with {region.size:#x} bytes. Choose the "
+                "environment with the board's layout, or write the board once with make flash. "
+                "Nothing was written"
+            )
 
 
 class ArminoFlasher(BekenFlasher):
@@ -78,8 +106,12 @@ class ArminoFlasher(BekenFlasher):
         operation: str,
         port: str,
         baud: int | None,
+        installed: LayoutFacts | None = None,
     ) -> None:
-        """Identify the chip, then erase, write and verify each image and restart."""
+        """Identify the chip, then erase, write and verify each image and restart.
+
+        With @p installed, the board must already have that flash layout.
+        """
 
         components: list[dict[str, object]] = [
             {"name": name, "offset": offset, "size": len(data)} for name, offset, data in images
@@ -88,6 +120,12 @@ class ArminoFlasher(BekenFlasher):
             with self._open(port, baud) as device:
                 probe = self._probe_connected(device, environment, port)
                 self._check_capacity(probe, environment.flash_kb * 1024)
+                if installed is not None:
+                    bootloader = installed.region("bootloader")
+                    check_installed_layout(
+                        device.flash_read_bytes(bootloader.offset, bootloader.size, crc_check=True),
+                        installed,
+                    )
                 _write_plan(environment, source, probe, components, operation)
                 progress = Progress("Writing", sum(len(data) for _, _, data in images))
                 done = 0
@@ -145,8 +183,9 @@ class ArminoFlasher(BekenFlasher):
         """Write the OTA image; the bootloader checks and installs it on the next start."""
 
         images = [("application", update.offset, update.image.read_bytes())]
-        check_regions(_layout_for(environment), images, UPDATE_REGIONS)
-        self._write(environment, update, images, "ota-update", port, baud)
+        layout = _layout_for(environment)
+        check_regions(layout, images, UPDATE_REGIONS)
+        self._write(environment, update, images, "ota-update", port, baud, layout)
         print("The bootloader now installs the update; do not cut the power before it starts.")
 
     def monitor(

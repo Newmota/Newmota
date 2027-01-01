@@ -18,33 +18,17 @@
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
 #include "image_descriptor.h"
+#if CONFIG_IDF_TARGET_ESP32C2
+#include "soc/ext_mem_defs.h"
+#endif
 
 #include <array>
 #include <atomic>
+#include <cstddef>
 #include <cstring>
 
 #ifndef NEWMOTA_IMAGE_SAFEBOOT
 #error "The ESP recovery writer can only be compiled into Safeboot"
-#endif
-
-#ifndef NEWMOTA_ESP_LAYOUT_ID
-#error "NEWMOTA_ESP_LAYOUT_ID is required"
-#endif
-
-#ifndef NEWMOTA_ESP_APP0_OFFSET
-#error "NEWMOTA_ESP_APP0_OFFSET is required"
-#endif
-
-#ifndef NEWMOTA_ESP_SAFEBOOT_OFFSET
-#error "NEWMOTA_ESP_SAFEBOOT_OFFSET is required"
-#endif
-
-#ifndef NEWMOTA_ESP_OTADATA_OFFSET
-#error "NEWMOTA_ESP_OTADATA_OFFSET is required"
-#endif
-
-#ifndef NEWMOTA_ESP_NVS_OFFSET
-#error "NEWMOTA_ESP_NVS_OFFSET is required"
 #endif
 
 #ifndef NEWMOTA_ESP_PSRAM_BYTES
@@ -66,11 +50,10 @@ constexpr std::uint32_t kMinimumOtaDataBytes = 0x2000U;
 constexpr std::uint32_t kApplicationDescriptionMagic = ESP_APP_DESC_MAGIC_WORD;
 constexpr std::array<char, 8> kDescriptorMagic{'N', 'E', 'W', 'M', 'O', 'T', 'A', '\0'};
 constexpr char kExpectedSdkTarget[16] = NEWMOTA_ESP_SDK_TARGET;
-constexpr char kExpectedLayoutId[65] = NEWMOTA_ESP_LAYOUT_ID;
 
 bool descriptor_values_match(const esp_idf::NewmotaEspImageDescriptor& descriptor);
 
-/** @brief Checks the standard ESP app description and Newmota layout binding. */
+/** @brief Checks the standard ESP app description and the Newmota descriptor. */
 bool descriptor_matches(const void* const bytes, const std::size_t size) {
     using esp_idf::kCustomDescriptorOffset;
     using esp_idf::NewmotaEspImageDescriptor;
@@ -90,7 +73,12 @@ bool descriptor_matches(const void* const bytes, const std::size_t size) {
     return descriptor_values_match(descriptor);
 }
 
-/** @brief Compares one decoded descriptor with the running recovery layout. */
+/**
+ * @brief Compares one decoded descriptor with the running recovery image.
+ *
+ * An ESP image runs from any app slot that holds it, and finds every partition in the board's
+ * table, so the layout it was built for does not matter.
+ */
 bool descriptor_values_match(const esp_idf::NewmotaEspImageDescriptor& descriptor) {
     using esp_idf::kApplicationImageRole;
     using esp_idf::kCustomDescriptorSchema;
@@ -98,13 +86,7 @@ bool descriptor_values_match(const esp_idf::NewmotaEspImageDescriptor& descripto
            descriptor.schema == kCustomDescriptorSchema &&
            descriptor.descriptor_size == sizeof(descriptor) &&
            descriptor.image_role == kApplicationImageRole &&
-           descriptor.app0_offset == NEWMOTA_ESP_APP0_OFFSET &&
-           descriptor.safeboot_offset == NEWMOTA_ESP_SAFEBOOT_OFFSET &&
-           descriptor.otadata_offset == NEWMOTA_ESP_OTADATA_OFFSET &&
-           descriptor.nvs_offset == NEWMOTA_ESP_NVS_OFFSET &&
            std::memcmp(descriptor.sdk_target, kExpectedSdkTarget, sizeof(descriptor.sdk_target)) ==
-               0 &&
-           std::memcmp(descriptor.layout_id, kExpectedLayoutId, sizeof(descriptor.layout_id)) ==
                0 &&
            descriptor.psram_bytes <= NEWMOTA_ESP_PSRAM_BYTES;
 }
@@ -145,18 +127,15 @@ bool application_slot_is_isolated(const esp_partition_t* const application) {
     return true;
 }
 
-/** @brief Verifies the running device's full Newmota boot-layout identity. */
-bool runtime_layout_matches(const esp_partition_t* const nvs, const esp_partition_t* const ota_data,
+/** @brief Verifies the bounds of the partitions that an update depends on. */
+bool runtime_layout_valid(const esp_partition_t* const nvs, const esp_partition_t* const ota_data,
     const esp_partition_t* const recovery, const esp_partition_t* const application) {
     std::uint32_t flash_bytes = 0U;
     if (esp_flash_get_size(nullptr, &flash_bytes) != ESP_OK ||
         !partition_in_flash(nvs, flash_bytes, kMinimumNvsBytes) ||
         !partition_in_flash(ota_data, flash_bytes, kMinimumOtaDataBytes) ||
         !partition_in_flash(recovery, flash_bytes) ||
-        !partition_in_flash(application, flash_bytes) || nvs->address != NEWMOTA_ESP_NVS_OFFSET ||
-        ota_data->address != NEWMOTA_ESP_OTADATA_OFFSET ||
-        recovery->address != NEWMOTA_ESP_SAFEBOOT_OFFSET ||
-        application->address != NEWMOTA_ESP_APP0_OFFSET) {
+        !partition_in_flash(application, flash_bytes)) {
         return false;
     }
     return application_slot_is_isolated(application);
@@ -193,6 +172,23 @@ bool valid_image_prefix(const std::string_view bytes, const std::uint32_t expect
     return descriptor_matches(bytes.data(), bytes.size());
 }
 
+/**
+ * @brief Checks that the flash MMU can map a valid image that ends at @p end.
+ *
+ * Only the ESP32-C2 has a limit that matters: 64 pages, which builds for 2 MiB flash make 32 KiB.
+ */
+bool mmu_reaches(
+    [[maybe_unused]] const std::string_view bytes, [[maybe_unused]] const std::uint32_t end) {
+#if CONFIG_IDF_TARGET_ESP32C2
+    const auto page_bits = static_cast<std::uint8_t>(
+        bytes[esp_idf::kImageHeaderSize + esp_idf::kImageSegmentHeaderSize +
+              offsetof(esp_app_desc_t, mmu_page_size)]);
+    return page_bits < 32U && (end - 1U) >> page_bits < SOC_MMU_MAX_PADDR_PAGE_NUM;
+#else
+    return true;
+#endif
+}
+
 class EspRecoveryUpdateWriter final : public UpdateWriter {
   public:
     [[nodiscard]] bool available() const override {
@@ -205,16 +201,10 @@ class EspRecoveryUpdateWriter final : public UpdateWriter {
             ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_OTA, "otadata");
         const auto* const nvs = esp_partition_find_first(
             ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_NVS, "nvs");
-        const bool recovery_is_running = running != nullptr &&
-                                         running->address == NEWMOTA_ESP_SAFEBOOT_OFFSET &&
-                                         std::strcmp(running->label, "safeboot") == 0;
-        const bool recovery_is_selected = boot != nullptr &&
-                                          boot->address == NEWMOTA_ESP_SAFEBOOT_OFFSET &&
-                                          std::strcmp(boot->label, "safeboot") == 0;
-        return esp_idf::recovery_partition_is_selected(recovery_is_running, recovery_is_selected) &&
-               recovery != nullptr && application != nullptr && ota_data != nullptr &&
-               nvs != nullptr && recovery->address == NEWMOTA_ESP_SAFEBOOT_OFFSET &&
-               runtime_layout_matches(nvs, ota_data, recovery, application);
+        // ESP-IDF returns pointers into one partition list.
+        return recovery != nullptr &&
+               esp_idf::recovery_partition_is_selected(running == recovery, boot == recovery) &&
+               runtime_layout_valid(nvs, ota_data, recovery, application);
     }
 
     [[nodiscard]] std::uint32_t maximum_image_size() const override {
@@ -254,8 +244,10 @@ class EspRecoveryUpdateWriter final : public UpdateWriter {
             return UpdateWriterResult::rejected;
         }
         if (received_bytes_ == 0U) {
-            if (!valid_image_prefix(bytes, expected_bytes_))
+            if (!valid_image_prefix(bytes, expected_bytes_) ||
+                !mmu_reaches(bytes, target_->address + expected_bytes_)) {
                 return UpdateWriterResult::rejected;
+            }
             if (esp_ota_begin(target_, expected_bytes_, &handle_) != ESP_OK)
                 return UpdateWriterResult::failed;
             handle_valid_ = true;
@@ -319,11 +311,8 @@ class EspRecoveryUpdateWriter final : public UpdateWriter {
 
   private:
     [[nodiscard]] static const esp_partition_t* app_partition() {
-        const auto* const application = esp_partition_find_first(
+        return esp_partition_find_first(
             ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_0, "app0");
-        return application != nullptr && application->address == NEWMOTA_ESP_APP0_OFFSET
-                   ? application
-                   : nullptr;
     }
 
     const esp_partition_t* target_{};

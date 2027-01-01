@@ -122,7 +122,7 @@ struct bflb_sha_link_s g_update_sha_link_cfg __attribute__((section(".wifi_ram")
 
 [[nodiscard]] bool current_layout_matches(
     pt_table_entry_config& entry, std::uint8_t& active_table, const bool require_safeboot) {
-    if (bflb_flash_get_size() != NEWMOTA_UPDATE_FLASH_BYTES || bflb_boot2_init() != 0) {
+    if (bflb_flash_get_size() < NEWMOTA_UPDATE_FLASH_BYTES || bflb_boot2_init() != 0) {
         return false;
     }
     auto* const config = bflb_boot2_get_pt_config();
@@ -152,7 +152,7 @@ struct bflb_sha_link_s g_update_sha_link_cfg __attribute__((section(".wifi_ram")
            entry.max_len[0] == NEWMOTA_APPLICATION_SIZE &&
            entry.max_len[1] == NEWMOTA_SAFEBOOT_SIZE && filesystem.type == kFilesystemEntryType &&
            filesystem.device == 0U && filesystem.start_address[0] == NEWMOTA_FILESYSTEM_OFFSET &&
-           filesystem.start_address[1] == 0U && filesystem.max_len[0] == NEWMOTA_FILESYSTEM_SIZE &&
+           filesystem.start_address[1] == 0U && filesystem.max_len[0] >= NEWMOTA_FILESYSTEM_SIZE &&
            filesystem.max_len[1] == 0U && (entry.active_index & 0xFEU) == 0U &&
            (!require_safeboot || selected == 1U);
 }

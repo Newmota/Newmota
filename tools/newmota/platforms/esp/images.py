@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import binascii
 import csv
-import hashlib
 import json
 import re
 import shutil
@@ -38,7 +37,7 @@ ESP_APP_DESCRIPTION_SIZE = 256
 ESP_CUSTOM_DESCRIPTOR_OFFSET = (
     ESP_IMAGE_HEADER_SIZE + ESP_IMAGE_SEGMENT_HEADER_SIZE + ESP_APP_DESCRIPTION_SIZE
 )
-ESP_CUSTOM_DESCRIPTOR = struct.Struct("<8sHHB3xIIII32s16s65sI")
+ESP_CUSTOM_DESCRIPTOR = struct.Struct("<8sHHB3x32s16sI")
 ESP_CUSTOM_DESCRIPTOR_MAGIC = b"NEWMOTA\0"
 ESP_CUSTOM_DESCRIPTOR_SCHEMA = 1
 ESP_CUSTOM_DESCRIPTOR_APPLICATION = 1
@@ -128,12 +127,10 @@ def esp_image_compatibility(
     sdk_target: str,
     psram_bytes: int,
 ) -> dict[str, object]:
-    """Describe the ESP layout requirements embedded in a native application image.
+    """Describe what a native application image requires, and check its own partition table.
 
-    The stable compatibility identity covers the partition roles and offsets used by
-    Newmota's boot flow. Partition sizes and the trailing filesystem are intentionally
-    excluded: the OTA writer separately checks the incoming image against the actual app
-    slot, and a larger compatible filesystem must not change the identity.
+    The image carries no layout: it runs from any app slot that holds it and finds every
+    partition in the board's table.
     """
 
     partitions = metadata.get("partitions")
@@ -176,23 +173,9 @@ def esp_image_compatibility(
         raise PackageError("ESP-IDF SDK target does not fit the native image descriptor")
     if psram_bytes < 0:
         raise PackageError("ESP-IDF PSRAM requirement must be non-negative")
-    canonical = json.dumps(
-        {"schema": ESP_CUSTOM_DESCRIPTOR_SCHEMA, "partitions": required},
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("ascii")
-    app0 = next(entry for entry in required if entry["name"] == "app0")
-    safeboot = next(entry for entry in required if entry["name"] == "safeboot")
-    otadata = next(entry for entry in required if entry["name"] == "otadata")
-    nvs = next(entry for entry in required if entry["name"] == "nvs")
     return {
         "environment": environment,
         "sdk_target": sdk_target,
-        "layout_id": hashlib.sha256(canonical).hexdigest(),
-        "app0_offset": app0["offset"],
-        "safeboot_offset": safeboot["offset"],
-        "otadata_offset": otadata["offset"],
-        "nvs_offset": nvs["offset"],
         "psram_bytes": psram_bytes,
         "required_partitions": required,
     }
@@ -225,13 +208,8 @@ def validate_esp_custom_descriptor(image: Path, compatibility: Mapping[str, obje
         schema,
         descriptor_size,
         role,
-        app0_offset,
-        safeboot_offset,
-        otadata_offset,
-        nvs_offset,
         environment,
         sdk_target,
-        layout_id,
         psram_bytes,
     ) = ESP_CUSTOM_DESCRIPTOR.unpack(payload)
     actual = {
@@ -239,13 +217,8 @@ def validate_esp_custom_descriptor(image: Path, compatibility: Mapping[str, obje
         "schema": schema,
         "descriptor_size": descriptor_size,
         "role": role,
-        "app0_offset": app0_offset,
-        "safeboot_offset": safeboot_offset,
-        "otadata_offset": otadata_offset,
-        "nvs_offset": nvs_offset,
         "environment": environment.split(b"\0", 1)[0].decode("ascii", errors="replace"),
         "sdk_target": sdk_target.split(b"\0", 1)[0].decode("ascii", errors="replace"),
-        "layout_id": layout_id.split(b"\0", 1)[0].decode("ascii", errors="replace"),
         "psram_bytes": psram_bytes,
     }
     expected = {
@@ -253,13 +226,8 @@ def validate_esp_custom_descriptor(image: Path, compatibility: Mapping[str, obje
         "schema": ESP_CUSTOM_DESCRIPTOR_SCHEMA,
         "descriptor_size": ESP_CUSTOM_DESCRIPTOR.size,
         "role": ESP_CUSTOM_DESCRIPTOR_APPLICATION,
-        "app0_offset": compatibility.get("app0_offset"),
-        "safeboot_offset": compatibility.get("safeboot_offset"),
-        "otadata_offset": compatibility.get("otadata_offset"),
-        "nvs_offset": compatibility.get("nvs_offset"),
         "environment": compatibility.get("environment"),
         "sdk_target": compatibility.get("sdk_target"),
-        "layout_id": compatibility.get("layout_id"),
         "psram_bytes": compatibility.get("psram_bytes"),
     }
     if actual != expected:
@@ -749,7 +717,6 @@ def package_esp_idf(
                     "offset": application_offset,
                     "size": ota_image.stat().st_size,
                     "size_limit": application_limit,
-                    "layout_id": compatibility["layout_id"],
                 }
             ],
         },
